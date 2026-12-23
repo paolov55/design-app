@@ -29,6 +29,8 @@ pub enum Tool {
     Pencil,
     Polygon,
     Star,
+    /// Cuts shapes along a drawn line.
+    Knife,
     Hand,
     Zoom,
 }
@@ -76,6 +78,8 @@ pub struct Editor {
     pub shape: ShapeSettings,
     /// Distance for "offset path", in design units.
     pub offset: f32,
+    /// How many shapes "blend" adds.
+    pub blend_steps: u32,
     /// How close to a thin path a click has to be, in format pixels.
     pub reach: f32,
     pub path: Option<PathBuf>,
@@ -101,6 +105,7 @@ impl Editor {
             tool: Tool::Move,
             shape: ShapeSettings::default(),
             offset: 20.0,
+            blend_steps: 5,
             reach: 6.0,
             path: None,
             dirty: false,
@@ -386,6 +391,69 @@ impl Editor {
         let made = self.run_step(commands);
         if !made.is_empty() {
             self.selection = made;
+        }
+    }
+
+    /// The two selected shapes, bottom first, if a blend can join them.
+    pub fn blend_ends(&self) -> Option<(LayerId, LayerId)> {
+        if self.selection.len() != 2 || !self.can_combine() {
+            return None;
+        }
+        let mut ends = self
+            .doc
+            .layers
+            .iter()
+            .map(|l| l.id)
+            .filter(|id| self.selection.contains(id));
+        Some((ends.next()?, ends.next()?))
+    }
+
+    pub fn blend_selected(&mut self) {
+        let Some((from, to)) = self.blend_ends() else {
+            self.say("Select two shapes or paths to blend.");
+            return;
+        };
+        let steps = self.blend_steps;
+        let made = self.run_step([Command::Blend { from, to, steps }]);
+        if !made.is_empty() {
+            self.selection = made;
+        }
+    }
+
+    /// Cuts the selected shapes along `blade`, or with nothing selected every
+    /// shape of the active format that it reaches.
+    pub fn knife(&mut self, blade: vector_tools::Path) {
+        let format = self.active;
+        let Some(reach) = blade.bounds() else {
+            return;
+        };
+        let chosen = if self.selection.is_empty() {
+            self.doc.layers.iter().map(|l| l.id).collect()
+        } else {
+            self.selection.clone()
+        };
+        let ids: Vec<LayerId> = chosen
+            .into_iter()
+            .filter(|id| {
+                let shape = self.doc.layer(*id).is_some_and(|l| {
+                    !l.locked
+                        && l.props(format).visible
+                        && !matches!(l.kind, LayerKind::Text | LayerKind::Image)
+                });
+                shape
+                    && self
+                        .doc
+                        .outline_in(*id, format)
+                        .and_then(|p| p.bounds())
+                        .is_some_and(|b| b.overlaps(reach))
+            })
+            .collect();
+        let added = self.run_step([Command::Knife {
+            ids: ids.clone(),
+            blade: Box::new(blade),
+        }]);
+        if !added.is_empty() {
+            self.selection = added;
         }
     }
 
@@ -832,6 +900,25 @@ mod tests {
         assert_ne!(e.selection, vec![id]);
         e.undo();
         assert_eq!(e.doc.layers.len(), 1);
+    }
+
+    #[test]
+    fn blend_and_knife_act_on_the_selection() {
+        let mut e = editor();
+        let first = rect(&mut e);
+        let at = Rect::new(600.0, 100.0, 200.0, 100.0);
+        let second = e.add_layer(LayerKind::Rect, at, Props::default()).unwrap();
+        e.selection = vec![second, first];
+        assert_eq!(e.blend_ends(), Some((first, second)));
+        e.blend_steps = 2;
+        e.blend_selected();
+        assert_eq!(e.doc.layers.len(), 4);
+        e.undo();
+
+        e.selection.clear();
+        let blade = vector_tools::Path::from_svg("M 200 0 L 200 400").unwrap();
+        e.knife(blade);
+        assert_eq!(e.doc.layers.len(), 3);
     }
 
     #[test]

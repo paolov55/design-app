@@ -505,6 +505,20 @@ fn layer_inspector(
         });
     }
 
+    if editor.blend_ends().is_some() {
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::DragValue::new(&mut editor.blend_steps)
+                    .range(1..=tandem_core::cut::MAX_BLEND_STEPS)
+                    .speed(0.2)
+                    .prefix("Steps  "),
+            );
+            if ui.button("Blend").clicked() {
+                actions.push(Action::Blend);
+            }
+        });
+    }
+
     ui.separator();
     ui.horizontal(|ui| {
         heading(ui, "Layout");

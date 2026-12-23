@@ -74,6 +74,18 @@ pub enum Command {
         id: LayerId,
         op: crate::outline::PathOp,
     },
+    /// Cuts shapes along `blade`, an open path in pixels of the target
+    /// format. Returns the layers added for the new pieces.
+    Knife {
+        ids: Vec<LayerId>,
+        blade: Box<vector_tools::Path>,
+    },
+    /// Adds `steps` in-between shapes from one shape to another.
+    Blend {
+        from: LayerId,
+        to: LayerId,
+        steps: u32,
+    },
     /// Turns a rectangle or ellipse into an editable path.
     ConvertToPath {
         id: LayerId,
@@ -282,6 +294,20 @@ impl Command {
             Command::Reshape { id, op } => {
                 need(doc, *id)?;
                 vec![doc.reshape(*id, format, scope, op)?]
+            }
+            Command::Knife { ids, blade } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                if !blade.is_finite() || blade.bounds().is_none() {
+                    return Err("The cut is empty or not a valid line.".into());
+                }
+                doc.knife(ids, blade, format, scope)?
+            }
+            Command::Blend { from, to, steps } => {
+                need(doc, *from)?;
+                need(doc, *to)?;
+                doc.blend(*from, *to, *steps, format, scope)?
             }
             Command::ConvertToPath { id } => {
                 need(doc, *id)?;

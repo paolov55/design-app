@@ -3,6 +3,7 @@
 pub mod adapt;
 pub mod asset;
 pub mod command;
+pub mod cut;
 pub mod geom;
 pub mod history;
 pub mod io;
