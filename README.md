@@ -29,7 +29,14 @@ O ellipse, H or Space pan, Z zoom, Ctrl (Cmd on macOS) + Z, C, V, D, Alt+drag to
 | `crates/tandem-core` | Document model, commands, adaptation, renderer, file format, export |
 | `crates/tandem-app` | The `tandem` program: window, canvas, panels, shortcuts |
 | `crates/tandem-icons` | Icons and app icon |
+| `crates/tandem-macos-open` | Files opened from Finder on macOS |
+| `packaging` | Windows installer and macOS disk image |
 | `assets/fonts` | Bundled fonts (Inter, Poppins, Anton, DM Serif Display; SIL Open Font License) |
+
+## Installers
+
+See [docs/BUILDING.md](docs/BUILDING.md) to build the Windows installer and the
+macOS disk image, and [docs/SIGNING.md](docs/SIGNING.md) for what signing needs.
 
 ## Tests
 

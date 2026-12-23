@@ -148,6 +148,19 @@ impl TandemApp {
         }
     }
 
+    /// Designs the system asks us to open, such as a double-click in Finder.
+    pub(super) fn system_opened_files(&mut self, ctx: &egui::Context) {
+        // One design is open at a time, so the last of several wins.
+        let Some(path) = tandem_macos_open::take_opened_files().pop() else {
+            return;
+        };
+        // A path typed on the command line can arrive both ways.
+        let same = |open: &Path| matches!((open.canonicalize(), path.canonicalize()), (Ok(a), Ok(b)) if a == b);
+        if !self.editor.path.as_deref().is_some_and(same) {
+            self.request_leave(ctx, Leaving::OpenPath(path));
+        }
+    }
+
     pub(super) fn dropped_files(&mut self, ctx: &egui::Context) {
         let (files, pointer) = ctx.input(|i| (i.raw.dropped_files.clone(), i.pointer.latest_pos()));
         for file in files {
