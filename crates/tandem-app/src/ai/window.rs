@@ -1,0 +1,187 @@
+//! The "AI assistant" window.
+
+use ai_bridge::agent::MODELS;
+use eframe::egui::{self, Align2, Key, Modifiers, RichText, vec2};
+
+use super::{Ai, Line};
+use crate::theme;
+
+impl Ai {
+    pub fn window(&mut self, ctx: &egui::Context) {
+        if !self.open {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("AI assistant")
+            .open(&mut open)
+            .default_width(340.0)
+            .resizable(true)
+            .anchor(Align2::RIGHT_BOTTOM, vec2(-296.0, -40.0))
+            .show(ctx, |ui| self.contents(ui));
+        self.open = open;
+    }
+
+    fn contents(&mut self, ui: &mut egui::Ui) {
+        if self.service.is_none() {
+            ui.label("The AI features could not be started on this computer.");
+            return;
+        }
+        let has_key = *self
+            .has_key
+            .get_or_insert_with(|| self.service.as_ref().is_some_and(|s| s.has_api_key()));
+        if has_key {
+            self.conversation(ui);
+        } else {
+            self.key_entry(ui);
+        }
+        ui.separator();
+        egui::CollapsingHeader::new("Connect an assistant (MCP)").show(ui, |ui| {
+            self.connections(ui);
+        });
+        if has_key {
+            egui::CollapsingHeader::new("Settings").show(ui, |ui| {
+                egui::ComboBox::from_id_salt("ai-model")
+                    .selected_text(self.model_name())
+                    .width(260.0)
+                    .show_ui(ui, |ui| {
+                        for (id, name) in MODELS {
+                            ui.selectable_value(&mut self.settings.model, id.to_string(), name);
+                        }
+                    });
+                if ui.button("Remove API key").clicked() {
+                    self.set_key("");
+                }
+            });
+        }
+    }
+
+    fn key_entry(&mut self, ui: &mut egui::Ui) {
+        ui.label("To edit with prompts, paste your own Anthropic API key.");
+        ui.label(
+            RichText::new(
+                "It is kept in your system's password store, and usage is billed to your account. \
+                 Your prompts and pictures of the design are sent to Anthropic.",
+            )
+            .small()
+            .color(theme::DIM),
+        );
+        let field = ui.add(
+            egui::TextEdit::singleline(&mut self.key_field)
+                .password(true)
+                .hint_text("sk-ant-…")
+                .desired_width(f32::INFINITY),
+        );
+        let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        if (ui.button("Save key").clicked() || entered) && !self.key_field.trim().is_empty() {
+            let key = self.key_field.clone();
+            self.set_key(&key);
+        }
+        for line in &self.lines {
+            if let Line::Problem(problem) = line {
+                ui.colored_label(theme::LOCAL, problem);
+            }
+        }
+    }
+
+    fn conversation(&mut self, ui: &mut egui::Ui) {
+        let busy = self.service.as_ref().is_some_and(|s| s.is_busy());
+        egui::ScrollArea::vertical()
+            .max_height(280.0)
+            .auto_shrink([false, true])
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                if self.lines.is_empty() {
+                    ui.label(
+                        RichText::new(
+                            "Say what to change, for example “Make the headline bigger in every \
+                             format”. Each change can be undone.",
+                        )
+                        .color(theme::DIM),
+                    );
+                }
+                for line in &self.lines {
+                    match line {
+                        Line::Person(text) => {
+                            ui.add_space(6.0);
+                            ui.label(RichText::new(text).font(theme::semibold(12.5)));
+                        }
+                        Line::Assistant(text) => {
+                            ui.label(text);
+                        }
+                        Line::Step(text) => {
+                            ui.label(RichText::new(format!("• {text}")).color(theme::DIM));
+                        }
+                        Line::Problem(text) => {
+                            ui.colored_label(theme::LOCAL, text);
+                        }
+                    }
+                }
+            });
+        // Enter sends; Shift+Enter starts a new line.
+        let id = egui::Id::unique("ai-prompt");
+        let send_key = ui.memory(|m| m.has_focus(id))
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+        ui.add(
+            egui::TextEdit::multiline(&mut self.prompt)
+                .id(id)
+                .desired_rows(2)
+                .desired_width(f32::INFINITY)
+                .hint_text("Describe a change"),
+        );
+        ui.horizontal(|ui| {
+            if busy {
+                ui.spinner();
+                if ui.button("Stop").clicked()
+                    && let Some(service) = &mut self.service
+                {
+                    service.cancel_prompt();
+                }
+            } else {
+                if ui.button("Send").clicked() || send_key {
+                    self.send();
+                }
+                if !self.lines.is_empty() && ui.button("New conversation").clicked() {
+                    if let Some(service) = &mut self.service {
+                        service.new_conversation();
+                    }
+                    self.lines.clear();
+                }
+            }
+        });
+    }
+
+    fn connections(&mut self, ui: &mut egui::Ui) {
+        let mut allow = self.connection.is_some();
+        if ui.checkbox(&mut allow, "Allow AI connections").changed() {
+            self.allow_connections(allow);
+        }
+        if let Some(problem) = &self.connection_problem {
+            ui.colored_label(theme::LOCAL, problem);
+        }
+        let Some(connection) = &self.connection else {
+            ui.label(
+                RichText::new(
+                    "Lets an assistant on this computer, such as Claude, read and edit the open \
+                     design. Off each time Tandem starts.",
+                )
+                .small()
+                .color(theme::DIM),
+            );
+            return;
+        };
+        ui.label(format!("Listening on {}", connection.url));
+        if ui.button("Copy command for Claude Code").clicked() {
+            ui.ctx().copy_text(connection.claude_code.clone());
+        }
+        if ui.button("Copy settings for Claude Desktop").clicked() {
+            ui.ctx().copy_text(connection.claude_desktop.clone());
+        }
+        if ui
+            .button("New access token")
+            .on_hover_text("Assistants set up earlier can no longer connect")
+            .clicked()
+        {
+            self.reset_token();
+        }
+    }
+}

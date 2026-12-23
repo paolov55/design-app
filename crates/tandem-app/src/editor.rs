@@ -83,6 +83,8 @@ pub struct Editor {
     /// Changes whenever the document does, to know when to draw again.
     pub revision: u64,
     pub status: Option<(String, Instant)>,
+    /// Goes up when another document replaces this one.
+    pub generation: u64,
     history: History,
     /// The document before the edit that is in progress.
     pending: Option<Document>,
@@ -106,6 +108,7 @@ impl Editor {
             dirty: false,
             revision: 1,
             status: None,
+            generation: 0,
             history: History::default(),
             pending: None,
             clipboard: None,
@@ -700,6 +703,7 @@ impl Editor {
         self.scope = Scope::All;
         self.tool = Tool::Move;
         self.revision += 1;
+        self.generation += 1;
         self.dirty = false;
     }
 

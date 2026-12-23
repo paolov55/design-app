@@ -4850,6 +4850,7 @@ dependencies = [
 name = "tandem-app"
 version = "0.1.0"
 dependencies = [
+ "ai-bridge",
  "eframe",
  "rfd",
  "tandem-core",
