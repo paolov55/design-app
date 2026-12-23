@@ -1,6 +1,8 @@
 //! An example design that shows one campaign in three formats.
 
-use tandem_core::{Command, Document, LayerKind, Props, Rect, Scope, Target, TextAlign, command};
+use tandem_core::{
+    Command, Document, LayerKind, Props, Rect, Scope, Target, TextAlign, Value, command,
+};
 
 const CREAM: [u8; 4] = [243, 232, 213, 255];
 const INK: [u8; 4] = [30, 27, 22, 255];
@@ -46,7 +48,7 @@ fn words(text: &str, size: f32, fill: [u8; 4]) -> Props {
 pub fn document() -> Document {
     let mut doc = Document::new_social();
     doc.background = [23, 60, 54, 255];
-    doc.add_format("Square", 1080, 1080);
+    let square = doc.add_format("Square", 1080, 1080);
     let feed = doc.formats[0].id;
     let story = doc.formats[1].id;
     let mut s = Sample {
@@ -142,5 +144,32 @@ pub fn document() -> Document {
         })
         .collect();
     command::apply_all(&mut doc, &moves).expect("the sample is valid");
+
+    // The square has less height, so its headline is smaller and higher.
+    let custom = Target {
+        format: square,
+        scope: Scope::Format,
+    };
+    if let Some(headline) = doc.layers.iter().find(|l| l.name == "Headline") {
+        let mut rect = headline.placements[&square].rect;
+        rect.y = 55.0;
+        let smaller = [
+            (
+                custom,
+                Command::SetRect {
+                    id: headline.id,
+                    rect,
+                },
+            ),
+            (
+                custom,
+                Command::Set {
+                    id: headline.id,
+                    value: Value::FontSize(118.0),
+                },
+            ),
+        ];
+        command::apply_all(&mut doc, &smaller).expect("the sample is valid");
+    }
     doc
 }

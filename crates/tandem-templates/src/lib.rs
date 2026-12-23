@@ -1,0 +1,146 @@
+//! Ready-made designs that a new document can start from.
+//!
+//! A template is code, not a saved file: each one is authored once in the Feed
+//! format and laid out in the others when it is opened, so it never goes stale
+//! when the file format or the layout engine changes.
+//!
+//! ```
+//! let library = tandem_templates::Library::new();
+//! let first = library.list().next().unwrap();
+//! let document = library.document(first.slug).unwrap();
+//! assert_eq!(document.formats.len(), 5);
+//! ```
+
+mod adapt;
+mod document;
+mod model;
+mod photos;
+mod templates;
+mod text;
+
+use tandem_core::Document;
+
+/// What a picker shows about a template.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Info {
+    /// Stable key, such as `"otter-weekend"`.
+    pub slug: &'static str,
+    pub title: &'static str,
+    pub about: &'static str,
+}
+
+pub struct Library {
+    shaper: text::Shaper,
+    photos: photos::Photos,
+    templates: Vec<model::Template>,
+}
+
+impl Library {
+    /// Loads the bundled fonts, so make one and keep it.
+    pub fn new() -> Self {
+        let shaper = text::Shaper::new();
+        let templates = templates::all(&shaper);
+        Library {
+            shaper,
+            photos: photos::Photos::default(),
+            templates,
+        }
+    }
+
+    /// Every template, in the order a picker should show them.
+    pub fn list(&self) -> impl Iterator<Item = Info> + '_ {
+        self.templates.iter().map(|t| Info {
+            slug: t.slug,
+            title: t.title,
+            about: t.about,
+        })
+    }
+
+    /// A new, unsaved document made from a template, in all its formats.
+    pub fn document(&self, slug: &str) -> Option<Document> {
+        self.build(slug, adapt::formats(), true)
+    }
+
+    /// The same without the template's hand corrections, and in more extreme
+    /// formats too. For finding problems in the layout engine.
+    #[doc(hidden)]
+    pub fn document_engine_only(&self, slug: &str) -> Option<Document> {
+        let mut formats = adapt::formats();
+        formats.extend(adapt::stress_formats());
+        self.build(slug, formats, false)
+    }
+
+    fn build(
+        &self,
+        slug: &str,
+        formats: Vec<layout_adapt::Format>,
+        tweaked: bool,
+    ) -> Option<Document> {
+        let t = self.templates.iter().find(|t| t.slug == slug)?;
+        let design = adapt::design(t, &self.photos);
+        let laid: Vec<_> = formats
+            .iter()
+            .map(|f| adapt::lay_out(t, &design, f, &self.shaper, tweaked))
+            .collect();
+        Some(document::build(t, &formats, &laid, &self.photos))
+    }
+}
+
+impl Default for Library {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tandem_core::{LayerKind, io, render::layer_rect};
+
+    #[test]
+    fn templates_survive_saving_and_keep_text_on_canvas() {
+        let library = Library::new();
+        let slugs: Vec<_> = library.list().map(|i| i.slug).collect();
+        for slug in slugs {
+            let doc = library.document(slug).unwrap();
+            let doc = io::from_json(&io::to_json(&doc).unwrap()).unwrap();
+            assert_eq!(doc.formats.len(), 5, "{slug}");
+            for f in &doc.formats {
+                for l in doc.layers.iter().filter(|l| l.kind == LayerKind::Text) {
+                    let r = layer_rect(&mut library.shaper.engine(), l, f.id).unwrap();
+                    assert!(
+                        r.x >= -1.0
+                            && r.y >= -1.0
+                            && r.right() <= f.width as f32 + 1.0
+                            && r.bottom() <= f.height as f32 + 1.0,
+                        "{slug} / {}: {} leaves the canvas ({r:?})",
+                        f.name,
+                        l.name
+                    );
+                }
+            }
+        }
+    }
+
+    /// A renamed layer or format would silently drop a hand correction.
+    #[test]
+    fn corrections_name_things_that_exist() {
+        let formats = adapt::formats();
+        for t in &Library::new().templates {
+            for tweak in &t.tweaks {
+                assert!(
+                    t.layers.iter().any(|l| l.name == tweak.layer),
+                    "{}: no layer {}",
+                    t.slug,
+                    tweak.layer
+                );
+                assert!(
+                    formats.iter().any(|f| f.id == tweak.format),
+                    "{}: no format {}",
+                    t.slug,
+                    tweak.format
+                );
+            }
+        }
+    }
+}

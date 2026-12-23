@@ -1,0 +1,238 @@
+mod common;
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use common::*;
+use design_export::naming::{self, NameValues};
+use design_export::*;
+
+fn boards<'a>() -> Vec<Artboard<'a>> {
+    [("Feed", 108, 135), ("Story", 108, 192)]
+        .into_iter()
+        .map(|(name, w, h)| {
+            Artboard::new(name, w, h)
+                .with_renderer(|s| Ok(solid(s.width, s.height, [10, 20, 30, 255])))
+                .with_scene(scene())
+        })
+        .collect()
+}
+
+fn values<'a>(document: &'a str, format: &'a str) -> NameValues<'a> {
+    NameValues {
+        document,
+        format,
+        width: 1080,
+        height: 1920,
+        scale: 2.0,
+        index: 3,
+        date: "2026-12-23",
+        extension: "png",
+    }
+}
+
+#[test]
+fn name_patterns_expand_and_stay_safe() {
+    let v = values("Summer: Sale?", "Story / Reel");
+    assert_eq!(
+        naming::expand(
+            "{type}/{date}_{name:slug}_{format:upper}_{w}x{h}{at_scale}_{n:03}",
+            &v
+        )
+        .unwrap(),
+        "png/2026-12-23_summer-sale_STORY - REEL_1080x1920@2x_003"
+    );
+    // Dot folders are dropped, so a pattern can not leave the chosen folder.
+    assert_eq!(naming::expand("../../{name}", &v).unwrap(), "Summer- Sale-");
+    assert_eq!(
+        naming::expand("{name}", &values("con", "")).unwrap(),
+        "_con"
+    );
+    assert_eq!(
+        naming::expand("{name}", &values("..", "")).unwrap(),
+        "Untitled"
+    );
+    assert!(naming::expand(&"é".repeat(300), &v).unwrap().len() <= 180);
+    assert!(naming::expand("{nope}", &v).is_err());
+    assert!(naming::expand("{name", &v).is_err());
+}
+
+#[test]
+fn plan_lists_every_format_size_and_type() {
+    let request = ExportRequest::new(
+        "Ad",
+        vec![
+            OutputSpec::image(ImageSettings::png(), &[1.0, 2.0]),
+            OutputSpec::new(Output::Pdf(PdfSettings {
+                combine: true,
+                ..Default::default()
+            })),
+            OutputSpec {
+                output: Output::Image(ImageSettings::jpeg(80)),
+                scales: vec![Scale::Width(540)],
+            },
+        ],
+    );
+    let files = plan(&boards(), &request).unwrap();
+    let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "Ad-Feed.png",
+            "Ad-Feed@2x.png",
+            "Ad-Story.png",
+            "Ad-Story@2x.png",
+            "Ad-all.pdf",
+            "Ad-Feed@5x.jpg",
+            "Ad-Story@5x.jpg"
+        ]
+    );
+    assert_eq!((files[5].width, files[5].height), (540, 675));
+}
+
+#[test]
+fn clashing_names_are_numbered_ignoring_case() {
+    let mut boards = boards();
+    boards[1].name = "FEED".into();
+    let request = ExportRequest::new(
+        "Ad",
+        vec![OutputSpec::new(Output::Image(ImageSettings::png()))],
+    );
+    let files = plan(&boards, &request).unwrap();
+    assert_eq!(files[1].path, "Ad-FEED 2.png");
+}
+
+#[test]
+fn exports_everything_and_respects_existing_files() {
+    let dir = temp_dir("existing");
+    let mut request = ExportRequest::new(
+        "Ad",
+        vec![
+            OutputSpec::image(ImageSettings::png(), &[1.0]),
+            OutputSpec::new(Output::Svg(SvgSettings::default())),
+            OutputSpec::new(Output::Pdf(PdfSettings::default())),
+        ],
+    );
+    let calls = AtomicUsize::new(0);
+    let progress = |p: Progress| {
+        assert!(p.done <= p.total);
+        calls.fetch_add(1, Ordering::Relaxed);
+    };
+    let control = Control {
+        cancel: None,
+        progress: Some(&progress),
+    };
+    let first = export(&boards(), &request, &dir, control).unwrap();
+    assert_eq!((first.written(), calls.load(Ordering::Relaxed)), (6, 6));
+
+    let second = export(&boards(), &request, &dir, Control::default()).unwrap();
+    assert_eq!(second.files[0].file.path, "Ad-Feed 2.png");
+
+    request.on_existing = OnExisting::Skip;
+    let third = export(&boards(), &request, &dir, Control::default()).unwrap();
+    assert_eq!(third.written(), 0);
+    assert!(
+        third
+            .files
+            .iter()
+            .all(|f| matches!(f.outcome, Outcome::Skipped))
+    );
+
+    request.on_existing = OnExisting::Replace;
+    std::fs::write(dir.join("Ad-Feed.png"), b"old").unwrap();
+    let fourth = export(&boards(), &request, &dir, Control::default()).unwrap();
+    assert_eq!(fourth.written(), 6);
+    assert!(
+        std::fs::read(dir.join("Ad-Feed.png"))
+            .unwrap()
+            .starts_with(b"\x89PNG")
+    );
+    let leftovers = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter(|e| {
+            e.as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".tmp")
+        })
+        .count();
+    assert_eq!(leftovers, 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn one_failing_format_does_not_stop_the_rest() {
+    let dir = temp_dir("failing");
+    let mut boards = boards();
+    boards[0].pixels = Some(PixelSource::Render(std::sync::Arc::new(|_| {
+        panic!("renderer bug")
+    })));
+    boards.push(Artboard::new("Empty", 10, 10));
+    let request = ExportRequest::new(
+        "Ad",
+        vec![OutputSpec::new(Output::Image(ImageSettings::png()))],
+    );
+    let report = export(&boards, &request, &dir, Control::default()).unwrap();
+    assert_eq!(report.written(), 1);
+    assert_eq!(report.failures().count(), 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn cancel_writes_nothing() {
+    let dir = temp_dir("cancel");
+    let cancel = AtomicBool::new(true);
+    let request = ExportRequest::new(
+        "Ad",
+        vec![OutputSpec::new(Output::Image(ImageSettings::png()))],
+    );
+    let report = export(
+        &boards(),
+        &request,
+        &dir,
+        Control {
+            cancel: Some(&cancel),
+            progress: None,
+        },
+    )
+    .unwrap();
+    assert!(
+        report
+            .files
+            .iter()
+            .all(|f| matches!(f.outcome, Outcome::Cancelled))
+    );
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn enlarging_ready_pixels_is_reported() {
+    let dir = temp_dir("upscale");
+    let boards = vec![Artboard::new("Feed", 20, 20).with_pixels(solid(20, 20, [1, 1, 1, 255]))];
+    let request = ExportRequest::new("Ad", vec![OutputSpec::image(ImageSettings::png(), &[3.0])]);
+    let report = export(&boards, &request, &dir, Control::default()).unwrap();
+    assert!(
+        report.files[0]
+            .notes
+            .iter()
+            .any(|n| n.kind == NoteKind::Resolution)
+    );
+    assert!(!report.lost_anything());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_request_can_arrive_as_json() {
+    let json = r#"{
+        "document_name": "Ad",
+        "outputs": [
+            {"output": {"Image": {"format": "Jpeg", "quality": 80, "max_bytes": 100000}}, "scales": [{"Factor": 2.0}]},
+            {"output": {"Pdf": {"combine": true}}},
+            {"output": {"Svg": {"embed_fonts": true}}}
+        ]
+    }"#;
+    let request: ExportRequest = serde_json::from_str(json).unwrap();
+    assert_eq!(request.name_pattern, naming::DEFAULT_PATTERN);
+    assert_eq!(plan(&boards(), &request).unwrap().len(), 5);
+}

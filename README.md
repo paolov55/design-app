@@ -31,6 +31,11 @@ O ellipse, H or Space pan, Z zoom, Ctrl (Cmd on macOS) + Z, C, V, D, Alt+drag to
 | `crates/tandem-icons` | Icons and app icon |
 | `crates/tandem-macos-open` | Files opened from Finder on macOS |
 | `packaging` | Windows installer and macOS disk image |
+| `crates/tandem-templates` | Starter designs, each laid out in five formats |
+| `crates/layout-adapt` | Lays a design out in another format (no UI, no app types) |
+| `crates/design-export` | PNG, JPG, WebP, PDF and SVG export of every format at once |
+| `crates/raster-tools` | Photo editing: framing, adjustments, filters, masks, retouching, layer effects |
+| `crates/design-import` | Reads SVG, PSD and image files made in other software |
 | `assets/fonts` | Bundled fonts (Inter, Poppins, Anton, DM Serif Display; SIL Open Font License) |
 
 ## Installers
