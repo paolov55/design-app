@@ -84,6 +84,7 @@ impl Canvas {
         let under = self.format_at(&editor.doc, pos);
         match editor.tool {
             Tool::Zoom => self.drag = Drag::ZoomBox { start: pos },
+            Tool::Crop => self.begin_crop(editor, pos),
             Tool::Format => self.drag = Drag::NewFormat { start: pos },
             Tool::Rect | Tool::Ellipse | Tool::Text => {
                 if let Some((format, ..)) = under {
@@ -387,7 +388,11 @@ impl Canvas {
                 }
             }
             Drag::Vector => self.update_vector(editor, pos, modifiers),
-            Drag::Create { .. } | Drag::NewFormat { .. } | Drag::ZoomBox { .. } | Drag::None => {}
+            Drag::Create { .. }
+            | Drag::NewFormat { .. }
+            | Drag::ZoomBox { .. }
+            | Drag::Crop { .. }
+            | Drag::None => {}
         }
         self.drag = drag;
     }
@@ -435,6 +440,7 @@ impl Canvas {
                 }
             }
             Drag::Vector => self.end_vector(editor, pos, modifiers),
+            Drag::Crop { format, id, start } => self.end_crop(editor, format, id, start, pos),
             _ => {}
         }
         editor.commit();

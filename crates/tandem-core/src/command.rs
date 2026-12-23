@@ -3,6 +3,8 @@
 //! A command runs against a `Target`: the format being looked at and the scope
 //! (all formats, or only that one). Batches are atomic.
 
+use raster_tools::Step;
+
 use crate::geom::Rect;
 use crate::model::{Clip, Document, FormatId, LayerId, LayerKind, Scope};
 use crate::props::{Prop, Props, Rgba, Value};
@@ -55,6 +57,20 @@ pub enum Command {
     ScaleLengths {
         id: LayerId,
         factor: f32,
+    },
+    /// Adds an image edit (adjustment, filter...) and returns its id.
+    AddEdit {
+        id: LayerId,
+        step: Box<Step>,
+    },
+    /// Replaces the edit that has the id of `step`.
+    UpdateEdit {
+        id: LayerId,
+        step: Box<Step>,
+    },
+    RemoveEdit {
+        id: LayerId,
+        step: u64,
     },
     Rename {
         id: LayerId,
@@ -130,6 +146,11 @@ impl Command {
             doc.layer(id)
                 .map(|_| ())
                 .ok_or(format!("There is no layer {id}."))
+        };
+        let image = |doc: &Document, id: LayerId| match doc.layer(id) {
+            Some(l) if l.kind == LayerKind::Image => Ok(()),
+            Some(_) => Err("Only images can be edited this way.".to_string()),
+            None => Err(format!("There is no layer {id}.")),
         };
         let need_format = |doc: &Document, id: FormatId| {
             doc.format(id)
@@ -217,6 +238,24 @@ impl Command {
                     return Err("The scale factor must be above zero.".into());
                 }
                 doc.scale_lengths(*id, format, scope, *factor);
+                Vec::new()
+            }
+            Command::AddEdit { id, step } => {
+                image(doc, *id)?;
+                doc.add_edit(*id, format, scope, (**step).clone())
+                    .into_iter()
+                    .collect()
+            }
+            Command::UpdateEdit { id, step } => {
+                image(doc, *id)?;
+                if !doc.update_edit(*id, format, scope, (**step).clone()) {
+                    return Err(format!("There is no edit {}.", step.id));
+                }
+                Vec::new()
+            }
+            Command::RemoveEdit { id, step } => {
+                image(doc, *id)?;
+                doc.remove_edit(*id, format, scope, *step);
                 Vec::new()
             }
             Command::Rename { id, name } => {

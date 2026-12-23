@@ -8,6 +8,7 @@ use tandem_core::{Document, FormatId, LayerId, LayerKind, Rect as DocRect};
 use crate::editor::{Editor, Tool};
 use crate::theme;
 
+mod crop;
 mod geometry;
 mod nodes;
 mod paint;
@@ -78,6 +79,11 @@ pub(super) enum Drag {
     },
     /// Drawing or editing a path; the details are in `VectorState`.
     Vector,
+    Crop {
+        format: FormatId,
+        id: LayerId,
+        start: Pos2,
+    },
 }
 
 pub(super) struct TextEditing {
@@ -289,6 +295,7 @@ impl Canvas {
         painter.rect_filled(area, 0.0, theme::CANVAS);
         self.paint_formats(ui.ctx(), &painter, editor);
         self.paint_overlays(&painter, &response, editor);
+        self.paint_crop(&painter, editor);
         self.text_editor(ui.ctx(), editor);
     }
 

@@ -8,6 +8,7 @@ use tiny_skia::{
 
 use crate::geom::Rect;
 use crate::model::{Document, FormatId, Layer, LayerKind};
+use crate::photo;
 use crate::props::{Blend, Props, Rgba};
 use crate::text::TextEngine;
 
@@ -92,6 +93,22 @@ fn shape(kind: LayerKind, r: Rect, radius: f32) -> Option<Path> {
     match kind {
         LayerKind::Ellipse => PathBuilder::from_oval(SkRect::from_xywh(r.x, r.y, r.w, r.h)?),
         _ => rounded_rect(r, radius),
+    }
+}
+
+/// Fills with `pixels`, placed by `place`.
+fn image_paint(pixels: &Pixmap, place: Transform, opacity: f32, mode: BlendMode) -> Paint<'_> {
+    Paint {
+        shader: Pattern::new(
+            pixels.as_ref(),
+            SpreadMode::Pad,
+            FilterQuality::Bilinear,
+            opacity,
+            place,
+        ),
+        anti_alias: true,
+        blend_mode: mode,
+        ..Paint::default()
     }
 }
 
@@ -219,38 +236,47 @@ fn draw_layer(
     };
     let asset = props.asset.and_then(|id| doc.asset(id));
     if let (LayerKind::Image, Some(asset)) = (kind, asset) {
-        // Cover the box, cropping what does not fit.
-        let (iw, ih) = (asset.width() as f32, asset.height() as f32);
-        let cover = (rect.w / iw).max(rect.h / ih);
-        let on_target = cover * (view.sx * view.sx + view.ky * view.ky).sqrt();
-        let mut level = 0;
-        while level + 1 < asset.mips.len() && on_target * (1 << (level + 1)) as f32 <= 1.0 {
-            level += 1;
+        let to_target = (view.sx * view.sx + view.ky * view.ky).sqrt();
+        if !photo::is_plain(props) {
+            // Cropped or edited: the processed picture fills the box exactly.
+            let Some(picture) =
+                photo::picture(asset, props, rect.w * to_target, rect.h * to_target)
+            else {
+                return;
+            };
+            let place = Transform::from_row(
+                rect.w / picture.width() as f32,
+                0.0,
+                0.0,
+                rect.h / picture.height() as f32,
+                rect.x,
+                rect.y,
+            );
+            let paint = image_paint(&picture, place, props.opacity, mode);
+            target.fill_path(&path, &paint, FillRule::Winding, view, None);
+        } else {
+            // Cover the box, cropping what does not fit.
+            let (iw, ih) = (asset.width() as f32, asset.height() as f32);
+            let cover = (rect.w / iw).max(rect.h / ih);
+            let on_target = cover * to_target;
+            let mut level = 0;
+            while level + 1 < asset.mips.len() && on_target * (1 << (level + 1)) as f32 <= 1.0 {
+                level += 1;
+            }
+            let mip: &Pixmap = &asset.mips[level];
+            let sx = iw * cover / mip.width() as f32;
+            let sy = ih * cover / mip.height() as f32;
+            let place = Transform::from_row(
+                sx,
+                0.0,
+                0.0,
+                sy,
+                rect.x + (rect.w - iw * cover) / 2.0,
+                rect.y + (rect.h - ih * cover) / 2.0,
+            );
+            let paint = image_paint(mip, place, props.opacity, mode);
+            target.fill_path(&path, &paint, FillRule::Winding, view, None);
         }
-        let mip: &Pixmap = &asset.mips[level];
-        let sx = iw * cover / mip.width() as f32;
-        let sy = ih * cover / mip.height() as f32;
-        let place = Transform::from_row(
-            sx,
-            0.0,
-            0.0,
-            sy,
-            rect.x + (rect.w - iw * cover) / 2.0,
-            rect.y + (rect.h - ih * cover) / 2.0,
-        );
-        let paint = Paint {
-            shader: Pattern::new(
-                mip.as_ref(),
-                SpreadMode::Pad,
-                FilterQuality::Bilinear,
-                props.opacity,
-                place,
-            ),
-            anti_alias: true,
-            blend_mode: mode,
-            ..Paint::default()
-        };
-        target.fill_path(&path, &paint, FillRule::Winding, view, None);
     } else if props.fill[3] > 0 {
         target.fill_path(&path, &fill_paint, FillRule::Winding, view, None);
     }
@@ -278,4 +304,87 @@ pub fn render_format(
         Transform::from_scale(factor, factor),
     );
     Some(pixmap)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::asset::Asset;
+    use crate::command::{Command, Target};
+    use crate::model::Scope;
+    use raster_tools::{Adjustment, Framing, Step};
+
+    /// A 40 x 20 picture, red on the left half and blue on the right.
+    fn two_colours() -> Asset {
+        let img = image::RgbaImage::from_fn(40, 20, |x, _| {
+            image::Rgba(if x < 20 {
+                [255, 0, 0, 255]
+            } else {
+                [0, 0, 255, 255]
+            })
+        });
+        let mut png = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        Asset::decode("two.png", png.into_inner()).unwrap()
+    }
+
+    #[test]
+    fn edits_and_framing_reach_the_pixels_of_each_format() {
+        let mut doc = Document::default();
+        let a = doc.add_format("A", 100, 100);
+        let b = doc.add_format("B", 100, 100);
+        let asset = doc.add_asset(two_colours());
+        let layer = doc.add_layer(
+            LayerKind::Image,
+            a,
+            Rect::new(0.0, 0.0, 100.0, 100.0),
+            Props {
+                asset: Some(asset),
+                ..Props::default()
+            },
+        );
+        let pixel = |doc: &Document, format, x, y| {
+            let p = render_format(doc, format, &mut TextEngine::new(), 1.0).unwrap();
+            let c = p.pixel(x, y).unwrap();
+            [c.red(), c.green(), c.blue()]
+        };
+        let run = |doc: &mut Document, format, scope, command: Command| {
+            command.apply(doc, Target { format, scope }).unwrap()
+        };
+        assert_eq!(pixel(&doc, a, 20, 50), [255, 0, 0]);
+
+        let invert = Box::new(Step::from(Adjustment::Invert));
+        run(
+            &mut doc,
+            a,
+            Scope::All,
+            Command::AddEdit {
+                id: layer,
+                step: invert,
+            },
+        );
+        assert_eq!(pixel(&doc, a, 20, 50), [0, 255, 255]);
+        assert_eq!(pixel(&doc, b, 80, 50), [255, 255, 0]);
+
+        // Flipped in one format only.
+        let flipped = Framing {
+            flip_h: true,
+            ..Framing::default()
+        };
+        run(
+            &mut doc,
+            b,
+            Scope::Format,
+            Command::Set {
+                id: layer,
+                value: crate::props::Value::Framing(flipped),
+            },
+        );
+        assert_eq!(pixel(&doc, b, 80, 50), [0, 255, 255]);
+        assert_eq!(pixel(&doc, a, 80, 50), [255, 255, 0]);
+
+        let json = crate::io::to_json(&doc).unwrap();
+        let back = crate::io::from_json(&json).unwrap();
+        assert_eq!(back.layers, doc.layers);
+    }
 }

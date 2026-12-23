@@ -3600,7 +3600,10 @@ name = "tandem-app"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "png",
  "rfd",
+ "serde",
+ "serde_json",
  "tandem-core",
  "tandem-icons",
  "tiny-skia 0.12.0",
@@ -3613,6 +3616,7 @@ dependencies = [
  "base64 0.23.1",
  "cosmic-text",
  "image",
+ "raster-tools",
  "serde",
  "serde_json",
  "tiny-skia 0.12.0",

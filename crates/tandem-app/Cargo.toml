@@ -13,3 +13,8 @@ eframe.workspace = true
 tiny-skia.workspace = true
 rfd.workspace = true
 tandem-icons = { path = "../tandem-icons", features = ["raster"] }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+png = "0.18"

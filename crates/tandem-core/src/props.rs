@@ -1,5 +1,6 @@
 //! Layer properties that are shared by every format unless a format overrides them.
 
+use raster_tools::{EditStack, Framing};
 use serde::{Deserialize, Serialize};
 use vector_tools::Path;
 
@@ -144,6 +145,11 @@ properties! {
     Align => align: TextAlign,
     LineHeight => line_height: f32,
     Outline => outline: Option<Path>,
+    // Image layers only. The picture itself is never changed: these say how it is
+    // edited, which part shows and where it sits in a box of another shape.
+    Edits => edits: EditStack,
+    Framing => framing: Framing,
+    Focus => focus: [f32; 2],
 }
 
 impl Default for Props {
@@ -165,6 +171,9 @@ impl Default for Props {
             align: TextAlign::Left,
             line_height: 1.2,
             outline: None,
+            edits: EditStack::default(),
+            framing: Framing::default(),
+            focus: [0.5, 0.5],
         }
     }
 }

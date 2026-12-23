@@ -1,0 +1,361 @@
+//! The inspector's controls for pictures: crop and transform, then adjustments.
+
+use eframe::egui::{self, RichText};
+use tandem_core::raster_tools::{Adjustment, Filter, Framing, Op};
+use tandem_core::{Command, Prop, Props};
+
+use crate::editor::{Editor, Tool};
+use crate::image_edits::{ImageOp, black_and_white, edit_name, panel_step, sharpen, straighten_of};
+use crate::theme;
+
+use super::*;
+
+pub(super) fn image_section(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    props: &Props,
+    overridden: impl Fn(Prop) -> bool,
+    actions: &mut Vec<Action>,
+) {
+    let images = editor.selected_images();
+    let Some(id) = images.first().map(|i| i.0) else {
+        return;
+    };
+
+    ui.separator();
+    subheading(
+        ui,
+        "Crop and rotate",
+        overridden(Prop::Framing) || overridden(Prop::Focus),
+    );
+    ui.horizontal_wrapped(|ui| {
+        let cropping = editor.tool == Tool::Crop;
+        if ui
+            .selectable_label(cropping, "Crop")
+            .on_hover_text("Drag over the picture (C)")
+            .clicked()
+        {
+            editor.tool = if cropping { Tool::Move } else { Tool::Crop };
+        }
+        for (label, tip, op) in [
+            ("⟲", "Rotate 90° left", ImageOp::RotateLeft),
+            ("⟳", "Rotate 90° right", ImageOp::RotateRight),
+            ("Flip H", "Flip horizontally", ImageOp::FlipHorizontal),
+            ("Flip V", "Flip vertically", ImageOp::FlipVertical),
+            ("Reset", "Show the whole picture again", ImageOp::ResetCrop),
+        ] {
+            if ui.button(label).on_hover_text(tip).clicked() {
+                actions.push(Action::Image(op));
+            }
+        }
+    });
+
+    let framing = props.framing;
+    let mut straighten = straighten_of(framing.angle);
+    if ui
+        .add(
+            egui::Slider::new(&mut straighten, -45.0..=45.0)
+                .text("Straighten")
+                .suffix("°")
+                .max_decimals(1),
+        )
+        .changed()
+    {
+        let quarter = framing.angle - straighten_of(framing.angle);
+        editor.set_framing(
+            id,
+            Framing {
+                angle: quarter + straighten,
+                ..framing
+            },
+        );
+    }
+    let mut focus = [props.focus[0] * 100.0, props.focus[1] * 100.0];
+    let mut moved = false;
+    for (value, label) in focus.iter_mut().zip(["Position X", "Position Y"]) {
+        moved |= ui
+            .add(
+                egui::Slider::new(value, 0.0..=100.0)
+                    .text(label)
+                    .suffix("%")
+                    .max_decimals(0),
+            )
+            .changed();
+    }
+    if moved {
+        editor.set_focus(id, [focus[0] / 100.0, focus[1] / 100.0]);
+    }
+    if ui
+        .button("Centre on subject")
+        .on_hover_text("Keep what looks like the subject in every format")
+        .clicked()
+    {
+        editor.focus_on_subject();
+    }
+
+    ui.separator();
+    subheading(ui, "Adjust", overridden(Prop::Edits));
+    ui.horizontal(|ui| {
+        if ui.button("Auto tone").clicked() {
+            actions.push(Action::Image(ImageOp::AutoTone));
+        }
+        if ui.button("Auto contrast").clicked() {
+            actions.push(Action::Image(ImageOp::AutoContrast));
+        }
+    });
+    sliders(ui, editor, props);
+    ui.horizontal(|ui| {
+        for (label, tool, op) in [
+            (
+                "Black and white",
+                Op::Adjust(black_and_white()),
+                ImageOp::BlackAndWhite,
+            ),
+            ("Invert", Op::Adjust(Adjustment::Invert), ImageOp::Invert),
+        ] {
+            let on = panel_step(&props.edits, &tool).is_some();
+            if ui.selectable_label(on, label).clicked() {
+                actions.push(Action::Image(op));
+            }
+        }
+    });
+
+    if !props.edits.is_empty() {
+        ui.separator();
+        subheading(ui, "Applied edits", overridden(Prop::Edits));
+        for step in &props.edits.steps {
+            ui.horizontal(|ui| {
+                let mut enabled = step.enabled;
+                if ui.checkbox(&mut enabled, edit_name(&step.op)).changed() {
+                    let mut changed = (**step).clone();
+                    changed.enabled = enabled;
+                    editor.run(Command::UpdateEdit {
+                        id,
+                        step: Box::new(changed),
+                    });
+                }
+                if ui.small_button("✖").on_hover_text("Remove").clicked() {
+                    editor.run(Command::RemoveEdit { id, step: step.id });
+                }
+            });
+        }
+        if ui.button("Remove all").clicked() {
+            actions.push(Action::Image(ImageOp::ResetAdjustments));
+        }
+    }
+}
+
+fn subheading(ui: &mut egui::Ui, title: &str, overridden: bool) {
+    ui.horizontal(|ui| {
+        heading(ui, title);
+        if overridden {
+            ui.label(RichText::new("●").small().color(theme::LOCAL));
+        }
+    });
+}
+
+/// One slider. Returns true when the value changed.
+fn slider(ui: &mut egui::Ui, label: &str, value: &mut f32, min: f32, max: f32) -> bool {
+    let response = ui.add(
+        egui::Slider::new(value, min..=max)
+            .text(label)
+            .max_decimals(if max <= 5.0 { 2 } else { 0 }),
+    );
+    if response.double_clicked() {
+        *value = 0.0;
+        return true;
+    }
+    response.changed()
+}
+
+fn sliders(ui: &mut egui::Ui, editor: &mut Editor, props: &Props) {
+    let current = |op: &Op| panel_step(&props.edits, op).map(|s| s.op.clone());
+    let set = |editor: &mut Editor, op: Op, neutral: bool| {
+        editor.set_adjustment(&op, (!neutral).then(|| op.clone()));
+    };
+
+    let tool = Op::Adjust(Adjustment::Exposure {
+        exposure: 0.0,
+        offset: 0.0,
+        gamma: 1.0,
+    });
+    let (mut exposure, offset, gamma) = match current(&tool) {
+        Some(Op::Adjust(Adjustment::Exposure {
+            exposure,
+            offset,
+            gamma,
+        })) => (exposure, offset, gamma),
+        _ => (0.0, 0.0, 1.0),
+    };
+    if slider(ui, "Exposure", &mut exposure, -3.0, 3.0) {
+        let neutral = exposure == 0.0 && offset == 0.0 && gamma == 1.0;
+        let op = Op::Adjust(Adjustment::Exposure {
+            exposure,
+            offset,
+            gamma,
+        });
+        set(editor, op, neutral);
+    }
+
+    let tool = Op::Adjust(Adjustment::BrightnessContrast {
+        brightness: 0.0,
+        contrast: 0.0,
+    });
+    let (mut brightness, mut contrast) = match current(&tool) {
+        Some(Op::Adjust(Adjustment::BrightnessContrast {
+            brightness,
+            contrast,
+        })) => (brightness, contrast),
+        _ => (0.0, 0.0),
+    };
+    let mut changed = slider(ui, "Brightness", &mut brightness, -100.0, 100.0);
+    changed |= slider(ui, "Contrast", &mut contrast, -100.0, 100.0);
+    if changed {
+        let neutral = brightness == 0.0 && contrast == 0.0;
+        let op = Op::Adjust(Adjustment::BrightnessContrast {
+            brightness,
+            contrast,
+        });
+        set(editor, op, neutral);
+    }
+
+    let tool = Op::Adjust(Adjustment::Vibrance {
+        vibrance: 0.0,
+        saturation: 0.0,
+    });
+    let (mut vibrance, mut saturation) = match current(&tool) {
+        Some(Op::Adjust(Adjustment::Vibrance {
+            vibrance,
+            saturation,
+        })) => (vibrance, saturation),
+        _ => (0.0, 0.0),
+    };
+    let mut changed = slider(ui, "Saturation", &mut saturation, -100.0, 100.0);
+    changed |= slider(ui, "Vibrance", &mut vibrance, -100.0, 100.0);
+    if changed {
+        let neutral = vibrance == 0.0 && saturation == 0.0;
+        let op = Op::Adjust(Adjustment::Vibrance {
+            vibrance,
+            saturation,
+        });
+        set(editor, op, neutral);
+    }
+
+    let tool = Op::Adjust(Adjustment::Temperature {
+        temperature: 0.0,
+        tint: 0.0,
+    });
+    let (mut temperature, mut tint) = match current(&tool) {
+        Some(Op::Adjust(Adjustment::Temperature { temperature, tint })) => (temperature, tint),
+        _ => (0.0, 0.0),
+    };
+    let mut changed = slider(ui, "Temperature", &mut temperature, -100.0, 100.0);
+    changed |= slider(ui, "Tint", &mut tint, -100.0, 100.0);
+    if changed {
+        let neutral = temperature == 0.0 && tint == 0.0;
+        let op = Op::Adjust(Adjustment::Temperature { temperature, tint });
+        set(editor, op, neutral);
+    }
+
+    let tool = Op::Adjust(Adjustment::HueSaturation {
+        hue: 0.0,
+        saturation: 0.0,
+        lightness: 0.0,
+        colorize: false,
+    });
+    let (mut hue, saturation, lightness, colorize) = match current(&tool) {
+        Some(Op::Adjust(Adjustment::HueSaturation {
+            hue,
+            saturation,
+            lightness,
+            colorize,
+        })) => (hue, saturation, lightness, colorize),
+        _ => (0.0, 0.0, 0.0, false),
+    };
+    if slider(ui, "Hue", &mut hue, -180.0, 180.0) {
+        let neutral = hue == 0.0 && saturation == 0.0 && lightness == 0.0 && !colorize;
+        let op = Op::Adjust(Adjustment::HueSaturation {
+            hue,
+            saturation,
+            lightness,
+            colorize,
+        });
+        set(editor, op, neutral);
+    }
+
+    let mut amount = match current(&sharpen(0.0)) {
+        Some(Op::Filter(Filter::Sharpen { amount })) => amount,
+        _ => 0.0,
+    };
+    if slider(ui, "Sharpen", &mut amount, 0.0, 100.0) {
+        set(editor, sharpen(amount), amount == 0.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::canvas::Canvas;
+    use crate::icons::Icons;
+    use tandem_core::{Document, TextEngine};
+
+    /// The inspector draws every image control and, left alone, changes nothing.
+    #[test]
+    fn showing_the_controls_leaves_the_document_alone() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let mut png = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png, 8, 4);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(&[128u8; 8 * 4 * 4])
+                .unwrap();
+        }
+        let id = editor.add_image("photo.png", png, None).unwrap();
+        editor.image_op(ImageOp::AutoContrast);
+        editor.image_op(ImageOp::Invert);
+        editor.commit();
+        let before = editor.doc.layer(id).unwrap().clone();
+
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let (mut canvas, mut icons) = (Canvas::default(), Icons::default());
+        let (mut state, mut actions) = (PanelState::default(), Vec::new());
+        let mut texts = String::new();
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(280.0, 2000.0),
+                )),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                inspector(
+                    ui,
+                    &mut editor,
+                    &mut canvas,
+                    &mut icons,
+                    &mut state,
+                    &mut actions,
+                );
+            });
+            texts = format!("{:?}", output.shapes);
+            output.textures_delta.clear();
+        }
+        for label in [
+            "Crop and rotate",
+            "Straighten",
+            "Sharpen",
+            "Applied edits",
+            "Levels",
+        ] {
+            assert!(texts.contains(label), "{label} is missing");
+        }
+        assert!(actions.is_empty());
+        assert_eq!(*editor.doc.layer(id).unwrap(), before);
+    }
+}

@@ -8,6 +8,7 @@ pub mod history;
 pub mod io;
 pub mod model;
 pub mod outline;
+pub mod photo;
 pub mod presets;
 pub mod props;
 pub mod render;
@@ -19,6 +20,7 @@ pub use geom::Rect;
 pub use history::History;
 pub use model::{Clip, Document, Format, FormatId, Layer, LayerId, LayerKind, Placement, Scope};
 pub use props::{Blend, Prop, Props, Rgba, TextAlign, Value};
+pub use raster_tools;
 pub use text::TextEngine;
 /// The vector library, for building paths to put in `Props::outline`.
 pub use vector_tools;

@@ -26,6 +26,7 @@ impl TandemApp {
                 }
             }
             Action::ReplaceImage => self.replace_image(),
+            Action::Image(op) => self.editor.image_op(op),
             Action::ExportAll => self.export(None),
             Action::ExportFormat(id) => self.export(Some(id)),
             Action::Undo => self.editor.undo(),

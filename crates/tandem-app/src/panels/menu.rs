@@ -4,6 +4,7 @@ use eframe::egui::{self, Align, Layout, RichText, vec2};
 
 use crate::canvas::Canvas;
 use crate::editor::Editor;
+use crate::image_edits::ImageOp;
 use crate::theme;
 
 use super::*;
@@ -86,6 +87,28 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                 ui.separator();
                 act(ui, "Reset to shared", "", selected, Action::ResetToShared);
                 act(ui, "Apply to all formats", "", selected, Action::ApplyToAll);
+            });
+            ui.menu_button("Image", |ui| {
+                let on = !editor.selected_images().is_empty();
+                for (label, op) in [
+                    ("Rotate 90° left", ImageOp::RotateLeft),
+                    ("Rotate 90° right", ImageOp::RotateRight),
+                    ("Flip horizontally", ImageOp::FlipHorizontal),
+                    ("Flip vertically", ImageOp::FlipVertical),
+                    ("Reset crop", ImageOp::ResetCrop),
+                ] {
+                    act(ui, label, "", on, Action::Image(op));
+                }
+                ui.separator();
+                for (label, op) in [
+                    ("Auto tone", ImageOp::AutoTone),
+                    ("Auto contrast", ImageOp::AutoContrast),
+                    ("Black and white", ImageOp::BlackAndWhite),
+                    ("Invert", ImageOp::Invert),
+                    ("Remove all adjustments", ImageOp::ResetAdjustments),
+                ] {
+                    act(ui, label, "", on, Action::Image(op));
+                }
             });
             ui.menu_button("View", |ui| {
                 act(ui, "Zoom in", "Ctrl+=", true, Action::ZoomIn);

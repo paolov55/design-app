@@ -13,6 +13,8 @@ use crate::theme;
 
 use super::*;
 
+use super::image;
+
 /// Marks a field whose value differs in this format.
 fn dot(ui: &egui::Ui, response: &egui::Response, on: bool) {
     if on {
@@ -212,6 +214,9 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::Italic => "Italic",
         Prop::Align => "Alignment",
         Prop::Outline => "Shape",
+        Prop::Edits => "Adjustments",
+        Prop::Framing => "Crop",
+        Prop::Focus => "Picture position",
         Prop::LineHeight => "Line height",
     }
 }
@@ -453,6 +458,7 @@ fn layer_inspector(
         if button.clicked() {
             actions.push(Action::ReplaceImage);
         }
+        image::image_section(ui, editor, &props, over, actions);
     }
 }
 

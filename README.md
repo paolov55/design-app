@@ -22,6 +22,12 @@ Every format shows the same layers. The switch at the top left (or **Q**) sets t
 Tools and shortcuts follow common design software: V move, T text, R rectangle,
 O ellipse, H or Space pan, Z zoom, Ctrl (Cmd on macOS) + Z, C, V, D, Alt+drag to copy.
 
+## Pictures
+
+Select an image to crop it (**C**), rotate, flip, straighten and adjust its colours, from the
+panel on the right or the Image menu. The picture itself is never changed. Every format crops
+the same picture to its own shape; **Position** chooses which part stays in view.
+
 ## Layout
 
 | Path | Content |

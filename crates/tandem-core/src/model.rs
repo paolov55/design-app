@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use raster_tools::{EditStack, Step};
 use serde::{Deserialize, Serialize};
 
 use crate::adapt::{adapt, unit};
@@ -150,6 +151,11 @@ impl Document {
         let id = self.next_id;
         self.next_id += 1;
         id
+    }
+
+    /// An id that nothing else in this document uses.
+    pub fn new_id(&mut self) -> u64 {
+        self.take_id()
     }
 
     pub fn format(&self, id: FormatId) -> Option<&Format> {
@@ -541,6 +547,106 @@ impl Document {
         }
     }
 
+    /// Adds an image edit on top and returns its id. In `Scope::All` it also goes on
+    /// top of every format's own edits, so those keep what is only theirs.
+    pub fn add_edit(
+        &mut self,
+        id: LayerId,
+        format: FormatId,
+        scope: Scope,
+        mut step: Step,
+    ) -> Option<u64> {
+        // Pasted layers can carry ids from another document.
+        loop {
+            step.id = self.take_id();
+            let layer = self.layer(id)?;
+            let used = |stack: &EditStack| stack.steps.iter().any(|s| s.id == step.id);
+            let taken = used(&layer.shared.edits)
+                || layer
+                    .placements
+                    .values()
+                    .any(|p| p.overrides.edits.as_ref().is_some_and(used));
+            if !taken {
+                break;
+            }
+        }
+        let new = step.id;
+        let step = Arc::new(step);
+        self.edit_stacks(id, format, scope, |stack, _| stack.steps.push(step.clone()));
+        Some(new)
+    }
+
+    /// Replaces the edit with the id of `step`. In `Scope::All`, another format that
+    /// had changed this very edit for itself keeps its version.
+    pub fn update_edit(&mut self, id: LayerId, format: FormatId, scope: Scope, step: Step) -> bool {
+        let Some(layer) = self.layer(id) else {
+            return false;
+        };
+        let find = |stack: &EditStack| stack.steps.iter().find(|s| s.id == step.id).cloned();
+        let seen = layer
+            .placements
+            .get(&format)
+            .and_then(|p| p.overrides.edits.as_ref())
+            .unwrap_or(&layer.shared.edits);
+        if find(seen).is_none() {
+            return false;
+        }
+        let before = find(&layer.shared.edits);
+        let step = Arc::new(step);
+        self.edit_stacks(id, format, scope, |stack, looked_at| {
+            for s in &mut stack.steps {
+                if s.id == step.id && (looked_at || before.as_ref() == Some(&*s)) {
+                    *s = step.clone();
+                }
+            }
+        });
+        true
+    }
+
+    /// Removes an edit: everywhere in `Scope::All`, else from this format only.
+    pub fn remove_edit(&mut self, id: LayerId, format: FormatId, scope: Scope, step: u64) {
+        self.edit_stacks(id, format, scope, |stack, _| {
+            stack.steps.retain(|s| s.id != step)
+        });
+    }
+
+    /// Runs `change` on the stacks an edit reaches; the flag is true for the one
+    /// that is being looked at.
+    fn edit_stacks(
+        &mut self,
+        id: LayerId,
+        format: FormatId,
+        scope: Scope,
+        mut change: impl FnMut(&mut EditStack, bool),
+    ) {
+        let Some(layer) = self.layer_mut(id) else {
+            return;
+        };
+        match scope {
+            Scope::All => {
+                let own = layer
+                    .placements
+                    .get(&format)
+                    .is_some_and(|p| p.overrides.edits.is_some());
+                change(&mut layer.shared.edits, !own);
+                for (other, p) in layer.placements.iter_mut() {
+                    if let Some(stack) = &mut p.overrides.edits {
+                        change(stack, *other == format);
+                    }
+                }
+            }
+            Scope::Format => {
+                if let Some(p) = layer.placements.get_mut(&format) {
+                    let shared = &layer.shared.edits;
+                    change(
+                        p.overrides.edits.get_or_insert_with(|| shared.clone()),
+                        true,
+                    );
+                }
+            }
+        }
+    }
+
     /// Drops the override of one property in one format.
     pub fn reset_prop(&mut self, id: LayerId, format: FormatId, prop: Prop) {
         let mut changed = false;
@@ -812,6 +918,51 @@ mod tests {
         let ids = other.paste(&clip, 0.0);
         assert_eq!(ids.len(), 1);
         assert!(other.layer(ids[0]).unwrap().placements.contains_key(&only));
+    }
+
+    #[test]
+    fn image_edits_follow_the_scope() {
+        use raster_tools::Adjustment;
+        let (mut doc, feed, story, _) = setup();
+        let photo = doc.add_layer(LayerKind::Image, feed, Rect::default(), Props::default());
+        let steps = |d: &Document, f| {
+            d.layer(photo)
+                .unwrap()
+                .props(f)
+                .edits
+                .steps
+                .iter()
+                .map(|s| (s.id, s.opacity))
+                .collect::<Vec<_>>()
+        };
+        let invert = || Step::from(Adjustment::Invert);
+        let a = doc.add_edit(photo, feed, Scope::All, invert()).unwrap();
+        let b = doc.add_edit(photo, story, Scope::Format, invert()).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(steps(&doc, feed), vec![(a, 1.0)]);
+        assert_eq!(steps(&doc, story), vec![(a, 1.0), (b, 1.0)]);
+
+        // A shared edit added later reaches the format that has its own list.
+        let c = doc.add_edit(photo, feed, Scope::All, invert()).unwrap();
+        assert_eq!(steps(&doc, story), vec![(a, 1.0), (b, 1.0), (c, 1.0)]);
+
+        // Changing a shared edit leaves a format's own version of it alone.
+        let faded = |id, opacity| Step {
+            id,
+            opacity,
+            ..invert()
+        };
+        assert!(doc.update_edit(photo, story, Scope::Format, faded(a, 0.2)));
+        assert!(doc.update_edit(photo, feed, Scope::All, faded(a, 0.7)));
+        assert_eq!(steps(&doc, feed)[0], (a, 0.7));
+        assert_eq!(steps(&doc, story)[0], (a, 0.2));
+        assert!(!doc.update_edit(photo, feed, Scope::All, faded(b, 0.5)));
+
+        doc.remove_edit(photo, feed, Scope::All, a);
+        assert_eq!(steps(&doc, feed), vec![(c, 1.0)]);
+        assert_eq!(steps(&doc, story), vec![(b, 1.0), (c, 1.0)]);
+        doc.reset_prop(photo, story, Prop::Edits);
+        assert_eq!(steps(&doc, story), steps(&doc, feed));
     }
 
     #[test]

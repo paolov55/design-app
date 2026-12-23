@@ -11,3 +11,4 @@ tiny-skia.workspace = true
 cosmic-text.workspace = true
 image.workspace = true
 vector-tools = { path = "../vector-tools" }
+raster-tools = { path = "../raster-tools" }

@@ -85,6 +85,7 @@ pub fn context_bar(
                 Tool::Line => "Drag to draw a line. Shift for 45 degree steps.",
                 Tool::Polygon => "Drag to draw a polygon. Shift keeps it even.",
                 Tool::Star => "Drag to draw a star. Shift keeps it even.",
+                Tool::Crop => "Drag over a picture to keep only that part.",
                 Tool::Format => "Drag on the canvas to make a new format.",
                 Tool::Hand => "Drag to move the view.",
                 Tool::Zoom => "Click to zoom in, Alt+click to zoom out, or drag an area.",

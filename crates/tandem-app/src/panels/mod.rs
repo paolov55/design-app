@@ -6,10 +6,12 @@ use tandem_core::{FormatId, LayerId, Scope};
 use crate::canvas::Canvas;
 use crate::editor::Editor;
 use crate::icons::Icons;
+use crate::image_edits::ImageOp;
 use crate::theme;
 
 mod context_bar;
 mod formats;
+mod image;
 mod inspector;
 mod layers;
 mod menu;
@@ -37,6 +39,7 @@ pub enum Action {
     SaveAs,
     PlaceImage,
     ReplaceImage,
+    Image(ImageOp),
     ExportAll,
     ExportFormat(FormatId),
     Quit,
