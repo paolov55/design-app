@@ -10,6 +10,12 @@ use crate::model::{Document, FormatId, LayerId, LayerKind, Scope};
 use crate::outline::{place, split};
 use crate::props::{Color, Prop, Props, Value};
 
+/// One new shape's outline and box in each format.
+type Shapes = Vec<(FormatId, Option<(Path, Rect)>)>;
+
+/// A cut piece: where it sits in the shape's box, its outline and its box.
+type Piece = (Point, (Path, Rect));
+
 /// Most in-between shapes one blend makes.
 pub const MAX_BLEND_STEPS: u32 = 50;
 
@@ -72,14 +78,13 @@ impl Document {
 
     /// The pieces of one layer, each with its outline in every format being
     /// cut; `None` if the blade does not cross it.
-    #[allow(clippy::type_complexity)]
     fn cut_pieces(
         &self,
         id: LayerId,
         blade: &Path,
         format: FormatId,
         scope: Scope,
-    ) -> Result<Option<Vec<Vec<(FormatId, Option<(Path, Rect)>)>>>, String> {
+    ) -> Result<Option<Vec<Shapes>>, String> {
         let layer = self.layer(id).ok_or("The layer disappeared")?;
         let Some(here) = layer.placements.get(&format).map(|p| p.rect) else {
             return Ok(None);
@@ -91,7 +96,7 @@ impl Document {
                 1.0 / f64::from(here.h.max(1.0)),
             ) * Affine::translate((-f64::from(here.x), -f64::from(here.y))),
         );
-        let cut = |f: FormatId| -> Result<Vec<(Point, (Path, Rect))>, String> {
+        let cut = |f: FormatId| -> Result<Vec<Piece>, String> {
             let (Some(path), Some(p)) = (self.outline_in(id, f), layer.placements.get(&f)) else {
                 return Ok(Vec::new());
             };
@@ -118,9 +123,9 @@ impl Document {
         if first.len() < 2 {
             return Ok(None);
         }
-        let mut pieces: Vec<Vec<(FormatId, Option<(Path, Rect)>)>> = vec![Vec::new(); first.len()];
+        let mut pieces: Vec<Shapes> = vec![Vec::new(); first.len()];
         for f in self.formats_in(format, scope) {
-            let mut found: Vec<Option<(Point, (Path, Rect))>> = if f == format {
+            let mut found: Vec<Option<Piece>> = if f == format {
                 first.iter().cloned().map(Some).collect()
             } else {
                 cut(f)?.into_iter().map(Some).collect()
@@ -172,8 +177,7 @@ impl Document {
 
         // Work out every format before adding anything.
         let formats = self.formats_in(format, scope);
-        let mut shapes: Vec<Vec<(FormatId, Option<(Path, Rect)>)>> =
-            vec![Vec::new(); steps as usize];
+        let mut shapes: Vec<Shapes> = vec![Vec::new(); steps as usize];
         let mut looks: Vec<HashMap<FormatId, Props>> = vec![HashMap::new(); steps as usize];
         for &f in &formats {
             let (Some(a), Some(b)) = (self.outline_in(from, f), self.outline_in(to, f)) else {
