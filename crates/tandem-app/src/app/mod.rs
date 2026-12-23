@@ -14,6 +14,8 @@ use crate::{sample, theme};
 
 mod actions;
 mod dialogs;
+mod export_scene;
+mod export_window;
 mod files;
 mod keyboard;
 
@@ -49,6 +51,8 @@ pub struct TandemApp {
     quitting: bool,
     custom_format: Option<CustomFormat>,
     shortcuts_open: bool,
+    export_window: Option<export_window::ExportWindow>,
+    export_options: export_window::ExportOptions,
     q_down_since: Option<Instant>,
     title: String,
 }
@@ -77,6 +81,8 @@ impl TandemApp {
             quitting: false,
             custom_format: None,
             shortcuts_open: false,
+            export_window: None,
+            export_options: Default::default(),
             q_down_since: None,
             title: String::new(),
         }
@@ -172,6 +178,7 @@ impl eframe::App for TandemApp {
             self.run(&ctx, action);
         }
         self.dialogs(&ctx);
+        self.export_dialog(&ctx);
 
         // An edit becomes one undo step when the mouse and text fields let go.
         let busy = ctx.input(|i| i.pointer.any_down())

@@ -1,0 +1,814 @@
+//! The export window: every format in every chosen file type, in one go.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use design_export::{
+    Artboard, ColorProfile, Control, ExportReport, ExportRequest, ImageFormat, ImageSettings,
+    OnExisting, Outcome, Output, OutputSpec, PdfSettings, Progress, Raster, Severity, SvgSettings,
+    TextMode, export, naming, plan,
+};
+use eframe::egui::{self, Color32, RichText, vec2};
+use tandem_core::render::render_format;
+use tandem_core::{Blend, Document, FormatId, TextEngine};
+
+use super::export_scene::SceneBuilder;
+use super::*;
+use crate::theme;
+
+const DANGER: Color32 = Color32::from_rgb(0xE5, 0x53, 0x4B);
+
+/// Choices that are remembered while the app is open.
+#[derive(Clone)]
+pub(super) struct ExportOptions {
+    png: bool,
+    jpg: bool,
+    webp: bool,
+    pdf: bool,
+    svg: bool,
+    half_size: bool,
+    full_size: bool,
+    double_size: bool,
+    quality: u8,
+    webp_lossless: bool,
+    limit_size: bool,
+    limit_kb: u32,
+    allow_smaller: bool,
+    color: ColorProfile,
+    pdf_single_file: bool,
+    pdf_outlines: bool,
+    pdf_dpi: f32,
+    svg_outlines: bool,
+    svg_embed_fonts: bool,
+    pattern: String,
+    on_existing: OnExisting,
+    folder: Option<PathBuf>,
+}
+
+impl Default for ExportOptions {
+    fn default() -> Self {
+        ExportOptions {
+            png: true,
+            jpg: false,
+            webp: false,
+            pdf: false,
+            svg: false,
+            half_size: false,
+            full_size: true,
+            double_size: false,
+            quality: 90,
+            webp_lossless: false,
+            limit_size: false,
+            limit_kb: 500,
+            allow_smaller: false,
+            color: ColorProfile::Srgb,
+            pdf_single_file: true,
+            pdf_outlines: false,
+            pdf_dpi: 72.0,
+            svg_outlines: false,
+            svg_embed_fonts: false,
+            pattern: naming::DEFAULT_PATTERN.to_string(),
+            on_existing: OnExisting::KeepBoth,
+            folder: None,
+        }
+    }
+}
+
+fn is_cmyk(color: &ColorProfile) -> bool {
+    // The data color space sits at bytes 16 to 20 of an ICC profile.
+    matches!(color, ColorProfile::Custom { icc, .. } if icc.get(16..20) == Some(b"CMYK"))
+}
+
+impl ExportOptions {
+    fn images(&self) -> bool {
+        self.png || self.jpg || self.webp
+    }
+
+    fn outputs(&self) -> Vec<OutputSpec> {
+        let scales: Vec<f32> = [
+            (self.half_size, 0.5),
+            (self.full_size, 1.0),
+            (self.double_size, 2.0),
+        ]
+        .into_iter()
+        .filter_map(|(on, scale)| on.then_some(scale))
+        .collect();
+        let mut outputs = Vec::new();
+        for (on, format) in [
+            (self.png, ImageFormat::Png),
+            (self.jpg, ImageFormat::Jpeg),
+            (self.webp, ImageFormat::WebP),
+        ] {
+            if on && !scales.is_empty() {
+                let settings = ImageSettings {
+                    format,
+                    quality: self.quality,
+                    lossless: self.webp_lossless,
+                    color: self.color.clone(),
+                    max_bytes: self.limit_size.then_some(u64::from(self.limit_kb) * 1000),
+                    allow_downscale: self.allow_smaller,
+                    ..ImageSettings::default()
+                };
+                outputs.push(OutputSpec::image(settings, &scales));
+            }
+        }
+        let text = |outlines| {
+            if outlines {
+                TextMode::Outlines
+            } else {
+                TextMode::Editable
+            }
+        };
+        if self.pdf {
+            outputs.push(OutputSpec::new(Output::Pdf(PdfSettings {
+                color: self.color.clone(),
+                text: text(self.pdf_outlines),
+                dpi: self.pdf_dpi,
+                combine: self.pdf_single_file,
+            })));
+        }
+        if self.svg {
+            outputs.push(OutputSpec::new(Output::Svg(SvgSettings {
+                text: text(self.svg_outlines),
+                embed_fonts: self.svg_embed_fonts,
+            })));
+        }
+        outputs
+    }
+
+    fn request(&self, document_name: &str) -> ExportRequest {
+        let mut request = ExportRequest::new(document_name, self.outputs());
+        request.name_pattern = self.pattern.clone();
+        request.on_existing = self.on_existing;
+        request.date = today();
+        request
+    }
+}
+
+/// Today's date in UTC as `2026-12-31`, for `{date}`.
+fn today() -> String {
+    let days = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| (d.as_secs() / 86_400) as i64);
+    // Civil calendar from a day count (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+struct Finished {
+    report: ExportReport,
+    /// Text layers that went into PDF or SVG as shapes.
+    outlined: Vec<String>,
+    folder: PathBuf,
+}
+
+struct Job {
+    done: Arc<AtomicUsize>,
+    total: usize,
+    cancel: Arc<AtomicBool>,
+    thread: JoinHandle<Result<Finished, String>>,
+}
+
+enum Stage {
+    Choosing,
+    Running(Job),
+    Done(Result<Finished, String>),
+}
+
+pub(super) struct ExportWindow {
+    /// Formats left out this time.
+    skipped: Vec<FormatId>,
+    stage: Stage,
+}
+
+impl ExportWindow {
+    pub fn new(doc: &Document, only: Option<FormatId>) -> Self {
+        let skipped = match only {
+            Some(only) => doc
+                .formats
+                .iter()
+                .map(|f| f.id)
+                .filter(|id| *id != only)
+                .collect(),
+            None => Vec::new(),
+        };
+        ExportWindow {
+            skipped,
+            stage: Stage::Choosing,
+        }
+    }
+}
+
+/// Names and sizes only, for the list of files.
+fn outlines_of(doc: &Document) -> Vec<Artboard<'static>> {
+    doc.formats
+        .iter()
+        .map(|f| Artboard::new(f.name.clone(), f.width, f.height))
+        .collect()
+}
+
+/// Draws and writes everything. Runs off the interface thread.
+fn run_export(
+    doc: Document,
+    request: ExportRequest,
+    folder: PathBuf,
+    control: Control<'_>,
+) -> Result<Finished, String> {
+    // Its own engine, so the canvas keeps drawing while files are made.
+    let mut text = TextEngine::new();
+    let vector = request
+        .outputs
+        .iter()
+        .any(|o| !matches!(o.output, Output::Image(_)));
+    let mut builder = SceneBuilder::default();
+    let scenes: Vec<_> = doc
+        .formats
+        .iter()
+        .map(|f| vector.then(|| builder.scene(&doc, f, &mut text)))
+        .collect();
+    let text = Mutex::new(text);
+    let (doc, text) = (&doc, &text);
+    let boards: Vec<Artboard<'_>> = doc
+        .formats
+        .iter()
+        .zip(scenes)
+        .map(|(format, scene)| {
+            let board = Artboard::new(format.name.clone(), format.width, format.height)
+                .with_renderer(move |size| {
+                    let mut text = text.lock().unwrap_or_else(PoisonError::into_inner);
+                    let pixels = render_format(doc, format.id, &mut text, size.scale)
+                        .ok_or("too large to draw")?;
+                    let (w, h) = (pixels.width(), pixels.height());
+                    Raster::from_premultiplied_rgba8(w, h, pixels.take()).map_err(|e| e.to_string())
+                });
+            match scene {
+                Some(scene) => board.with_scene(scene),
+                None => board,
+            }
+        })
+        .collect();
+    let report = export(&boards, &request, &folder, control).map_err(|e| e.to_string())?;
+    Ok(Finished {
+        report,
+        outlined: builder.outlined,
+        folder,
+    })
+}
+
+fn section(ui: &mut egui::Ui, title: &str) {
+    ui.add_space(6.0);
+    ui.label(
+        RichText::new(title)
+            .font(theme::semibold(11.0))
+            .color(theme::DIM),
+    );
+}
+
+fn dim(ui: &mut egui::Ui, text: impl Into<String>) {
+    ui.label(RichText::new(text).color(theme::DIM).size(11.0));
+}
+
+/// The options column.
+fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &mut Vec<FormatId>) {
+    section(ui, "FORMATS");
+    for format in &doc.formats {
+        let mut on = !skipped.contains(&format.id);
+        let label = format!("{}  {} × {}", format.name, format.width, format.height);
+        if ui.checkbox(&mut on, label).changed() {
+            if on {
+                skipped.retain(|id| *id != format.id);
+            } else {
+                skipped.push(format.id);
+            }
+        }
+    }
+
+    section(ui, "FILE TYPES");
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut o.png, "PNG");
+        ui.checkbox(&mut o.jpg, "JPG");
+        ui.checkbox(&mut o.webp, "WebP");
+        ui.checkbox(&mut o.pdf, "PDF");
+        ui.checkbox(&mut o.svg, "SVG");
+    });
+
+    if o.images() {
+        section(ui, "IMAGES");
+        ui.horizontal(|ui| {
+            ui.label("Size");
+            ui.checkbox(&mut o.half_size, "0.5x");
+            ui.checkbox(&mut o.full_size, "1x");
+            ui.checkbox(&mut o.double_size, "2x");
+        });
+        if o.webp {
+            ui.checkbox(&mut o.webp_lossless, "Lossless WebP");
+        }
+        if o.jpg || (o.webp && !o.webp_lossless) {
+            ui.add(egui::Slider::new(&mut o.quality, 1..=100).text("Quality"));
+        }
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut o.limit_size, "Keep each file under");
+            ui.add_enabled(
+                o.limit_size,
+                egui::DragValue::new(&mut o.limit_kb)
+                    .range(10..=100_000)
+                    .suffix(" KB"),
+            );
+        });
+        if o.limit_size {
+            ui.checkbox(&mut o.allow_smaller, "Make the picture smaller if needed");
+        }
+    }
+
+    if o.images() || o.pdf {
+        section(ui, "COLOR PROFILE");
+        let current = match &o.color {
+            ColorProfile::Srgb => "sRGB",
+            ColorProfile::Untagged => "None",
+            ColorProfile::DisplayP3 => "Display P3",
+            ColorProfile::AdobeRgb => "Adobe RGB (1998)",
+            ColorProfile::Custom { name, .. } => name,
+        }
+        .to_string();
+        let mut load = false;
+        egui::ComboBox::from_id_salt("export-color")
+            .selected_text(current)
+            .show_ui(ui, |ui| {
+                for (value, label) in [
+                    (ColorProfile::Srgb, "sRGB"),
+                    (ColorProfile::DisplayP3, "Display P3"),
+                    (ColorProfile::AdobeRgb, "Adobe RGB (1998)"),
+                    (ColorProfile::Untagged, "None"),
+                ] {
+                    ui.selectable_value(&mut o.color, value, label);
+                }
+                load = ui.selectable_label(false, "ICC file…").clicked();
+            });
+        if load
+            && let Some(path) = rfd::FileDialog::new()
+                .add_filter("ICC profiles", &["icc", "icm"])
+                .pick_file()
+            && let Ok(icc) = std::fs::read(&path)
+        {
+            o.color = ColorProfile::Custom {
+                name: files::file_name(&path),
+                icc,
+            };
+        }
+        if is_cmyk(&o.color) && (o.png || o.webp) {
+            ui.label(RichText::new("PNG and WebP can't store CMYK.").color(theme::LOCAL));
+        }
+    }
+
+    if o.pdf {
+        section(ui, "PDF");
+        ui.checkbox(&mut o.pdf_single_file, "One file with a page per format");
+        ui.checkbox(&mut o.pdf_outlines, "Turn text into shapes");
+        ui.horizontal(|ui| {
+            ui.label("Resolution");
+            ui.add(
+                egui::DragValue::new(&mut o.pdf_dpi)
+                    .range(36.0..=1200.0)
+                    .suffix(" DPI"),
+            );
+        });
+    }
+    if o.svg {
+        section(ui, "SVG");
+        ui.checkbox(&mut o.svg_outlines, "Turn text into shapes");
+        ui.add_enabled(
+            !o.svg_outlines,
+            egui::Checkbox::new(&mut o.svg_embed_fonts, "Put the fonts inside the file"),
+        );
+    }
+
+    section(ui, "FILE NAMES");
+    ui.add(egui::TextEdit::singleline(&mut o.pattern).desired_width(f32::INFINITY));
+    dim(
+        ui,
+        "{name} {format} {w} {h} {at_scale} {n} {date}, and / for folders",
+    );
+    ui.horizontal(|ui| {
+        ui.label("If a file exists");
+        egui::ComboBox::from_id_salt("export-existing")
+            .selected_text(match o.on_existing {
+                OnExisting::KeepBoth => "Keep both",
+                OnExisting::Replace => "Replace it",
+                OnExisting::Skip => "Skip it",
+            })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut o.on_existing, OnExisting::KeepBoth, "Keep both");
+                ui.selectable_value(&mut o.on_existing, OnExisting::Replace, "Replace it");
+                ui.selectable_value(&mut o.on_existing, OnExisting::Skip, "Skip it");
+            });
+    });
+
+    section(ui, "SAVE TO");
+    ui.horizontal(|ui| {
+        if ui.button("Choose folder…").clicked()
+            && let Some(folder) = pick_folder(o.folder.as_deref())
+        {
+            o.folder = Some(folder);
+        }
+        match &o.folder {
+            Some(folder) => dim(ui, folder.display().to_string()),
+            None => dim(ui, "Asked when you export"),
+        }
+    });
+}
+
+fn pick_folder(start: Option<&Path>) -> Option<PathBuf> {
+    let dialog = rfd::FileDialog::new().set_title("Export to");
+    match start {
+        Some(start) => dialog.set_directory(start),
+        None => dialog,
+    }
+    .pick_folder()
+}
+
+/// What each chosen type can't keep, said before exporting.
+fn limits(ui: &mut egui::Ui, doc: &Document, o: &ExportOptions) {
+    let mut line = |on: bool, kind: &str, text: &str| {
+        if on {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(kind).font(theme::semibold(11.0)));
+                dim(ui, text);
+            });
+        }
+    };
+    line(
+        o.png,
+        "PNG",
+        "one flat picture: no layers or editable text.",
+    );
+    line(
+        o.jpg,
+        "JPG",
+        "one flat picture: no layers, editable text or transparency.",
+    );
+    line(
+        o.webp,
+        "WebP",
+        "one flat picture: no layers or editable text.",
+    );
+    line(o.pdf, "PDF", "layer names are not kept.");
+    let blended = doc.layers.iter().any(|l| l.shared.blend != Blend::Normal);
+    line(
+        o.svg,
+        "SVG",
+        match (blended, o.svg_embed_fonts || o.svg_outlines) {
+            (true, true) => "some design apps ignore its blend modes.",
+            (true, false) => "needs your fonts installed; some design apps ignore its blend modes.",
+            (false, false) => "needs your fonts installed to show the text as designed.",
+            (false, true) => "keeps layers, shapes and text.",
+        },
+    );
+}
+
+/// The result of an export.
+fn results(ui: &mut egui::Ui, finished: &Finished) {
+    let report = &finished.report;
+    let skipped = report
+        .files
+        .iter()
+        .filter(|f| matches!(f.outcome, Outcome::Skipped))
+        .count();
+    let cancelled = report
+        .files
+        .iter()
+        .filter(|f| matches!(f.outcome, Outcome::Cancelled))
+        .count();
+    let written = report.written();
+    let plural = if written == 1 { "" } else { "s" };
+    let mut headline = format!("{written} file{plural} saved");
+    if skipped > 0 {
+        headline += &format!(", {skipped} skipped");
+    }
+    if cancelled > 0 {
+        headline += &format!(", {cancelled} cancelled");
+    }
+    ui.label(RichText::new(headline).font(theme::semibold(13.0)));
+    dim(ui, finished.folder.display().to_string());
+
+    egui::ScrollArea::vertical()
+        .id_salt("export-results")
+        .max_height((ui.ctx().content_rect().height() - 260.0).max(160.0))
+        .show(ui, |ui| {
+            for file in report.failures() {
+                if let Outcome::Failed(why) = &file.outcome {
+                    ui.label(RichText::new(format!("{}: {why}", file.file.path)).color(DANGER));
+                }
+            }
+            let summary = report.summary();
+            if !summary.is_empty() || !finished.outlined.is_empty() {
+                section(ui, "WHAT THE FILES DON'T KEEP, AND OTHER NOTES");
+            }
+            for (note, paths) in summary {
+                let (color, word) = match note.severity {
+                    Severity::Lost => (DANGER, "Lost"),
+                    Severity::Changed => (theme::LOCAL, "Changed"),
+                    Severity::Info => (theme::DIM, "Note"),
+                };
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(word).font(theme::semibold(11.0)).color(color));
+                    let layer = note.layer.map(|l| format!("{l}: ")).unwrap_or_default();
+                    ui.label(format!("{layer}{}", note.message));
+                    let count = paths.len();
+                    let files = if count == 1 { "file" } else { "files" };
+                    dim(ui, format!("({count} {files})"))
+                });
+            }
+            for layer in &finished.outlined {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new("Changed")
+                            .font(theme::semibold(11.0))
+                            .color(theme::LOCAL),
+                    );
+                    ui.label(format!(
+                        "{layer}: its variable font became shapes in PDF and SVG"
+                    ));
+                });
+            }
+        });
+}
+
+/// Opens a folder in Explorer, Finder or the file manager.
+fn show_folder(folder: &Path) {
+    let program = if cfg!(target_os = "windows") {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    // Nothing useful to do if the file manager can't be started.
+    let _ = std::process::Command::new(program).arg(folder).spawn();
+}
+
+impl TandemApp {
+    pub(super) fn open_export(&mut self, only: Option<FormatId>) {
+        self.canvas.finish_text_editing(&mut self.editor);
+        self.editor.commit();
+        if self.export_options.folder.is_none() {
+            self.export_options.folder = self
+                .editor
+                .path
+                .as_ref()
+                .and_then(|p| p.parent())
+                .map(Path::to_path_buf);
+        }
+        self.export_window = Some(ExportWindow::new(&self.editor.doc, only));
+    }
+
+    pub(super) fn export_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut window) = self.export_window.take() else {
+            return;
+        };
+        window.stage = match window.stage {
+            Stage::Running(job) if job.thread.is_finished() => Stage::Done(
+                job.thread
+                    .join()
+                    .unwrap_or_else(|_| Err("The export stopped unexpectedly.".into())),
+            ),
+            stage => stage,
+        };
+
+        let mut close = false;
+        let mut start = false;
+        let stem = self.editor.stem();
+        let doc = &self.editor.doc;
+        let chosen = &mut self.export_options;
+        let modal = egui::Modal::new(egui::Id::unique("export")).show(ctx, |ui| {
+            ui.label(RichText::new("Export").font(theme::semibold(14.0)));
+            match &window.stage {
+                Stage::Choosing => {
+                    ui.set_width(760.0);
+                    let height = (ctx.content_rect().height() - 200.0).max(200.0);
+                    let mut count = 0;
+                    let mut problem = None;
+                    ui.horizontal_top(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(380.0);
+                            egui::ScrollArea::vertical()
+                                .id_salt("export-options")
+                                .max_height(height)
+                                .show(ui, |ui| options(ui, doc, chosen, &mut window.skipped));
+                        });
+                        ui.separator();
+                        ui.vertical(|ui| {
+                            ui.set_width(ui.available_width());
+                            let mut chosen_doc = doc.clone();
+                            chosen_doc
+                                .formats
+                                .retain(|f| !window.skipped.contains(&f.id));
+                            let request = chosen.request(&stem);
+                            let files = if chosen_doc.formats.is_empty() {
+                                Err("Choose at least one format.".to_string())
+                            } else if request.outputs.is_empty() {
+                                Err("Choose a file type and a size.".to_string())
+                            } else {
+                                plan(&outlines_of(&chosen_doc), &request).map_err(|e| e.to_string())
+                            };
+                            match files {
+                                Ok(files) => {
+                                    count = files.len();
+                                    section(ui, &format!("FILES ({count})"));
+                                    egui::ScrollArea::vertical()
+                                        .id_salt("export-files")
+                                        .max_height(height - 130.0)
+                                        .show(ui, |ui| {
+                                            for file in files {
+                                                ui.horizontal_wrapped(|ui| {
+                                                    ui.label(&file.path);
+                                                    dim(
+                                                        ui,
+                                                        format!("{} × {}", file.width, file.height),
+                                                    );
+                                                    let exists =
+                                                        chosen.folder.as_ref().is_some_and(|f| {
+                                                            f.join(&file.path).exists()
+                                                        });
+                                                    if exists {
+                                                        ui.label(
+                                                            RichText::new("already there")
+                                                                .size(11.0)
+                                                                .color(theme::LOCAL),
+                                                        );
+                                                    }
+                                                });
+                                            }
+                                        });
+                                    section(ui, "WHAT WON'T BE KEPT");
+                                    limits(ui, doc, chosen);
+                                }
+                                Err(why) => problem = Some(why),
+                            }
+                        });
+                    });
+                    if let Some(why) = problem {
+                        ui.label(RichText::new(why).color(theme::LOCAL));
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        let plural = if count == 1 { "" } else { "s" };
+                        let button = egui::Button::new(
+                            RichText::new(format!("Export {count} file{plural}"))
+                                .color(theme::ON_ACCENT)
+                                .font(theme::semibold(12.5)),
+                        )
+                        .fill(theme::SHARED)
+                        .min_size(vec2(140.0, 28.0));
+                        start = ui.add_enabled(count > 0, button).clicked();
+                        close = ui.button("Cancel").clicked();
+                    });
+                }
+                Stage::Running(job) => {
+                    ui.set_width(420.0);
+                    let done = job.done.load(Ordering::Relaxed);
+                    ui.add(
+                        egui::ProgressBar::new(done as f32 / job.total.max(1) as f32)
+                            .text(format!("{done} of {}", job.total)),
+                    );
+                    let stopping = job.cancel.load(Ordering::Relaxed);
+                    let label = if stopping { "Stopping…" } else { "Cancel" };
+                    if ui
+                        .add_enabled(!stopping, egui::Button::new(label))
+                        .clicked()
+                    {
+                        job.cancel.store(true, Ordering::Relaxed);
+                    }
+                    ctx.request_repaint_after(Duration::from_millis(100));
+                }
+                Stage::Done(finished) => {
+                    ui.set_width(560.0);
+                    match finished {
+                        Ok(finished) => results(ui, finished),
+                        Err(why) => {
+                            ui.label(RichText::new(why).color(DANGER));
+                        }
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        close = ui.button("Done").clicked();
+                        if let Ok(finished) = finished
+                            && ui.button("Show folder").clicked()
+                        {
+                            show_folder(&finished.folder);
+                        }
+                    });
+                }
+            }
+        });
+        // A running export is left to finish; its own button stops it.
+        if modal.should_close() && !matches!(window.stage, Stage::Running(_)) {
+            close = true;
+        }
+
+        if start {
+            if self.export_options.folder.is_none() {
+                self.export_options.folder = pick_folder(None);
+            }
+            if let Some(folder) = self.export_options.folder.clone() {
+                let mut doc = self.editor.doc.clone();
+                doc.formats.retain(|f| !window.skipped.contains(&f.id));
+                window.stage = start_export(ctx, doc, self.export_options.request(&stem), folder);
+            }
+        }
+        if !close {
+            self.export_window = Some(window);
+        }
+    }
+}
+
+fn start_export(
+    ctx: &egui::Context,
+    doc: Document,
+    request: ExportRequest,
+    folder: PathBuf,
+) -> Stage {
+    let total = plan(&outlines_of(&doc), &request).map_or(0, |files| files.len());
+    let done = Arc::new(AtomicUsize::new(0));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let thread = std::thread::Builder::new().name("export".into()).spawn({
+        let (ctx, done, cancel) = (ctx.clone(), done.clone(), cancel.clone());
+        move || {
+            let progress = |p: Progress| {
+                done.store(p.done, Ordering::Relaxed);
+                ctx.request_repaint();
+            };
+            let control = Control {
+                cancel: Some(&cancel),
+                progress: Some(&progress),
+            };
+            let finished = run_export(doc, request, folder, control);
+            ctx.request_repaint();
+            finished
+        }
+    });
+    match thread {
+        Ok(thread) => Stage::Running(Job {
+            done,
+            total,
+            cancel,
+            thread,
+        }),
+        Err(e) => Stage::Done(Err(format!("Could not start the export: {e}"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sample;
+
+    #[test]
+    fn every_file_type_of_the_sample_is_written() {
+        let folder = std::env::temp_dir().join(format!("tandem-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let options = ExportOptions {
+            jpg: true,
+            webp: true,
+            pdf: true,
+            svg: true,
+            double_size: true,
+            ..ExportOptions::default()
+        };
+        let doc = sample::document();
+        let formats = doc.formats.len();
+        let finished = run_export(
+            doc,
+            options.request("Sample"),
+            folder.clone(),
+            Control::default(),
+        )
+        .unwrap();
+        // Three image types at two sizes, one SVG per format and one PDF.
+        assert_eq!(finished.report.written(), formats * 7 + 1);
+        assert!(!finished.report.lost_anything());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn dates_are_calendar_dates() {
+        let today = today();
+        assert_eq!(today.len(), 10);
+        assert!(today.as_str() > "2025-01-01", "{today}");
+    }
+}
