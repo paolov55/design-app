@@ -56,17 +56,20 @@ Until the signing in [SIGNING.md](SIGNING.md) is set up:
 
 | Workflow | Runs on | Does |
 |---|---|---|
-| `ci.yml` | pull requests, `main` | format, lint and test on Windows and Apple silicon |
-| `ci.yml` | manual | the same plus Intel Mac |
-| `package.yml` | changes to packaging, manual | builds and tries both installers |
+| `ci.yml` | pull requests, manual | format, lint and test on Linux |
+| `platforms.yml` | once a day if `main` changed, tags `v*`, manual | tests on Windows and macOS, builds and tries both installers |
 | `release.yml` | a tag `v*` | builds both installers into a draft release |
+
+To try a branch on Windows and macOS before merging it, or to get fresh
+installers: *Actions → Windows and macOS → Run workflow*. Installers from these
+runs are kept for 7 days.
 
 To release: set `version` in `Cargo.toml`, commit, then
 `git tag v0.1.0 && git push origin v0.1.0`. Check the draft on the repository's
 Releases page and publish it there.
 
-On a private repository Actions minutes are limited, and macOS minutes are the
-most expensive.
+On a private repository the free Actions allowance is limited. A Windows minute
+costs about 1.7 times a Linux minute and a Mac minute about 10 times.
 
 ## Not built
 

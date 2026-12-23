@@ -47,6 +47,7 @@ jobs:
             dist/*-setup.exe
             dist/*-portable.zip
           if-no-files-found: error
+          retention-days: 1
 
   macos:
     runs-on: macos-26
@@ -87,6 +88,7 @@ jobs:
           name: macos
           path: dist/*.dmg
           if-no-files-found: error
+          retention-days: 1
 
   draft-release:
     needs: [windows, macos]
