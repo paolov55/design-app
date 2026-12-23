@@ -18,8 +18,10 @@ pub use command::{Command, Target};
 pub use geom::Rect;
 pub use history::History;
 pub use model::{Clip, Document, Format, FormatId, Layer, LayerId, LayerKind, Placement, Scope};
+pub use outline::PathOp;
 pub use props::{
-    ArrowKind, Blend, Cap, Join, LineStyle, Prop, Props, Rgba, StrokeAlign, TextAlign, Value,
+    ArrowKind, Blend, Cap, Color, FillStyle, Gradient, GradientKind, Join, LineStyle, Prop, Props,
+    Rgba, Stop, StrokeAlign, TextAlign, Value,
 };
 pub use text::TextEngine;
 /// The vector library, for building paths to put in `Props::outline`.

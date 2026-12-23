@@ -1,4 +1,4 @@
-//! Renders one picture of the crate's tools: `cargo run --example preview -- out.png`.
+//! Renders one picture of the crate's tools: `cargo run --example vector_preview -- out.png`.
 
 use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, PremultipliedColorU8, Transform};
 use vector_tools::boolean::{self, BooleanOp};

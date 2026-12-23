@@ -1,6 +1,7 @@
 //! The menu bar.
 
 use eframe::egui::{self, Align, Layout, RichText, vec2};
+use tandem_core::PathOp;
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 
@@ -101,6 +102,41 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                         ("Exclude overlap", BooleanOp::Exclude),
                     ] {
                         act(ui, label, "", combine, Action::Combine(op));
+                    }
+                });
+                ui.menu_button("Path", |ui| {
+                    let offset = editor.offset;
+                    for (label, op) in [
+                        ("Offset outward", PathOp::Offset { distance: offset }),
+                        ("Offset inward", PathOp::Offset { distance: -offset }),
+                        ("Outline stroke", PathOp::OutlineStroke),
+                        ("Simplify", PathOp::Simplify { tolerance: 2.0 }),
+                        ("Smooth", PathOp::Smooth),
+                        ("Add points", PathOp::AddPoints),
+                    ] {
+                        act(ui, label, "", selected, Action::Reshape(op));
+                    }
+                });
+                ui.menu_button("Distort", |ui| {
+                    let zig = |smooth| PathOp::ZigZag {
+                        size: 12.0,
+                        ridges: 4,
+                        smooth,
+                    };
+                    let rough = PathOp::Roughen {
+                        size: 6.0,
+                        detail: 8.0,
+                        seed: 1,
+                    };
+                    for (label, op) in [
+                        ("Zig-zag", zig(false)),
+                        ("Wave", zig(true)),
+                        ("Roughen", rough),
+                        ("Pucker", PathOp::PuckerBloat { amount: -0.3 }),
+                        ("Bloat", PathOp::PuckerBloat { amount: 0.3 }),
+                        ("Twirl", PathOp::Twirl { degrees: 45.0 }),
+                    ] {
+                        act(ui, label, "", selected, Action::Reshape(op));
                     }
                 });
                 for (label, horizontal) in [("Flip horizontal", true), ("Flip vertical", false)] {

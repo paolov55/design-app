@@ -53,6 +53,12 @@ pub enum Command {
         ids: Vec<LayerId>,
         op: vector_tools::boolean::BooleanOp,
     },
+    /// Offsets, outlines, simplifies or distorts a shape or path. Returns the
+    /// layer holding the result.
+    Reshape {
+        id: LayerId,
+        op: crate::outline::PathOp,
+    },
     /// Turns a rectangle or ellipse into an editable path.
     ConvertToPath {
         id: LayerId,
@@ -220,6 +226,10 @@ impl Command {
                     need(doc, *id)?;
                 }
                 vec![doc.combine(ids, *op)?]
+            }
+            Command::Reshape { id, op } => {
+                need(doc, *id)?;
+                vec![doc.reshape(*id, format, scope, op)?]
             }
             Command::ConvertToPath { id } => {
                 need(doc, *id)?;

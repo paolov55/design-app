@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use vector_tools::Path;
+pub use vector_tools::paint::{Color, Gradient, GradientKind, Stop};
 pub use vector_tools::stroke::{Align as StrokeAlign, ArrowKind, Cap, Join};
 
 /// sRGB color with straight alpha.
@@ -77,6 +78,16 @@ impl LineStyle {
             && self.start_arrow.is_none()
             && self.end_arrow.is_none()
     }
+}
+
+/// What paints the inside of a shape, path or text.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum FillStyle {
+    /// The colour in `fill`.
+    #[default]
+    Solid,
+    /// Drawn instead of `fill`; its geometry is relative to the layer's box.
+    Gradient(Gradient),
 }
 
 /// Declares the shared properties once and derives the matching override set.
@@ -171,6 +182,14 @@ properties! {
     LineHeight => line_height: f32,
     Outline => outline: Option<Path>,
     Line => line: LineStyle,
+    FillStyle => fill_style: FillStyle,
+}
+
+impl Props {
+    /// Whether the inside is painted at all.
+    pub fn has_fill(&self) -> bool {
+        self.fill[3] > 0 || self.fill_style != FillStyle::Solid
+    }
 }
 
 impl Default for Props {
@@ -193,6 +212,7 @@ impl Default for Props {
             line_height: 1.2,
             outline: None,
             line: LineStyle::default(),
+            fill_style: FillStyle::Solid,
         }
     }
 }
