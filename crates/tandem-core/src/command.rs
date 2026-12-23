@@ -78,6 +78,11 @@ pub enum Command {
     ConvertToPath {
         id: LayerId,
     },
+    /// Turns a layer to `degrees` clockwise about the centre of its box.
+    SetRotation {
+        id: LayerId,
+        degrees: f32,
+    },
     /// Multiplies font size, stroke width and corner radius.
     ScaleLengths {
         id: LayerId,
@@ -288,6 +293,14 @@ impl Command {
                 doc.convert_to_path(*id)?;
                 Vec::new()
             }
+            Command::SetRotation { id, degrees } => {
+                need(doc, *id)?;
+                if !degrees.is_finite() {
+                    return Err("The angle is not a valid number.".into());
+                }
+                doc.set_rotation(*id, format, scope, *degrees);
+                Vec::new()
+            }
             Command::ScaleLengths { id, factor } => {
                 need(doc, *id)?;
                 if !factor.is_finite() || *factor <= 0.0 {
@@ -459,5 +472,34 @@ mod tests {
         .apply(&mut doc, target)
         .unwrap();
         assert_eq!(shown(&doc), "b.png");
+    }
+
+    #[test]
+    fn rotation_follows_the_scope() {
+        let mut doc = Document::new_social();
+        let (feed, story) = (doc.formats[0].id, doc.formats[1].id);
+        let target = |format, scope| Target { format, scope };
+        let add = Command::AddLayer {
+            kind: LayerKind::Rect,
+            rect: Rect::new(100.0, 100.0, 300.0, 100.0),
+            props: Box::default(),
+            name: None,
+        };
+        let id = add.apply(&mut doc, target(feed, Scope::All)).unwrap()[0];
+        let turn = |degrees| Command::SetRotation { id, degrees };
+        let angle = |doc: &Document, f| doc.layer(id).unwrap().placements[&f].rotation;
+
+        turn(30.0)
+            .apply(&mut doc, target(story, Scope::Format))
+            .unwrap();
+        assert_eq!((angle(&doc, feed), angle(&doc, story)), (0.0, 30.0));
+        // The story was arranged by hand now, so it keeps its own angle.
+        turn(370.0)
+            .apply(&mut doc, target(feed, Scope::All))
+            .unwrap();
+        assert_eq!((angle(&doc, feed), angle(&doc, story)), (10.0, 30.0));
+        // A format added later starts from the layer's home.
+        let wide = doc.add_format("Wide", 1920, 1080);
+        assert_eq!(angle(&doc, wide), 10.0);
     }
 }

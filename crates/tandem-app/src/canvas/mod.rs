@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use eframe::egui::{self, CursorIcon, Pos2, Rect, Sense, TextureHandle, Vec2, pos2, vec2};
-use tandem_core::{Document, FormatId, LayerId, LayerKind, Rect as DocRect};
+use tandem_core::{Document, FormatId, LayerId, LayerKind, Rect as DocRect, turn};
 
 use crate::editor::{Editor, Tool};
 use crate::theme;
@@ -26,6 +26,7 @@ pub(super) const GAP: f32 = 120.0;
 pub(super) const MIN_GAP_ON_SCREEN: f32 = 32.0;
 pub(super) const HANDLE_REACH: f32 = 7.0;
 pub(super) const SNAP_REACH: f32 = 6.0;
+const ROTATE_REACH: f32 = 24.0;
 pub(super) const DRAG_START: f32 = 3.0;
 
 /// Handles as directions from the centre.
@@ -75,6 +76,14 @@ pub(super) enum Drag {
     },
     ZoomBox {
         start: Pos2,
+    },
+    /// Turning a layer about `center` (screen), from the pointer angle `from`.
+    Rotate {
+        base: Box<Document>,
+        id: LayerId,
+        center: Pos2,
+        from: f32,
+        initial: f32,
     },
     /// Drawing or editing a path; the details are in `VectorState`.
     Vector,
@@ -316,12 +325,24 @@ impl Canvas {
         let hover = ui.input(|i| i.pointer.hover_pos());
         let icon = match &self.drag {
             Drag::Pan => CursorIcon::Grabbing,
-            Drag::Resize { handle, .. } => handle_cursor(*handle),
+            Drag::Resize { handle, id, .. } => {
+                handle_cursor(*handle, editor.rotation(*id, editor.active))
+            }
+            Drag::Rotate { .. } => CursorIcon::Grabbing,
             Drag::Move { moved: true, .. } => CursorIcon::Move,
             _ if self.space_held || editor.tool == Tool::Hand => CursorIcon::Grab,
             _ => match editor.tool {
                 Tool::Move => match hover.and_then(|p| self.handle_at(editor, p)) {
-                    Some(handle) => handle_cursor(handle),
+                    Some(handle) => {
+                        let degrees = editor
+                            .selection
+                            .first()
+                            .map_or(0.0, |id| editor.rotation(*id, editor.active));
+                        handle_cursor(handle, degrees)
+                    }
+                    None if hover.is_some_and(|p| self.rotate_zone(editor, p).is_some()) => {
+                        CursorIcon::Grab
+                    }
                     None => CursorIcon::Default,
                 },
                 Tool::Text => CursorIcon::Text,
@@ -353,8 +374,21 @@ impl Canvas {
         editor.rect(id, format).map(|r| (id, kind, r))
     }
 
+    /// The corners of a box on screen, clockwise from the top left, turned
+    /// about its centre.
+    pub(super) fn quad(r: Rect, degrees: f32) -> [Pos2; 4] {
+        [
+            r.left_top(),
+            r.right_top(),
+            r.right_bottom(),
+            r.left_bottom(),
+        ]
+        .map(|p| turned(p, r.center(), degrees))
+    }
+
     pub(super) fn handle_points(
         r: Rect,
+        degrees: f32,
         kind: LayerKind,
     ) -> impl Iterator<Item = ((i8, i8), Pos2)> {
         HANDLES
@@ -366,7 +400,7 @@ impl Canvas {
                     r.center().x + hx as f32 * r.width() / 2.0,
                     r.center().y + hy as f32 * r.height() / 2.0,
                 );
-                ((hx, hy), p)
+                ((hx, hy), turned(p, r.center(), degrees))
             })
     }
 
@@ -374,14 +408,32 @@ impl Canvas {
         if editor.tool != Tool::Move {
             return None;
         }
-        let (_, kind, rect) = self.resizable(editor)?;
+        let (id, kind, rect) = self.resizable(editor)?;
         let board = self.board(&editor.doc, editor.active)?;
         let screen = self.screen_rect(board, rect);
-        Self::handle_points(screen, kind)
+        Self::handle_points(screen, editor.rotation(id, editor.active), kind)
             .map(|(h, p)| (h, p.distance(pos)))
             .filter(|(_, d)| *d <= HANDLE_REACH)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(h, _)| h)
+    }
+
+    /// Whether the pointer is just outside a corner of the selected layer,
+    /// where dragging turns it. Returns the layer and its centre on screen.
+    pub(super) fn rotate_zone(&self, editor: &mut Editor, pos: Pos2) -> Option<(LayerId, Pos2)> {
+        if editor.tool != Tool::Move || self.handle_at(editor, pos).is_some() {
+            return None;
+        }
+        let (id, _, rect) = self.resizable(editor)?;
+        let board = self.board(&editor.doc, editor.active)?;
+        let screen = self.screen_rect(board, rect);
+        let degrees = editor.rotation(id, editor.active);
+        // Upright frame of the box, to tell inside from outside.
+        let local = turned(pos, screen.center(), -degrees);
+        let near = Self::quad(screen, degrees)
+            .iter()
+            .any(|corner| corner.distance(pos) <= ROTATE_REACH);
+        (near && !screen.contains(local)).then_some((id, screen.center()))
     }
 
     pub(super) fn label_at(&self, doc: &Document, pos: Pos2) -> Option<FormatId> {
@@ -393,4 +445,15 @@ impl Canvas {
                 .then_some(id)
         })
     }
+}
+
+/// `p` turned clockwise about `center`, on screen.
+pub(super) fn turned(p: Pos2, center: Pos2, degrees: f32) -> Pos2 {
+    let (x, y) = turn((p.x, p.y), (center.x, center.y), degrees);
+    pos2(x, y)
+}
+
+/// The direction of `p` seen from `center`, in degrees clockwise.
+pub(super) fn angle_from(center: Pos2, p: Pos2) -> f32 {
+    (p.y - center.y).atan2(p.x - center.x).to_degrees()
 }
