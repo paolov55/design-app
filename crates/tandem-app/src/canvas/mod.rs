@@ -13,6 +13,7 @@ mod nodes;
 mod paint;
 mod pen;
 mod pointer;
+mod smart;
 mod text_edit;
 mod vector;
 
@@ -122,6 +123,10 @@ pub struct Canvas {
     editing: Option<TextEditing>,
     textures: HashMap<FormatId, Cached>,
     guides: Vec<Guide>,
+    /// Gaps shown while dragging.
+    measures: Vec<smart::Measure>,
+    /// Where the shape being drawn starts and ends, once snapped.
+    drawing: Option<(Pos2, Pos2)>,
     area: Rect,
     vector: vector::VectorState,
 }
@@ -142,6 +147,8 @@ impl Default for Canvas {
             editing: None,
             textures: HashMap::new(),
             guides: Vec::new(),
+            measures: Vec::new(),
+            drawing: None,
             area: Rect::ZERO,
             vector: vector::VectorState::default(),
         }

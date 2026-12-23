@@ -216,6 +216,8 @@ impl Canvas {
         let zoom = self.zoom;
         let snap = self.snapping && !modifiers.command;
         self.guides.clear();
+        self.measures.clear();
+        self.drawing = None;
         let mut drag = std::mem::replace(&mut self.drag, Drag::None);
         match &mut drag {
             Drag::Pan => {
@@ -261,26 +263,13 @@ impl Canvas {
                     if snap {
                         let moved_box = bounds.translated(delta.x, delta.y);
                         let skip: Vec<LayerId> = originals.iter().map(|o| o.0).collect();
-                        let (xs, ys) = self.snap_lines(editor, *format, &skip);
-                        let reach = SNAP_REACH / zoom;
-                        let own_x = [moved_box.x, moved_box.center().0, moved_box.right()];
-                        let own_y = [moved_box.y, moved_box.center().1, moved_box.bottom()];
-                        if let Some((adjust, line)) = best_snap(&own_x, &xs, reach) {
-                            delta.x += adjust;
-                            self.guides.push(Guide {
-                                format: *format,
-                                vertical: true,
-                                at: line,
-                            });
-                        }
-                        if let Some((adjust, line)) = best_snap(&own_y, &ys, reach) {
-                            delta.y += adjust;
-                            self.guides.push(Guide {
-                                format: *format,
-                                vertical: false,
-                                at: line,
-                            });
-                        }
+                        // Shift holds one axis still.
+                        let axes = (
+                            !modifiers.shift || delta.x != 0.0,
+                            !modifiers.shift || delta.y != 0.0,
+                        );
+                        let (dx, dy) = self.snap_move(editor, *format, moved_box, &skip, axes);
+                        delta += vec2(dx, dy);
                     }
                 }
                 for (id, placed, _) in originals.iter() {
@@ -431,7 +420,15 @@ impl Canvas {
                 }
             }
             Drag::Vector => self.update_vector(editor, pos, modifiers),
-            Drag::Create { .. } | Drag::NewFormat { .. } | Drag::ZoomBox { .. } | Drag::None => {}
+            Drag::Create { format, start } => {
+                // A square or a shape drawn from its centre keeps its form.
+                if snap && !modifiers.shift && !modifiers.alt && editor.tool != Tool::Text {
+                    let from = self.snap_point(editor, *format, *start);
+                    let to = self.snap_point(editor, *format, pos);
+                    self.drawing = Some((from, to));
+                }
+            }
+            Drag::NewFormat { .. } | Drag::ZoomBox { .. } | Drag::None => {}
         }
         self.drag = drag;
     }
@@ -439,6 +436,8 @@ impl Canvas {
     pub(super) fn end(&mut self, editor: &mut Editor, pos: Pos2, modifiers: Modifiers) {
         let drag = std::mem::replace(&mut self.drag, Drag::None);
         self.guides.clear();
+        self.measures.clear();
+        self.drawing = None;
         self.last_pan = None;
         match drag {
             Drag::Move {
@@ -493,13 +492,20 @@ impl Canvas {
         modifiers: Modifiers,
     ) {
         let tool = editor.tool;
-        let a = self.in_format(&editor.doc, format, start);
-        let b = self.in_format(&editor.doc, format, end);
+        let clicked = (end - start).length() < DRAG_START;
+        let snap = self.snapping && !modifiers.command && !modifiers.shift && !modifiers.alt;
+        let (mut from, mut to) = (start, end);
+        if snap && !clicked && tool != Tool::Text {
+            from = self.snap_point(editor, format, start);
+            to = self.snap_point(editor, format, end);
+            self.guides.clear();
+        }
+        let a = self.in_format(&editor.doc, format, from);
+        let b = self.in_format(&editor.doc, format, to);
         let Some(size) = editor.doc.format(format).map(|f| f.size()) else {
             return;
         };
         let unit = tandem_core::adapt::unit(size);
-        let clicked = (end - start).length() < DRAG_START;
         let rect = if clicked {
             match tool {
                 Tool::Text => DocRect::new(a.0, a.1 - 40.0 * unit, 600.0 * unit, 80.0 * unit),

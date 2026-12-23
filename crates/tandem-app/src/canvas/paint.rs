@@ -243,6 +243,8 @@ impl Canvas {
             }
         }
 
+        self.paint_measures(painter, response, editor);
+
         let pointer = painter.ctx().input(|i| i.pointer.interact_pos());
         if let Some(pos) = pointer {
             match &self.drag {
@@ -257,6 +259,7 @@ impl Canvas {
                     );
                 }
                 Drag::Create { start, .. } | Drag::NewFormat { start } => {
+                    let (start, pos) = self.drawing.unwrap_or((*start, pos));
                     let shift_alt = painter.ctx().input(|i| i.modifiers);
                     let r = drawn(
                         (start.x, start.y),
