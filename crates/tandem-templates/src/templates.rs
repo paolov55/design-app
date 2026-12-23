@@ -67,17 +67,7 @@ fn new_arrival() -> Template {
                 .center()
                 .group("label"),
         ],
-        // The card would cover the cub's face on a wide canvas, so there the
-        // photo takes the left side and the card sits beside it.
-        tweaks: vec![
-            at("link", "Photo", 0.0, 0.0, 720.0, 628.0),
-            at("link", "Card", 680.0, 150.0, 490.0, 330.0),
-            at("link", "Label", 708.0, 128.0, 190.0, 44.0),
-            at("link", "Label text", 708.0, 137.0, 190.0, 0.0).size(17.0),
-            at("link", "Title", 708.0, 196.0, 440.0, 0.0).size(39.0),
-            at("link", "Body", 708.0, 268.0, 436.0, 0.0).size(19.0),
-            at("link", "Footer", 708.0, 438.0, 436.0, 0.0).size(15.0),
-        ],
+        tweaks: vec![],
     }
 }
 
@@ -129,25 +119,10 @@ fn otter_weekend() -> Template {
         about: "Photo over a colour panel, with date, button and a sticker.",
         background: teal,
         layers,
-        // The sticker straddles the photo and the panel, which the engine does
-        // not handle yet. The wide format also needs margins in its text column.
+        // On the wide format the engine lets the sticker touch the top edge.
         tweaks: vec![
-            at("story", "Sticker", 862.0, 846.0, 200.0, 200.0),
-            at("story", "Sticker text", 892.0, 870.0, 140.0, 0.0).size(46.0),
-            at("square", "Sticker", 866.0, 478.0, 190.0, 190.0),
-            at("square", "Sticker text", 891.0, 500.0, 140.0, 0.0).size(44.0),
-            at("square", "Body", 72.0, 822.0, 860.0, 0.0),
-            at("pin", "Sticker", 776.0, 748.0, 190.0, 190.0),
-            at("pin", "Sticker text", 801.0, 770.0, 140.0, 0.0).size(44.0),
             at("link", "Sticker", 494.0, 40.0, 148.0, 148.0),
             at("link", "Sticker text", 508.0, 58.0, 120.0, 0.0).size(34.0),
-            at("link", "Kicker", 720.0, 80.0, 432.0, 0.0).size(20.0),
-            at("link", "Title", 720.0, 128.0, 432.0, 0.0).size(56.0),
-            at("link", "Body", 720.0, 240.0, 432.0, 0.0).size(22.0),
-            at("link", "Divider", 720.0, 390.0, 432.0, 2.0),
-            at("link", "Button", 720.0, 436.0, 190.0, 56.0),
-            at("link", "Button text", 720.0, 450.0, 190.0, 0.0).size(21.0),
-            at("link", "Details", 916.0, 443.0, 236.0, 0.0).size(16.0),
         ],
     }
 }
@@ -280,12 +255,7 @@ fn winter_sale() -> Template {
         about: "Oversized discount, a ribbon and a shop card.",
         background: navy,
         layers,
-        // The ribbon should stay edge to edge.
-        tweaks: vec![
-            at("story", "Ribbon", 0.0, 1122.0, 1080.0, 120.0),
-            at("square", "Ribbon", 0.0, 685.0, 1080.0, 107.0),
-            at("link", "Ribbon", 0.0, 398.0, 1200.0, 62.0),
-        ],
+        tweaks: vec![],
     }
 }
 
@@ -705,10 +675,7 @@ fn quote_card() -> Template {
             text("Role", "Saturday regular since 2023", 96.0, 1098.0, 600.0, Font::Sans, 28.0, rgb(0xC9A9BE)),
             text("Brand", "Rosa & Fern", 608.0, 1238.0, 400.0, Font::Serif, 40.0, gold).right(),
         ],
-        tweaks: vec![
-            at("square", "Quote", 96.0, 262.0, 860.0, 0.0).size(72.0),
-            at("link", "Quote", 56.0, 180.0, 900.0, 0.0),
-        ],
+        tweaks: vec![],
     }
 }
 
