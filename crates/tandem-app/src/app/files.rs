@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use eframe::egui::{self};
-use tandem_core::{Document, FormatId, Value, io};
+use tandem_core::{Document, FormatId, io};
 
 use crate::editor::Tool;
 use crate::sample;
@@ -122,10 +122,7 @@ impl TandemApp {
         };
         match data.and_then(|d| tandem_core::Asset::decode(&name, d)) {
             Ok(asset) => {
-                self.editor.commit();
-                let asset = self.editor.change(|doc, _| doc.add_asset(asset));
-                self.editor.set_selected(Value::Asset(Some(asset)));
-                self.editor.commit();
+                self.editor.replace_selected_image(asset);
             }
             Err(error) => self.editor.say(error),
         }

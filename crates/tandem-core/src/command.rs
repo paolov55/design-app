@@ -3,6 +3,9 @@
 //! A command runs against a `Target`: the format being looked at and the scope
 //! (all formats, or only that one). Batches are atomic.
 
+use std::sync::Arc;
+
+use crate::asset::Asset;
 use crate::geom::Rect;
 use crate::model::{Clip, Document, FormatId, LayerId, LayerKind, Scope};
 use crate::props::{Prop, Props, Rgba, Value};
@@ -22,6 +25,18 @@ pub enum Command {
         rect: Rect,
         props: Box<Props>,
         name: Option<String>,
+    },
+    /// Stores the picture in the document and shows it on a new layer at
+    /// `rect`, scoped like `AddLayer`.
+    AddImage {
+        asset: Arc<Asset>,
+        rect: Rect,
+        name: Option<String>,
+    },
+    /// Swaps the picture of an image layer.
+    ReplaceImage {
+        id: LayerId,
+        asset: Arc<Asset>,
     },
     /// Removes the layers, or hides them in the target format only.
     Delete {
@@ -131,6 +146,30 @@ pub enum Command {
     },
 }
 
+/// Adds a layer drawn in the target format. In `Scope::Format` it is hidden
+/// everywhere else.
+fn add_layer(
+    doc: &mut Document,
+    Target { format, scope }: Target,
+    kind: LayerKind,
+    rect: Rect,
+    props: Props,
+    name: &Option<String>,
+) -> LayerId {
+    let id = match scope {
+        Scope::All => doc.add_layer(kind, format, rect, props),
+        Scope::Format => doc.add_layer_here(kind, format, rect, props),
+    };
+    if let (Some(name), Some(layer)) = (name, doc.layer_mut(id)) {
+        layer.name = name.clone();
+    }
+    if scope == Scope::Format {
+        doc.set_prop(id, format, Scope::All, Value::Visible(false));
+        doc.set_prop(id, format, Scope::Format, Value::Visible(true));
+    }
+    id
+}
+
 impl Command {
     /// Runs one command and returns the ids of what it created.
     pub fn apply(&self, doc: &mut Document, target: Target) -> Result<Vec<u64>, String> {
@@ -163,18 +202,31 @@ impl Command {
                 name,
             } => {
                 finite(rect)?;
-                let id = match scope {
-                    Scope::All => doc.add_layer(*kind, format, *rect, (**props).clone()),
-                    Scope::Format => doc.add_layer_here(*kind, format, *rect, (**props).clone()),
+                vec![add_layer(
+                    doc,
+                    target,
+                    *kind,
+                    *rect,
+                    (**props).clone(),
+                    name,
+                )]
+            }
+            Command::AddImage { asset, rect, name } => {
+                finite(rect)?;
+                let props = Props {
+                    asset: Some(doc.add_asset(Asset::clone(asset))),
+                    ..Props::default()
                 };
-                if let (Some(name), Some(layer)) = (name, doc.layer_mut(id)) {
-                    layer.name = name.clone();
+                vec![add_layer(doc, target, LayerKind::Image, *rect, props, name)]
+            }
+            Command::ReplaceImage { id, asset } => {
+                need(doc, *id)?;
+                if doc.layer(*id).is_some_and(|l| l.kind != LayerKind::Image) {
+                    return Err("Only image layers hold a picture.".into());
                 }
-                if scope == Scope::Format {
-                    doc.set_prop(id, format, Scope::All, Value::Visible(false));
-                    doc.set_prop(id, format, Scope::Format, Value::Visible(true));
-                }
-                vec![id]
+                let asset = doc.add_asset(Asset::clone(asset));
+                doc.set_prop(*id, format, scope, Value::Asset(Some(asset)));
+                Vec::new()
             }
             Command::Delete { ids } => {
                 for id in ids {
@@ -373,5 +425,39 @@ mod tests {
         assert!(apply_all(&mut doc, &[(target, add.clone()), (target, bad)]).is_err());
         assert!(doc.layers.is_empty());
         assert_eq!(apply_all(&mut doc, &[(target, add)]).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn pictures_are_added_and_swapped_by_commands() {
+        let mut doc = Document::new_social();
+        let target = Target {
+            format: doc.formats[0].id,
+            scope: Scope::All,
+        };
+        let pixel = |name: &str| {
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::new(2, 2)
+                .write_to(&mut png, image::ImageFormat::Png)
+                .unwrap();
+            Arc::new(Asset::decode(name, png.into_inner()).unwrap())
+        };
+        let add = Command::AddImage {
+            asset: pixel("a.png"),
+            rect: Rect::new(0.0, 0.0, 10.0, 10.0),
+            name: Some("Logo".into()),
+        };
+        let id = add.apply(&mut doc, target).unwrap()[0];
+        let shown = |doc: &Document| {
+            let asset = doc.layer(id).unwrap().props(target.format).asset.unwrap();
+            doc.asset(asset).unwrap().name.clone()
+        };
+        assert_eq!(shown(&doc), "a.png");
+        Command::ReplaceImage {
+            id,
+            asset: pixel("b.png"),
+        }
+        .apply(&mut doc, target)
+        .unwrap();
+        assert_eq!(shown(&doc), "b.png");
     }
 }
