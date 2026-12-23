@@ -56,16 +56,6 @@ pub fn build(
                 LayerKind::Image
             }
         };
-        // Formats that show the photo cropped differently.
-        let crops: Vec<Option<u64>> = laid
-            .iter()
-            .map(|f| match (&l.kind, f.placed[i].focal) {
-                (Kind::Image { asset, .. }, Some(focal)) => {
-                    Some(add_photo(&mut doc, &mut assets, photos, asset, focal))
-                }
-                _ => None,
-            })
-            .collect();
         let home = &laid[0].placed[i];
         let layer = doc.add_layer(
             kind,
@@ -75,7 +65,7 @@ pub fn build(
         );
         let layer = doc.layer_mut(layer).expect("just added");
         layer.name = l.name.clone();
-        for ((id, format), crop) in ids.iter().zip(laid).zip(crops) {
+        for (id, format) in ids.iter().zip(laid) {
             let p = &format.placed[i];
             let placement = layer
                 .placements
@@ -84,9 +74,6 @@ pub fn build(
             // Not marked custom: edits in "All formats" must keep reaching them.
             placement.rect = Rect::new(round(p.x), round(p.y), round(p.w), round(p.h));
             placement.scale = p.scale;
-            if let Some(asset) = crop {
-                placement.overrides.asset = Some(Some(asset));
-            }
             if !p.visible {
                 placement.overrides.visible = Some(false);
             }

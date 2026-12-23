@@ -10,10 +10,10 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::adapt::{adapt, unit};
+use crate::adapt::{Laid, adapt, layout, unit};
 use crate::asset::{Asset, AssetRef};
 use crate::geom::Rect;
-use crate::props::{Overrides, Prop, Props, Rgba, Value};
+use crate::props::{FillStyle, Overrides, Prop, Props, Rgba, Value};
 
 pub type FormatId = u64;
 pub type LayerId = u64;
@@ -48,6 +48,8 @@ pub enum LayerKind {
     Ellipse,
     Text,
     Image,
+    /// A vector path; its geometry is in `Props::outline`.
+    Path,
 }
 
 impl LayerKind {
@@ -57,6 +59,7 @@ impl LayerKind {
             LayerKind::Ellipse => "Ellipse",
             LayerKind::Text => "Text",
             LayerKind::Image => "Image",
+            LayerKind::Path => "Path",
         }
     }
 }
@@ -143,7 +146,7 @@ impl Document {
         doc
     }
 
-    fn take_id(&mut self) -> u64 {
+    pub(crate) fn take_id(&mut self) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
         id
@@ -190,30 +193,54 @@ impl Document {
             background: None,
         };
         let to = format.size();
-        self.formats.push(format);
+        self.formats.push(format.clone());
+        // One engine run for each format that layers come from.
+        let mut runs: BTreeMap<FormatId, BTreeMap<LayerId, Laid>> = BTreeMap::new();
         for i in 0..self.layers.len() {
-            if let Some(placement) = self.adapted(i, to, None) {
+            let Some(source) = self.source_of(i, Some(id)) else {
+                continue;
+            };
+            let laid = runs
+                .entry(source)
+                .or_insert_with(|| layout(self, source, &format, None))
+                .get(&self.layers[i].id)
+                .copied();
+            // Layers hidden in their source still need a place.
+            let placement = laid
+                .map(Laid::placement)
+                .or_else(|| self.adapted(i, to, Some(id)));
+            if let Some(placement) = placement {
                 self.layers[i].placements.insert(id, placement);
             }
         }
         id
     }
 
-    /// Layout of layer `index` for a format of size `to`, taken from its home
-    /// format, or else from the first format that still follows it.
-    fn adapted(&self, index: usize, to: (f32, f32), skip: Option<FormatId>) -> Option<Placement> {
+    /// The format that layer `index` is adapted from: its home, or else the
+    /// first one that still follows it. `skip` is never chosen.
+    fn source_of(&self, index: usize, skip: Option<FormatId>) -> Option<FormatId> {
         let layer = &self.layers[index];
         let usable = |id: &FormatId| Some(*id) != skip && layer.placements.contains_key(id);
-        let source = Some(layer.home)
-            .filter(|id| usable(id))
+        // A format with its own shape is not a good source for the others.
+        let plain =
+            |id: &FormatId| usable(id) && !layer.placements[id].overrides.has(Prop::Outline);
+        Some(layer.home)
+            .filter(|id| plain(id))
             .or_else(|| {
                 layer
                     .placements
                     .iter()
-                    .find(|(id, p)| usable(id) && !p.custom)
+                    .find(|(id, p)| plain(id) && !p.custom)
                     .map(|(id, _)| *id)
             })
-            .or_else(|| layer.placements.keys().copied().find(|id| usable(id)))?;
+            .or_else(|| layer.placements.keys().copied().find(|id| usable(id)))
+    }
+
+    /// Position of layer `index` alone, carried over to a format of size `to`
+    /// by its distance to the edges.
+    fn adapted(&self, index: usize, to: (f32, f32), skip: Option<FormatId>) -> Option<Placement> {
+        let source = self.source_of(index, skip)?;
+        let layer = &self.layers[index];
         let from = self.format(source)?.size();
         let p = &layer.placements[&source];
         let (rect, ratio) = adapt(p.rect, from, to);
@@ -257,8 +284,103 @@ impl Document {
         }
     }
 
-    /// Adds a layer drawn at `rect` in `home`, and places it in every format.
+    /// Adds a layer drawn at `rect` in `home`, and lays it out in every format.
+    ///
+    /// A format whose layers from `home` are still where automatic layout put
+    /// them is laid out again as a whole, so the new layer gets room. In a
+    /// format that was arranged by hand only the new layer is placed.
     pub fn add_layer(
+        &mut self,
+        kind: LayerKind,
+        home: FormatId,
+        rect: Rect,
+        props: Props,
+    ) -> LayerId {
+        let id = self.add_layer_here(kind, home, rect, props);
+        for format in self.formats.clone() {
+            if format.id != home {
+                self.make_room(id, home, &format);
+            }
+        }
+        id
+    }
+
+    fn make_room(&mut self, new: LayerId, home: FormatId, format: &Format) {
+        let followers: Vec<LayerId> = self
+            .layers
+            .iter()
+            .filter(|l| l.id != new && l.home == home && l.props(home).visible)
+            .filter(|l| l.placements.get(&format.id).is_some_and(|p| !p.custom))
+            .map(|l| l.id)
+            .collect();
+        let with_new = layout(self, home, format, None);
+        let Some(mut placed) = with_new.get(&new).copied() else {
+            return;
+        };
+        let before = layout(self, home, format, Some(new));
+        let untouched = followers.iter().all(|id| {
+            let now = self.layer(*id).and_then(|l| l.placements.get(&format.id));
+            now.zip(before.get(id)).is_some_and(|(p, b)| {
+                (p.rect.x - b.rect.x).abs() < 1.0
+                    && (p.rect.y - b.rect.y).abs() < 1.0
+                    && (p.rect.w - b.rect.w).abs() < 1.0
+            })
+        });
+        if untouched {
+            for id in followers {
+                let laid = with_new.get(&id).copied();
+                if let Some((laid, p)) = laid.zip(
+                    self.layer_mut(id)
+                        .and_then(|l| l.placements.get_mut(&format.id)),
+                ) {
+                    p.rect = laid.rect;
+                    p.scale = laid.scale;
+                }
+            }
+        } else if let Some(beside) = self.next_to_its_partner(new, home, format.id) {
+            placed = beside;
+        }
+        if let Some(layer) = self.layer_mut(new) {
+            layer.placements.insert(format.id, placed.placement());
+        }
+    }
+
+    /// For a layer drawn on top of another one (a label on a button): the spot
+    /// that keeps the two together wherever that other layer is now.
+    fn next_to_its_partner(&self, new: LayerId, home: FormatId, format: FormatId) -> Option<Laid> {
+        let layer = self.layer(new)?;
+        let own = &layer.placements[&home];
+        let r = own.rect;
+        let canvas = self.format(home)?.size();
+        let partner = self.layers.iter().rev().find(|l| {
+            l.id != new
+                && l.placements.get(&home).is_some_and(|p| {
+                    let o = p.rect;
+                    let w = (r.right().min(o.right()) - r.x.max(o.x)).max(0.0);
+                    let h = (r.bottom().min(o.bottom()) - r.y.max(o.y)).max(0.0);
+                    w * h >= 0.6 * r.w * r.h && o.w * o.h < 0.8 * canvas.0 * canvas.1
+                })
+        })?;
+        let was = partner.placements.get(&home)?.rect;
+        let is = partner.placements.get(&format)?.rect;
+        let k = (is.w / was.w.max(1.0)).min(is.h / was.h.max(1.0));
+        let (cx, cy) = r.center();
+        let (wx, wy) = was.center();
+        let (ix, iy) = is.center();
+        Some(Laid {
+            rect: Rect::new(
+                ix + (cx - wx) * k - r.w * k / 2.0,
+                iy + (cy - wy) * k - r.h * k / 2.0,
+                r.w * k,
+                r.h * k,
+            ),
+            scale: own.scale * k,
+        })
+    }
+
+    /// Adds a layer without rearranging anything, for a layer that will only be
+    /// shown in `home`.
+    pub fn add_layer_here(
         &mut self,
         kind: LayerKind,
         home: FormatId,
@@ -273,6 +395,8 @@ impl Document {
         props.font_size /= scale;
         props.stroke_width /= scale;
         props.corner_radius /= scale;
+        props.line.dash /= scale;
+        props.line.gap /= scale;
         let mut placements = BTreeMap::new();
         placements.insert(
             home,
@@ -517,6 +641,14 @@ impl Document {
     }
 
     pub fn set_prop(&mut self, id: LayerId, format: FormatId, scope: Scope, value: Value) {
+        // Choosing a plain colour replaces a gradient.
+        if matches!(value, Value::Fill(_))
+            && self
+                .layer(id)
+                .is_some_and(|l| l.props(format).fill_style != FillStyle::Solid)
+        {
+            self.set_prop(id, format, scope, Value::FillStyle(FillStyle::Solid));
+        }
         let Some(layer) = self.layer_mut(id) else {
             return;
         };
@@ -538,16 +670,84 @@ impl Document {
 
     /// Drops the override of one property in one format.
     pub fn reset_prop(&mut self, id: LayerId, format: FormatId, prop: Prop) {
+        let mut changed = false;
         if let Some(p) = self
             .layer_mut(id)
             .and_then(|l| l.placements.get_mut(&format))
         {
+            changed = p.overrides.has(prop);
             p.overrides.clear(prop);
+        }
+        // The box belonged to the dropped outline, so lay the shared one out.
+        if prop == Prop::Outline
+            && changed
+            && let Some(index) = self.layer_index(id)
+            && let Some(size) = self.format(format).map(Format::size)
+            && let Some(mut fresh) = self.adapted(index, size, Some(format))
+            && let Some(p) = self.layers[index].placements.get_mut(&format)
+        {
+            if p.custom {
+                fresh.rect = with_aspect(p.rect, fresh.rect);
+                p.rect = fresh.rect;
+            } else {
+                p.rect = fresh.rect;
+                p.scale = fresh.scale;
+            }
+        }
+    }
+
+    /// Replaces the geometry of a path layer with `path`, given in the pixels
+    /// of `format`. The box follows the new shape; other formats showing the
+    /// same outline change by the same proportions, keeping their own layout.
+    pub fn set_outline(
+        &mut self,
+        id: LayerId,
+        format: FormatId,
+        scope: Scope,
+        path: &vector_tools::Path,
+    ) {
+        let Some((unit_path, new)) = crate::outline::split(path) else {
+            return;
+        };
+        let Some(old) = self
+            .layer(id)
+            .and_then(|l| l.placements.get(&format))
+            .map(|p| p.rect)
+        else {
+            return;
+        };
+        self.set_prop(id, format, scope, Value::Outline(Some(unit_path)));
+        let Some(layer) = self.layer_mut(id) else {
+            return;
+        };
+        for (other, p) in layer.placements.iter_mut() {
+            if *other == format {
+                p.rect = new;
+            } else if scope == Scope::All && !p.overrides.has(Prop::Outline) {
+                let sx = if old.w > 0.0 { p.rect.w / old.w } else { 1.0 };
+                let sy = if old.h > 0.0 { p.rect.h / old.h } else { 1.0 };
+                p.rect = Rect::new(
+                    p.rect.x + (new.x - old.x) * sx,
+                    p.rect.y + (new.y - old.y) * sy,
+                    new.w * sx,
+                    new.h * sy,
+                );
+            }
         }
     }
 
     /// Makes one format's value the shared one, everywhere.
     pub fn apply_prop_to_all(&mut self, id: LayerId, format: FormatId, prop: Prop) {
+        if prop == Prop::Outline
+            && let Some(layer) = self.layer_mut(id)
+            && let Some(shape) = layer.placements.get(&format).map(|p| p.rect)
+        {
+            for (other, p) in layer.placements.iter_mut() {
+                if *other != format {
+                    p.rect = with_aspect(p.rect, shape);
+                }
+            }
+        }
         if let Some(layer) = self.layer_mut(id) {
             let value = layer.props(format).get(prop);
             layer.shared.set(value);
@@ -602,13 +802,29 @@ impl Document {
         let Some(size) = self.format(format).map(Format::size) else {
             return;
         };
-        if let Some(p) = self.adapted(index, size, Some(format)) {
+        let laid = self.source_of(index, Some(format)).and_then(|source| {
+            let target = self.format(format)?;
+            layout(self, source, target, None).get(&id).copied()
+        });
+        let placement = laid
+            .map(Laid::placement)
+            .or_else(|| self.adapted(index, size, Some(format)));
+        if let Some(p) = placement {
             self.layers[index].placements.insert(format, p);
         } else if let Some(p) = self.layers[index].placements.get_mut(&format) {
             p.custom = false;
             p.overrides = Overrides::default();
         }
     }
+}
+
+/// `r` with the height that gives it the proportions of `like`, same centre.
+fn with_aspect(r: Rect, like: Rect) -> Rect {
+    if like.w <= 0.0 {
+        return r;
+    }
+    let h = r.w * like.h / like.w;
+    Rect::new(r.x, r.y + (r.h - h) / 2.0, r.w, h)
 }
 
 #[cfg(test)]
@@ -635,10 +851,10 @@ mod tests {
     #[test]
     fn new_layers_appear_in_every_format() {
         let (doc, _, story, layer) = setup();
-        assert_eq!(
-            rect(&doc, layer, story),
-            Rect::new(100.0, 100.0, 300.0, 200.0)
-        );
+        let r = rect(&doc, layer, story);
+        assert_eq!((r.x, r.w, r.h), (100.0, 300.0, 200.0));
+        // Below the part of a story that the social app covers.
+        assert!(r.y >= 268.0, "{r:?}");
     }
 
     #[test]
@@ -651,25 +867,119 @@ mod tests {
             Scope::Format,
             Rect::new(5.0, 5.0, 300.0, 200.0),
         );
+        let before = rect(&doc, layer, story);
         doc.set_rect(
             layer,
             feed,
             Scope::All,
             Rect::new(150.0, 120.0, 300.0, 200.0),
         );
-        assert_eq!(rect(&doc, layer, story).x, 150.0);
-        assert_eq!(rect(&doc, layer, story).y, 120.0);
+        assert_eq!(rect(&doc, layer, story).x, before.x + 50.0);
+        assert_eq!(rect(&doc, layer, story).y, before.y + 20.0);
         assert_eq!(rect(&doc, layer, square).x, 5.0);
     }
 
     #[test]
     fn format_scope_only_touches_one_format() {
         let (mut doc, feed, story, layer) = setup();
+        let before = rect(&doc, layer, story);
         doc.set_rect(layer, story, Scope::Format, Rect::new(0.0, 0.0, 10.0, 10.0));
         assert_eq!(rect(&doc, layer, feed).x, 100.0);
         assert!(doc.layer(layer).unwrap().is_custom(story));
         doc.reset_to_shared(layer, story);
-        assert_eq!(rect(&doc, layer, story), rect(&doc, layer, feed));
+        assert_eq!(rect(&doc, layer, story), before);
+    }
+
+    /// A title, a photo and a button with its label, added one by one.
+    fn card(doc: &mut Document, home: FormatId) -> [LayerId; 4] {
+        let text = |t: &str, size: f32| Props {
+            text: t.into(),
+            font_size: size,
+            align: crate::props::TextAlign::Center,
+            ..Props::default()
+        };
+        let mut add = |kind, r, props| doc.add_layer(kind, home, r, props);
+        [
+            add(
+                LayerKind::Text,
+                Rect::new(80.0, 120.0, 920.0, 140.0),
+                text("Summer sale", 96.0),
+            ),
+            add(
+                LayerKind::Rect,
+                Rect::new(80.0, 320.0, 920.0, 700.0),
+                Props::default(),
+            ),
+            add(
+                LayerKind::Rect,
+                Rect::new(340.0, 1120.0, 400.0, 110.0),
+                Props::default(),
+            ),
+            add(
+                LayerKind::Text,
+                Rect::new(390.0, 1145.0, 300.0, 60.0),
+                text("Shop now", 40.0),
+            ),
+        ]
+    }
+
+    #[test]
+    fn a_wide_format_is_laid_out_as_a_whole() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let [title, photo, button, label] = card(&mut doc, feed);
+        let wide = doc.add_format("Link preview", 1200, 628);
+        for id in [title, photo, button, label] {
+            let r = rect(&doc, id, wide);
+            assert!(
+                r.x >= 0.0 && r.y >= 0.0 && r.right() <= 1201.0 && r.bottom() <= 629.0,
+                "{r:?}"
+            );
+        }
+        assert!(rect(&doc, title, wide).bottom() <= rect(&doc, button, wide).y);
+        let (b, l) = (rect(&doc, button, wide), rect(&doc, label, wide));
+        assert!(b.contains(l.center().0, l.center().1), "{b:?} {l:?}");
+    }
+
+    #[test]
+    fn layers_added_one_by_one_match_a_format_added_later() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let story = doc.formats[1].id;
+        let ids = card(&mut doc, feed);
+        let second = doc.add_format("Story 2", 1080, 1920);
+        for id in ids {
+            let (a, b) = (rect(&doc, id, story), rect(&doc, id, second));
+            // "Story 2" has the story margins too.
+            assert!(
+                (a.x - b.x).abs() < 1.0 && (a.y - b.y).abs() < 1.0,
+                "{a:?} {b:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn adding_a_layer_does_not_move_a_hand_arranged_format() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let story = doc.formats[1].id;
+        let [title, _, button, _] = card(&mut doc, feed);
+        // Dragged by hand in "All formats" scope, so nothing is marked custom.
+        let moved = rect(&doc, button, story).translated(0.0, 90.0);
+        doc.set_rect(button, story, Scope::All, moved);
+        let kept = [rect(&doc, title, story), rect(&doc, button, story)];
+        // The drag moved the feed button too; draw a small mark on it there.
+        let on = rect(&doc, button, feed);
+        let tag = doc.add_layer(
+            LayerKind::Rect,
+            feed,
+            Rect::new(on.x + 20.0, on.y + 20.0, 40.0, 40.0),
+            Props::default(),
+        );
+        assert_eq!(kept, [rect(&doc, title, story), rect(&doc, button, story)]);
+        // The new mark sits on the button, where the button is now.
+        let (b, t) = (rect(&doc, button, story), rect(&doc, tag, story));
+        assert!(b.contains(t.center().0, t.center().1), "{b:?} {t:?}");
     }
 
     #[test]

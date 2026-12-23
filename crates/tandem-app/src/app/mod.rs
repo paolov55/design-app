@@ -18,6 +18,7 @@ mod export_scene;
 mod export_window;
 mod files;
 mod keyboard;
+mod templates;
 
 /// Put on the system clipboard so that paste events arrive for copied layers.
 pub(super) const CLIPBOARD_MARKER: &str = "tandem:layers";
@@ -32,6 +33,8 @@ pub(super) enum Leaving {
     Open,
     OpenPath(PathBuf),
     Sample,
+    /// The template picked on the template screen.
+    Template,
     Quit,
 }
 
@@ -50,6 +53,8 @@ pub struct TandemApp {
     leaving: Option<Leaving>,
     quitting: bool,
     custom_format: Option<CustomFormat>,
+    templates: Option<templates::Picker>,
+    chosen_template: Option<Document>,
     shortcuts_open: bool,
     export_window: Option<export_window::ExportWindow>,
     export_options: export_window::ExportOptions,
@@ -80,6 +85,8 @@ impl TandemApp {
             leaving: None,
             quitting: false,
             custom_format: None,
+            templates: None,
+            chosen_template: None,
             shortcuts_open: false,
             export_window: None,
             export_options: Default::default(),
@@ -177,6 +184,7 @@ impl eframe::App for TandemApp {
         for action in actions {
             self.run(&ctx, action);
         }
+        self.template_picker(&ctx);
         self.dialogs(&ctx);
         self.export_dialog(&ctx);
 

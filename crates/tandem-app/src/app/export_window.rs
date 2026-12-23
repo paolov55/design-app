@@ -174,7 +174,7 @@ fn today() -> String {
 struct Finished {
     report: ExportReport,
     /// Text layers that went into PDF or SVG as shapes.
-    outlined: Vec<String>,
+    changed: Vec<String>,
     folder: PathBuf,
 }
 
@@ -266,7 +266,7 @@ fn run_export(
     let report = export(&boards, &request, &folder, control).map_err(|e| e.to_string())?;
     Ok(Finished {
         report,
-        outlined: builder.outlined,
+        changed: builder.changed,
         folder,
     })
 }
@@ -516,7 +516,7 @@ fn results(ui: &mut egui::Ui, finished: &Finished) {
                 }
             }
             let summary = report.summary();
-            if !summary.is_empty() || !finished.outlined.is_empty() {
+            if !summary.is_empty() || !finished.changed.is_empty() {
                 section(ui, "WHAT THE FILES DON'T KEEP, AND OTHER NOTES");
             }
             for (note, paths) in summary {
@@ -534,16 +534,14 @@ fn results(ui: &mut egui::Ui, finished: &Finished) {
                     dim(ui, format!("({count} {files})"))
                 });
             }
-            for layer in &finished.outlined {
+            for change in &finished.changed {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         RichText::new("Changed")
                             .font(theme::semibold(11.0))
                             .color(theme::LOCAL),
                     );
-                    ui.label(format!(
-                        "{layer}: its variable font became shapes in PDF and SVG"
-                    ));
+                    ui.label(change);
                 });
             }
         });

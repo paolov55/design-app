@@ -6,13 +6,16 @@ use std::sync::Arc;
 
 use design_export::Raster;
 use design_export::scene::{
-    Align, Blend as SceneBlend, Content, FontFace, ImageBox, ImageData, LineJoin, Node, Paint,
-    PathCmd, Scene, Shape, Stroke, Text, TextRun, Transform,
+    Align, Blend as SceneBlend, Content, FontFace, ImageBox, ImageData, LineCap, LineJoin, Node,
+    Paint, PathCmd, Scene, Shape, Stop, Stroke, Text, TextRun, Transform,
 };
 use tandem_core::render::layer_rect;
 use tandem_core::text::{FAKE_ITALIC_DEGREES, FontId, TextPiece};
+use tandem_core::vector_tools::stroke::{Arrowhead, StrokeStyle, render_outline};
+use tandem_core::vector_tools::{Path as VectorPath, PathEl};
 use tandem_core::{
-    Asset, Blend, Document, Format, LayerKind, Props, Rect, Rgba, TextAlign, TextEngine,
+    Asset, Blend, Cap, Document, FillStyle, Format, Gradient, GradientKind, Join, LayerKind,
+    LineStyle, Props, Rect, Rgba, StrokeAlign, TextAlign, TextEngine, outline,
 };
 
 /// Builds scenes, sharing fonts and images between formats.
@@ -20,8 +23,194 @@ use tandem_core::{
 pub(super) struct SceneBuilder {
     fonts: HashMap<FontId, Option<FontFace>>,
     images: HashMap<u64, ImageData>,
-    /// Layers whose text had to become shapes.
-    pub outlined: Vec<String>,
+    /// What had to be drawn differently to look as on screen, by layer.
+    pub changed: Vec<String>,
+}
+
+/// What paints the inside of a layer.
+enum Fill {
+    /// In page coordinates.
+    Page(Paint),
+    /// A radial gradient on a box that is not square. It is round only in the
+    /// box's own space, where the box is 1 by 1.
+    Unit(Paint),
+}
+
+/// A gradient over `area`, laid as the canvas lays it. `None` where the canvas
+/// shows the plain colour instead.
+fn gradient(gradient: &Gradient, area: Rect, opacity: f32) -> Option<Fill> {
+    let mut reached = 0.0_f32;
+    let stops: Vec<Stop> = gradient
+        .stops
+        .iter()
+        .map(|s| {
+            reached = (s.offset as f32).clamp(reached, 1.0);
+            Stop {
+                offset: reached,
+                color: with_opacity(s.color.0, opacity),
+            }
+        })
+        .collect();
+    let last = stops.last()?.color;
+    let (w, h) = (area.w.max(0.001), area.h.max(0.001));
+    let on_page = |x: f64, y: f64| (area.x + x as f32 * w, area.y + y as f32 * h);
+    Some(match gradient.kind {
+        GradientKind::Linear { from, to } => {
+            let (dx, dy) = ((to.x - from.x) as f32, (to.y - from.y) as f32);
+            let length = dx * dx + dy * dy;
+            if length <= 1e-8 {
+                return Some(Fill::Page(Paint::Solid(last)));
+            }
+            // The lines of one colour are square to the gradient in the box's
+            // own space, so on the page the end point moves with the shape of
+            // the box.
+            let (nx, ny) = (dx / (length * w), dy / (length * h));
+            let from = on_page(from.x, from.y);
+            let n = nx * nx + ny * ny;
+            Fill::Page(Paint::Linear {
+                from,
+                to: (from.0 + nx / n, from.1 + ny / n),
+                stops,
+            })
+        }
+        GradientKind::Radial { center, radius } => {
+            if radius <= 0.0 {
+                Fill::Page(Paint::Solid(last))
+            } else if (w - h).abs() < 0.5 {
+                Fill::Page(Paint::Radial {
+                    center: on_page(center.x, center.y),
+                    radius: radius as f32 * w,
+                    stops,
+                })
+            } else {
+                Fill::Unit(Paint::Radial {
+                    center: (center.x as f32, center.y as f32),
+                    radius: radius as f32,
+                    stops,
+                })
+            }
+        }
+        GradientKind::Conic { .. } => return None,
+    })
+}
+
+/// The fill of a layer whose box is `area`.
+fn fill_of(props: &Props, area: Rect) -> Option<Fill> {
+    let graded = match &props.fill_style {
+        FillStyle::Gradient(g) => gradient(g, area, props.opacity),
+        FillStyle::Solid => None,
+    };
+    graded.or_else(|| {
+        (props.fill[3] > 0).then(|| Fill::Page(with_opacity(props.fill, props.opacity).into()))
+    })
+}
+
+/// A linear gradient as seen from inside fake italic text, which is slanted
+/// around its baseline after it is painted.
+fn unslant(paint: Paint, slant: f32, baseline: f32) -> Paint {
+    let Paint::Linear { from, to, stops } = paint else {
+        return paint;
+    };
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let length = dx * dx + dy * dy;
+    let (nx, ny) = (dx / length, dy / length);
+    let offset = nx * slant * baseline - (nx * from.0 + ny * from.1);
+    let (mx, my) = (nx, ny - slant * nx);
+    let m = mx * mx + my * my;
+    let from = (-offset * mx / m, -offset * my / m);
+    Paint::Linear {
+        from,
+        to: (from.0 + mx / m, from.1 + my / m),
+        stops,
+    }
+}
+
+fn vector_commands(path: &VectorPath) -> Vec<PathCmd> {
+    let f = |v: f64| v as f32;
+    path.to_bez()
+        .elements()
+        .iter()
+        .map(|el| match *el {
+            PathEl::MoveTo(p) => PathCmd::MoveTo(f(p.x), f(p.y)),
+            PathEl::LineTo(p) => PathCmd::LineTo(f(p.x), f(p.y)),
+            PathEl::QuadTo(c, p) => PathCmd::QuadTo(f(c.x), f(c.y), f(p.x), f(p.y)),
+            PathEl::CurveTo(c, d, p) => {
+                PathCmd::CubicTo(f(c.x), f(c.y), f(d.x), f(d.y), f(p.x), f(p.y))
+            }
+            PathEl::ClosePath => PathCmd::Close,
+        })
+        .collect()
+}
+
+/// Geometry in page coordinates moved into the space where `area` is 1 by 1.
+fn into_unit(shape: &Shape, area: Rect) -> Shape {
+    let x = |v: f32| (v - area.x) / area.w;
+    let y = |v: f32| (v - area.y) / area.h;
+    match shape {
+        Shape::Ellipse { cx, cy, rx, ry } => Shape::Ellipse {
+            cx: x(*cx),
+            cy: y(*cy),
+            rx: rx / area.w,
+            ry: ry / area.h,
+        },
+        Shape::Path(commands) => Shape::Path(
+            commands
+                .iter()
+                .map(|c| match *c {
+                    PathCmd::MoveTo(a, b) => PathCmd::MoveTo(x(a), y(b)),
+                    PathCmd::LineTo(a, b) => PathCmd::LineTo(x(a), y(b)),
+                    PathCmd::QuadTo(a, b, c, d) => PathCmd::QuadTo(x(a), y(b), x(c), y(d)),
+                    PathCmd::CubicTo(a, b, c, d, e, f) => {
+                        PathCmd::CubicTo(x(a), y(b), x(c), y(d), x(e), y(f))
+                    }
+                    PathCmd::Close => PathCmd::Close,
+                })
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn filled(name: &str, shape: Shape, even_odd: bool, fill: Fill, area: Rect) -> Node {
+    let (shape, paint, transform) = match fill {
+        Fill::Page(paint) => (shape, paint, Transform::IDENTITY),
+        Fill::Unit(paint) => {
+            // A rounded corner is not round any more in the 1 by 1 space.
+            let shape = match shape {
+                Shape::Rect { x, y, w, h, radius } if radius > 0.0 => {
+                    let rect = Rect::new(x, y, w, h);
+                    let outline = outline::shape_in(LayerKind::Rect, rect, radius);
+                    Shape::Path(vector_commands(&outline))
+                }
+                Shape::Rect { x, y, w, h, .. } => Shape::Path(vec![
+                    PathCmd::MoveTo(x, y),
+                    PathCmd::LineTo(x + w, y),
+                    PathCmd::LineTo(x + w, y + h),
+                    PathCmd::LineTo(x, y + h),
+                    PathCmd::Close,
+                ]),
+                other => other,
+            };
+            let area = Transform([area.w, 0.0, 0.0, area.h, area.x, area.y]);
+            (shape, paint, area)
+        }
+    };
+    let shape = if transform.is_identity() {
+        shape
+    } else {
+        into_unit(&shape, area)
+    };
+    let mut node = Node::new(
+        name,
+        Content::Shape {
+            shape,
+            fill: Some(paint),
+            even_odd,
+            stroke: None,
+        },
+    );
+    node.transform = transform;
+    node
 }
 
 fn with_opacity(c: Rgba, opacity: f32) -> Rgba {
@@ -107,6 +296,7 @@ impl SceneBuilder {
                     &layer.name,
                     &props,
                     rect,
+                    placement.rect,
                     placement.scale,
                     pieces,
                     text,
@@ -131,6 +321,98 @@ impl SceneBuilder {
         scene
     }
 
+    fn note(&mut self, layer: &str, what: &str) {
+        let note = format!("{layer}: {what}");
+        if !self.changed.contains(&note) {
+            self.changed.push(note);
+        }
+    }
+
+    /// The line around a layer, on its own.
+    fn line_node(
+        &mut self,
+        name: &str,
+        props: &Props,
+        scale: f32,
+        shape: &Shape,
+        path: Option<&VectorPath>,
+    ) -> Option<Node> {
+        let width = props.stroke_width * scale;
+        if width <= 0.0 || props.stroke[3] == 0 {
+            return None;
+        }
+        let color = with_opacity(props.stroke, props.opacity);
+        let mut stroke = Stroke::new(color, width);
+        let mut geometry = shape.clone();
+        // `path` is there when the canvas draws the line from a path.
+        if let Some(path) = path {
+            let line: LineStyle = props.line;
+            let dash = line.dash * scale;
+            let gap = line.gap * scale;
+            stroke.cap = match line.cap {
+                Cap::Butt => LineCap::Butt,
+                Cap::Round => LineCap::Round,
+                Cap::Square => LineCap::Square,
+            };
+            stroke.join = match line.join {
+                Join::Miter => LineJoin::Miter,
+                Join::Round => LineJoin::Round,
+                Join::Bevel => LineJoin::Bevel,
+            };
+            geometry = Shape::Path(vector_commands(path));
+            // Dashes on a centred line are kept as dashes. Arrows and lines
+            // inside or outside a shape have no such setting in the files.
+            let plain_enough = line.align == StrokeAlign::Center
+                && line.start_arrow.is_none()
+                && line.end_arrow.is_none();
+            if plain_enough {
+                if dash > 0.0 {
+                    stroke.dash = vec![dash, if gap > 0.0 { gap } else { dash }];
+                }
+            } else {
+                let arrow = |kind| Arrowhead { kind, scale: 1.0 };
+                let style = StrokeStyle {
+                    cap: line.cap,
+                    join: line.join,
+                    align: line.align,
+                    dashes: if dash > 0.0 {
+                        vec![
+                            f64::from(dash),
+                            f64::from(if gap > 0.0 { gap } else { dash }),
+                        ]
+                    } else {
+                        Vec::new()
+                    },
+                    start_arrow: line.start_arrow.map(arrow),
+                    end_arrow: line.end_arrow.map(arrow),
+                    ..StrokeStyle::new(f64::from(width))
+                };
+                if let Ok(expanded) = render_outline(path, &style) {
+                    self.note(name, "its line became a shape in PDF and SVG");
+                    let expanded = VectorPath::from_bez(&expanded);
+                    return Some(Node::new(
+                        format!("{name} line"),
+                        Content::Shape {
+                            shape: Shape::Path(vector_commands(&expanded)),
+                            fill: Some(color.into()),
+                            even_odd: false,
+                            stroke: None,
+                        },
+                    ));
+                }
+            }
+        }
+        Some(Node::new(
+            format!("{name} outline"),
+            Content::Shape {
+                shape: geometry,
+                fill: None,
+                even_odd: false,
+                stroke: Some(stroke),
+            },
+        ))
+    }
+
     fn shape_node(
         &mut self,
         doc: &Document,
@@ -140,35 +422,36 @@ impl SceneBuilder {
         rect: Rect,
         scale: f32,
     ) -> Option<Node> {
-        if rect.w <= 0.0 || rect.h <= 0.0 {
-            return None;
-        }
         let Rect { x, y, w, h } = rect;
-        let shape = if kind == LayerKind::Ellipse {
-            Shape::Ellipse {
+        let radius = props.corner_radius * scale;
+        let mut even_odd = false;
+        let mut line_path = None;
+        let shape = match kind {
+            LayerKind::Path => {
+                let placed = outline::place(props.outline.as_ref()?, rect);
+                even_odd = outline::even_odd(&placed);
+                let shape = Shape::Path(vector_commands(&placed));
+                line_path = Some(placed);
+                shape
+            }
+            _ if w <= 0.0 || h <= 0.0 => return None,
+            LayerKind::Ellipse => Shape::Ellipse {
                 cx: x + w / 2.0,
                 cy: y + h / 2.0,
                 rx: w / 2.0,
                 ry: h / 2.0,
-            }
-        } else {
-            Shape::Rect {
-                x,
-                y,
-                w,
-                h,
-                radius: props.corner_radius * scale,
+            },
+            LayerKind::Rect | LayerKind::Image | LayerKind::Text => {
+                Shape::Rect { x, y, w, h, radius }
             }
         };
-        let stroke = (props.stroke_width * scale > 0.0 && props.stroke[3] > 0).then(|| {
-            Stroke::new(
-                with_opacity(props.stroke, props.opacity),
-                props.stroke_width * scale,
-            )
-        });
+        if kind != LayerKind::Path && props.line != LineStyle::default() {
+            line_path = Some(outline::shape_in(kind, rect, radius));
+        }
+        let line = self.line_node(name, props, scale, &shape, line_path.as_ref());
 
         let asset = props.asset.and_then(|id| doc.asset(id));
-        if let (LayerKind::Image, Some(asset)) = (kind, asset) {
+        let inside = if let (LayerKind::Image, Some(asset)) = (kind, asset) {
             let data = match self.images.get(&asset.id) {
                 Some(data) => data.clone(),
                 None => {
@@ -192,36 +475,38 @@ impl SceneBuilder {
             );
             image.clip = Some(shape.clone());
             image.opacity = props.opacity;
-            return Some(match stroke {
-                None => image,
-                Some(stroke) => {
-                    let outline = Node::new(
-                        format!("{name} outline"),
-                        Content::Shape {
-                            shape,
-                            fill: None,
-                            even_odd: false,
-                            stroke: Some(stroke),
-                        },
-                    );
-                    Node::new(name, Content::Group(vec![image, outline]))
-                }
-            });
-        }
+            Some(image)
+        } else {
+            fill_of(props, rect).map(|fill| filled(name, shape.clone(), even_odd, fill, rect))
+        };
 
-        let fill =
-            (props.fill[3] > 0).then(|| Paint::Solid(with_opacity(props.fill, props.opacity)));
-        (fill.is_some() || stroke.is_some()).then(|| {
-            Node::new(
-                name,
-                Content::Shape {
-                    shape,
-                    fill,
-                    even_odd: false,
-                    stroke,
-                },
-            )
-        })
+        match (inside, line) {
+            (None, None) => None,
+            (Some(mut node), None) | (None, Some(mut node)) => {
+                node.name = name.to_string();
+                Some(node)
+            }
+            (Some(mut inside), Some(line)) => {
+                // One object with a fill and a line, where the file can say so.
+                if inside.transform.is_identity()
+                    && let Content::Shape {
+                        shape: filled_shape,
+                        stroke,
+                        ..
+                    } = &mut inside.content
+                    && let Content::Shape {
+                        shape: line_shape,
+                        stroke: Some(line_stroke),
+                        ..
+                    } = &line.content
+                    && filled_shape == line_shape
+                {
+                    *stroke = Some(line_stroke.clone());
+                    return Some(inside);
+                }
+                Some(Node::new(name, Content::Group(vec![inside, line])))
+            }
+        }
     }
 
     fn font(
@@ -258,13 +543,31 @@ impl SceneBuilder {
         name: &str,
         props: &Props,
         rect: Rect,
+        area: Rect,
         scale: f32,
         pieces: Vec<TextPiece>,
         text: &TextEngine,
         fonts: &mut Vec<FontFace>,
         used: &mut HashMap<FontId, usize>,
     ) -> Option<Node> {
-        let fill = with_opacity(props.fill, props.opacity);
+        let fill = match fill_of(props, area) {
+            Some(Fill::Page(paint)) => paint,
+            // Text can't be stretched into the box's space, so the circle is
+            // sized to the box as a whole.
+            Some(Fill::Unit(Paint::Radial {
+                center,
+                radius,
+                stops,
+            })) => {
+                self.note(name, "its radial gradient is round in PDF and SVG");
+                Paint::Radial {
+                    center: (area.x + center.0 * area.w, area.y + center.1 * area.h),
+                    radius: radius * (area.w * area.h).sqrt(),
+                    stops,
+                }
+            }
+            _ => Paint::Solid([0, 0, 0, 0]),
+        };
         let outline_width = props.stroke_width * scale;
         let align = match props.align {
             TextAlign::Left => Align::Left,
@@ -280,23 +583,22 @@ impl SceneBuilder {
                 outline_width * 2.0,
             );
             stroke.join = LineJoin::Round;
-            passes.push((format!("{name} outline"), [0, 0, 0, 0], Some(stroke)));
+            let clear = Paint::Solid([0, 0, 0, 0]);
+            passes.push((format!("{name} outline"), clear, Some(stroke)));
         }
         passes.push((name.to_string(), fill, None));
 
         let mut nodes = Vec::new();
-        for (label, color, stroke) in passes {
+        for (label, paint, stroke) in passes {
             let mut runs = Vec::new();
             for piece in &pieces {
                 if let Some(path) = &piece.outline {
-                    if !self.outlined.iter().any(|n| n == name) {
-                        self.outlined.push(name.to_string());
-                    }
+                    self.note(name, "its variable font became shapes in PDF and SVG");
                     nodes.push(Node::new(
                         label.clone(),
                         Content::Shape {
                             shape: Shape::Path(path_commands(path, rect.x, rect.y)),
-                            fill: Some(color.into()),
+                            fill: Some(paint.clone()),
                             even_odd: false,
                             stroke: stroke.clone(),
                         },
@@ -314,7 +616,7 @@ impl SceneBuilder {
                     width: Some(piece.width),
                     font,
                     size: piece.size,
-                    fill: color.into(),
+                    fill: paint.clone(),
                     stroke: stroke.clone(),
                     letter_spacing: 0.0,
                     underline: false,
@@ -322,6 +624,10 @@ impl SceneBuilder {
                 };
                 if piece.fake_italic {
                     let slant = FAKE_ITALIC_DEGREES.to_radians().tan();
+                    let run = TextRun {
+                        fill: unslant(run.fill.clone(), slant, baseline),
+                        ..run
+                    };
                     let mut node = Node::new(
                         label.clone(),
                         Content::Text(Text {
@@ -371,5 +677,86 @@ mod tests {
                 assert!(note.severity != Severity::Lost, "{}", note.message);
             }
         }
+    }
+
+    #[test]
+    fn gradients_paths_and_line_styles_reach_the_files() {
+        let mut doc = sample::document();
+        let mut text = TextEngine::bundled_only();
+        let ramp = |kind| {
+            FillStyle::Gradient(Gradient {
+                kind,
+                stops: vec![
+                    tandem_core::Stop {
+                        offset: 0.0,
+                        color: tandem_core::Color([255, 0, 0, 255]),
+                    },
+                    tandem_core::Stop {
+                        offset: 1.0,
+                        color: tandem_core::Color([0, 0, 255, 255]),
+                    },
+                ],
+                spread: Default::default(),
+            })
+        };
+        let point = tandem_core::vector_tools::Point::new;
+        for layer in &mut doc.layers {
+            match layer.name.as_str() {
+                // A round glow, and a wide ellipse and rounded box whose
+                // circles the canvas stretches.
+                "Glow" | "Coffee" | "Cup" => {
+                    layer.shared.fill_style = ramp(GradientKind::Radial {
+                        center: point(0.5, 0.5),
+                        radius: 0.6,
+                    });
+                }
+                "Button" | "Headline" => {
+                    layer.shared.fill_style = ramp(GradientKind::Linear {
+                        from: point(0.0, 0.0),
+                        to: point(1.0, 1.0),
+                    });
+                }
+                "Handle" => {
+                    layer.shared.stroke = [255, 255, 255, 255];
+                    layer.shared.stroke_width = 12.0;
+                    layer.shared.line.align = StrokeAlign::Outside;
+                }
+                "Cup rim" => {
+                    layer.shared.stroke = [255, 255, 0, 255];
+                    layer.shared.stroke_width = 6.0;
+                    layer.shared.line.dash = 14.0;
+                }
+                "Steam left" => {
+                    layer.kind = LayerKind::Path;
+                    let star = tandem_core::vector_tools::shapes::Shape::Star {
+                        center: point(0.5, 0.5),
+                        outer: 0.5,
+                        inner: 0.22,
+                        points: 5,
+                        rotation_deg: 0.0,
+                        corner_radius: 0.0,
+                    };
+                    layer.shared.outline = Some(star.to_path());
+                }
+                _ => {}
+            }
+        }
+        let mut builder = SceneBuilder::default();
+        for format in &doc.formats {
+            let scene = builder.scene(&doc, format, &mut text);
+            assert!(scene.nodes.iter().any(|n| n.name == "Steam left"));
+            let pdf = to_pdf(&[&scene], "Sample", &PdfSettings::default()).unwrap();
+            let svg = to_svg(&scene, &SvgSettings::default()).unwrap();
+            for note in pdf.notes.iter().chain(&svg.notes) {
+                assert!(note.severity != Severity::Lost, "{}", note.message);
+            }
+            let svg = svg.text;
+            assert!(svg.contains("linearGradient") && svg.contains("radialGradient"));
+            assert!(svg.contains("stroke-dasharray"));
+        }
+        assert_eq!(
+            builder.changed,
+            ["Handle: its line became a shape in PDF and SVG"]
+        );
     }
 }

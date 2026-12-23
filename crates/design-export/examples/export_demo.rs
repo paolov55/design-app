@@ -1,6 +1,6 @@
 //! Export a three-format design in every file type.
 //!
-//! cargo run --release --example demo -- <out-folder> <regular.ttf|otf> <bold.ttf|otf> [cmyk.icc]
+//! cargo run --release --example export_demo -- <out-folder> <regular.ttf|otf> <bold.ttf|otf> [cmyk.icc]
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -248,7 +248,7 @@ fn scene(w: f32, h: f32, fonts: Vec<FontFace>) -> Scene {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [out, regular, bold, rest @ ..] = args.as_slice() else {
-        eprintln!("usage: demo <out-folder> <regular font> <bold font> [cmyk.icc]");
+        eprintln!("usage: export_demo <out-folder> <regular font> <bold font> [cmyk.icc]");
         std::process::exit(2);
     };
     let face = |path: &str, weight| FontFace {
