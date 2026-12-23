@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use vector_tools::Path;
+pub use vector_tools::stroke::{Align as StrokeAlign, ArrowKind, Cap, Join};
 
 /// sRGB color with straight alpha.
 pub type Rgba = [u8; 4];
@@ -50,6 +51,31 @@ impl Blend {
             Blend::SoftLight => "Soft light",
             Blend::Difference => "Difference",
         }
+    }
+}
+
+/// How the line of a shape or path is drawn. Lengths are design units.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LineStyle {
+    pub cap: Cap,
+    pub join: Join,
+    /// Inside or outside apply to closed shapes only.
+    pub align: StrokeAlign,
+    /// Dash length; 0 draws a solid line.
+    pub dash: f32,
+    pub gap: f32,
+    pub start_arrow: Option<ArrowKind>,
+    pub end_arrow: Option<ArrowKind>,
+}
+
+impl LineStyle {
+    /// Whether an ordinary centred stroke draws it.
+    pub fn is_plain(&self) -> bool {
+        self.align == StrokeAlign::Center
+            && self.dash <= 0.0
+            && self.start_arrow.is_none()
+            && self.end_arrow.is_none()
     }
 }
 
@@ -144,6 +170,7 @@ properties! {
     Align => align: TextAlign,
     LineHeight => line_height: f32,
     Outline => outline: Option<Path>,
+    Line => line: LineStyle,
 }
 
 impl Default for Props {
@@ -165,6 +192,7 @@ impl Default for Props {
             align: TextAlign::Left,
             line_height: 1.2,
             outline: None,
+            line: LineStyle::default(),
         }
     }
 }

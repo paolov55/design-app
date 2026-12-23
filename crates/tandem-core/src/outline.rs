@@ -2,11 +2,12 @@
 //! placement rectangle of each format, so it adapts and can be overridden like
 //! any other property.
 
+use vector_tools::boolean::{self, BooleanOp};
 use vector_tools::shapes::Shape;
 use vector_tools::{Affine, FillRule, Path, Rect as KRect};
 
 use crate::geom::Rect;
-use crate::model::{Document, LayerId, LayerKind};
+use crate::model::{Document, FormatId, LayerId, LayerKind};
 use crate::props::{Prop, Value};
 
 /// Smallest box side, in pixels, so that straight lines can still be resized.
@@ -59,6 +60,11 @@ fn shape_of(kind: LayerKind, rect: Rect, radius: f32) -> Path {
     ))
 }
 
+/// The outline of a rectangle or ellipse stretched over its box.
+pub(crate) fn shape_in(kind: LayerKind, rect: Rect, radius: f32) -> Path {
+    place(&shape_of(kind, rect, radius), rect)
+}
+
 /// How far two unit paths are apart, for deciding whether a format needs its
 /// own outline.
 fn differs(a: &Path, b: &Path) -> bool {
@@ -79,7 +85,130 @@ fn differs(a: &Path, b: &Path) -> bool {
     a.len() != b.len() || a.iter().zip(&b).any(|(p, q)| p.distance(*q) > 0.002)
 }
 
+/// One format's share of a combined shape.
+struct Combined {
+    format: FormatId,
+    /// Unit path and box; `None` when nothing is left in this format.
+    shape: Option<(Path, Rect)>,
+    custom: bool,
+}
+
 impl Document {
+    /// The outline a rectangle, ellipse or path layer has in a format, in its
+    /// pixels.
+    pub fn outline_in(&self, id: LayerId, format: FormatId) -> Option<Path> {
+        let layer = self.layer(id)?;
+        let p = layer.placements.get(&format)?;
+        let props = layer.props(format);
+        match layer.kind {
+            LayerKind::Path => props.outline.map(|unit| place(&unit, p.rect)),
+            LayerKind::Rect | LayerKind::Ellipse => {
+                Some(shape_in(layer.kind, p.rect, props.corner_radius * p.scale))
+            }
+            LayerKind::Text | LayerKind::Image => None,
+        }
+    }
+
+    /// The pathfinder: replaces several shapes with one path, worked out
+    /// separately in every format. Like Illustrator, "subtract" keeps the look
+    /// of the bottom shape and the others keep that of the top one.
+    pub fn combine(&mut self, ids: &[LayerId], op: BooleanOp) -> Result<LayerId, String> {
+        // Bottom to top, whatever order they were picked in.
+        let inputs: Vec<LayerId> = self
+            .layers
+            .iter()
+            .filter(|l| ids.contains(&l.id))
+            .map(|l| l.id)
+            .collect();
+        if inputs.len() < 2 {
+            return Err("Select two or more shapes to combine.".into());
+        }
+        for id in &inputs {
+            let layer = self.layer(*id).ok_or("The layer disappeared")?;
+            if layer.locked {
+                return Err(format!("{} is locked.", layer.name));
+            }
+            if matches!(layer.kind, LayerKind::Text | LayerKind::Image) {
+                return Err("Only shapes and paths can be combined.".into());
+            }
+        }
+        let keep = match op {
+            BooleanOp::Subtract => inputs[0],
+            _ => inputs[inputs.len() - 1],
+        };
+
+        // Work out every format before changing anything.
+        let mut results = Vec::new();
+        for format in &self.formats {
+            let format = format.id;
+            let visible = |id: &LayerId| self.layer(*id).is_some_and(|l| l.props(format).visible);
+            let base_hidden = op == BooleanOp::Subtract && !visible(&keep);
+            let shown: Vec<LayerId> = inputs.iter().copied().filter(visible).collect();
+            let used = if shown.is_empty() || base_hidden {
+                &inputs
+            } else {
+                &shown
+            };
+            let paths: Vec<Path> = used
+                .iter()
+                .filter_map(|id| self.outline_in(*id, format))
+                .collect();
+            let result = match op {
+                BooleanOp::Unite => boolean::unite(&paths),
+                BooleanOp::Subtract => boolean::minus_front(&paths),
+                BooleanOp::Intersect => boolean::intersect(&paths),
+                BooleanOp::Exclude => boolean::exclude(&paths),
+            }
+            .map_err(|e| format!("Those shapes could not be combined: {e}"))?;
+            let custom = inputs.iter().any(|id| {
+                self.layer(*id)
+                    .and_then(|l| l.placements.get(&format))
+                    .is_some_and(|p| p.custom)
+            });
+            results.push(Combined {
+                format,
+                shape: split(&result).filter(|_| !shown.is_empty() && !base_hidden),
+                custom,
+            });
+        }
+
+        let home = self.layer(keep).ok_or("The layer disappeared")?.home;
+        let shared = results
+            .iter()
+            .find(|r| r.format == home && r.shape.is_some())
+            .or_else(|| results.iter().find(|r| r.shape.is_some()))
+            .and_then(|r| r.shape.as_ref())
+            .map(|(unit, _)| unit.clone())
+            .ok_or("Those shapes leave nothing behind.")?;
+
+        let layer = self.layer_mut(keep).ok_or("The layer disappeared")?;
+        layer.kind = LayerKind::Path;
+        layer.shared.outline = Some(shared.clone());
+        layer.shared.corner_radius = 0.0;
+        for result in results {
+            let Some(p) = layer.placements.get_mut(&result.format) else {
+                continue;
+            };
+            p.custom = result.custom;
+            p.overrides.clear(Prop::CornerRadius);
+            p.overrides.clear(Prop::Outline);
+            p.overrides.clear(Prop::Visible);
+            let visible = result.shape.is_some();
+            if visible != layer.shared.visible {
+                p.overrides.set(Value::Visible(visible));
+            }
+            if let Some((unit, rect)) = result.shape {
+                p.rect = rect;
+                if differs(&unit, &shared) {
+                    p.overrides.set(Value::Outline(Some(unit)));
+                }
+            }
+        }
+        self.layers
+            .retain(|l| l.id == keep || !inputs.contains(&l.id));
+        Ok(keep)
+    }
+
     /// Makes a rectangle or ellipse an editable path. Each format keeps the
     /// look it had; formats whose corners come out differently get their own
     /// outline.
@@ -253,6 +382,101 @@ mod tests {
         assert!(layer.placements[&wide].overrides.has(Prop::Outline));
         let text = doc.add_layer(LayerKind::Text, feed, Rect::default(), Props::default());
         assert!(doc.convert_to_path(text).is_err());
+    }
+
+    fn square(doc: &mut Document, format: FormatId, x: f32, fill: [u8; 4]) -> LayerId {
+        doc.add_layer(
+            LayerKind::Rect,
+            format,
+            Rect::new(x, 100.0, 200.0, 200.0),
+            Props {
+                fill,
+                ..Props::default()
+            },
+        )
+    }
+
+    #[test]
+    fn combining_replaces_the_shapes_in_every_format() {
+        let mut doc = Document::new_social();
+        let (feed, story) = (doc.formats[0].id, doc.formats[1].id);
+        let red = square(&mut doc, feed, 100.0, [255, 0, 0, 255]);
+        let blue = square(&mut doc, feed, 200.0, [0, 0, 255, 255]);
+        let ids = vec![blue, red];
+        let op = BooleanOp::Unite;
+        edit(&mut doc, feed, Scope::All, Command::Combine { ids, op });
+        assert_eq!(doc.layers.len(), 1);
+        let layer = doc.layer(blue).expect("the top shape's look");
+        assert_eq!(layer.kind, LayerKind::Path);
+        assert_eq!(layer.props(feed).fill, [0, 0, 255, 255]);
+        assert_eq!(
+            rect(&doc, blue, feed),
+            Rect::new(100.0, 100.0, 300.0, 200.0)
+        );
+        assert!(layer.props(story).visible);
+        assert!(doc.outline_in(blue, story).is_some());
+    }
+
+    #[test]
+    fn a_format_where_nothing_is_left_hides_the_result() {
+        let mut doc = Document::new_social();
+        let (feed, story) = (doc.formats[0].id, doc.formats[1].id);
+        let below = square(&mut doc, feed, 100.0, [255, 0, 0, 255]);
+        let above = square(&mut doc, feed, 200.0, [0, 0, 255, 255]);
+        // Move them apart in the story only.
+        edit(
+            &mut doc,
+            story,
+            Scope::Format,
+            Command::SetRect {
+                id: above,
+                rect: Rect::new(700.0, 900.0, 200.0, 200.0),
+            },
+        );
+        let ids = vec![below, above];
+        let op = BooleanOp::Intersect;
+        edit(&mut doc, feed, Scope::All, Command::Combine { ids, op });
+        let layer = &doc.layers[0];
+        assert!(layer.props(feed).visible);
+        assert!(!layer.props(story).visible);
+        assert_eq!(rect(&doc, layer.id, feed).w, 100.0);
+    }
+
+    #[test]
+    fn combining_refuses_text_and_changes_nothing() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let shape = square(&mut doc, feed, 100.0, [255, 0, 0, 255]);
+        let text = doc.add_layer(LayerKind::Text, feed, Rect::default(), Props::default());
+        assert!(doc.combine(&[shape, text], BooleanOp::Unite).is_err());
+        assert_eq!(doc.layers.len(), 2);
+    }
+
+    #[test]
+    fn dashed_lines_leave_gaps() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let line = Path::new(vec![Subpath::polyline(
+            [(100.0, 500.0), (900.0, 500.0)],
+            false,
+        )]);
+        let (unit, rect) = split(&line).unwrap();
+        let mut props = Props {
+            outline: Some(unit),
+            fill: [0, 0, 0, 0],
+            stroke: [0, 0, 0, 255],
+            stroke_width: 20.0,
+            ..Props::default()
+        };
+        props.line.dash = 100.0;
+        props.line.gap = 100.0;
+        doc.add_layer(LayerKind::Path, feed, rect, props);
+        let mut text = crate::text::TextEngine::bundled_only();
+        let picture = crate::render::render_format(&doc, feed, &mut text, 1.0).unwrap();
+        let dark = |x| picture.pixel(x, 500).unwrap().red() < 128;
+        assert!(dark(150));
+        assert!(!dark(250));
+        assert!(dark(350));
     }
 
     #[test]

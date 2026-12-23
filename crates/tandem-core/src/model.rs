@@ -278,6 +278,8 @@ impl Document {
         props.font_size /= scale;
         props.stroke_width /= scale;
         props.corner_radius /= scale;
+        props.line.dash /= scale;
+        props.line.gap /= scale;
         let mut placements = BTreeMap::new();
         placements.insert(
             home,

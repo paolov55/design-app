@@ -1,6 +1,8 @@
 //! The menu bar.
 
 use eframe::egui::{self, Align, Layout, RichText, vec2};
+use tandem_core::vector_tools::arrange::Axis;
+use tandem_core::vector_tools::boolean::BooleanOp;
 
 use crate::canvas::Canvas;
 use crate::editor::Editor;
@@ -83,6 +85,27 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                 act(ui, "Hide or show", "Ctrl+Shift+H", selected, Action::Hide);
                 act(ui, "Lock or unlock", "Ctrl+Shift+L", selected, Action::Lock);
                 act(ui, "Convert to path", "", selected, Action::ConvertToPath);
+                let combine = editor.can_combine();
+                ui.menu_button("Pathfinder", |ui| {
+                    for (label, op) in [
+                        ("Unite", BooleanOp::Unite),
+                        ("Subtract front", BooleanOp::Subtract),
+                        ("Intersect", BooleanOp::Intersect),
+                        ("Exclude overlap", BooleanOp::Exclude),
+                    ] {
+                        act(ui, label, "", combine, Action::Combine(op));
+                    }
+                });
+                for (label, horizontal) in [("Flip horizontal", true), ("Flip vertical", false)] {
+                    act(ui, label, "", selected, Action::Flip { horizontal });
+                }
+                let several = editor.selection.len() > 2;
+                for (label, axis) in [
+                    ("Distribute horizontally", Axis::Horizontal),
+                    ("Distribute vertically", Axis::Vertical),
+                ] {
+                    act(ui, label, "", several, Action::Distribute(axis));
+                }
                 ui.separator();
                 act(ui, "Reset to shared", "", selected, Action::ResetToShared);
                 act(ui, "Apply to all formats", "", selected, Action::ApplyToAll);
