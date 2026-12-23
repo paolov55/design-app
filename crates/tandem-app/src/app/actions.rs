@@ -76,6 +76,7 @@ impl TandemApp {
             Action::ToggleSnapping => self.canvas.snapping = !self.canvas.snapping,
             Action::TogglePanels => self.show_panels = !self.show_panels,
             Action::Shortcuts => self.shortcuts_open = true,
+            Action::Assistant => self.ai.open = !self.ai.open,
             Action::CustomFormat => {
                 self.custom_format = Some(CustomFormat {
                     name: "Custom".into(),
