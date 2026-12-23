@@ -62,6 +62,7 @@ pub enum Action {
     ConvertToPath,
     Combine(BooleanOp),
     Reshape(PathOp),
+    Blend,
     Flip { horizontal: bool },
     Distribute(Axis),
     ResetToShared,

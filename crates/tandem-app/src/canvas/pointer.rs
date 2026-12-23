@@ -93,9 +93,13 @@ impl Canvas {
                     editor.say("Draw inside a format.");
                 }
             }
-            Tool::Node | Tool::Pen | Tool::Line | Tool::Pencil | Tool::Polygon | Tool::Star => {
-                self.begin_vector(editor, pos, modifiers)
-            }
+            Tool::Node
+            | Tool::Pen
+            | Tool::Line
+            | Tool::Pencil
+            | Tool::Polygon
+            | Tool::Star
+            | Tool::Knife => self.begin_vector(editor, pos, modifiers),
             Tool::Move | Tool::Image | Tool::Hand => self.begin_move(editor, pos, under, modifiers),
         }
     }

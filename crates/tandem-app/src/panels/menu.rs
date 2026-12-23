@@ -104,6 +104,8 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                         act(ui, label, "", combine, Action::Combine(op));
                     }
                 });
+                let blend = editor.blend_ends().is_some();
+                act(ui, "Blend", "", blend, Action::Blend);
                 ui.menu_button("Path", |ui| {
                     let offset = editor.offset;
                     for (label, op) in [
