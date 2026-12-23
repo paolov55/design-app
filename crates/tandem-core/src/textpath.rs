@@ -89,7 +89,11 @@ impl Document {
         let lines: Vec<_> = self
             .formats
             .iter()
-            .filter_map(|f| Some((f.id, split(&self.outline_in(path, f.id)?)?)))
+            .filter_map(|f| {
+                let line = split(&self.outline_in(path, f.id)?)?;
+                let turned = shape.placements.get(&f.id)?.rotation;
+                Some((f.id, line, turned))
+            })
             .collect();
         let shared = lines
             .iter()
@@ -104,11 +108,12 @@ impl Document {
             path: shared.clone(),
             ..OnPath::default()
         };
-        for (format, (unit, rect)) in lines {
+        for (format, (unit, rect), turned) in lines {
             let Some(p) = layer.placements.get_mut(&format) else {
                 continue;
             };
             p.rect = rect;
+            p.rotation = turned;
             p.overrides.clear(Prop::OnPath);
             // Rounding alone must not count as a change.
             if differs(&unit, &shared) {
@@ -234,5 +239,17 @@ mod tests {
         let (mut doc, words, circle) = setup();
         assert!(doc.text_on_path(circle, words).is_err());
         assert_eq!(doc.layers.len(), 2);
+    }
+
+    #[test]
+    fn the_text_turns_with_the_shape_it_takes_over() {
+        let (mut doc, words, circle) = setup();
+        let feed = doc.formats[0].id;
+        doc.set_rotation(circle, feed, Scope::All, 90.0);
+        doc.text_on_path(words, circle).unwrap();
+        assert_eq!(doc.layer(words).unwrap().placements[&feed].rotation, 90.0);
+        let (left, _, right, _) = ink(&doc);
+        // What ran over the top now runs down the right side.
+        assert!(left > 540 && right > 840, "{left} {right}");
     }
 }

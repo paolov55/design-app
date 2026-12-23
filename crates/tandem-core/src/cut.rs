@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use vector_tools::{Affine, Path, Point, boolean, effects};
 
-use crate::geom::Rect;
+use crate::geom::{Rect, wrap_degrees};
 use crate::model::{Document, FormatId, LayerId, LayerKind, Scope};
 use crate::outline::{place, split};
 use crate::props::{Color, Prop, Props, Value};
@@ -86,11 +86,18 @@ impl Document {
         scope: Scope,
     ) -> Result<Option<Vec<Shapes>>, String> {
         let layer = self.layer(id).ok_or("The layer disappeared")?;
-        let Some(here) = layer.placements.get(&format).map(|p| p.rect) else {
+        let Some((here, angle)) = layer.placements.get(&format).map(|p| (p.rect, p.rotation))
+        else {
             return Ok(None);
         };
+        // Outlines are stored upright, so turn the blade back onto them.
+        let (cx, cy) = here.center();
+        let upright = blade.transformed(Affine::rotate_about(
+            -f64::from(angle).to_radians(),
+            Point::new(f64::from(cx), f64::from(cy)),
+        ));
         // The blade relative to the layer's box, to carry it to other formats.
-        let unit_blade = blade.transformed(
+        let unit_blade = upright.transformed(
             Affine::scale_non_uniform(
                 1.0 / f64::from(here.w.max(1.0)),
                 1.0 / f64::from(here.h.max(1.0)),
@@ -179,12 +186,18 @@ impl Document {
         let formats = self.formats_in(format, scope);
         let mut shapes: Vec<Shapes> = vec![Vec::new(); steps as usize];
         let mut looks: Vec<HashMap<FormatId, Props>> = vec![HashMap::new(); steps as usize];
+        let mut angles: Vec<HashMap<FormatId, f32>> = vec![HashMap::new(); steps as usize];
         for &f in &formats {
             let (Some(a), Some(b)) = (self.outline_in(from, f), self.outline_in(to, f)) else {
                 continue;
             };
             let props = |id| self.layer(id).map(|l| l.props(f)).unwrap_or_default();
             let (start, end): (Props, Props) = (props(from), props(to));
+            let angle = |id| {
+                let placement = self.layer(id).and_then(|l| l.placements.get(&f));
+                placement.map_or(0.0, |p| p.rotation)
+            };
+            let (turned, turn) = (angle(from), wrap_degrees(angle(to) - angle(from)));
             let between = effects::blend(&a, &b, steps);
             if between.len() != steps as usize {
                 return Err("Those two shapes cannot be blended.".into());
@@ -207,6 +220,7 @@ impl Document {
                 look.stroke_width = number(start.stroke_width, end.stroke_width);
                 look.opacity = number(start.opacity, end.opacity);
                 looks[k].insert(f, look);
+                angles[k].insert(f, wrap_degrees(turned + turn * t as f32));
                 shapes[k].push((f, split(path)));
             }
         }
@@ -221,11 +235,21 @@ impl Document {
             .min()
             .ok_or("The layer disappeared")?;
         let mut added = Vec::new();
-        for (k, (results, looks)) in shapes.into_iter().zip(looks).enumerate() {
+        for (k, ((results, looks), angles)) in shapes.into_iter().zip(looks).zip(angles).enumerate()
+        {
             let name = format!("Blend {}", k + 1);
             let id = self.copy_layer(from, name, below + 1 + k, format, scope)?;
+            // The boxes are already where they belong, so stand the copy up
+            // while storing them and turn it afterwards.
+            let layer = self.layer_mut(id).ok_or("The layer disappeared")?;
+            for p in layer.placements.values_mut() {
+                p.rotation = 0.0;
+            }
             self.apply_shapes(id, format, scope, results)?;
             let layer = self.layer_mut(id).ok_or("The layer disappeared")?;
+            for (f, p) in layer.placements.iter_mut() {
+                p.rotation = angles.get(f).copied().unwrap_or(0.0);
+            }
             let shared = looks
                 .get(&layer.home)
                 .or_else(|| looks.values().next())
@@ -334,6 +358,37 @@ mod tests {
             doc.layer(id).unwrap().placements[&feed].rect.w.round(),
             100.0
         );
+    }
+
+    #[test]
+    fn the_knife_and_blend_respect_turned_shapes() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let a = square(&mut doc, 100.0, [0, 0, 0, 255]);
+        let b = square(&mut doc, 700.0, [0, 0, 0, 255]);
+        doc.set_rotation(b, feed, Scope::All, 90.0);
+        let blend = Command::Blend {
+            from: a,
+            to: b,
+            steps: 1,
+        };
+        let middle = apply(&mut doc, Scope::All, blend).unwrap()[0];
+        let placement = &doc.layer(middle).unwrap().placements[&feed];
+        assert_eq!(placement.rotation, 45.0);
+        assert_eq!(placement.rect.x.round(), 400.0);
+
+        // A square standing on its corner: a cut just inside its tip.
+        doc.set_rotation(a, feed, Scope::All, 45.0);
+        let knife = Command::Knife {
+            ids: vec![a],
+            blade: Box::new(down(80.0)),
+        };
+        let tip = apply(&mut doc, Scope::All, knife).unwrap()[0];
+        let rects = [a, tip].map(|id| doc.layer(id).unwrap().placements[&feed].rect);
+        let shown: Vec<Rect> = rects.iter().map(|r| r.turned_bounds(45.0)).collect();
+        let left = shown.iter().map(|r| r.x).fold(f32::MAX, f32::min);
+        // The pieces still cover the same ground on screen.
+        assert!((left - 58.6).abs() < 2.0, "{shown:?}");
     }
 
     #[test]
