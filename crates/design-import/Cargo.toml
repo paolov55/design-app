@@ -1,0 +1,17 @@
+[package]
+name = "design-import"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+base64 = "0.23"
+flate2 = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff", "bmp"] }
+roxmltree = "0.21"
+serde = { version = "1", features = ["derive"], optional = true }
+simplecss = "0.2"
+svgtypes = "0.16"
+thiserror = "2"
+
+[features]
+serde = ["dep:serde"]
