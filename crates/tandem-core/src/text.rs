@@ -112,6 +112,29 @@ impl TextEngine {
         lines as f32 * line
     }
 
+    /// The text as one line of separate glyphs: each one's advance width and
+    /// its outline from the left end of its baseline.
+    pub fn glyphs(&mut self, props: &Props, size: f32) -> Vec<(f32, Option<Path>)> {
+        let mut line = props.clone();
+        line.text = props.text.replace(['\r', '\n'], " ");
+        line.align = TextAlign::Left;
+        let buffer = self.layout(&line, size, 1.0e6);
+        let mut glyphs = Vec::new();
+        for run in buffer.layout_runs() {
+            for glyph in run.glyphs {
+                let key = glyph.physical((0.0, 0.0), 1.0).cache_key;
+                let x = glyph.font_size * glyph.x_offset;
+                let y = glyph.y - glyph.font_size * glyph.y_offset;
+                let mut path = PathBuilder::new();
+                if let Some(commands) = self.swash.get_outline_commands(&mut self.fonts, key) {
+                    add_outline(&mut path, commands, x, y);
+                }
+                glyphs.push((glyph.w, path.finish()));
+            }
+        }
+        glyphs
+    }
+
     /// Outline of the text, relative to the top left corner of its box.
     pub fn path(&mut self, props: &Props, size: f32, width: f32) -> Option<Path> {
         let buffer = self.layout(props, size, width);
@@ -124,21 +147,26 @@ impl TextEngine {
                 let Some(commands) = self.swash.get_outline_commands(&mut self.fonts, key) else {
                     continue;
                 };
-                // Font outlines point up, the canvas points down.
-                for command in commands {
-                    match command {
-                        Command::MoveTo(p) => path.move_to(x + p.x, y - p.y),
-                        Command::LineTo(p) => path.line_to(x + p.x, y - p.y),
-                        Command::QuadTo(c, p) => path.quad_to(x + c.x, y - c.y, x + p.x, y - p.y),
-                        Command::CurveTo(a, b, p) => {
-                            path.cubic_to(x + a.x, y - a.y, x + b.x, y - b.y, x + p.x, y - p.y)
-                        }
-                        Command::Close => path.close(),
-                    }
-                }
+                add_outline(&mut path, commands, x, y);
             }
         }
         path.finish()
+    }
+}
+
+/// Adds a glyph outline with its origin at `x`, `y`.
+fn add_outline(path: &mut PathBuilder, commands: &[Command], x: f32, y: f32) {
+    // Font outlines point up, the canvas points down.
+    for command in commands {
+        match *command {
+            Command::MoveTo(p) => path.move_to(x + p.x, y - p.y),
+            Command::LineTo(p) => path.line_to(x + p.x, y - p.y),
+            Command::QuadTo(c, p) => path.quad_to(x + c.x, y - c.y, x + p.x, y - p.y),
+            Command::CurveTo(a, b, p) => {
+                path.cubic_to(x + a.x, y - a.y, x + b.x, y - b.y, x + p.x, y - p.y)
+            }
+            Command::Close => path.close(),
+        }
     }
 }
 

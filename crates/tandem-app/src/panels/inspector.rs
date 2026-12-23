@@ -386,6 +386,7 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::Italic => "Italic",
         Prop::Align => "Alignment",
         Prop::Outline => "Shape",
+        Prop::OnPath => "Text path",
         Prop::Line => "Line style",
         Prop::FillStyle => "Gradient",
         Prop::LineHeight => "Line height",
@@ -505,6 +506,9 @@ fn layer_inspector(
         });
     }
 
+    if editor.text_and_path().is_some() && ui.button("Put text on path").clicked() {
+        actions.push(Action::TextOnPath);
+    }
     if editor.blend_ends().is_some() {
         ui.horizontal(|ui| {
             ui.add(
@@ -537,14 +541,14 @@ fn layer_inspector(
         });
         pair(ui, |a, b| {
             moved |= field(a, "W", &mut w, 1.0..=20000.0, false, "");
-            if layer.kind == LayerKind::Text {
+            if layer.kind == LayerKind::Text && !props.is_on_path() {
                 b.add_enabled_ui(false, |b| field(b, "H", &mut h, 1.0..=20000.0, false, ""));
             } else {
                 moved |= field(b, "H", &mut h, 1.0..=20000.0, false, "");
             }
         });
         if moved {
-            let height = if layer.kind == LayerKind::Text {
+            let height = if layer.kind == LayerKind::Text && !props.is_on_path() {
                 placed.h
             } else {
                 h
@@ -684,6 +688,30 @@ fn layer_inspector(
                 }
             }
         });
+    }
+
+    if props.is_on_path() {
+        ui.separator();
+        heading(ui, "On path");
+        let mut on_path = props.on_path.clone();
+        let mut offset = on_path.offset * 100.0;
+        if field(
+            ui,
+            "Position",
+            &mut offset,
+            -100.0..=100.0,
+            over(Prop::OnPath),
+            "%",
+        ) {
+            on_path.offset = offset / 100.0;
+        }
+        ui.checkbox(&mut on_path.flip, "Flip to the other side");
+        if on_path != props.on_path {
+            editor.set_selected(Value::OnPath(on_path));
+        }
+        if ui.button("Release from path").clicked() {
+            actions.push(Action::ReleaseTextPath);
+        }
     }
 
     if layer.kind == LayerKind::Text {

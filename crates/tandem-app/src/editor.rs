@@ -266,6 +266,54 @@ impl Editor {
         None
     }
 
+    /// The selected text layer and shape, if text can be put on that shape.
+    pub fn text_and_path(&self) -> Option<(LayerId, LayerId)> {
+        let [a, b] = self.selection[..] else {
+            return None;
+        };
+        let kind = |id| self.doc.layer(id).map(|l| l.kind);
+        let shape = |k| {
+            matches!(
+                k,
+                Some(LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path)
+            )
+        };
+        match (kind(a), kind(b)) {
+            (Some(LayerKind::Text), k) if shape(k) => Some((a, b)),
+            (k, Some(LayerKind::Text)) if shape(k) => Some((b, a)),
+            _ => None,
+        }
+    }
+
+    pub fn put_text_on_path(&mut self) {
+        let Some((text, path)) = self.text_and_path() else {
+            self.say("Select one text layer and one shape or path.");
+            return;
+        };
+        self.run_step([Command::TextOnPath { text, path }]);
+        if self.doc.layer(path).is_none() {
+            self.selection = vec![text];
+            self.note_shared_only("Text on a path");
+        }
+    }
+
+    pub fn release_text_from_path(&mut self) {
+        let format = self.active;
+        let commands: Vec<Command> = self
+            .selection
+            .iter()
+            .filter(|id| {
+                self.doc
+                    .layer(**id)
+                    .is_some_and(|l| l.props(format).is_on_path())
+            })
+            .map(|id| Command::ReleaseTextPath { id: *id })
+            .collect();
+        if !commands.is_empty() {
+            self.run_step(commands);
+        }
+    }
+
     /// Clips the selection (see `Command::SetClipped`) or releases it.
     pub fn set_clipped(&mut self, clipped: bool) {
         let ids = self.selection.clone();
@@ -832,6 +880,15 @@ fn covers(
         );
         return near.contains(x, y) && path_hit(layer, format, r, x, y, reach);
     }
+    if layer.kind == LayerKind::Text {
+        let props = layer.props(format);
+        if props.is_on_path() {
+            // Letters stand outside the line's box.
+            let size = props.font_size * layer.placements.get(&format).map_or(1.0, |p| p.scale);
+            let around = Rect::new(r.x - size, r.y - size, r.w + size * 2.0, r.h + size * 2.0);
+            return around.contains(x, y);
+        }
+    }
     if !r.contains(x, y) {
         return false;
     }
@@ -989,6 +1046,37 @@ mod tests {
         assert_eq!(e.hit(format, 120.0, 200.0), Some(mask));
         e.toggle_clipped();
         assert_eq!(e.hit(format, 450.0, 200.0), Some(photo));
+    }
+
+    #[test]
+    fn text_takes_over_the_selected_shape_and_stays_clickable() {
+        let mut e = editor();
+        let shape = e
+            .add_layer(
+                LayerKind::Ellipse,
+                Rect::new(200.0, 300.0, 400.0, 400.0),
+                Props::default(),
+            )
+            .unwrap();
+        let words = e
+            .add_layer(
+                LayerKind::Text,
+                Rect::new(0.0, 0.0, 300.0, 60.0),
+                Props {
+                    text: "Hello".into(),
+                    font_size: 60.0,
+                    ..Props::default()
+                },
+            )
+            .unwrap();
+        e.selection = vec![shape, words];
+        e.put_text_on_path();
+        assert_eq!(e.selection, vec![words]);
+        assert_eq!(e.doc.layers.len(), 1);
+        // Just above the circle's box, where the letters are.
+        assert_eq!(e.hit(e.active, 400.0, 270.0), Some(words));
+        e.release_text_from_path();
+        assert!(!e.doc.layer(words).unwrap().props(e.active).is_on_path());
     }
 
     #[test]

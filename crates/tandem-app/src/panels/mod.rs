@@ -63,6 +63,8 @@ pub enum Action {
     Combine(BooleanOp),
     Reshape(PathOp),
     Blend,
+    TextOnPath,
+    ReleaseTextPath,
     ClipMask,
     ReleaseMask,
     ToggleMask,

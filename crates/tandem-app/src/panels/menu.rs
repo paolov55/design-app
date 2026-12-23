@@ -92,6 +92,15 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                 ui.separator();
                 act(ui, "Hide or show", "Ctrl+Shift+H", selected, Action::Hide);
                 act(ui, "Lock or unlock", "Ctrl+Shift+L", selected, Action::Lock);
+                let pair = editor.text_and_path().is_some();
+                act(ui, "Put text on path", "", pair, Action::TextOnPath);
+                act(
+                    ui,
+                    "Release text from path",
+                    "",
+                    selected,
+                    Action::ReleaseTextPath,
+                );
                 act(
                     ui,
                     "Make clipping mask",

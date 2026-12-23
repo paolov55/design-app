@@ -61,6 +61,8 @@ impl TandemApp {
             Action::Combine(op) => self.editor.combine_selected(op),
             Action::Reshape(op) => self.editor.reshape_selected(op),
             Action::Blend => self.editor.blend_selected(),
+            Action::TextOnPath => self.editor.put_text_on_path(),
+            Action::ReleaseTextPath => self.editor.release_text_from_path(),
             Action::ClipMask => self.editor.set_clipped(true),
             Action::ReleaseMask => self.editor.set_clipped(false),
             Action::ToggleMask => self.editor.toggle_clipped(),
