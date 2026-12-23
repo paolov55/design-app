@@ -35,6 +35,7 @@ pub(crate) struct Laid {
     pub rect: Rect,
     /// Pixels per design unit, as in `Placement::scale`.
     pub scale: f32,
+    pub rotation: f32,
 }
 
 thread_local! {
@@ -120,7 +121,8 @@ pub(crate) fn layout(
         return BTreeMap::new();
     };
     let mut ids = Vec::new();
-    let mut scales = Vec::new();
+    // Scale and rotation of each element in the source.
+    let mut turns = Vec::new();
     let mut elements = Vec::new();
     for layer in &doc.layers {
         let Some(placement) = layer.placements.get(&source) else {
@@ -162,7 +164,7 @@ pub(crate) fn layout(
             _ => engine::ElementKind::Shape,
         };
         ids.push(layer.id);
-        scales.push(placement.scale);
+        turns.push((placement.scale, placement.rotation));
         elements.push(engine::Element::new(layer.id.to_string(), rect, kind));
     }
     let design = engine::Design {
@@ -175,9 +177,9 @@ pub(crate) fn layout(
     };
     let adapted = engine::adapt_with(&design, &engine_format(target), options);
     ids.into_iter()
-        .zip(scales)
+        .zip(turns)
         .zip(adapted.placements)
-        .filter_map(|((id, scale), p)| {
+        .filter_map(|((id, (scale, rotation)), p)| {
             let r = p.rect;
             let ok = [r.x, r.y, r.w, r.h, p.scale].iter().all(|v| v.is_finite());
             ok.then(|| {
@@ -187,6 +189,7 @@ pub(crate) fn layout(
                     Laid {
                         rect,
                         scale: scale * p.scale,
+                        rotation,
                     },
                 )
             })
@@ -199,6 +202,7 @@ impl Laid {
         crate::model::Placement {
             rect: self.rect,
             scale: self.scale,
+            rotation: self.rotation,
             custom: false,
             overrides: Overrides::default(),
         }
