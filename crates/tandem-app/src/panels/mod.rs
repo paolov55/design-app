@@ -78,6 +78,7 @@ pub enum Action {
     TogglePanels,
     Shortcuts,
     CustomFormat,
+    Assistant,
 }
 
 /// Widget state that is not part of the document.

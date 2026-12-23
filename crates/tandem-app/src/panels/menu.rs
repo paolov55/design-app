@@ -181,6 +181,7 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                 };
                 act(ui, snap, "", true, Action::ToggleSnapping);
                 act(ui, "Show or hide panels", "Tab", true, Action::TogglePanels);
+                act(ui, "AI assistant", "", true, Action::Assistant);
             });
             ui.menu_button("Help", |ui| {
                 act(ui, "Keyboard shortcuts", "", true, Action::Shortcuts);
@@ -196,6 +197,9 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
             .min_size(vec2(92.0, 28.0));
             if ui.add(export).clicked() {
                 actions.push(Action::ExportAll);
+            }
+            if ui.button("Ask AI").clicked() {
+                actions.push(Action::Assistant);
             }
             let mark = if editor.dirty { "  •" } else { "" };
             let space = ui.available_width();
