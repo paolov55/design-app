@@ -316,14 +316,17 @@ fn layout(
         }
     }
 
-    // Design margin: how close to the canvas edges the source puts content.
+    // Design margin: how close to the canvas edges the source puts content. A
+    // band reaches the sides on purpose, so only its height counts.
     let cap = 0.12 * source.width.min(source.height);
     let mut margin = (cap, cap);
     let mut any = false;
     for (i, c) in classes.iter().enumerate() {
         if matches!(c, Class::Flow | Class::Pinned) {
             let b = ctx.bounds(i);
-            margin.0 = margin.0.min(b.x).min(source.width - b.right()).max(0.0);
+            if !classify::is_band(ctx.design, i) {
+                margin.0 = margin.0.min(b.x).min(source.width - b.right()).max(0.0);
+            }
             margin.1 = margin.1.min(b.y).min(source.height - b.bottom()).max(0.0);
             any = true;
         }
@@ -346,29 +349,42 @@ fn layout(
     // content region is what they leave free.
     let mut src_region = source.canvas();
     let mut tgt_region = target.canvas();
-    let mut panels: Vec<(usize, Rect)> = Vec::new();
+    let mut panels: Vec<Panel> = Vec::new();
+    let mut ground: Option<usize> = None;
     // Space between each panel and the content next to it, keyed by the side of
     // the content region the panel borders.
     let mut src_gap = Insets::new(margin.1, margin.0, margin.1, margin.0);
     let mut tgt_gap = Insets::new(tgt_margin.1, tgt_margin.0, tgt_margin.1, tgt_margin.0);
     for (i, c) in classes.iter().enumerate() {
-        let Class::Panel(edge) = *c else { continue };
+        let (edge, holds_content) = match *c {
+            Class::Panel(edge) => (edge, false),
+            Class::Ground(edge) => (edge, true),
+            _ => continue,
+        };
         let r = ctx.el(i).rect;
-        let placed = panel_rect(ctx, r, edge, need);
-        src_region = shrink(src_region, r, edge);
-        tgt_region = shrink(tgt_region, placed.0, placed.1);
-        if let Some(c) = content {
-            let (space, limit) = match edge {
-                Edge::Top => (c.y - r.bottom(), margin.1),
-                Edge::Bottom => (r.y - c.bottom(), margin.1),
-                Edge::Left => (c.x - r.right(), margin.0),
-                Edge::Right => (r.x - c.right(), margin.0),
-            };
-            let space = space.clamp(0.0, limit.max(0.0));
-            *side(&mut src_gap, edge) = space;
-            // A panel that turned sideways keeps the ordinary margin.
-            if placed.1 == edge {
-                *side(&mut tgt_gap, edge) = space * ctx.base;
+        // Two panels that tile the source canvas still tile the target.
+        let placed = panels
+            .iter()
+            .find_map(|p| complement(ctx, p, r, edge))
+            .unwrap_or_else(|| panel_rect(ctx, r, edge, need));
+        if holds_content {
+            ground = Some(panels.len());
+        } else {
+            src_region = shrink(src_region, r, edge);
+            tgt_region = shrink(tgt_region, placed.0, placed.1);
+            if let Some(c) = content {
+                let (space, limit) = match edge {
+                    Edge::Top => (c.y - r.bottom(), margin.1),
+                    Edge::Bottom => (r.y - c.bottom(), margin.1),
+                    Edge::Left => (c.x - r.right(), margin.0),
+                    Edge::Right => (r.x - c.right(), margin.0),
+                };
+                let space = space.clamp(0.0, limit.max(0.0));
+                *side(&mut src_gap, edge) = space;
+                // A panel that turned sideways keeps the ordinary margin.
+                if placed.1 == edge {
+                    *side(&mut tgt_gap, edge) = space * ctx.base;
+                }
             }
         }
         slots[i] = Some(Slot {
@@ -377,7 +393,16 @@ fn layout(
             lines: None,
             scale: ctx.base,
         });
-        panels.push((i, placed.0));
+        panels.push(Panel {
+            source: r,
+            edge,
+            placed: placed.0,
+            placed_edge: placed.1,
+        });
+    }
+    if let Some(g) = ground {
+        src_region = overlap_rect(src_region, panels[g].source);
+        tgt_region = overlap_rect(tgt_region, panels[g].placed);
     }
 
     let mut src_frame = inset_region(
@@ -395,15 +420,19 @@ fn layout(
     // Content closer to an edge than the margin still has to sit inside the frame.
     for (i, c) in classes.iter().enumerate() {
         if matches!(c, Class::Flow) {
-            src_frame = src_frame.union(&ctx.bounds(i));
+            let mut b = ctx.bounds(i);
+            if classify::is_band(ctx.design, i) {
+                (b.x, b.w) = (src_frame.x, 0.0);
+            }
+            src_frame = src_frame.union(&b);
         }
     }
 
-    for (p, (panel, placed)) in panels.iter().enumerate() {
+    for (p, panel) in panels.iter().enumerate() {
         let children: Vec<usize> = (0..classes.len())
             .filter(|&i| classes[i] == Class::PanelChild(p))
             .collect();
-        place_in_panel(ctx, ctx.el(*panel).rect, *placed, &children, slots);
+        place_in_panel(ctx, panel.source, panel.placed, &children, slots);
     }
 
     for (i, c) in classes.iter().enumerate() {
@@ -420,22 +449,36 @@ fn layout(
     let mut flow_src = src_frame;
     let mut flow_tgt = tgt_frame;
     let mut obstacles = Vec::new();
-    for (i, c) in classes.iter().enumerate() {
-        if *c != Class::Pinned {
-            continue;
-        }
-        let slot = pinned(ctx, i, src_frame, tgt_frame);
-        slots[i] = Some(slot);
-        obstacles.push(slot.rect);
-        reserve(ctx, i, slot.rect, &flow_items, &mut flow_src, &mut flow_tgt);
+    let pinned_items: Vec<usize> = (0..classes.len())
+        .filter(|&i| classes[i] == Class::Pinned)
+        .collect();
+    for cluster in classify::cluster(ctx.design, &pinned_items) {
+        let (bounds, placed) = pinned(ctx, &cluster, src_frame, tgt_frame, slots);
+        obstacles.push(placed);
+        reserve(
+            ctx,
+            bounds,
+            placed,
+            &flow_items,
+            &mut flow_src,
+            &mut flow_tgt,
+        );
     }
     // Vertical space that hidden elements leave behind closes up.
     let hidden: Vec<(f32, f32)> = (0..classes.len())
         .filter(|&i| classes[i] == Class::Hidden)
         .map(|i| (ctx.bounds(i).y, ctx.bounds(i).bottom()))
         .collect();
+    // Where the subject of a full-canvas photo sits, if there is one.
+    let backdrop = classes
+        .iter()
+        .enumerate()
+        .find_map(|(i, c)| match (c, &ctx.el(i).kind) {
+            (Class::Background, ElementKind::Image(img)) => Some(img.focal.0),
+            _ => None,
+        });
 
-    flow::run(
+    let arrangement = flow::run(
         ctx,
         flow::Input {
             items: &flow_items,
@@ -444,10 +487,160 @@ fn layout(
             open: tgt_frame,
             obstacles: &obstacles,
             hidden: &hidden,
+            region: tgt_region,
+            backdrop,
         },
         slots,
         warnings,
-    )
+    );
+
+    // Elements on a panel edge go last, so they can avoid what is there.
+    for (p, panel) in panels.iter().enumerate() {
+        let items: Vec<usize> = (0..classes.len())
+            .filter(|&i| classes[i] == Class::Seam(p))
+            .collect();
+        for cluster in classify::cluster(ctx.design, &items) {
+            place_on_seam(ctx, panel, &cluster, &classes, slots);
+        }
+    }
+    arrangement
+}
+
+/// A panel in the source and where it went.
+struct Panel {
+    source: Rect,
+    edge: Edge,
+    placed: Rect,
+    placed_edge: Edge,
+}
+
+fn complement(ctx: &Ctx<'_>, other: &Panel, r: Rect, edge: Edge) -> Option<(Rect, Edge)> {
+    let source = &ctx.design.format;
+    let t = ctx.target;
+    let tol = 0.01 * source.width.min(source.height);
+    let tiles = match (other.edge, edge) {
+        (Edge::Top, Edge::Bottom) => (other.source.bottom() - r.y).abs() <= tol,
+        (Edge::Bottom, Edge::Top) => (r.bottom() - other.source.y).abs() <= tol,
+        (Edge::Left, Edge::Right) => (other.source.right() - r.x).abs() <= tol,
+        (Edge::Right, Edge::Left) => (r.right() - other.source.x).abs() <= tol,
+        _ => false,
+    };
+    let o = other.placed;
+    tiles.then(|| match other.placed_edge {
+        Edge::Top => (
+            Rect::new(0.0, o.bottom(), t.width, t.height - o.bottom()),
+            Edge::Bottom,
+        ),
+        Edge::Bottom => (Rect::new(0.0, 0.0, t.width, o.y), Edge::Top),
+        Edge::Left => (
+            Rect::new(o.right(), 0.0, t.width - o.right(), t.height),
+            Edge::Right,
+        ),
+        Edge::Right => (Rect::new(0.0, 0.0, o.x, t.height), Edge::Left),
+    })
+}
+
+/// Keeps a sticker straddling the same panel edge, sliding it along that edge
+/// if it would cover something.
+fn place_on_seam(
+    ctx: &Ctx<'_>,
+    panel: &Panel,
+    cluster: &[usize],
+    classes: &[Class],
+    slots: &mut [Option<Slot>],
+) {
+    let source = &ctx.design.format;
+    let t = ctx.target;
+    let safe = t.safe_rect();
+    let Some(b) = cluster
+        .iter()
+        .map(|&i| ctx.bounds(i))
+        .reduce(|a, b| a.union(&b))
+    else {
+        return;
+    };
+    let (at, horizontal) = classify::inner_edge(panel.source, panel.edge);
+    let (to, to_horizontal) = classify::inner_edge(panel.placed, panel.placed_edge);
+    let k = ctx
+        .base
+        .min(safe.w / b.w.max(1.0))
+        .min(safe.h / b.h.max(1.0));
+    let (w, h) = (b.w * k, b.h * k);
+    let (across, along, from_len) = if horizontal {
+        (b.cy() - at, b.cx(), source.width)
+    } else {
+        (b.cx() - at, b.cy(), source.height)
+    };
+    let len = if to_horizontal { t.width } else { t.height };
+    let flipped = horizontal != to_horizontal;
+    let preferred = if (along - from_len / 2.0).abs() < 0.06 * from_len {
+        len / 2.0
+    } else if along < from_len / 2.0 {
+        along * k
+    } else if flipped {
+        // The far end of a sideways seam is where the copy ends up.
+        (from_len - along) * k
+    } else {
+        len - (from_len - along) * k
+    };
+    let (half, lo, hi) = if to_horizontal {
+        (w / 2.0, safe.x, safe.right())
+    } else {
+        (h / 2.0, safe.y, safe.bottom())
+    };
+    // Toward the panel's own side, away from what is written beside it.
+    let out = match panel.placed_edge {
+        Edge::Top | Edge::Left => -1.0,
+        Edge::Bottom | Edge::Right => 1.0,
+    };
+    let rect_at = |pos: f32, shift: f32| {
+        let pos = pos.clamp(lo + half, (hi - half).max(lo + half));
+        let cross = to + across * k + shift * out;
+        let (cx, cy) = if to_horizontal {
+            (pos, cross.clamp(h / 2.0, (t.height - h / 2.0).max(h / 2.0)))
+        } else {
+            (cross.clamp(w / 2.0, (t.width - w / 2.0).max(w / 2.0)), pos)
+        };
+        Rect::new(cx - w / 2.0, cy - h / 2.0, w, h)
+    };
+    let blocked = |r: Rect| {
+        classes.iter().enumerate().any(|(i, c)| {
+            if !matches!(
+                c,
+                Class::Flow | Class::Pinned | Class::PanelChild(_) | Class::Constrained
+            ) {
+                return false;
+            }
+            // What the sticker mostly covered to begin with, it may cover.
+            let other = ctx.bounds(i);
+            let meant = other.intersection_area(&b) > 0.25 * other.area().min(b.area());
+            !meant && slots[i].is_some_and(|s| r.intersection_area(&s.rect) > 1.0)
+        })
+    };
+    // Slide along the edge first, then lean away from the text.
+    let thickness = if to_horizontal { h } else { w };
+    let step = 0.04 * len;
+    let rect = (0..=25)
+        .flat_map(|n| {
+            [0.0, 0.25, 0.5].into_iter().flat_map(move |lean| {
+                let shift = lean * thickness;
+                let slide = n as f32 * step;
+                [(preferred + slide, shift), (preferred - slide, shift)]
+            })
+        })
+        .map(|(pos, shift)| (rect_at(pos, shift), (pos - preferred).abs() + 2.0 * shift))
+        .filter(|(r, _)| !blocked(*r))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map_or_else(|| rect_at(preferred, 0.0), |(r, _)| r);
+    for &i in cluster {
+        let e = ctx.el(i).rect;
+        slots[i] = Some(ctx.uniform_slot(
+            i,
+            rect.cx() + (e.cx() - b.cx()) * k,
+            rect.cy() + (e.cy() - b.cy()) * k,
+            k,
+        ));
+    }
 }
 
 fn shrink(region: Rect, panel: Rect, edge: Edge) -> Rect {
@@ -540,7 +733,7 @@ fn place_in_panel(
 ) {
     let from = overlap_rect(source_panel, ctx.design.format.safe_rect());
     let to = overlap_rect(target_panel, ctx.target.safe_rect());
-    for cluster in flow::cluster(ctx, children) {
+    for cluster in classify::cluster(ctx.design, children) {
         let b = cluster
             .iter()
             .map(|&i| ctx.bounds(i))
@@ -593,8 +786,19 @@ fn guess_anchor(center: f32, len: f32) -> u8 {
     }
 }
 
-fn pinned(ctx: &Ctx<'_>, i: usize, src: Rect, tgt: Rect) -> Slot {
-    let b = ctx.bounds(i);
+/// Places one pinned cluster and returns its bounds before and after.
+fn pinned(
+    ctx: &Ctx<'_>,
+    cluster: &[usize],
+    src: Rect,
+    tgt: Rect,
+    slots: &mut [Option<Slot>],
+) -> (Rect, Rect) {
+    let b = cluster
+        .iter()
+        .map(|&i| ctx.bounds(i))
+        .reduce(|a, b| a.union(&b))
+        .unwrap_or_default();
     let source = &ctx.design.format;
     let k = ctx.base.min(tgt.w / b.w).min(tgt.h / b.h);
     let (w, h) = (b.w * k, b.h * k);
@@ -604,19 +808,22 @@ fn pinned(ctx: &Ctx<'_>, i: usize, src: Rect, tgt: Rect) -> Slot {
     let y = anchored(ay, b.y, b.h, (src.y, src.h), (tgt.y, tgt.h), k, h);
     let x = x.clamp(0.0, (ctx.target.width - w).max(0.0));
     let y = y.clamp(0.0, (ctx.target.height - h).max(0.0));
-    ctx.uniform_slot(i, x + w / 2.0, y + h / 2.0, k)
+    for &i in cluster {
+        let e = ctx.el(i).rect;
+        slots[i] = Some(ctx.uniform_slot(i, x + (e.cx() - b.x) * k, y + (e.cy() - b.y) * k, k));
+    }
+    (b, Rect::new(x, y, w, h))
 }
 
 /// Shrinks the flow frames so that the flow does not run into a pinned element.
 fn reserve(
     ctx: &Ctx<'_>,
-    i: usize,
+    b: Rect,
     placed: Rect,
     flow_items: &[usize],
     src: &mut Rect,
     tgt: &mut Rect,
 ) {
-    let b = ctx.bounds(i);
     let h = ctx.design.format.height;
     let tol = 0.005 * h;
     let k = placed.h / b.h.max(1.0);
@@ -745,7 +952,11 @@ fn check(ctx: &Ctx<'_>, placements: &[Placement], warnings: &mut Vec<Warning>) {
             placements[i].visible
                 && matches!(
                     classes[i],
-                    Class::Flow | Class::Pinned | Class::Constrained | Class::PanelChild(_)
+                    Class::Flow
+                        | Class::Pinned
+                        | Class::Constrained
+                        | Class::PanelChild(_)
+                        | Class::Seam(_)
                 )
         })
         .collect();
@@ -773,9 +984,10 @@ fn check(ctx: &Ctx<'_>, placements: &[Placement], warnings: &mut Vec<Warning>) {
         for &j in &content[n + 1..] {
             let (a, b) = (&placements[i], &placements[j]);
             let now = a.rect.intersection_area(&b.rect);
-            if now > 0.02 * a.rect.area().min(b.rect.area())
-                && ctx.bounds(i).intersection_area(&ctx.bounds(j)) <= 0.0
-            {
+            let (was_a, was_b) = (ctx.bounds(i), ctx.bounds(j));
+            let share = now / a.rect.area().min(b.rect.area()).max(1.0);
+            let was = was_a.intersection_area(&was_b) / was_a.area().min(was_b.area()).max(1.0);
+            if (was <= 0.0 && share > 0.02) || share > was + 0.25 {
                 warnings.push(Warning::NewOverlap {
                     a: a.id.clone(),
                     b: b.id.clone(),

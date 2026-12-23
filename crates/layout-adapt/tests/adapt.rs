@@ -440,3 +440,118 @@ fn survives_degenerate_input() {
         .is_empty()
     );
 }
+
+fn shape(id: &str, rect: Rect) -> Element {
+    Element::new(id, rect, ElementKind::Shape)
+}
+
+/// A 1080 by 1350 post over a plain background.
+fn post(elements: Vec<Element>) -> Design {
+    let mut all = vec![shape("bg", Rect::new(0.0, 0.0, 1080.0, 1350.0))];
+    all.extend(elements);
+    Design {
+        format: presets::instagram_post(),
+        elements: all,
+    }
+}
+
+fn left_text(id: &str, rect: Rect, content: &str, size: f32) -> Element {
+    let mut e = text(id, rect, content, size);
+    if let ElementKind::Text(t) = &mut e.kind {
+        t.align = TextAlign::Left;
+    }
+    e
+}
+
+#[test]
+fn sticker_stays_on_the_edge_it_straddles() {
+    let design = post(vec![
+        image("photo", Rect::new(0.0, 0.0, 1080.0, 760.0)),
+        shape("panel", Rect::new(0.0, 760.0, 1080.0, 590.0)),
+        left_text(
+            "title",
+            Rect::new(72.0, 900.0, 800.0, 130.0),
+            "Open day",
+            100.0,
+        ),
+        shape("sticker", Rect::new(830.0, 660.0, 200.0, 200.0)),
+    ]);
+    for format in [presets::instagram_story(), presets::youtube_thumbnail()] {
+        let a = adapt(&design, &format);
+        let (photo, sticker) = (rect(&a, "photo"), rect(&a, "sticker"));
+        let unit = format.width.min(format.height) / 1080.0;
+        assert!(sticker.w > 120.0 * unit, "{}: {sticker:?}", format.id);
+        // Part of it is on the photo and part of it is off.
+        let on_photo = sticker.intersection_area(&photo) / sticker.area();
+        assert!(
+            (0.1..0.99).contains(&on_photo),
+            "{}: {sticker:?} {photo:?}",
+            format.id
+        );
+    }
+}
+
+#[test]
+fn labelled_band_keeps_spanning_the_canvas() {
+    let design = post(vec![
+        text(
+            "title",
+            Rect::new(90.0, 200.0, 900.0, 240.0),
+            "Half price",
+            200.0,
+        ),
+        shape("band", Rect::new(0.0, 900.0, 1080.0, 130.0)),
+        text(
+            "label",
+            Rect::new(240.0, 940.0, 600.0, 50.0),
+            "WINTER SALE",
+            40.0,
+        ),
+    ]);
+    for format in [presets::instagram_story(), presets::youtube_thumbnail()] {
+        let a = adapt(&design, &format);
+        let (band, label) = (rect(&a, "band"), rect(&a, "label"));
+        assert!(band.x.abs() < 1.0 && (band.w - format.width).abs() < 1.0);
+        assert!(inside(band, label), "{}: {label:?} {band:?}", format.id);
+    }
+}
+
+#[test]
+fn accent_bar_stays_beside_its_paragraph() {
+    let design = post(vec![
+        shape("bar", Rect::new(72.0, 700.0, 6.0, 190.0)),
+        left_text(
+            "body",
+            Rect::new(108.0, 700.0, 860.0, 190.0),
+            "A long paragraph about owls that wraps over several lines and \
+             keeps going so that a narrower box needs more of them.",
+            34.0,
+        ),
+    ]);
+    for format in [presets::instagram_story(), presets::youtube_thumbnail()] {
+        let a = adapt(&design, &format);
+        let (bar, body) = (rect(&a, "bar"), rect(&a, "body"));
+        assert!(bar.right() <= body.x, "{}: {bar:?} {body:?}", format.id);
+        assert!((bar.y - body.y).abs() < 2.0);
+        assert!((bar.bottom() - body.bottom()).abs() < 4.0);
+    }
+}
+
+#[test]
+fn low_card_moves_aside_on_a_wide_photo() {
+    let design = post(vec![
+        image("photo", Rect::new(0.0, 0.0, 1080.0, 1350.0)),
+        shape("card", Rect::new(60.0, 900.0, 960.0, 390.0)),
+        left_text(
+            "title",
+            Rect::new(110.0, 960.0, 860.0, 100.0),
+            "Meet the cub",
+            80.0,
+        ),
+    ]);
+    let format = presets::youtube_thumbnail();
+    let a = adapt(&design, &format);
+    let card = rect(&a, "card");
+    assert!(card.w <= 0.5 * format.width, "{card:?}");
+    assert!(card.x > 0.5 * format.width || card.right() < 0.5 * format.width);
+}
