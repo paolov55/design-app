@@ -1,0 +1,12 @@
+[package]
+name = "tandem-templates"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+image.workspace = true
+layout-adapt = { path = "../layout-adapt" }
+tandem-core = { path = "../tandem-core" }
+
+[dev-dependencies]
+tiny-skia.workspace = true

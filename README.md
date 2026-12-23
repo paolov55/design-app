@@ -29,6 +29,7 @@ O ellipse, H or Space pan, Z zoom, Ctrl (Cmd on macOS) + Z, C, V, D, Alt+drag to
 | `crates/tandem-core` | Document model, commands, adaptation, renderer, file format, export |
 | `crates/tandem-app` | The `tandem` program: window, canvas, panels, shortcuts |
 | `crates/tandem-icons` | Icons and app icon |
+| `crates/tandem-templates` | Starter designs, each laid out in five formats |
 | `crates/layout-adapt` | Lays a design out in another format (no UI, no app types) |
 | `assets/fonts` | Bundled fonts (Inter, Poppins, Anton, DM Serif Display; SIL Open Font License) |
 
