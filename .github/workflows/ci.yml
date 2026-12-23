@@ -23,9 +23,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS minutes cost the most on a private repository, so pull requests
-        # skip the Intel Mac.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-2025","macos-26"]' || '["windows-2025","macos-26","macos-15-intel"]') }}
+        # A Mac minute costs about six times a Windows minute, so the Intel Mac
+        # is only tested when the workflow is started by hand. The installer and
+        # release builds still compile for it.
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["windows-2025","macos-26","macos-15-intel"]' || '["windows-2025","macos-26"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

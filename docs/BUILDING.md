@@ -56,8 +56,8 @@ Until the signing in [SIGNING.md](SIGNING.md) is set up:
 
 | Workflow | Runs on | Does |
 |---|---|---|
-| `ci.yml` | pull requests | format, lint and test on Windows and Apple silicon |
-| `ci.yml` | `main`, manual | the same plus Intel Mac |
+| `ci.yml` | pull requests, `main` | format, lint and test on Windows and Apple silicon |
+| `ci.yml` | manual | the same plus Intel Mac |
 | `package.yml` | changes to packaging, manual | builds and tries both installers |
 | `release.yml` | a tag `v*` | builds both installers into a draft release |
 
