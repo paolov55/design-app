@@ -15,11 +15,17 @@ pub fn tool_rail(
 ) {
     let tools = [
         Some((Tool::Move, Icon::Move, "Move (V)")),
+        Some((Tool::Node, Icon::DirectSelect, "Edit points (A)")),
         Some((Tool::Format, Icon::Format, "Format (F)")),
         None,
         Some((Tool::Text, Icon::Text, "Text (T)")),
+        Some((Tool::Pen, Icon::Pen, "Pen (P)")),
+        Some((Tool::Pencil, Icon::Pencil, "Pencil (Shift+P)")),
+        Some((Tool::Line, Icon::Line, "Line (L)")),
         Some((Tool::Rect, Icon::Rectangle, "Rectangle (R or M)")),
         Some((Tool::Ellipse, Icon::Ellipse, "Ellipse (O)")),
+        Some((Tool::Polygon, Icon::Polygon, "Polygon")),
+        Some((Tool::Star, Icon::Star, "Star")),
         Some((Tool::Image, Icon::Image, "Place image (Ctrl+Shift+K)")),
         None,
         Some((Tool::Hand, Icon::Hand, "Hand (H, or hold Space)")),

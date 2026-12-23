@@ -1,12 +1,17 @@
 //! Editing state and commands, independent of the widgets that trigger them.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
+use tandem_core::outline;
 use tandem_core::render::layer_rect;
+use tandem_core::vector_tools::arrange::{Axis, distribute_spacing};
+use tandem_core::vector_tools::boolean::BooleanOp;
+use tandem_core::vector_tools::{self, Affine, Point, Rect as PathRect};
 use tandem_core::{
-    Asset, Clip, Command, Document, FormatId, History, LayerId, LayerKind, Props, Rect, Scope,
-    Target, TextEngine, Value, command, io,
+    Asset, Clip, Command, Document, FormatId, History, LayerId, LayerKind, PathOp, Props, Rect,
+    Scope, Target, TextEngine, Value, command, io,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,6 +22,13 @@ pub enum Tool {
     Rect,
     Ellipse,
     Image,
+    /// Edits the anchors and handles of a path.
+    Node,
+    Pen,
+    Line,
+    Pencil,
+    Polygon,
+    Star,
     Hand,
     Zoom,
 }
@@ -31,6 +43,25 @@ pub enum Align {
     Bottom,
 }
 
+/// What the polygon and star tools draw next.
+#[derive(Clone, Copy, Debug)]
+pub struct ShapeSettings {
+    pub sides: u32,
+    pub points: u32,
+    /// Inner radius of a star as a fraction of the outer one.
+    pub inner: f32,
+}
+
+impl Default for ShapeSettings {
+    fn default() -> Self {
+        ShapeSettings {
+            sides: 6,
+            points: 5,
+            inner: 0.5,
+        }
+    }
+}
+
 /// Offset of pasted and duplicated layers, in design units.
 const PASTE_OFFSET: f32 = 24.0;
 
@@ -42,6 +73,11 @@ pub struct Editor {
     pub active: FormatId,
     pub scope: Scope,
     pub tool: Tool,
+    pub shape: ShapeSettings,
+    /// Distance for "offset path", in design units.
+    pub offset: f32,
+    /// How close to a thin path a click has to be, in format pixels.
+    pub reach: f32,
     pub path: Option<PathBuf>,
     pub dirty: bool,
     /// Changes whenever the document does, to know when to draw again.
@@ -63,6 +99,9 @@ impl Editor {
             active,
             scope: Scope::All,
             tool: Tool::Move,
+            shape: ShapeSettings::default(),
+            offset: 20.0,
+            reach: 6.0,
             path: None,
             dirty: false,
             revision: 1,
@@ -205,6 +244,19 @@ impl Editor {
             let Some(r) = layer_rect(&mut self.text, layer, format) else {
                 continue;
             };
+            if layer.kind == LayerKind::Path {
+                let reach = self.reach;
+                let near = Rect::new(
+                    r.x - reach,
+                    r.y - reach,
+                    r.w + reach * 2.0,
+                    r.h + reach * 2.0,
+                );
+                if near.contains(x, y) && path_hit(layer, format, r, x, y, reach) {
+                    return Some(layer.id);
+                }
+                continue;
+            }
             if !r.contains(x, y) {
                 continue;
             }
@@ -254,6 +306,175 @@ impl Editor {
         Some(id)
     }
 
+    /// The geometry of a path layer as placed in a format, in its pixels.
+    pub fn placed_path(&self, id: LayerId, format: FormatId) -> Option<vector_tools::Path> {
+        let layer = self.doc.layer(id)?;
+        if layer.kind != LayerKind::Path {
+            return None;
+        }
+        let rect = layer.placements.get(&format)?.rect;
+        let unit = layer.props(format).outline?;
+        Some(outline::place(&unit, rect))
+    }
+
+    /// Adds a path drawn in the pixels of the active format.
+    pub fn add_path(&mut self, path: &vector_tools::Path, props: Props) -> Option<LayerId> {
+        let (unit, rect) = outline::split(path)?;
+        let props = Props {
+            outline: Some(unit),
+            ..props
+        };
+        self.add_layer(LayerKind::Path, rect, props)
+    }
+
+    /// Turns the selected rectangles and ellipses into editable paths.
+    pub fn convert_selected_to_path(&mut self) {
+        let shapes: Vec<_> = self
+            .selection
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.doc.layer(*id).is_some_and(|l| {
+                    !l.locked && matches!(l.kind, LayerKind::Rect | LayerKind::Ellipse)
+                })
+            })
+            .map(|id| Command::ConvertToPath { id })
+            .collect();
+        if shapes.is_empty() {
+            self.say("Only rectangles and ellipses can become paths.");
+        } else {
+            self.run_step(shapes);
+        }
+    }
+
+    /// Whether the selection is something the pathfinder accepts.
+    pub fn can_combine(&self) -> bool {
+        self.selection.len() > 1
+            && self.selection.iter().all(|id| {
+                self.doc.layer(*id).is_some_and(|l| {
+                    !l.locked && !matches!(l.kind, LayerKind::Text | LayerKind::Image)
+                })
+            })
+    }
+
+    pub fn combine_selected(&mut self, op: BooleanOp) {
+        let ids = self.selection.clone();
+        let made = self.run_step([Command::Combine { ids, op }]);
+        if !made.is_empty() {
+            self.selection = made;
+            self.note_shared_only("Combining shapes");
+        }
+    }
+
+    /// Offsets, outlines, simplifies or distorts the selected shapes, as one
+    /// undo step. The results become the selection.
+    pub fn reshape_selected(&mut self, op: PathOp) {
+        let commands: Vec<Command> = self
+            .unlocked_selection()
+            .into_iter()
+            .filter(|id| {
+                self.doc
+                    .layer(*id)
+                    .is_some_and(|l| !matches!(l.kind, LayerKind::Text | LayerKind::Image))
+            })
+            .map(|id| Command::Reshape { id, op })
+            .collect();
+        if commands.is_empty() {
+            self.say("Select a shape or path first.");
+            return;
+        }
+        let made = self.run_step(commands);
+        if !made.is_empty() {
+            self.selection = made;
+        }
+    }
+
+    /// Makes the gaps between the selected layers equal; the outer two stay.
+    pub fn distribute(&mut self, axis: Axis) {
+        let format = self.active;
+        let ids = self.unlocked_selection();
+        let shown: Vec<(LayerId, Rect)> = ids
+            .into_iter()
+            .filter_map(|id| Some((id, self.rect(id, format)?)))
+            .collect();
+        if shown.len() < 3 {
+            self.say("Select three or more layers to space them evenly.");
+            return;
+        }
+        let boxes: Vec<PathRect> = shown
+            .iter()
+            .map(|(_, r)| {
+                PathRect::new(
+                    f64::from(r.x),
+                    f64::from(r.y),
+                    f64::from(r.right()),
+                    f64::from(r.bottom()),
+                )
+            })
+            .collect();
+        let moves = distribute_spacing(&boxes, axis, None, None);
+        let commands: Vec<Command> = shown
+            .iter()
+            .zip(moves)
+            .map(|((id, _), by)| Command::Translate {
+                id: *id,
+                dx: by.x as f32,
+                dy: by.y as f32,
+            })
+            .collect();
+        self.run_step(commands);
+    }
+
+    /// Mirrors the selected paths about their own centres.
+    pub fn flip(&mut self, horizontal: bool) {
+        let format = self.active;
+        let commands: Vec<Command> = self
+            .unlocked_selection()
+            .into_iter()
+            .filter_map(|id| {
+                let path = self.placed_path(id, format)?;
+                let centre = path.bounds()?.center().to_vec2();
+                let mirror = if horizontal {
+                    Affine::scale_non_uniform(-1.0, 1.0)
+                } else {
+                    Affine::scale_non_uniform(1.0, -1.0)
+                };
+                let about = Affine::translate(centre) * mirror * Affine::translate(-centre);
+                Some(Command::SetOutline {
+                    id,
+                    path: Box::new(path.transformed(about)),
+                })
+            })
+            .collect();
+        if commands.is_empty() {
+            self.say("Flip works on paths. Use Object > Convert to path first.");
+        } else {
+            self.run_step(commands);
+        }
+    }
+
+    /// Puts another picture in the selected image layers.
+    pub fn replace_selected_image(&mut self, asset: Asset) {
+        let asset = Arc::new(asset);
+        let commands: Vec<_> = self
+            .selection
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.doc
+                    .layer(*id)
+                    .is_some_and(|l| !l.locked && l.kind == LayerKind::Image)
+            })
+            .map(|id| Command::ReplaceImage {
+                id,
+                asset: asset.clone(),
+            })
+            .collect();
+        if !commands.is_empty() {
+            self.run_step(commands);
+        }
+    }
+
     /// Places an image in the active format, centred on `center` if given.
     pub fn add_image(
         &mut self,
@@ -274,18 +495,12 @@ impl Editor {
         let title = Path::new(name)
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned());
-        // The image and its layer undo together.
         self.commit();
         let target = self.target();
-        let asset = self.change(|doc, _| doc.add_asset(asset));
         let created = self.change(|doc, _| {
-            Command::AddLayer {
-                kind: LayerKind::Image,
+            Command::AddImage {
+                asset: Arc::new(asset),
                 rect,
-                props: Box::new(Props {
-                    asset: Some(asset),
-                    ..Props::default()
-                }),
                 name: title,
             }
             .apply(doc, target)
@@ -519,6 +734,29 @@ impl Editor {
     }
 }
 
+/// Whether a point is on the fill or the line of a path layer.
+fn path_hit(
+    layer: &tandem_core::Layer,
+    format: FormatId,
+    rect: Rect,
+    x: f32,
+    y: f32,
+    reach: f32,
+) -> bool {
+    let props = layer.props(format);
+    let Some(unit) = &props.outline else {
+        return false;
+    };
+    let path = outline::place(unit, rect);
+    let at = Point::new(f64::from(x), f64::from(y));
+    if props.has_fill() && path.contains(at) {
+        return true;
+    }
+    let scale = layer.placements.get(&format).map_or(1.0, |p| p.scale);
+    let grab = f64::from(reach.max(props.stroke_width * scale / 2.0));
+    path.nearest(at).is_some_and(|n| n.distance <= grab)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -557,6 +795,43 @@ mod tests {
         let layer = e.doc.layer(id).unwrap();
         assert!(layer.props(e.doc.formats[0].id).visible);
         assert!(!layer.props(e.doc.formats[1].id).visible);
+    }
+
+    #[test]
+    fn flip_and_distribute_act_on_the_selection() {
+        let mut e = editor();
+        let line = vector_tools::Path::from_svg("M 100 100 L 300 200").unwrap();
+        let id = e.add_path(&line, Props::default()).unwrap();
+        e.flip(true);
+        let path = e.placed_path(id, e.active).unwrap();
+        assert_eq!(path.subpaths[0].anchors[0].pos.x.round(), 300.0);
+
+        let ids: Vec<LayerId> = [0.0, 120.0, 600.0]
+            .into_iter()
+            .map(|x| {
+                let at = Rect::new(x, 400.0, 100.0, 100.0);
+                e.add_layer(LayerKind::Rect, at, Props::default()).unwrap()
+            })
+            .collect();
+        e.selection = ids.clone();
+        e.distribute(Axis::Horizontal);
+        assert_eq!(e.rect(ids[1], e.active).unwrap().x, 300.0);
+        e.combine_selected(BooleanOp::Unite);
+        assert_eq!(e.selection, vec![ids[2]]);
+        assert_eq!(e.doc.layers.len(), 2);
+        e.undo();
+        assert_eq!(e.doc.layers.len(), 4);
+    }
+
+    #[test]
+    fn path_operations_select_their_results() {
+        let mut e = editor();
+        let id = rect(&mut e);
+        e.reshape_selected(PathOp::Offset { distance: 10.0 });
+        assert_eq!(e.doc.layers.len(), 2);
+        assert_ne!(e.selection, vec![id]);
+        e.undo();
+        assert_eq!(e.doc.layers.len(), 1);
     }
 
     #[test]

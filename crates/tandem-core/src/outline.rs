@@ -1,0 +1,848 @@
+//! Path layers: their geometry is stored in a unit box and stretched over the
+//! placement rectangle of each format, so it adapts and can be overridden like
+//! any other property.
+
+use serde::{Deserialize, Serialize};
+use vector_tools::boolean::{self, BooleanOp};
+use vector_tools::effects::{pucker_bloat, roughen, twirl, zig_zag};
+use vector_tools::offset::offset;
+use vector_tools::shapes::Shape;
+use vector_tools::simplify::{SimplifyOptions, add_midpoints, simplify, smooth};
+use vector_tools::stroke::{Arrowhead, Join, StrokeStyle, outline};
+use vector_tools::{Affine, FillRule, Path, Rect as KRect};
+
+use crate::geom::Rect;
+use crate::model::{Document, FormatId, LayerId, LayerKind, Scope};
+use crate::props::{FillStyle, LineStyle, Prop, Props, Value};
+
+/// Smallest box side, in pixels, so that straight lines can still be resized.
+const MIN_SIDE: f64 = 1.0;
+
+/// Splits a path in format pixels into its unit-box form and its box.
+pub fn split(path: &Path) -> Option<(Path, Rect)> {
+    if !path.is_finite() {
+        return None;
+    }
+    let mut b = path.bounds()?;
+    if b.width() < MIN_SIDE {
+        b = b.inflate((MIN_SIDE - b.width()) / 2.0, 0.0);
+    }
+    if b.height() < MIN_SIDE {
+        b = b.inflate(0.0, (MIN_SIDE - b.height()) / 2.0);
+    }
+    let unit = path.transformed(
+        Affine::scale_non_uniform(1.0 / b.width(), 1.0 / b.height())
+            * Affine::translate((-b.x0, -b.y0)),
+    );
+    let rect = Rect::new(
+        b.x0 as f32,
+        b.y0 as f32,
+        b.width() as f32,
+        b.height() as f32,
+    );
+    Some((unit, rect))
+}
+
+/// The stored unit-box path stretched over `rect`.
+pub fn place(unit: &Path, rect: Rect) -> Path {
+    unit.transformed(
+        Affine::translate((f64::from(rect.x), f64::from(rect.y)))
+            * Affine::scale_non_uniform(f64::from(rect.w), f64::from(rect.h)),
+    )
+}
+
+/// The outline of a rectangle or ellipse layer as drawn in one box.
+fn shape_of(kind: LayerKind, rect: Rect, radius: f32) -> Path {
+    let r = KRect::new(0.0, 0.0, f64::from(rect.w), f64::from(rect.h));
+    let shape = match kind {
+        LayerKind::Ellipse => Shape::ellipse(r),
+        _ => Shape::rounded_rectangle(r, f64::from(radius)),
+    };
+    let path = shape.to_path();
+    path.transformed(Affine::scale_non_uniform(
+        1.0 / r.width().max(MIN_SIDE),
+        1.0 / r.height().max(MIN_SIDE),
+    ))
+}
+
+/// The outline of a rectangle or ellipse stretched over its box.
+pub(crate) fn shape_in(kind: LayerKind, rect: Rect, radius: f32) -> Path {
+    place(&shape_of(kind, rect, radius), rect)
+}
+
+/// How far two unit paths are apart, for deciding whether a format needs its
+/// own outline.
+fn differs(a: &Path, b: &Path) -> bool {
+    let points = |p: &Path| {
+        p.subpaths
+            .iter()
+            .flat_map(|s| &s.anchors)
+            .flat_map(|a| {
+                [
+                    a.pos,
+                    a.handle_in.unwrap_or(a.pos),
+                    a.handle_out.unwrap_or(a.pos),
+                ]
+            })
+            .collect::<Vec<_>>()
+    };
+    let (a, b) = (points(a), points(b));
+    a.len() != b.len() || a.iter().zip(&b).any(|(p, q)| p.distance(*q) > 0.002)
+}
+
+/// Something done to the geometry of a shape or path. Lengths are design
+/// units, so each format gets them at its own size.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum PathOp {
+    /// A new shape `distance` outside the old one (inside if negative).
+    Offset {
+        distance: f32,
+    },
+    /// Turns the line into a filled shape.
+    OutlineStroke,
+    /// Fewer points for the same shape, within `tolerance`.
+    Simplify {
+        tolerance: f32,
+    },
+    /// Softer corners.
+    Smooth,
+    /// A point in the middle of every segment.
+    AddPoints,
+    ZigZag {
+        size: f32,
+        ridges: u32,
+        smooth: bool,
+    },
+    /// Random jitter; `detail` is points per 100 units.
+    Roughen {
+        size: f32,
+        detail: f32,
+        seed: u64,
+    },
+    /// From -1 (points out) to 1 (sides out).
+    PuckerBloat {
+        amount: f32,
+    },
+    Twirl {
+        degrees: f32,
+    },
+}
+
+impl PathOp {
+    fn check(&self) -> Result<(), String> {
+        let ok = match *self {
+            PathOp::Offset { distance } => distance.is_finite() && distance != 0.0,
+            PathOp::Simplify { tolerance } => tolerance.is_finite() && tolerance > 0.0,
+            PathOp::ZigZag { size, ridges, .. } => size.is_finite() && (1..=100).contains(&ridges),
+            PathOp::Roughen { size, detail, .. } => {
+                size.is_finite() && detail > 0.0 && detail <= 100.0
+            }
+            PathOp::PuckerBloat { amount } => amount.is_finite() && amount.abs() <= 1.0,
+            PathOp::Twirl { degrees } => degrees.is_finite(),
+            PathOp::OutlineStroke | PathOp::Smooth | PathOp::AddPoints => true,
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err("Those values are out of range.".into())
+        }
+    }
+
+    fn run(&self, path: &Path, props: &Props, scale: f32) -> vector_tools::Result<Path> {
+        let length = |v: f32| f64::from(v * scale);
+        Ok(match *self {
+            PathOp::Offset { distance } => offset(path, length(distance), Join::Miter, 4.0)?,
+            PathOp::OutlineStroke => {
+                let line = props.line;
+                let dash = length(line.dash);
+                let gap = length(line.gap);
+                let arrow = |kind| Arrowhead { kind, scale: 1.0 };
+                let style = StrokeStyle {
+                    cap: line.cap,
+                    join: line.join,
+                    align: line.align,
+                    dashes: if dash > 0.0 {
+                        vec![dash, if gap > 0.0 { gap } else { dash }]
+                    } else {
+                        Vec::new()
+                    },
+                    start_arrow: line.start_arrow.map(arrow),
+                    end_arrow: line.end_arrow.map(arrow),
+                    ..StrokeStyle::new(length(props.stroke_width))
+                };
+                outline(path, &style)?
+            }
+            PathOp::Simplify { tolerance } => simplify(
+                path,
+                SimplifyOptions {
+                    tolerance: length(tolerance),
+                    ..SimplifyOptions::default()
+                },
+            ),
+            PathOp::Smooth => smooth(path, 0.5),
+            PathOp::AddPoints => {
+                let mut out = path.clone();
+                add_midpoints(&mut out);
+                out
+            }
+            PathOp::ZigZag {
+                size,
+                ridges,
+                smooth,
+            } => zig_zag(path, length(size), ridges, smooth),
+            PathOp::Roughen { size, detail, seed } => roughen(
+                path,
+                length(size),
+                f64::from(detail / scale.max(0.001)),
+                seed,
+                false,
+            ),
+            PathOp::PuckerBloat { amount } => pucker_bloat(path, f64::from(amount)),
+            PathOp::Twirl { degrees } => twirl(path, f64::from(degrees)),
+        })
+    }
+}
+
+/// One format's share of a combined shape.
+struct Combined {
+    format: FormatId,
+    /// Unit path and box; `None` when nothing is left in this format.
+    shape: Option<(Path, Rect)>,
+    custom: bool,
+}
+
+impl Document {
+    /// The outline a rectangle, ellipse or path layer has in a format, in its
+    /// pixels.
+    pub fn outline_in(&self, id: LayerId, format: FormatId) -> Option<Path> {
+        let layer = self.layer(id)?;
+        let p = layer.placements.get(&format)?;
+        let props = layer.props(format);
+        match layer.kind {
+            LayerKind::Path => props.outline.map(|unit| place(&unit, p.rect)),
+            LayerKind::Rect | LayerKind::Ellipse => {
+                Some(shape_in(layer.kind, p.rect, props.corner_radius * p.scale))
+            }
+            LayerKind::Text | LayerKind::Image => None,
+        }
+    }
+
+    /// Applies `op` to a shape or path, separately in each format so that
+    /// every one keeps its own layout. Returns the layer holding the result:
+    /// a new one for an offset, or for outlining the line of a filled shape.
+    pub fn reshape(
+        &mut self,
+        id: LayerId,
+        format: FormatId,
+        scope: Scope,
+        op: &PathOp,
+    ) -> Result<LayerId, String> {
+        op.check()?;
+        let layer = self.layer(id).ok_or("The layer disappeared")?;
+        if layer.locked {
+            return Err(format!("{} is locked.", layer.name));
+        }
+        if matches!(layer.kind, LayerKind::Text | LayerKind::Image) {
+            return Err("This works on shapes and paths.".into());
+        }
+        let looks = layer.props(format);
+        let outlining = *op == PathOp::OutlineStroke;
+        if outlining && (looks.stroke_width <= 0.0 || looks.stroke[3] == 0) {
+            return Err("There is no line to outline.".into());
+        }
+
+        // Work out every format before changing anything.
+        let mut results = Vec::new();
+        for f in &self.formats {
+            let f = f.id;
+            if scope == Scope::Format && f != format {
+                continue;
+            }
+            let (Some(path), Some(p)) = (self.outline_in(id, f), layer.placements.get(&f)) else {
+                continue;
+            };
+            let shape = op
+                .run(&path, &layer.props(f), p.scale)
+                .map_err(|e| format!("That did not work on this shape: {e}"))?;
+            results.push((f, split(&shape)));
+        }
+        if results.iter().all(|r| r.1.is_none()) {
+            return Err("Nothing would be left of the shape.".into());
+        }
+
+        let new_layer = match *op {
+            PathOp::Offset { distance } => Some(distance < 0.0),
+            PathOp::OutlineStroke if looks.has_fill() => Some(true),
+            _ => None,
+        };
+        self.convert_to_path(id)?;
+        let target = match new_layer {
+            Some(above) => {
+                let copy = self.take_id();
+                let index = self.layer_index(id).ok_or("The layer disappeared")?;
+                let mut layer = self.layers[index].clone();
+                layer.id = copy;
+                layer.name = match op {
+                    PathOp::OutlineStroke => format!("{} line", layer.name),
+                    _ => format!("{} offset", layer.name),
+                };
+                if scope == Scope::Format {
+                    // Like anything added in one format, it stays there.
+                    layer.shared.visible = false;
+                    for (f, p) in layer.placements.iter_mut() {
+                        p.overrides.clear(Prop::Visible);
+                        if *f == format {
+                            p.overrides.set(Value::Visible(true));
+                        }
+                    }
+                }
+                self.layers.insert(index + usize::from(above), layer);
+                copy
+            }
+            None => id,
+        };
+        self.apply_shapes(target, format, scope, results)?;
+
+        if outlining {
+            // The result is filled with the line's colour and has no line.
+            let solid = [
+                Value::Fill(looks.stroke),
+                Value::FillStyle(FillStyle::Solid),
+                Value::StrokeWidth(0.0),
+                Value::Line(LineStyle::default()),
+            ];
+            if scope == Scope::All {
+                let layer = self.layer_mut(target).ok_or("The layer disappeared")?;
+                for p in layer.placements.values_mut() {
+                    let colour = p.overrides.stroke;
+                    for prop in [Prop::Fill, Prop::FillStyle, Prop::StrokeWidth, Prop::Line] {
+                        p.overrides.clear(prop);
+                    }
+                    if let Some(colour) = colour {
+                        p.overrides.set(Value::Fill(colour));
+                    }
+                }
+                for value in solid {
+                    layer.shared.set(value);
+                }
+            } else {
+                for value in solid {
+                    self.set_prop(target, format, scope, value);
+                }
+            }
+            if target != id {
+                self.set_prop(id, format, scope, Value::StrokeWidth(0.0));
+            }
+        }
+        Ok(target)
+    }
+
+    /// Stores new outlines, given in the pixels of each format.
+    fn apply_shapes(
+        &mut self,
+        id: LayerId,
+        format: FormatId,
+        scope: Scope,
+        results: Vec<(FormatId, Option<(Path, Rect)>)>,
+    ) -> Result<(), String> {
+        let layer = self.layer_mut(id).ok_or("The layer disappeared")?;
+        let home = layer.home;
+        if scope == Scope::All {
+            let shared = results
+                .iter()
+                .find(|r| r.0 == home && r.1.is_some())
+                .or_else(|| results.iter().find(|r| r.1.is_some()))
+                .and_then(|r| r.1.as_ref())
+                .map(|(unit, _)| unit.clone());
+            layer.shared.outline = shared;
+        }
+        for (f, shape) in results {
+            let Some(p) = layer.placements.get_mut(&f) else {
+                continue;
+            };
+            p.overrides.clear(Prop::Outline);
+            match shape {
+                Some((unit, rect)) => {
+                    p.rect = rect;
+                    let same = layer
+                        .shared
+                        .outline
+                        .as_ref()
+                        .is_some_and(|shared| !differs(&unit, shared));
+                    if !same {
+                        p.overrides.set(Value::Outline(Some(unit)));
+                    }
+                }
+                None => p.overrides.set(Value::Visible(false)),
+            }
+        }
+        // A format-only edit of a brand new layer still needs a shared shape.
+        if scope == Scope::Format
+            && let Some(p) = layer.placements.get(&format)
+            && let Some(own) = p.overrides.outline.clone()
+            && layer.shared.outline.is_none()
+        {
+            layer.shared.outline = own;
+        }
+        Ok(())
+    }
+
+    /// The pathfinder: replaces several shapes with one path, worked out
+    /// separately in every format. Like Illustrator, "subtract" keeps the look
+    /// of the bottom shape and the others keep that of the top one.
+    pub fn combine(&mut self, ids: &[LayerId], op: BooleanOp) -> Result<LayerId, String> {
+        // Bottom to top, whatever order they were picked in.
+        let inputs: Vec<LayerId> = self
+            .layers
+            .iter()
+            .filter(|l| ids.contains(&l.id))
+            .map(|l| l.id)
+            .collect();
+        if inputs.len() < 2 {
+            return Err("Select two or more shapes to combine.".into());
+        }
+        for id in &inputs {
+            let layer = self.layer(*id).ok_or("The layer disappeared")?;
+            if layer.locked {
+                return Err(format!("{} is locked.", layer.name));
+            }
+            if matches!(layer.kind, LayerKind::Text | LayerKind::Image) {
+                return Err("Only shapes and paths can be combined.".into());
+            }
+        }
+        let keep = match op {
+            BooleanOp::Subtract => inputs[0],
+            _ => inputs[inputs.len() - 1],
+        };
+
+        // Work out every format before changing anything.
+        let mut results = Vec::new();
+        for format in &self.formats {
+            let format = format.id;
+            let visible = |id: &LayerId| self.layer(*id).is_some_and(|l| l.props(format).visible);
+            let base_hidden = op == BooleanOp::Subtract && !visible(&keep);
+            let shown: Vec<LayerId> = inputs.iter().copied().filter(visible).collect();
+            let used = if shown.is_empty() || base_hidden {
+                &inputs
+            } else {
+                &shown
+            };
+            let paths: Vec<Path> = used
+                .iter()
+                .filter_map(|id| self.outline_in(*id, format))
+                .collect();
+            let result = match op {
+                BooleanOp::Unite => boolean::unite(&paths),
+                BooleanOp::Subtract => boolean::minus_front(&paths),
+                BooleanOp::Intersect => boolean::intersect(&paths),
+                BooleanOp::Exclude => boolean::exclude(&paths),
+            }
+            .map_err(|e| format!("Those shapes could not be combined: {e}"))?;
+            let custom = inputs.iter().any(|id| {
+                self.layer(*id)
+                    .and_then(|l| l.placements.get(&format))
+                    .is_some_and(|p| p.custom)
+            });
+            results.push(Combined {
+                format,
+                shape: split(&result).filter(|_| !shown.is_empty() && !base_hidden),
+                custom,
+            });
+        }
+
+        let home = self.layer(keep).ok_or("The layer disappeared")?.home;
+        let shared = results
+            .iter()
+            .find(|r| r.format == home && r.shape.is_some())
+            .or_else(|| results.iter().find(|r| r.shape.is_some()))
+            .and_then(|r| r.shape.as_ref())
+            .map(|(unit, _)| unit.clone())
+            .ok_or("Those shapes leave nothing behind.")?;
+
+        let layer = self.layer_mut(keep).ok_or("The layer disappeared")?;
+        layer.kind = LayerKind::Path;
+        layer.shared.outline = Some(shared.clone());
+        layer.shared.corner_radius = 0.0;
+        for result in results {
+            let Some(p) = layer.placements.get_mut(&result.format) else {
+                continue;
+            };
+            p.custom = result.custom;
+            p.overrides.clear(Prop::CornerRadius);
+            p.overrides.clear(Prop::Outline);
+            p.overrides.clear(Prop::Visible);
+            let visible = result.shape.is_some();
+            if visible != layer.shared.visible {
+                p.overrides.set(Value::Visible(visible));
+            }
+            if let Some((unit, rect)) = result.shape {
+                p.rect = rect;
+                if differs(&unit, &shared) {
+                    p.overrides.set(Value::Outline(Some(unit)));
+                }
+            }
+        }
+        self.layers
+            .retain(|l| l.id == keep || !inputs.contains(&l.id));
+        Ok(keep)
+    }
+
+    /// Makes a rectangle or ellipse an editable path. Each format keeps the
+    /// look it had; formats whose corners come out differently get their own
+    /// outline.
+    pub fn convert_to_path(&mut self, id: LayerId) -> Result<(), String> {
+        let home = {
+            let Some(layer) = self.layer(id) else {
+                return Err(format!("There is no layer {id}."));
+            };
+            match layer.kind {
+                LayerKind::Rect | LayerKind::Ellipse => {}
+                LayerKind::Path => return Ok(()),
+                _ => return Err("Only rectangles and ellipses can become paths.".into()),
+            }
+            layer.home
+        };
+        let layer = self.layer(id).ok_or("The layer disappeared")?;
+        let kind = layer.kind;
+        let outlines: Vec<_> = layer
+            .placements
+            .iter()
+            .map(|(format, p)| {
+                let props = layer.props(*format);
+                let radius = props.corner_radius * p.scale;
+                (*format, shape_of(kind, p.rect, radius))
+            })
+            .collect();
+        let shared = outlines
+            .iter()
+            .find(|(f, _)| *f == home)
+            .or_else(|| outlines.first())
+            .map(|(_, p)| p.clone())
+            .ok_or("The layer is not in any format")?;
+        let layer = self.layer_mut(id).ok_or("The layer disappeared")?;
+        layer.kind = LayerKind::Path;
+        layer.shared.outline = Some(shared.clone());
+        layer.shared.corner_radius = 0.0;
+        for (format, outline) in outlines {
+            if let Some(p) = layer.placements.get_mut(&format) {
+                p.overrides.clear(Prop::CornerRadius);
+                if differs(&outline, &shared) {
+                    p.overrides.set(Value::Outline(Some(outline)));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether the rule fills holes, for renderers.
+pub fn even_odd(path: &Path) -> bool {
+    path.fill_rule == FillRule::EvenOdd
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command::{Command, Target};
+    use crate::props::{Color, Gradient};
+    use vector_tools::Subpath;
+
+    fn triangle(x: f64, y: f64, w: f64, h: f64) -> Path {
+        Path::new(vec![Subpath::polyline(
+            [(x, y + h), (x + w / 2.0, y), (x + w, y + h)],
+            true,
+        )])
+    }
+
+    fn setup() -> (Document, FormatId, FormatId, LayerId) {
+        let mut doc = Document::new_social();
+        let (feed, story) = (doc.formats[0].id, doc.formats[1].id);
+        let (unit, rect) = split(&triangle(100.0, 100.0, 200.0, 100.0)).unwrap();
+        let id = doc.add_layer(
+            LayerKind::Path,
+            feed,
+            rect,
+            Props {
+                outline: Some(unit),
+                ..Props::default()
+            },
+        );
+        (doc, feed, story, id)
+    }
+
+    fn rect(doc: &Document, id: LayerId, f: FormatId) -> Rect {
+        doc.layer(id).unwrap().placements[&f].rect
+    }
+
+    fn edit(doc: &mut Document, format: FormatId, scope: Scope, command: Command) {
+        command.apply(doc, Target { format, scope }).unwrap();
+    }
+
+    #[test]
+    fn split_and_place_round_trip_even_for_a_flat_line() {
+        let line = Path::new(vec![Subpath::polyline([(10.0, 50.0), (90.0, 50.0)], false)]);
+        let (unit, rect) = split(&line).unwrap();
+        assert_eq!(rect, Rect::new(10.0, 49.5, 80.0, 1.0));
+        let back = place(&unit, rect);
+        assert_eq!(back.subpaths[0].anchors[1].pos.y, 50.0);
+        assert!(split(&Path::default()).is_none());
+    }
+
+    #[test]
+    fn a_shape_edit_reaches_followers_and_hand_placed_formats() {
+        let (mut doc, feed, story, id) = setup();
+        edit(
+            &mut doc,
+            story,
+            Scope::Format,
+            Command::SetRect {
+                id,
+                rect: Rect::new(0.0, 0.0, 400.0, 200.0),
+            },
+        );
+        // Make the feed shape twice as wide.
+        let wider = Box::new(triangle(100.0, 100.0, 400.0, 100.0));
+        edit(
+            &mut doc,
+            feed,
+            Scope::All,
+            Command::SetOutline { id, path: wider },
+        );
+        assert_eq!(rect(&doc, id, feed).w, 400.0);
+        assert_eq!(rect(&doc, id, story), Rect::new(0.0, 0.0, 800.0, 200.0));
+    }
+
+    #[test]
+    fn a_shape_edit_in_one_format_stays_there_and_can_be_reset() {
+        let (mut doc, feed, story, id) = setup();
+        let tall = Box::new(triangle(100.0, 100.0, 200.0, 300.0));
+        edit(
+            &mut doc,
+            story,
+            Scope::Format,
+            Command::SetOutline { id, path: tall },
+        );
+        assert_eq!(rect(&doc, id, story).h, 300.0);
+        assert_eq!(rect(&doc, id, feed).h, 100.0);
+        assert!(doc.layer(id).unwrap().is_custom(story));
+        edit(
+            &mut doc,
+            story,
+            Scope::Format,
+            Command::ResetProp {
+                id,
+                prop: Prop::Outline,
+            },
+        );
+        assert_eq!(rect(&doc, id, story).h, 100.0);
+        assert!(!doc.layer(id).unwrap().is_custom(story));
+    }
+
+    #[test]
+    fn converting_a_rounded_rectangle_keeps_round_corners_everywhere() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let wide = doc.add_format("Wide", 1920, 1080);
+        let id = doc.add_layer(
+            LayerKind::Rect,
+            feed,
+            Rect::new(0.0, 0.0, 1080.0, 200.0),
+            Props {
+                corner_radius: 40.0,
+                ..Props::default()
+            },
+        );
+        edit(&mut doc, feed, Scope::All, Command::ConvertToPath { id });
+        let layer = doc.layer(id).unwrap();
+        assert_eq!(layer.kind, LayerKind::Path);
+        // The stretched full-bleed box has other proportions.
+        assert!(layer.placements[&wide].overrides.has(Prop::Outline));
+        let text = doc.add_layer(LayerKind::Text, feed, Rect::default(), Props::default());
+        assert!(doc.convert_to_path(text).is_err());
+    }
+
+    fn square(doc: &mut Document, format: FormatId, x: f32, fill: [u8; 4]) -> LayerId {
+        doc.add_layer(
+            LayerKind::Rect,
+            format,
+            Rect::new(x, 100.0, 200.0, 200.0),
+            Props {
+                fill,
+                ..Props::default()
+            },
+        )
+    }
+
+    #[test]
+    fn combining_replaces_the_shapes_in_every_format() {
+        let mut doc = Document::new_social();
+        let (feed, story) = (doc.formats[0].id, doc.formats[1].id);
+        let red = square(&mut doc, feed, 100.0, [255, 0, 0, 255]);
+        let blue = square(&mut doc, feed, 200.0, [0, 0, 255, 255]);
+        let ids = vec![blue, red];
+        let op = BooleanOp::Unite;
+        edit(&mut doc, feed, Scope::All, Command::Combine { ids, op });
+        assert_eq!(doc.layers.len(), 1);
+        let layer = doc.layer(blue).expect("the top shape's look");
+        assert_eq!(layer.kind, LayerKind::Path);
+        assert_eq!(layer.props(feed).fill, [0, 0, 255, 255]);
+        assert_eq!(
+            rect(&doc, blue, feed),
+            Rect::new(100.0, 100.0, 300.0, 200.0)
+        );
+        assert!(layer.props(story).visible);
+        assert!(doc.outline_in(blue, story).is_some());
+    }
+
+    #[test]
+    fn a_format_where_nothing_is_left_hides_the_result() {
+        let mut doc = Document::new_social();
+        let (feed, story) = (doc.formats[0].id, doc.formats[1].id);
+        let below = square(&mut doc, feed, 100.0, [255, 0, 0, 255]);
+        let above = square(&mut doc, feed, 200.0, [0, 0, 255, 255]);
+        // Move them apart in the story only.
+        edit(
+            &mut doc,
+            story,
+            Scope::Format,
+            Command::SetRect {
+                id: above,
+                rect: Rect::new(700.0, 900.0, 200.0, 200.0),
+            },
+        );
+        let ids = vec![below, above];
+        let op = BooleanOp::Intersect;
+        edit(&mut doc, feed, Scope::All, Command::Combine { ids, op });
+        let layer = &doc.layers[0];
+        assert!(layer.props(feed).visible);
+        assert!(!layer.props(story).visible);
+        assert_eq!(rect(&doc, layer.id, feed).w, 100.0);
+    }
+
+    #[test]
+    fn combining_refuses_text_and_changes_nothing() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let shape = square(&mut doc, feed, 100.0, [255, 0, 0, 255]);
+        let text = doc.add_layer(LayerKind::Text, feed, Rect::default(), Props::default());
+        assert!(doc.combine(&[shape, text], BooleanOp::Unite).is_err());
+        assert_eq!(doc.layers.len(), 2);
+    }
+
+    #[test]
+    fn dashed_lines_leave_gaps() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let line = Path::new(vec![Subpath::polyline(
+            [(100.0, 500.0), (900.0, 500.0)],
+            false,
+        )]);
+        let (unit, rect) = split(&line).unwrap();
+        let mut props = Props {
+            outline: Some(unit),
+            fill: [0, 0, 0, 0],
+            stroke: [0, 0, 0, 255],
+            stroke_width: 20.0,
+            ..Props::default()
+        };
+        props.line.dash = 100.0;
+        props.line.gap = 100.0;
+        doc.add_layer(LayerKind::Path, feed, rect, props);
+        let mut text = crate::text::TextEngine::bundled_only();
+        let picture = crate::render::render_format(&doc, feed, &mut text, 1.0).unwrap();
+        let dark = |x| picture.pixel(x, 500).unwrap().red() < 128;
+        assert!(dark(150));
+        assert!(!dark(250));
+        assert!(dark(350));
+    }
+
+    #[test]
+    fn offset_adds_a_shape_behind_in_every_format() {
+        let mut doc = Document::new_social();
+        let (feed, story) = (doc.formats[0].id, doc.formats[1].id);
+        let id = square(&mut doc, feed, 400.0, [255, 0, 0, 255]);
+        let before = rect(&doc, id, story);
+        let op = PathOp::Offset { distance: 20.0 };
+        let made = doc.reshape(id, feed, Scope::All, &op).unwrap();
+        assert_eq!(doc.layers[0].id, made);
+        assert_eq!(rect(&doc, made, feed), Rect::new(380.0, 80.0, 240.0, 240.0));
+        assert_eq!(rect(&doc, made, story).w, before.w + 40.0);
+        assert_eq!(rect(&doc, id, story), before);
+        let gone = PathOp::Offset { distance: -500.0 };
+        assert!(doc.reshape(id, feed, Scope::All, &gone).is_err());
+    }
+
+    #[test]
+    fn outlining_a_line_gives_a_filled_shape() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let line = Path::new(vec![Subpath::polyline(
+            [(100.0, 500.0), (900.0, 500.0)],
+            false,
+        )]);
+        let (unit, at) = split(&line).unwrap();
+        let props = Props {
+            outline: Some(unit),
+            fill: [0, 0, 0, 0],
+            stroke: [200, 0, 0, 255],
+            stroke_width: 40.0,
+            ..Props::default()
+        };
+        let id = doc.add_layer(LayerKind::Path, feed, at, props);
+        let made = doc
+            .reshape(id, feed, Scope::All, &PathOp::OutlineStroke)
+            .unwrap();
+        assert_eq!(made, id);
+        let after = doc.layer(id).unwrap().props(feed);
+        assert_eq!(after.fill, [200, 0, 0, 255]);
+        assert_eq!(after.stroke_width, 0.0);
+        assert_eq!(rect(&doc, id, feed).h, 40.0);
+    }
+
+    #[test]
+    fn an_effect_in_one_format_leaves_the_others_alone() {
+        let (mut doc, feed, story, id) = setup();
+        let before = doc.outline_in(id, story);
+        let op = PathOp::ZigZag {
+            size: 20.0,
+            ridges: 4,
+            smooth: false,
+        };
+        doc.reshape(id, feed, Scope::Format, &op).unwrap();
+        assert!(
+            doc.layer(id).unwrap().placements[&feed]
+                .overrides
+                .has(Prop::Outline)
+        );
+        assert_eq!(doc.outline_in(id, story), before);
+        assert!(doc.outline_in(id, feed).unwrap().anchor_count() > 3);
+    }
+
+    #[test]
+    fn a_gradient_fills_the_box_until_a_plain_colour_replaces_it() {
+        let mut doc = Document::new_social();
+        let (feed, story) = (doc.formats[0].id, doc.formats[1].id);
+        let id = square(&mut doc, feed, 400.0, [255, 0, 0, 255]);
+        let gradient = Gradient::linear(0.0, Color::BLACK, Color::WHITE);
+        let style = Value::FillStyle(FillStyle::Gradient(gradient));
+        doc.set_prop(id, feed, Scope::All, style);
+        let mut text = crate::text::TextEngine::bundled_only();
+        let picture = crate::render::render_format(&doc, feed, &mut text, 1.0).unwrap();
+        let red = |x| picture.pixel(x, 200).unwrap().red();
+        assert!(red(405) < 30 && red(595) > 225);
+
+        doc.set_prop(id, story, Scope::Format, Value::Fill([0, 255, 0, 255]));
+        let layer = doc.layer(id).unwrap();
+        assert_eq!(layer.props(story).fill_style, FillStyle::Solid);
+        assert_ne!(layer.props(feed).fill_style, FillStyle::Solid);
+        let back = crate::io::from_json(&crate::io::to_json(&doc).unwrap()).unwrap();
+        assert_eq!(back.layer(id), doc.layer(id));
+    }
+
+    #[test]
+    fn path_layers_survive_saving() {
+        let (doc, _, _, id) = setup();
+        let back = crate::io::from_json(&crate::io::to_json(&doc).unwrap()).unwrap();
+        assert_eq!(back.layer(id), doc.layer(id));
+    }
+}
