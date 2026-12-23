@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use eframe::egui::{self};
-use tandem_core::{Document, FormatId, Value, io};
+use tandem_core::{Document, FormatId, io};
 
 use crate::editor::Tool;
 use crate::sample;
@@ -66,6 +66,12 @@ impl TandemApp {
                 self.editor.replace_document(sample::document(), None);
                 self.canvas.reset();
             }
+            Leaving::Template => {
+                if let Some(document) = self.chosen_template.take() {
+                    self.editor.replace_document(document, None);
+                    self.canvas.reset();
+                }
+            }
             Leaving::Open => {
                 if let Some(path) = self.file_dialog().pick_file() {
                     self.open_path(&path);
@@ -116,10 +122,7 @@ impl TandemApp {
         };
         match data.and_then(|d| tandem_core::Asset::decode(&name, d)) {
             Ok(asset) => {
-                self.editor.commit();
-                let asset = self.editor.change(|doc, _| doc.add_asset(asset));
-                self.editor.set_selected(Value::Asset(Some(asset)));
-                self.editor.commit();
+                self.editor.replace_selected_image(asset);
             }
             Err(error) => self.editor.say(error),
         }

@@ -2,6 +2,12 @@
 
 use eframe::egui::{self, Align, Layout, RichText, vec2};
 use tandem_core::presets::PRESETS;
+use tandem_core::vector_tools::arrange::Axis;
+use tandem_core::vector_tools::boolean::BooleanOp;
+use tandem_core::{
+    ArrowKind, Cap, Color, FillStyle, Gradient, GradientKind, Join, LineStyle, PathOp, Props,
+    StrokeAlign,
+};
 use tandem_core::{
     Blend, Command, LayerKind, Prop, Rect as DocRect, Rgba, Scope, TextAlign, Value,
 };
@@ -53,6 +59,174 @@ fn pair(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui, &mut egui::Ui)) {
         let (a, b) = columns.split_at_mut(1);
         add(&mut a[0], &mut b[0]);
     });
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum FillKind {
+    Solid,
+    Linear,
+    Radial,
+}
+
+/// The inside of a layer: one colour or a two-colour gradient.
+fn fill_section(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    props: &Props,
+    colour_overridden: bool,
+    style_overridden: bool,
+) {
+    let current = match &props.fill_style {
+        FillStyle::Gradient(g) => Some(g),
+        FillStyle::Solid => None,
+    };
+    let kind = match current.map(|g| g.kind) {
+        Some(GradientKind::Linear { .. }) => FillKind::Linear,
+        Some(_) => FillKind::Radial,
+        None => FillKind::Solid,
+    };
+    let mut chosen = kind;
+    ui.horizontal(|ui| {
+        let label = ui.label("Fill");
+        dot(ui, &label, style_overridden);
+        choice(
+            ui,
+            "fill-kind",
+            &mut chosen,
+            &[
+                (FillKind::Solid, "Solid"),
+                (FillKind::Linear, "Linear"),
+                (FillKind::Radial, "Radial"),
+            ],
+        );
+    });
+
+    // The colours a new gradient starts from, or the current ones.
+    let ends = current.and_then(|g| Some((g.stops.first()?.color, g.stops.last()?.color)));
+    let (start, end) = ends.unwrap_or_else(|| {
+        let solid = if props.fill[3] > 0 {
+            props.fill
+        } else {
+            [20, 20, 20, 255]
+        };
+        (Color(solid), Color([255, 255, 255, 255]))
+    });
+    if chosen != kind {
+        let style = match chosen {
+            FillKind::Solid => FillStyle::Solid,
+            FillKind::Linear => FillStyle::Gradient(Gradient::linear(90.0, start, end)),
+            FillKind::Radial => FillStyle::Gradient(Gradient::radial(start, end)),
+        };
+        editor.set_selected(Value::FillStyle(style));
+        return;
+    }
+
+    let Some(gradient) = current else {
+        if let Some(c) = color_row(ui, "Color", props.fill, colour_overridden) {
+            editor.set_selected(Value::Fill(c));
+        }
+        return;
+    };
+    let mut changed = gradient.clone();
+    if let Some(c) = color_row(ui, "Start", start.0, false)
+        && let Some(stop) = changed.stops.first_mut()
+    {
+        stop.color = Color(c);
+    }
+    if let Some(c) = color_row(ui, "End", end.0, false)
+        && let Some(stop) = changed.stops.last_mut()
+    {
+        stop.color = Color(c);
+    }
+    if let GradientKind::Linear { from, to } = gradient.kind {
+        let mut angle = (to.y - from.y).atan2(to.x - from.x).to_degrees() as f32;
+        if field(ui, "Angle", &mut angle, -180.0..=180.0, false, "°") {
+            changed.kind = Gradient::linear(f64::from(angle), start, end).kind;
+        }
+    }
+    if changed != *gradient {
+        editor.set_selected(Value::FillStyle(FillStyle::Gradient(changed)));
+    }
+}
+
+/// Ends, corners, placement, dashes and arrowheads of a line.
+fn line_section(ui: &mut egui::Ui, line: &mut LineStyle, scale: f32, open: bool, overridden: bool) {
+    pair(ui, |a, b| {
+        choice(
+            a,
+            "cap",
+            &mut line.cap,
+            &[
+                (Cap::Butt, "Flat ends"),
+                (Cap::Round, "Round ends"),
+                (Cap::Square, "Square ends"),
+            ],
+        );
+        choice(
+            b,
+            "join",
+            &mut line.join,
+            &[
+                (Join::Miter, "Sharp corners"),
+                (Join::Round, "Round corners"),
+                (Join::Bevel, "Cut corners"),
+            ],
+        );
+    });
+    let (mut dash, mut gap) = (line.dash * scale, line.gap * scale);
+    pair(ui, |a, b| {
+        if field(a, "Dash", &mut dash, 0.0..=1000.0, overridden, "") {
+            line.dash = dash / scale;
+            if line.gap <= 0.0 {
+                line.gap = line.dash;
+            }
+        }
+        b.add_enabled_ui(line.dash > 0.0, |b| {
+            if field(b, "Gap", &mut gap, 0.0..=1000.0, false, "") {
+                line.gap = gap / scale;
+            }
+        });
+    });
+    if open {
+        let arrows = [
+            (None, "No arrow"),
+            (Some(ArrowKind::Triangle), "Triangle"),
+            (Some(ArrowKind::Chevron), "Chevron"),
+            (Some(ArrowKind::Circle), "Circle"),
+            (Some(ArrowKind::Square), "Square"),
+            (Some(ArrowKind::Diamond), "Diamond"),
+            (Some(ArrowKind::Bar), "Bar"),
+        ];
+        ui.label(RichText::new("Start and end").small().color(theme::DIM));
+        pair(ui, |a, b| {
+            choice(a, "start-arrow", &mut line.start_arrow, &arrows);
+            choice(b, "end-arrow", &mut line.end_arrow, &arrows);
+        });
+    } else {
+        choice(
+            ui,
+            "align",
+            &mut line.align,
+            &[
+                (StrokeAlign::Center, "Line centred"),
+                (StrokeAlign::Inside, "Line inside"),
+                (StrokeAlign::Outside, "Line outside"),
+            ],
+        );
+    }
+}
+
+/// A drop-down over a few named values.
+fn choice<T: Copy + PartialEq>(ui: &mut egui::Ui, id: &str, value: &mut T, options: &[(T, &str)]) {
+    let label = options.iter().find(|o| o.0 == *value).map_or("", |o| o.1);
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(label)
+        .width((ui.available_width() - 8.0).min(112.0))
+        .show_ui(ui, |ui| {
+            for (option, name) in options {
+                ui.selectable_value(value, *option, *name);
+            }
+        });
 }
 
 fn hex(c: Rgba) -> String {
@@ -217,6 +391,8 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::Edits => "Adjustments",
         Prop::Framing => "Crop",
         Prop::Focus => "Picture position",
+        Prop::Line => "Line style",
+        Prop::FillStyle => "Gradient",
         Prop::LineHeight => "Line height",
     }
 }
@@ -301,6 +477,38 @@ fn layer_inspector(
             }
         }
     });
+
+    if count > 2 {
+        ui.horizontal(|ui| {
+            for (axis, icon, tip) in [
+                (
+                    Axis::Horizontal,
+                    Icon::DistributeH,
+                    "Distribute horizontally",
+                ),
+                (Axis::Vertical, Icon::DistributeV, "Distribute vertically"),
+            ] {
+                if icons.button(ui, icon, 30.0, false, tip).clicked() {
+                    actions.push(Action::Distribute(axis));
+                }
+            }
+        });
+    }
+    if editor.can_combine() {
+        heading(ui, "Pathfinder");
+        ui.horizontal(|ui| {
+            for (op, icon, tip) in [
+                (BooleanOp::Unite, Icon::PathUnite, "Unite"),
+                (BooleanOp::Subtract, Icon::PathSubtract, "Subtract front"),
+                (BooleanOp::Intersect, Icon::PathIntersect, "Intersect"),
+                (BooleanOp::Exclude, Icon::PathExclude, "Exclude overlap"),
+            ] {
+                if icons.button(ui, icon, 30.0, false, tip).clicked() {
+                    actions.push(Action::Combine(op));
+                }
+            }
+        });
+    }
 
     ui.separator();
     ui.horizontal(|ui| {
@@ -398,10 +606,8 @@ fn layer_inspector(
     if blend != props.blend {
         editor.set_selected(Value::BlendMode(blend));
     }
-    if layer.kind != LayerKind::Image
-        && let Some(c) = color_row(ui, "Fill", props.fill, over(Prop::Fill))
-    {
-        editor.set_selected(Value::Fill(c));
+    if layer.kind != LayerKind::Image {
+        fill_section(ui, editor, &props, over(Prop::Fill), over(Prop::FillStyle));
     }
     let stroke_shown = if props.stroke_width > 0.0 {
         props.stroke
@@ -429,6 +635,46 @@ fn layer_inspector(
         ) {
             editor.set_selected(Value::StrokeWidth(width / scale));
         }
+        if layer.kind != LayerKind::Text {
+            let open = props
+                .outline
+                .as_ref()
+                .is_some_and(|p| p.subpaths.iter().any(|s| !s.closed));
+            let mut line = props.line;
+            line_section(ui, &mut line, scale, open, over(Prop::Line));
+            if line != props.line {
+                editor.set_selected(Value::Line(line));
+            }
+        }
+    }
+
+    if !matches!(layer.kind, LayerKind::Text | LayerKind::Image) {
+        ui.separator();
+        heading(ui, "Path");
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::DragValue::new(&mut editor.offset)
+                    .range(1.0..=500.0)
+                    .prefix("Offset  "),
+            );
+            let outward = PathOp::Offset {
+                distance: editor.offset,
+            };
+            if ui.button("Offset").clicked() {
+                actions.push(Action::Reshape(outward));
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            for (label, op) in [
+                ("Outline stroke", PathOp::OutlineStroke),
+                ("Simplify", PathOp::Simplify { tolerance: 2.0 }),
+                ("Smooth", PathOp::Smooth),
+            ] {
+                if ui.button(label).clicked() {
+                    actions.push(Action::Reshape(op));
+                }
+            }
+        });
     }
 
     if layer.kind == LayerKind::Text {

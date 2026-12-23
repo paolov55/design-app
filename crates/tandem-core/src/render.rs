@@ -2,15 +2,17 @@
 //! so what is on screen is what gets exported.
 
 use tiny_skia::{
-    BlendMode, Color, FillRule, FilterQuality, Paint, Path, PathBuilder, Pattern, Pixmap,
-    PixmapMut, Rect as SkRect, SpreadMode, Stroke, Transform,
+    BlendMode, Color, FillRule, FilterQuality, GradientStop, LinearGradient, Paint, Path,
+    PathBuilder, Pattern, Pixmap, PixmapMut, RadialGradient, Rect as SkRect, SpreadMode, Stroke,
+    Transform,
 };
 
 use crate::geom::Rect;
 use crate::model::{Document, FormatId, Layer, LayerKind};
 use crate::photo;
-use crate::props::{Blend, Props, Rgba};
+use crate::props::{Blend, Cap, FillStyle, Gradient, GradientKind, Join, LineStyle, Props, Rgba};
 use crate::text::TextEngine;
+use vector_tools::stroke::{Arrowhead, StrokeStyle, render_outline};
 
 /// The box a layer occupies in a format. Text boxes grow with their content.
 pub fn layer_rect(text: &mut TextEngine, layer: &Layer, format: FormatId) -> Option<Rect> {
@@ -129,6 +131,107 @@ fn skia_path(path: &vector_tools::Path) -> Option<Path> {
     b.finish()
 }
 
+/// The paint for a gradient over `area`, whose box the gradient is relative to.
+fn gradient_paint(
+    gradient: &Gradient,
+    area: Rect,
+    opacity: f32,
+    blend: BlendMode,
+) -> Option<Paint<'static>> {
+    let stops = gradient
+        .stops
+        .iter()
+        .map(|s| GradientStop::new(s.offset as f32, color(s.color.0, opacity)))
+        .collect();
+    let over = Transform::from_row(
+        area.w.max(0.001),
+        0.0,
+        0.0,
+        area.h.max(0.001),
+        area.x,
+        area.y,
+    );
+    let at = |p: vector_tools::Point| tiny_skia::Point::from_xy(p.x as f32, p.y as f32);
+    let shader = match gradient.kind {
+        GradientKind::Linear { from, to } => {
+            LinearGradient::new(at(from), at(to), stops, SpreadMode::Pad, over)
+        }
+        GradientKind::Radial { center, radius } => RadialGradient::new(
+            at(center),
+            0.0,
+            at(center),
+            radius as f32,
+            stops,
+            SpreadMode::Pad,
+            over,
+        ),
+        // tiny-skia has no sweep shader; the plain colour shows instead.
+        GradientKind::Conic { .. } => None,
+    }?;
+    Some(Paint {
+        shader,
+        blend_mode: blend,
+        anti_alias: true,
+        ..Paint::default()
+    })
+}
+
+/// Draws the line of `outline` (format pixels) the way the layer asks.
+fn stroke_line(
+    outline: &vector_tools::Path,
+    props: &Props,
+    scale: f32,
+    paint: &Paint<'_>,
+    target: &mut PixmapMut<'_>,
+    view: Transform,
+) {
+    let line = props.line;
+    let width = props.stroke_width * scale;
+    if !line.is_plain() {
+        let dash = f64::from(line.dash * scale);
+        let gap = f64::from(line.gap * scale);
+        let arrow = |kind| Arrowhead { kind, scale: 1.0 };
+        let style = StrokeStyle {
+            cap: line.cap,
+            join: line.join,
+            align: line.align,
+            dashes: if dash > 0.0 {
+                vec![dash, if gap > 0.0 { gap } else { dash }]
+            } else {
+                Vec::new()
+            },
+            start_arrow: line.start_arrow.map(arrow),
+            end_arrow: line.end_arrow.map(arrow),
+            ..StrokeStyle::new(f64::from(width))
+        };
+        // If the geometry cannot be built, a plain line still shows.
+        if let Ok(shape) = render_outline(outline, &style) {
+            if let Some(path) = skia_path(&vector_tools::Path::from_bez(&shape)) {
+                target.fill_path(&path, paint, FillRule::Winding, view, None);
+            }
+            return;
+        }
+    }
+    let Some(path) = skia_path(outline) else {
+        return;
+    };
+    let stroke = Stroke {
+        width,
+        line_cap: match line.cap {
+            Cap::Butt => tiny_skia::LineCap::Butt,
+            Cap::Round => tiny_skia::LineCap::Round,
+            Cap::Square => tiny_skia::LineCap::Square,
+        },
+        line_join: match line.join {
+            Join::Miter => tiny_skia::LineJoin::Miter,
+            Join::Round => tiny_skia::LineJoin::Round,
+            Join::Bevel => tiny_skia::LineJoin::Bevel,
+        },
+        ..Stroke::default()
+    };
+    target.stroke_path(&path, paint, &stroke, view, None);
+}
+
 /// Renders `format` into `target`. `view` maps format pixels to target pixels.
 pub fn render(
     doc: &Document,
@@ -184,7 +287,19 @@ fn draw_layer(
         blend_mode: mode,
         ..solid(c, props.opacity)
     };
-    let (fill_paint, stroke_paint) = (painted(props.fill), painted(props.stroke));
+    // A gradient is laid over the layer's box; text is drawn from its corner.
+    let area = if kind == LayerKind::Text {
+        Rect::new(0.0, 0.0, rect.w, rect.h)
+    } else {
+        rect
+    };
+    let gradient = match &props.fill_style {
+        FillStyle::Gradient(g) => gradient_paint(g, area, props.opacity, mode),
+        FillStyle::Solid => None,
+    };
+    let filled = gradient.is_some() || props.fill[3] > 0;
+    let fill_paint = gradient.unwrap_or_else(|| painted(props.fill));
+    let stroke_paint = painted(props.stroke);
 
     if kind == LayerKind::Path {
         let Some(outline) = &props.outline else {
@@ -199,16 +314,11 @@ fn draw_layer(
         } else {
             FillRule::Winding
         };
-        if props.fill[3] > 0 {
+        if filled {
             target.fill_path(&path, &fill_paint, rule, view, None);
         }
         if stroked {
-            let round = Stroke {
-                line_join: tiny_skia::LineJoin::Round,
-                line_cap: tiny_skia::LineCap::Round,
-                ..stroke
-            };
-            target.stroke_path(&path, &stroke_paint, &round, view, None);
+            stroke_line(&placed, props, scale, &stroke_paint, target, view);
         }
         return;
     }
@@ -277,11 +387,16 @@ fn draw_layer(
             let paint = image_paint(mip, place, props.opacity, mode);
             target.fill_path(&path, &paint, FillRule::Winding, view, None);
         }
-    } else if props.fill[3] > 0 {
+    } else if filled {
         target.fill_path(&path, &fill_paint, FillRule::Winding, view, None);
     }
     if stroked {
-        target.stroke_path(&path, &stroke_paint, &stroke, view, None);
+        if props.line == LineStyle::default() {
+            target.stroke_path(&path, &stroke_paint, &stroke, view, None);
+        } else {
+            let outline = crate::outline::shape_in(kind, rect, props.corner_radius * scale);
+            stroke_line(&outline, props, scale, &stroke_paint, target, view);
+        }
     }
 }
 

@@ -1,7 +1,9 @@
 //! Menu bar, context bar, tool rail, formats and layers, inspector, status bar.
 
 use eframe::egui::{self, Color32};
-use tandem_core::{FormatId, LayerId, Scope};
+use tandem_core::vector_tools::arrange::Axis;
+use tandem_core::vector_tools::boolean::BooleanOp;
+use tandem_core::{FormatId, LayerId, PathOp, Scope};
 
 use crate::canvas::Canvas;
 use crate::editor::Editor;
@@ -33,6 +35,7 @@ pub use tool_rail::tool_rail;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
     New,
+    NewFromTemplate,
     Open,
     OpenSample,
     Save,
@@ -60,6 +63,10 @@ pub enum Action {
     Hide,
     Lock,
     ConvertToPath,
+    Combine(BooleanOp),
+    Reshape(PathOp),
+    Flip { horizontal: bool },
+    Distribute(Axis),
     ResetToShared,
     ApplyToAll,
     ToggleScope,
@@ -73,6 +80,7 @@ pub enum Action {
     TogglePanels,
     Shortcuts,
     CustomFormat,
+    Assistant,
 }
 
 /// Widget state that is not part of the document.

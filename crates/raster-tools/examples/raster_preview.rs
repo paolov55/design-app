@@ -1,5 +1,5 @@
 //! Writes a contact sheet of tools applied to a synthetic photo (or to a PNG you pass):
-//! `cargo run --example preview -- [photo.png] [out.png]`
+//! `cargo run --example raster_preview -- [photo.png] [out.png]`
 
 use raster_tools::*;
 

@@ -38,8 +38,6 @@ pub struct Placed {
     pub h: f32,
     pub scale: f32,
     pub visible: bool,
-    /// Set when this format crops the photo differently.
-    pub focal: Option<(f32, f32)>,
 }
 
 pub struct Laid {
@@ -112,7 +110,6 @@ pub fn lay_out(t: &Template, d: &Design, target: &Format, shaper: &Shaper, manua
                 h: p.rect.h,
                 scale: p.scale,
                 visible: p.visible,
-                focal: None,
             };
             if let (Kind::Text(_), Some(f)) = (&l.kind, p.font_size) {
                 out.scale = f / l.style.font_size;
@@ -123,7 +120,6 @@ pub fn lay_out(t: &Template, d: &Design, target: &Format, shaper: &Shaper, manua
                 .find(|k| manual && k.format == target.id && k.layer == l.name);
             if let Some(k) = tweak {
                 (out.x, out.y, out.w, out.h) = k.rect;
-                out.focal = k.focal;
                 if let Some(f) = k.font_size {
                     out.scale = f / l.style.font_size;
                 }

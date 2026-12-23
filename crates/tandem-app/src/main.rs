@@ -1,6 +1,7 @@
 // No console window behind the app on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ai;
 mod app;
 mod canvas;
 mod editor;
@@ -19,7 +20,8 @@ use tandem_core::{TextEngine, io};
 const USAGE: &str = "Usage:
   tandem [design.tandem]                   open the editor
   tandem --sample                          open the editor with the example design
-  tandem --export FOLDER design.tandem     write one PNG per format, without a window";
+  tandem --export FOLDER design.tandem     write one PNG per format, without a window
+  tandem mcp-stdio [--port N]              for AI assistants: connect to the open editor";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -32,6 +34,17 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        // Started by an AI assistant; stdout carries the protocol, so print nothing else.
+        ["mcp-stdio", rest @ ..] => {
+            let rest: Vec<String> = rest.iter().map(ToString::to_string).collect();
+            match ai_bridge::service::run_stdio(&rest) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         ["--help" | "-h"] => {
             println!("{USAGE}");
             ExitCode::SUCCESS

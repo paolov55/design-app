@@ -10,6 +10,9 @@ cargo run --release -p tandem-app              # empty document
 cargo run --release -p tandem-app -- --sample  # example campaign in three formats
 ```
 
+**File > New from template** (Ctrl+Shift+N, Cmd on macOS) starts from one of the
+designs in `crates/tandem-templates`.
+
 ## How editing works
 
 Every format shows the same layers. The switch at the top left (or **Q**) sets the scope:
@@ -28,6 +31,16 @@ Select an image to crop it (**C**), rotate, flip, straighten and adjust its colo
 panel on the right or the Image menu. The picture itself is never changed. Every format crops
 the same picture to its own shape; **Position** chooses which part stays in view.
 
+## AI assistant
+
+**Ask AI** (top right) opens the assistant.
+
+* Prompts typed there use your own Anthropic API key, kept in the system's password store.
+* **Allow AI connections** lets an assistant on the same computer, such as Claude, edit
+  the open design over MCP. It is off each time Tandem starts.
+
+Each change made by the AI is one undo step.
+
 ## Layout
 
 | Path | Content |
@@ -40,6 +53,7 @@ the same picture to its own shape; **Position** chooses which part stays in view
 | `crates/design-export` | PNG, JPG, WebP, PDF and SVG export of every format at once |
 | `crates/raster-tools` | Photo editing: framing, adjustments, filters, masks, retouching, layer effects |
 | `crates/design-import` | Reads SVG, PSD and image files made in other software |
+| `crates/ai-bridge` | AI access: local MCP server and in-app prompt (see its README) |
 | `assets/fonts` | Bundled fonts (Inter, Poppins, Anton, DM Serif Display; SIL Open Font License) |
 
 ## Tests

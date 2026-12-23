@@ -6,6 +6,7 @@ use std::time::Instant;
 use eframe::egui::{self};
 use tandem_core::{Document, TextEngine};
 
+use crate::ai::Ai;
 use crate::canvas::Canvas;
 use crate::editor::Editor;
 use crate::icons::Icons;
@@ -16,6 +17,7 @@ mod actions;
 mod dialogs;
 mod files;
 mod keyboard;
+mod templates;
 
 /// Put on the system clipboard so that paste events arrive for copied layers.
 pub(super) const CLIPBOARD_MARKER: &str = "tandem:layers";
@@ -30,6 +32,8 @@ pub(super) enum Leaving {
     Open,
     OpenPath(PathBuf),
     Sample,
+    /// The template picked on the template screen.
+    Template,
     Quit,
 }
 
@@ -48,9 +52,12 @@ pub struct TandemApp {
     leaving: Option<Leaving>,
     quitting: bool,
     custom_format: Option<CustomFormat>,
+    templates: Option<templates::Picker>,
+    chosen_template: Option<Document>,
     shortcuts_open: bool,
     q_down_since: Option<Instant>,
     title: String,
+    ai: Ai,
 }
 
 impl TandemApp {
@@ -76,14 +83,23 @@ impl TandemApp {
             leaving: None,
             quitting: false,
             custom_format: None,
+            templates: None,
+            chosen_template: None,
             shortcuts_open: false,
             q_down_since: None,
             title: String::new(),
+            ai: Ai::new(&cc.egui_ctx),
         }
     }
 }
 
 impl eframe::App for TandemApp {
+    // Also runs while the window is hidden, so assistants are served then too.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let dragging = ctx.input(|i| i.pointer.any_down()) || self.canvas.is_dragging();
+        self.ai.update(&mut self.editor, dragging);
+    }
+
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = root.ctx().clone();
         self.editor.validate();
@@ -171,7 +187,9 @@ impl eframe::App for TandemApp {
         for action in actions {
             self.run(&ctx, action);
         }
+        self.template_picker(&ctx);
         self.dialogs(&ctx);
+        self.ai.window(&ctx);
 
         // An edit becomes one undo step when the mouse and text fields let go.
         let busy = ctx.input(|i| i.pointer.any_down())
