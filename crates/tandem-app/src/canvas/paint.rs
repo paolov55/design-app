@@ -307,7 +307,7 @@ impl Canvas {
             painter.text(
                 pos2(self.area.center().x, self.area.bottom() - 24.0),
                 Align2::CENTER_CENTER,
-                "Press R, O or T to draw, or drop an image on a format. File > Open sample shows an example.",
+                "Press R, O or T to draw, drop an image on a format, or try File > New from template.",
                 FontId::proportional(12.0),
                 theme::DIM,
             );

@@ -31,6 +31,7 @@ pub use tool_rail::tool_rail;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
     New,
+    NewFromTemplate,
     Open,
     OpenSample,
     Save,

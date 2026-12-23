@@ -37,6 +37,13 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
             };
             ui.menu_button("File", |ui| {
                 act(ui, "New", "Ctrl+N", true, Action::New);
+                act(
+                    ui,
+                    "New from template…",
+                    "Ctrl+Shift+N",
+                    true,
+                    Action::NewFromTemplate,
+                );
                 act(ui, "Open…", "Ctrl+O", true, Action::Open);
                 act(ui, "Open sample", "", true, Action::OpenSample);
                 ui.separator();
