@@ -157,7 +157,10 @@ impl Command {
                 name,
             } => {
                 finite(rect)?;
-                let id = doc.add_layer(*kind, format, *rect, (**props).clone());
+                let id = match scope {
+                    Scope::All => doc.add_layer(*kind, format, *rect, (**props).clone()),
+                    Scope::Format => doc.add_layer_here(*kind, format, *rect, (**props).clone()),
+                };
                 if let (Some(name), Some(layer)) = (name, doc.layer_mut(id)) {
                     layer.name = name.clone();
                 }
