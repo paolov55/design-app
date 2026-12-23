@@ -1,8 +1,8 @@
 //! The crop tool: drag over a picture to keep only that part of it.
 
-use eframe::egui::{Color32, Painter, Pos2, Rect, Stroke, StrokeKind};
+use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke};
 use tandem_core::raster_tools::{Framing, Rect as SourceRect};
-use tandem_core::{Command, FormatId, LayerId, LayerKind, Rect as DocRect, Value, photo};
+use tandem_core::{Command, FormatId, LayerId, LayerKind, Rect as DocRect, Value, photo, turn};
 
 use crate::editor::{Editor, Tool};
 
@@ -22,7 +22,12 @@ impl Canvas {
                 .is_some_and(|l| l.kind == LayerKind::Image && !l.locked)
         };
         let selected = editor.selection.first().copied().filter(|id| {
-            is_image(editor, *id) && editor.rect(*id, format).is_some_and(|r| r.contains(x, y))
+            let degrees = editor.rotation(*id, format);
+            is_image(editor, *id)
+                && editor.rect(*id, format).is_some_and(|r| {
+                    let (x, y) = turn((x, y), r.center(), -degrees);
+                    r.contains(x, y)
+                })
         });
         let id = selected.or_else(|| editor.hit(format, x, y).filter(|id| is_image(editor, *id)));
         match id {
@@ -68,7 +73,21 @@ impl Canvas {
             return;
         };
         let picture = self.screen_rect(board, shown);
-        let kept = Rect::from_two_pos(start, pointer).intersect(picture);
+        // Work in the picture's upright frame, then turn the result back with it.
+        let degrees = editor.rotation(id, format);
+        let centre = picture.center();
+        let upright = |p| turned(p, centre, -degrees);
+        let kept = Rect::from_two_pos(upright(start), upright(pointer)).intersect(picture);
+        let corners = |r: Rect| {
+            [
+                r.left_top(),
+                r.right_top(),
+                r.right_bottom(),
+                r.left_bottom(),
+            ]
+            .map(|p| turned(p, centre, degrees))
+            .to_vec()
+        };
         // Dim what will be cut away.
         let shade = Color32::from_black_alpha(140);
         for part in [
@@ -84,28 +103,30 @@ impl Canvas {
             ),
         ] {
             if part.is_positive() {
-                painter.rect_filled(part, 0.0, shade);
+                painter.add(Shape::convex_polygon(corners(part), shade, Stroke::NONE));
             }
         }
-        painter.rect_stroke(
-            kept,
-            0.0,
+        painter.add(Shape::closed_line(
+            corners(kept),
             Stroke::new(1.0, Color32::WHITE),
-            StrokeKind::Middle,
-        );
+        ));
     }
 }
 
 /// Keeps the part of picture `id` between the corners `a` and `b`, in pixels of
 /// `format`: the layer's box becomes that rectangle and shows what was under it.
+/// On a turned layer the rectangle is turned with it.
 fn crop_to(editor: &mut Editor, format: FormatId, id: LayerId, a: (f32, f32), b: (f32, f32)) {
     let Some(layer) = editor.doc.layer(id) else {
         return;
     };
     let props = layer.props(format);
-    let Some(placed) = layer.placements.get(&format).map(|p| p.rect) else {
+    let Some((placed, degrees)) = layer.placements.get(&format).map(|p| (p.rect, p.rotation))
+    else {
         return;
     };
+    let a = turn(a, placed.center(), -degrees);
+    let b = turn(b, placed.center(), -degrees);
     let Some(asset) = props.asset.and_then(|a| editor.doc.asset(a)) else {
         return;
     };
@@ -149,7 +170,7 @@ fn crop_to(editor: &mut Editor, format: FormatId, id: LayerId, a: (f32, f32), b:
         },
         Command::SetRect {
             id,
-            rect: DocRect::new(x0, y0, x1 - x0, y1 - y0),
+            rect: DocRect::new(x0, y0, x1 - x0, y1 - y0).pinned(&placed, degrees),
         },
     ]);
 }
@@ -244,5 +265,23 @@ mod tests {
         assert_eq!((rect.x, rect.w, rect.h), (a.0, before.w / 2.0, before.h));
         let crop = layer.props(format).framing.crop.unwrap();
         assert_eq!((crop.x, crop.y, crop.w, crop.h), (20.0, 0.0, 20.0, 20.0));
+    }
+
+    #[test]
+    fn cropping_a_turned_picture_keeps_what_was_under_the_drag() {
+        let (mut editor, id) = editor_with_photo();
+        let format = editor.active;
+        editor.run_step([Command::SetRotation { id, degrees: 180.0 }]);
+        let before = editor.doc.layer(id).unwrap().placements[&format].rect;
+        // The right half as seen on screen is the left half of the upside-down picture.
+        let a = (before.x + before.w / 2.0, before.y);
+        let b = (before.right() + 50.0, before.bottom() + 50.0);
+        crop_to(&mut editor, format, id, a, b);
+        let layer = editor.doc.layer(id).unwrap();
+        let rect = layer.placements[&format].rect;
+        assert!((rect.x - a.0).abs() < 0.01, "{rect:?}");
+        assert!((rect.w - before.w / 2.0).abs() < 0.01, "{rect:?}");
+        let crop = layer.props(format).framing.crop.unwrap();
+        assert!(crop.x.abs() < 0.01 && (crop.w - 20.0).abs() < 0.01);
     }
 }
