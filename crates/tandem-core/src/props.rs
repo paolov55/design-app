@@ -13,6 +13,45 @@ pub enum TextAlign {
     Right,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Blend {
+    #[default]
+    Normal,
+    Multiply,
+    Screen,
+    Overlay,
+    Darken,
+    Lighten,
+    SoftLight,
+    Difference,
+}
+
+impl Blend {
+    pub const ALL: [Blend; 8] = [
+        Blend::Normal,
+        Blend::Multiply,
+        Blend::Screen,
+        Blend::Overlay,
+        Blend::Darken,
+        Blend::Lighten,
+        Blend::SoftLight,
+        Blend::Difference,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Blend::Normal => "Normal",
+            Blend::Multiply => "Multiply",
+            Blend::Screen => "Screen",
+            Blend::Overlay => "Overlay",
+            Blend::Darken => "Darken",
+            Blend::Lighten => "Lighten",
+            Blend::SoftLight => "Soft light",
+            Blend::Difference => "Difference",
+        }
+    }
+}
+
 /// Declares the shared properties once and derives the matching override set.
 macro_rules! properties {
     ($( $variant:ident => $field:ident : $ty:ty ),+ $(,)?) => {
@@ -96,6 +135,7 @@ properties! {
     StrokeWidth => stroke_width: f32,
     CornerRadius => corner_radius: f32,
     Opacity => opacity: f32,
+    BlendMode => blend: Blend,
     FontFamily => font_family: String,
     FontSize => font_size: f32,
     Bold => bold: bool,
@@ -115,6 +155,7 @@ impl Default for Props {
             stroke_width: 0.0,
             corner_radius: 0.0,
             opacity: 1.0,
+            blend: Blend::Normal,
             font_family: crate::text::DEFAULT_FAMILY.to_string(),
             font_size: 64.0,
             bold: false,

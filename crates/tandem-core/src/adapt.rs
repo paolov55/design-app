@@ -33,7 +33,9 @@ fn axis(pos: f32, len: f32, from: f32, to: f32, s: f32) -> (f32, f32) {
     } else if center > from * 2.0 / 3.0 {
         to - end * s - new_len
     } else {
-        center / from * to - new_len / 2.0
+        // Offsets from the middle scale with the elements, so things composed
+        // of several shapes stay together.
+        to / 2.0 + (center - from / 2.0) * s - new_len / 2.0
     };
     (new_pos, new_len)
 }

@@ -10,4 +10,6 @@ path = "src/main.rs"
 [dependencies]
 tandem-core = { path = "../tandem-core" }
 eframe.workspace = true
+tiny-skia.workspace = true
 rfd.workspace = true
+tandem-icons = { path = "../tandem-icons", features = ["raster"] }

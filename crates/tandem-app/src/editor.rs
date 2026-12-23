@@ -1,0 +1,618 @@
+//! Editing state and commands, independent of the widgets that trigger them.
+
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use tandem_core::render::layer_rect;
+use tandem_core::{
+    Asset, Clip, Command, Document, FormatId, History, LayerId, LayerKind, Props, Rect, Scope,
+    Target, TextEngine, Value, command, io,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Move,
+    Format,
+    Text,
+    Rect,
+    Ellipse,
+    Image,
+    Hand,
+    Zoom,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    HCenter,
+    Right,
+    Top,
+    VCenter,
+    Bottom,
+}
+
+/// Offset of pasted and duplicated layers, in design units.
+const PASTE_OFFSET: f32 = 24.0;
+
+pub struct Editor {
+    pub doc: Document,
+    pub text: TextEngine,
+    pub selection: Vec<LayerId>,
+    /// The format that was last clicked or edited.
+    pub active: FormatId,
+    pub scope: Scope,
+    pub tool: Tool,
+    pub path: Option<PathBuf>,
+    pub dirty: bool,
+    /// Changes whenever the document does, to know when to draw again.
+    pub revision: u64,
+    pub status: Option<(String, Instant)>,
+    history: History,
+    /// The document before the edit that is in progress.
+    pending: Option<Document>,
+    clipboard: Option<Clip>,
+}
+
+impl Editor {
+    pub fn new(doc: Document, text: TextEngine) -> Self {
+        let active = doc.formats[0].id;
+        Editor {
+            doc,
+            text,
+            selection: Vec::new(),
+            active,
+            scope: Scope::All,
+            tool: Tool::Move,
+            path: None,
+            dirty: false,
+            revision: 1,
+            status: None,
+            history: History::default(),
+            pending: None,
+            clipboard: None,
+        }
+    }
+
+    pub fn say(&mut self, message: impl Into<String>) {
+        self.status = Some((message.into(), Instant::now()));
+    }
+
+    // ----- history -------------------------------------------------------
+
+    /// Applies an edit. Edits until the next `commit` undo as one step.
+    pub fn change<R>(&mut self, edit: impl FnOnce(&mut Document, &mut TextEngine) -> R) -> R {
+        if self.pending.is_none() {
+            self.pending = Some(self.doc.clone());
+        }
+        let result = edit(&mut self.doc, &mut self.text);
+        self.touched();
+        result
+    }
+
+    pub fn target(&self) -> Target {
+        Target {
+            format: self.active,
+            scope: self.scope,
+        }
+    }
+
+    /// Runs a command as part of the edit in progress.
+    pub fn run(&mut self, command: Command) -> Vec<u64> {
+        let target = self.target();
+        match self.change(|doc, _| command.apply(doc, target)) {
+            Ok(created) => created,
+            Err(error) => {
+                self.say(error);
+                Vec::new()
+            }
+        }
+    }
+
+    /// Runs commands as a finished undo step of their own.
+    pub fn run_step(&mut self, commands: impl IntoIterator<Item = Command>) -> Vec<u64> {
+        self.commit();
+        let target = self.target();
+        let batch: Vec<_> = commands.into_iter().map(|c| (target, c)).collect();
+        match self.apply_batch(&batch) {
+            Ok(created) => created,
+            Err(error) => {
+                self.say(error);
+                Vec::new()
+            }
+        }
+    }
+
+    /// The entry point for clients other than the widgets, such as AI tools:
+    /// all commands apply, as one undo step, or none do.
+    pub fn apply_batch(&mut self, batch: &[(Target, Command)]) -> Result<Vec<u64>, String> {
+        self.commit();
+        let before = self.doc.clone();
+        let created = command::apply_all(&mut self.doc, batch)?;
+        if !batch.is_empty() {
+            self.history.push(before);
+            self.touched();
+            self.validate();
+        }
+        Ok(created)
+    }
+
+    /// Replaces the document as part of the edit in progress.
+    pub fn replace(&mut self, doc: Document) {
+        if self.pending.is_none() {
+            self.pending = Some(std::mem::replace(&mut self.doc, doc));
+        } else {
+            self.doc = doc;
+        }
+        self.touched();
+    }
+
+    pub fn commit(&mut self) {
+        if let Some(before) = self.pending.take() {
+            self.history.push(before);
+        }
+    }
+
+    fn touched(&mut self) {
+        self.dirty = true;
+        self.revision += 1;
+    }
+
+    /// Drops selected layers and formats that no longer exist.
+    pub fn validate(&mut self) {
+        self.selection.retain(|id| self.doc.layer(*id).is_some());
+        if self.doc.format(self.active).is_none() {
+            self.active = self.doc.formats[0].id;
+        }
+    }
+
+    pub fn undo(&mut self) {
+        self.commit();
+        if self.history.undo(&mut self.doc) {
+            self.touched();
+            self.validate();
+        }
+    }
+
+    pub fn redo(&mut self) {
+        self.commit();
+        if self.history.redo(&mut self.doc) {
+            self.touched();
+            self.validate();
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.pending.is_some() || self.history.can_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.history.can_redo()
+    }
+
+    // ----- queries -------------------------------------------------------
+
+    pub fn rect(&mut self, id: LayerId, format: FormatId) -> Option<Rect> {
+        let layer = self.doc.layer(id)?;
+        layer_rect(&mut self.text, layer, format)
+    }
+
+    /// Topmost visible, unlocked layer under a point of a format.
+    pub fn hit(&mut self, format: FormatId, x: f32, y: f32) -> Option<LayerId> {
+        for layer in self.doc.layers.iter().rev() {
+            if layer.locked || !layer.props(format).visible {
+                continue;
+            }
+            let Some(r) = layer_rect(&mut self.text, layer, format) else {
+                continue;
+            };
+            if !r.contains(x, y) {
+                continue;
+            }
+            if layer.kind == LayerKind::Ellipse {
+                let (cx, cy) = r.center();
+                let dx = (x - cx) / (r.w / 2.0).max(0.5);
+                let dy = (y - cy) / (r.h / 2.0).max(0.5);
+                if dx * dx + dy * dy > 1.0 {
+                    continue;
+                }
+            }
+            return Some(layer.id);
+        }
+        None
+    }
+
+    /// Bounding box of the selection in a format.
+    pub fn selection_bounds(&mut self, format: FormatId) -> Option<Rect> {
+        let ids = self.selection.clone();
+        ids.into_iter()
+            .filter_map(|id| self.rect(id, format))
+            .reduce(|a, b| a.union(&b))
+    }
+
+    pub fn format_name(&self, id: FormatId) -> String {
+        self.doc
+            .format(id)
+            .map(|f| f.name.clone())
+            .unwrap_or_default()
+    }
+
+    // ----- layer commands -------------------------------------------------
+
+    /// Adds a layer drawn in the active format. In "This format" scope it is
+    /// hidden everywhere else.
+    pub fn add_layer(&mut self, kind: LayerKind, rect: Rect, props: Props) -> Option<LayerId> {
+        let id = self
+            .run_step([Command::AddLayer {
+                kind,
+                rect,
+                props: Box::new(props),
+                name: None,
+            }])
+            .first()
+            .copied()?;
+        self.selection = vec![id];
+        Some(id)
+    }
+
+    /// Places an image in the active format, centred on `center` if given.
+    pub fn add_image(
+        &mut self,
+        name: &str,
+        data: Vec<u8>,
+        center: Option<(f32, f32)>,
+    ) -> Result<LayerId, String> {
+        let asset = Asset::decode(name, data)?;
+        let (iw, ih) = (asset.width() as f32, asset.height() as f32);
+        let Some(format) = self.doc.format(self.active) else {
+            return Err("No format selected".into());
+        };
+        let (fw, fh) = format.size();
+        let fit = (fw * 0.8 / iw).min(fh * 0.8 / ih).min(1.0);
+        let (w, h) = ((iw * fit).round(), (ih * fit).round());
+        let (cx, cy) = center.unwrap_or((fw / 2.0, fh / 2.0));
+        let rect = Rect::new((cx - w / 2.0).round(), (cy - h / 2.0).round(), w, h);
+        let title = Path::new(name)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned());
+        // The image and its layer undo together.
+        self.commit();
+        let target = self.target();
+        let asset = self.change(|doc, _| doc.add_asset(asset));
+        let created = self.change(|doc, _| {
+            Command::AddLayer {
+                kind: LayerKind::Image,
+                rect,
+                props: Box::new(Props {
+                    asset: Some(asset),
+                    ..Props::default()
+                }),
+                name: title,
+            }
+            .apply(doc, target)
+        })?;
+        self.commit();
+        let id = *created.first().ok_or("The image was not added")?;
+        self.selection = vec![id];
+        Ok(id)
+    }
+
+    /// Sets a property on every selected layer, following the scope.
+    pub fn set_selected(&mut self, value: Value) {
+        for id in self.selection.clone() {
+            self.run(Command::Set {
+                id,
+                value: value.clone(),
+            });
+        }
+    }
+
+    /// In "All" scope the layers are removed, otherwise hidden in this format.
+    pub fn delete_selected(&mut self) {
+        if self.selection.is_empty() {
+            return;
+        }
+        let ids = std::mem::take(&mut self.selection);
+        self.run_step([Command::Delete { ids }]);
+        if self.scope == Scope::Format {
+            let name = self.format_name(self.active);
+            self.say(format!(
+                "Hidden in {name} only. Switch to All formats to delete."
+            ));
+        }
+    }
+
+    pub fn copy(&mut self) -> bool {
+        if self.selection.is_empty() {
+            return false;
+        }
+        self.clipboard = Some(self.doc.copy(&self.selection));
+        true
+    }
+
+    pub fn paste(&mut self, in_place: bool) {
+        let Some(clip) = self.clipboard.clone() else {
+            return;
+        };
+        let offset = if in_place { 0.0 } else { PASTE_OFFSET };
+        self.selection = self.run_step([Command::Paste {
+            clip: Box::new(clip),
+            offset,
+        }]);
+    }
+
+    pub fn duplicate(&mut self) {
+        if self.selection.is_empty() {
+            return;
+        }
+        let ids = self.selection.clone();
+        self.selection = self.run_step([Command::Duplicate {
+            ids,
+            offset: PASTE_OFFSET,
+        }]);
+    }
+
+    pub fn select_all(&mut self) {
+        let format = self.active;
+        self.selection = self
+            .doc
+            .layers
+            .iter()
+            .filter(|l| !l.locked && l.props(format).visible)
+            .map(|l| l.id)
+            .collect();
+    }
+
+    fn unlocked_selection(&self) -> Vec<LayerId> {
+        self.selection
+            .iter()
+            .copied()
+            .filter(|id| self.doc.layer(*id).is_some_and(|l| !l.locked))
+            .collect()
+    }
+
+    /// Moves the selection by a distance in pixels of the active format.
+    pub fn nudge(&mut self, dx: f32, dy: f32) {
+        for id in self.unlocked_selection() {
+            self.run(Command::Translate { id, dx, dy });
+        }
+    }
+
+    pub fn reorder(&mut self, up: bool, all_the_way: bool) {
+        let ids = self.selection.clone();
+        if ids.is_empty() {
+            return;
+        }
+        self.note_shared_only("Layer order");
+        self.run_step([Command::Reorder {
+            ids,
+            up,
+            all_the_way,
+        }]);
+    }
+
+    fn note_shared_only(&mut self, what: &str) {
+        if self.scope == Scope::Format {
+            self.say(format!("{what} is always shared by all formats."));
+        }
+    }
+
+    pub fn toggle_hidden(&mut self) {
+        let format = self.active;
+        let Some(visible) = self
+            .selection
+            .first()
+            .and_then(|id| self.doc.layer(*id))
+            .map(|l| l.props(format).visible)
+        else {
+            return;
+        };
+        self.set_selected(Value::Visible(!visible));
+        self.commit();
+    }
+
+    pub fn toggle_locked(&mut self) {
+        let ids = self.selection.clone();
+        let Some(locked) = ids
+            .first()
+            .and_then(|id| self.doc.layer(*id))
+            .map(|l| l.locked)
+        else {
+            return;
+        };
+        self.note_shared_only("Locking");
+        self.run_step(ids.into_iter().map(|id| Command::SetLocked {
+            id,
+            locked: !locked,
+        }));
+    }
+
+    pub fn set_opacity(&mut self, opacity: f32) {
+        self.set_selected(Value::Opacity(opacity));
+        self.commit();
+    }
+
+    pub fn reset_selected(&mut self) {
+        let ids = self.selection.clone();
+        self.run_step(ids.into_iter().map(|id| Command::ResetToShared { id }));
+    }
+
+    pub fn apply_selected_to_all(&mut self) {
+        let ids = self.selection.clone();
+        self.run_step(ids.into_iter().map(|id| Command::ApplyToAll { id }));
+    }
+
+    /// Aligns to the format with one layer selected, else to the selection.
+    pub fn align(&mut self, how: Align) {
+        let format = self.active;
+        let Some((fw, fh)) = self.doc.format(format).map(|f| f.size()) else {
+            return;
+        };
+        let target = if self.selection.len() > 1 {
+            match self.selection_bounds(format) {
+                Some(r) => r,
+                None => return,
+            }
+        } else {
+            Rect::new(0.0, 0.0, fw, fh)
+        };
+        let mut commands = Vec::new();
+        for id in self.unlocked_selection() {
+            let Some(shown) = self.rect(id, format) else {
+                continue;
+            };
+            let (dx, dy) = match how {
+                Align::Left => (target.x - shown.x, 0.0),
+                Align::HCenter => (target.center().0 - shown.center().0, 0.0),
+                Align::Right => (target.right() - shown.right(), 0.0),
+                Align::Top => (0.0, target.y - shown.y),
+                Align::VCenter => (0.0, target.center().1 - shown.center().1),
+                Align::Bottom => (0.0, target.bottom() - shown.bottom()),
+            };
+            commands.push(Command::Translate { id, dx, dy });
+        }
+        self.run_step(commands);
+    }
+
+    // ----- files ----------------------------------------------------------
+
+    pub fn replace_document(&mut self, doc: Document, path: Option<PathBuf>) {
+        self.active = doc.formats[0].id;
+        self.doc = doc;
+        self.path = path;
+        self.selection.clear();
+        self.history = History::default();
+        self.pending = None;
+        self.scope = Scope::All;
+        self.tool = Tool::Move;
+        self.revision += 1;
+        self.dirty = false;
+    }
+
+    pub fn open(&mut self, path: &Path) -> Result<(), String> {
+        let doc = io::open(path)?;
+        self.replace_document(doc, Some(path.to_path_buf()));
+        Ok(())
+    }
+
+    pub fn save_to(&mut self, path: &Path) -> Result<(), String> {
+        self.commit();
+        io::save(&self.doc, path)?;
+        self.path = Some(path.to_path_buf());
+        self.dirty = false;
+        Ok(())
+    }
+
+    pub fn title(&self) -> String {
+        self.path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Untitled".into())
+    }
+
+    pub fn stem(&self) -> String {
+        self.path
+            .as_ref()
+            .and_then(|p| p.file_stem())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "design".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn editor() -> Editor {
+        Editor::new(Document::new_social(), TextEngine::bundled_only())
+    }
+
+    fn rect(e: &mut Editor) -> LayerId {
+        e.add_layer(
+            LayerKind::Rect,
+            Rect::new(100.0, 100.0, 200.0, 100.0),
+            Props::default(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn delete_in_one_format_only_hides_there() {
+        let mut e = editor();
+        let id = rect(&mut e);
+        let story = e.doc.formats[1].id;
+        e.active = story;
+        e.scope = Scope::Format;
+        e.delete_selected();
+        let layer = e.doc.layer(id).expect("kept");
+        assert!(!layer.props(story).visible);
+        assert!(layer.props(e.doc.formats[0].id).visible);
+    }
+
+    #[test]
+    fn a_layer_added_in_one_format_is_hidden_in_the_others() {
+        let mut e = editor();
+        e.scope = Scope::Format;
+        let id = rect(&mut e);
+        let layer = e.doc.layer(id).unwrap();
+        assert!(layer.props(e.doc.formats[0].id).visible);
+        assert!(!layer.props(e.doc.formats[1].id).visible);
+    }
+
+    #[test]
+    fn a_gesture_undoes_as_one_step() {
+        let mut e = editor();
+        let id = rect(&mut e);
+        e.commit();
+        for _ in 0..5 {
+            e.nudge(1.0, 0.0);
+        }
+        e.commit();
+        assert_eq!(e.rect(id, e.active).unwrap().x, 105.0);
+        e.undo();
+        assert_eq!(e.rect(id, e.active).unwrap().x, 100.0);
+        e.redo();
+        assert_eq!(e.rect(id, e.active).unwrap().x, 105.0);
+    }
+
+    #[test]
+    fn align_centres_in_every_following_format() {
+        let mut e = editor();
+        let id = rect(&mut e);
+        e.align(Align::HCenter);
+        let story = e.doc.formats[1].id;
+        assert_eq!(e.rect(id, story).unwrap().center().0, 540.0);
+    }
+
+    #[test]
+    fn hit_test_skips_the_corners_of_an_ellipse() {
+        let mut e = editor();
+        let id = e
+            .add_layer(
+                LayerKind::Ellipse,
+                Rect::new(0.0, 0.0, 100.0, 100.0),
+                Props::default(),
+            )
+            .unwrap();
+        assert_eq!(e.hit(e.active, 50.0, 50.0), Some(id));
+        assert_eq!(e.hit(e.active, 3.0, 3.0), None);
+    }
+
+    #[test]
+    fn save_and_open_round_trip_with_an_image() {
+        let mut e = editor();
+        let mut png = Vec::new();
+        let pixel = tandem_core::render::render_format(&e.doc, e.active, &mut e.text, 0.1).unwrap();
+        png.extend(pixel.encode_png().unwrap());
+        e.add_image("photo.png", png, None).unwrap();
+        let dir = std::env::temp_dir().join(format!("tandem-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.tandem");
+        e.save_to(&file).unwrap();
+        let mut other = editor();
+        other.open(&file).unwrap();
+        assert_eq!(other.doc.layers, e.doc.layers);
+        assert_eq!(other.doc.assets.len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

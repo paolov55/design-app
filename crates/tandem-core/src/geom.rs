@@ -16,7 +16,12 @@ impl Rect {
 
     /// Rectangle spanned by two opposite corners, in any order.
     pub fn from_corners(a: (f32, f32), b: (f32, f32)) -> Self {
-        Rect::new(a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs(), (a.1 - b.1).abs())
+        Rect::new(
+            a.0.min(b.0),
+            a.1.min(b.1),
+            (a.0 - b.0).abs(),
+            (a.1 - b.1).abs(),
+        )
     }
 
     pub fn right(&self) -> f32 {
@@ -42,7 +47,12 @@ impl Rect {
     pub fn union(&self, o: &Rect) -> Rect {
         let x = self.x.min(o.x);
         let y = self.y.min(o.y);
-        Rect::new(x, y, self.right().max(o.right()) - x, self.bottom().max(o.bottom()) - y)
+        Rect::new(
+            x,
+            y,
+            self.right().max(o.right()) - x,
+            self.bottom().max(o.bottom()) - y,
+        )
     }
 
     pub fn translated(&self, dx: f32, dy: f32) -> Rect {

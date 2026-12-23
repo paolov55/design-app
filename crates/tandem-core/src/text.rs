@@ -13,11 +13,16 @@ use crate::props::{Props, TextAlign};
 /// Bundled with the app, so designs look the same on Windows and macOS.
 pub const DEFAULT_FAMILY: &str = "Poppins";
 
-const BUNDLED: [&[u8]; 4] = [
+const BUNDLED: [&[u8]; 9] = [
     include_bytes!("../../../assets/fonts/Poppins-Regular.ttf"),
     include_bytes!("../../../assets/fonts/Poppins-Bold.ttf"),
     include_bytes!("../../../assets/fonts/Poppins-Italic.ttf"),
     include_bytes!("../../../assets/fonts/Poppins-BoldItalic.ttf"),
+    include_bytes!("../../../assets/fonts/Inter-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf"),
+    include_bytes!("../../../assets/fonts/Inter-Bold.ttf"),
+    include_bytes!("../../../assets/fonts/Inter-Italic.ttf"),
+    include_bytes!("../../../assets/fonts/Inter-BoldItalic.ttf"),
 ];
 
 pub struct TextEngine {
@@ -121,14 +126,9 @@ impl TextEngine {
                         Command::MoveTo(p) => path.move_to(x + p.x, y - p.y),
                         Command::LineTo(p) => path.line_to(x + p.x, y - p.y),
                         Command::QuadTo(c, p) => path.quad_to(x + c.x, y - c.y, x + p.x, y - p.y),
-                        Command::CurveTo(a, b, p) => path.cubic_to(
-                            x + a.x,
-                            y - a.y,
-                            x + b.x,
-                            y - b.y,
-                            x + p.x,
-                            y - p.y,
-                        ),
+                        Command::CurveTo(a, b, p) => {
+                            path.cubic_to(x + a.x, y - a.y, x + b.x, y - b.y, x + p.x, y - p.y)
+                        }
                         Command::Close => path.close(),
                     }
                 }

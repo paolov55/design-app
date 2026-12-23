@@ -32,8 +32,8 @@ pub fn from_json(json: &str) -> Result<Document, String> {
     if file.version > VERSION {
         return Err("This file was made with a newer version of Tandem.".into());
     }
-    let doc: Document = serde_json::from_value(file.document)
-        .map_err(|e| format!("The file is damaged: {e}"))?;
+    let doc: Document =
+        serde_json::from_value(file.document).map_err(|e| format!("The file is damaged: {e}"))?;
     if doc.formats.is_empty() {
         return Err("The file has no formats.".into());
     }

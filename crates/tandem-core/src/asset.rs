@@ -7,6 +7,7 @@ use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use tiny_skia::{IntSize, Pixmap};
 
+#[derive(Clone)]
 pub struct Asset {
     pub id: u64,
     pub name: String,

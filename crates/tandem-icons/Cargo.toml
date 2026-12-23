@@ -1,0 +1,20 @@
+[package]
+name = "tandem-icons"
+version = "0.1.0"
+edition = "2024"
+description = "Original icon set and app icon for the Tandem editor"
+
+[features]
+# Adds Icon::rgba, a rasterizer built on resvg (same version as egui_extras 0.38).
+raster = ["dep:resvg"]
+
+[dependencies]
+resvg = { version = "0.50", default-features = false, optional = true }
+
+[[example]]
+name = "contact_sheet"
+required-features = ["raster"]
+
+[[example]]
+name = "build_assets"
+required-features = ["raster"]

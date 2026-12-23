@@ -2,6 +2,7 @@
 
 pub mod adapt;
 pub mod asset;
+pub mod command;
 pub mod geom;
 pub mod history;
 pub mod io;
@@ -12,8 +13,9 @@ pub mod render;
 pub mod text;
 
 pub use asset::Asset;
+pub use command::{Command, Target};
 pub use geom::Rect;
 pub use history::History;
-pub use model::{Document, Format, FormatId, Layer, LayerId, LayerKind, Placement, Scope};
-pub use props::{Prop, Props, Rgba, TextAlign, Value};
+pub use model::{Clip, Document, Format, FormatId, Layer, LayerId, LayerKind, Placement, Scope};
+pub use props::{Blend, Prop, Props, Rgba, TextAlign, Value};
 pub use text::TextEngine;

@@ -1,1 +1,86 @@
-fn main(){}
+// No console window behind the app on Windows.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod canvas;
+mod editor;
+mod icons;
+mod panels;
+mod sample;
+mod theme;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use eframe::egui;
+use tandem_core::{TextEngine, io};
+
+const USAGE: &str = "Usage:
+  tandem [design.tandem]                   open the editor
+  tandem --sample                          open the editor with the example design
+  tandem --export FOLDER design.tandem     write one PNG per format, without a window";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args.as_slice() {
+        ["--export", folder, file] => match export(PathBuf::from(folder), PathBuf::from(file)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        },
+        ["--help" | "-h"] => {
+            println!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        ["--sample"] => window(None, true),
+        [file] if !file.starts_with('-') => window(Some(PathBuf::from(file)), false),
+        [] => window(None, false),
+        _ => {
+            eprintln!("{USAGE}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn export(folder: PathBuf, file: PathBuf) -> Result<(), String> {
+    let doc = io::open(&file)?;
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let stem = file
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "design".into());
+    for path in io::export_png(&doc, &mut TextEngine::new(), &folder, &stem, 1.0)? {
+        println!("{}", path.display());
+    }
+    Ok(())
+}
+
+fn window(open: Option<PathBuf>, sample: bool) -> ExitCode {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("Tandem")
+        .with_app_id("tandem")
+        .with_inner_size([1440.0, 900.0])
+        .with_min_inner_size([1100.0, 700.0]);
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(tandem_icons::app::WINDOW_PNG) {
+        viewport = viewport.with_icon(icon);
+    }
+    let options = eframe::NativeOptions {
+        viewport,
+        ..Default::default()
+    };
+    let result = eframe::run_native(
+        "Tandem",
+        options,
+        Box::new(move |cc| Ok(Box::new(app::TandemApp::new(cc, open, sample)))),
+    );
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Tandem could not start: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}

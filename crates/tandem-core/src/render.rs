@@ -2,21 +2,17 @@
 //! so what is on screen is what gets exported.
 
 use tiny_skia::{
-    Color, FillRule, FilterQuality, Paint, Path, PathBuilder, Pattern, Pixmap, PixmapMut,
-    Rect as SkRect, SpreadMode, Stroke, Transform,
+    BlendMode, Color, FillRule, FilterQuality, Paint, Path, PathBuilder, Pattern, Pixmap,
+    PixmapMut, Rect as SkRect, SpreadMode, Stroke, Transform,
 };
 
 use crate::geom::Rect;
 use crate::model::{Document, FormatId, Layer, LayerKind};
-use crate::props::{Props, Rgba};
+use crate::props::{Blend, Props, Rgba};
 use crate::text::TextEngine;
 
 /// The box a layer occupies in a format. Text boxes grow with their content.
-pub fn layer_rect(
-    text: &mut TextEngine,
-    layer: &Layer,
-    format: FormatId,
-) -> Option<Rect> {
+pub fn layer_rect(text: &mut TextEngine, layer: &Layer, format: FormatId) -> Option<Rect> {
     let placement = layer.placements.get(&format)?;
     let mut rect = placement.rect;
     if layer.kind == LayerKind::Text {
@@ -38,10 +34,25 @@ fn solid(c: Rgba, opacity: f32) -> Paint<'static> {
     paint
 }
 
+fn blend_mode(blend: Blend) -> BlendMode {
+    match blend {
+        Blend::Normal => BlendMode::SourceOver,
+        Blend::Multiply => BlendMode::Multiply,
+        Blend::Screen => BlendMode::Screen,
+        Blend::Overlay => BlendMode::Overlay,
+        Blend::Darken => BlendMode::Darken,
+        Blend::Lighten => BlendMode::Lighten,
+        Blend::SoftLight => BlendMode::SoftLight,
+        Blend::Difference => BlendMode::Difference,
+    }
+}
+
 fn rounded_rect(r: Rect, radius: f32) -> Option<Path> {
     let radius = radius.min(r.w / 2.0).min(r.h / 2.0).max(0.0);
     if radius <= 0.0 {
-        return Some(PathBuilder::from_rect(SkRect::from_xywh(r.x, r.y, r.w, r.h)?));
+        return Some(PathBuilder::from_rect(SkRect::from_xywh(
+            r.x, r.y, r.w, r.h,
+        )?));
     }
     // Cubic approximation of a quarter circle.
     let k = radius * 0.552_284_8;
@@ -49,9 +60,23 @@ fn rounded_rect(r: Rect, radius: f32) -> Option<Path> {
     let mut p = PathBuilder::new();
     p.move_to(l + radius, t);
     p.line_to(right - radius, t);
-    p.cubic_to(right - radius + k, t, right, t + radius - k, right, t + radius);
+    p.cubic_to(
+        right - radius + k,
+        t,
+        right,
+        t + radius - k,
+        right,
+        t + radius,
+    );
     p.line_to(right, b - radius);
-    p.cubic_to(right, b - radius + k, right - radius + k, b, right - radius, b);
+    p.cubic_to(
+        right,
+        b - radius + k,
+        right - radius + k,
+        b,
+        right - radius,
+        b,
+    );
     p.line_to(l + radius, b);
     p.cubic_to(l + radius - k, b, l, b - radius + k, l, b - radius);
     p.line_to(l, t + radius);
@@ -91,7 +116,16 @@ pub fn render(
         if !props.visible || props.opacity <= 0.0 {
             continue;
         }
-        draw_layer(doc, layer.kind, &props, placement.rect, placement.scale, text, target, view);
+        draw_layer(
+            doc,
+            layer.kind,
+            &props,
+            placement.rect,
+            placement.scale,
+            text,
+            target,
+            view,
+        );
     }
 }
 
@@ -111,6 +145,12 @@ fn draw_layer(
         ..Stroke::default()
     };
     let stroked = stroke.width > 0.0 && props.stroke[3] > 0;
+    let mode = blend_mode(props.blend);
+    let painted = |c: Rgba| Paint {
+        blend_mode: mode,
+        ..solid(c, props.opacity)
+    };
+    let (fill_paint, stroke_paint) = (painted(props.fill), painted(props.stroke));
 
     if kind == LayerKind::Text {
         let Some(path) = text.path(props, props.font_size * scale, rect.w) else {
@@ -124,9 +164,9 @@ fn draw_layer(
                 line_join: tiny_skia::LineJoin::Round,
                 ..stroke
             };
-            target.stroke_path(&path, &solid(props.stroke, props.opacity), &outline, at, None);
+            target.stroke_path(&path, &stroke_paint, &outline, at, None);
         }
-        target.fill_path(&path, &solid(props.fill, props.opacity), FillRule::Winding, at, None);
+        target.fill_path(&path, &fill_paint, FillRule::Winding, at, None);
         return;
     }
 
@@ -163,14 +203,15 @@ fn draw_layer(
                 place,
             ),
             anti_alias: true,
+            blend_mode: mode,
             ..Paint::default()
         };
         target.fill_path(&path, &paint, FillRule::Winding, view, None);
     } else if props.fill[3] > 0 {
-        target.fill_path(&path, &solid(props.fill, props.opacity), FillRule::Winding, view, None);
+        target.fill_path(&path, &fill_paint, FillRule::Winding, view, None);
     }
     if stroked {
-        target.stroke_path(&path, &solid(props.stroke, props.opacity), &stroke, view, None);
+        target.stroke_path(&path, &stroke_paint, &stroke, view, None);
     }
 }
 

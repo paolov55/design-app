@@ -103,6 +103,14 @@ impl Layer {
     }
 }
 
+/// Layers on the clipboard.
+#[derive(Clone, Debug)]
+pub struct Clip {
+    pub layers: Vec<Layer>,
+    pub assets: Vec<AssetRef>,
+    pub formats: Vec<Format>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Document {
     pub formats: Vec<Format>,
@@ -130,8 +138,8 @@ impl Document {
     /// A new document with an Instagram feed and story side by side.
     pub fn new_social() -> Self {
         let mut doc = Document::default();
-        doc.add_format("Feed 4:5", 1080, 1350);
-        doc.add_format("Story 9:16", 1080, 1920);
+        doc.add_format("Feed", 1080, 1350);
+        doc.add_format("Story", 1080, 1920);
         doc
     }
 
@@ -308,21 +316,53 @@ impl Document {
         id
     }
 
-    /// Inserts copies of `layers` (possibly from another document state) on top,
-    /// shifted by `offset` design units, and returns their new ids.
-    pub fn paste_layers(&mut self, layers: &[Layer], offset: f32) -> Vec<LayerId> {
+    /// Inserts copies of `clip` on top, shifted by `offset` design units, and
+    /// returns their new ids. The clip may come from another document.
+    pub fn paste(&mut self, clip: &Clip, offset: f32) -> Vec<LayerId> {
+        let assets: BTreeMap<u64, u64> = clip
+            .assets
+            .iter()
+            .map(|a| (a.0.id, self.adopt_asset(&a.0)))
+            .collect();
         let mut ids = Vec::new();
-        for source in layers {
+        for source in &clip.layers {
             let mut layer = source.clone();
             layer.id = self.take_id();
-            // Drop formats that no longer exist, then fill in the missing ones.
-            layer
-                .placements
-                .retain(|id, _| self.formats.iter().any(|f| f.id == *id));
-            if layer.placements.is_empty() {
-                continue;
+            let remap = |a: &mut Option<u64>| {
+                if let Some(id) = a {
+                    *id = assets.get(id).copied().unwrap_or(*id);
+                }
+            };
+            remap(&mut layer.shared.asset);
+            for p in layer.placements.values_mut() {
+                if let Some(asset) = &mut p.overrides.asset {
+                    remap(asset);
+                }
             }
-            if !layer.placements.contains_key(&layer.home) {
+            // Keep the layout of formats that are the same here as in the source.
+            layer.placements.retain(|id, _| {
+                let here = self.formats.iter().find(|f| f.id == *id);
+                let there = clip.formats.iter().find(|f| f.id == *id);
+                matches!((here, there), (Some(a), Some(b)) if a.size() == b.size())
+            });
+            if layer.placements.is_empty() {
+                let Some((placement, from)) = source.placements.get(&source.home).zip(
+                    clip.formats
+                        .iter()
+                        .find(|f| f.id == source.home)
+                        .map(Format::size),
+                ) else {
+                    continue;
+                };
+                let first = &self.formats[0];
+                let (rect, ratio) = adapt(placement.rect, from, first.size());
+                let mut p = placement.clone();
+                p.rect = rect;
+                p.scale *= ratio;
+                p.custom = false;
+                layer.home = first.id;
+                layer.placements.insert(first.id, p);
+            } else if !layer.placements.contains_key(&layer.home) {
                 layer.home = *layer.placements.keys().next().expect("not empty");
             }
             for p in layer.placements.values_mut() {
@@ -340,6 +380,110 @@ impl Document {
             }
         }
         ids
+    }
+
+    /// Copies the given layers, bottom to top, with the images they use.
+    pub fn copy(&self, ids: &[LayerId]) -> Clip {
+        let layers: Vec<Layer> = self
+            .layers
+            .iter()
+            .filter(|l| ids.contains(&l.id))
+            .cloned()
+            .collect();
+        let used = |id: u64| {
+            layers.iter().any(|l| {
+                l.shared.asset == Some(id)
+                    || l.placements
+                        .values()
+                        .any(|p| p.overrides.asset == Some(Some(id)))
+            })
+        };
+        let assets = self
+            .assets
+            .iter()
+            .filter(|a| used(a.0.id))
+            .cloned()
+            .collect();
+        Clip {
+            layers,
+            assets,
+            formats: self.formats.clone(),
+        }
+    }
+
+    fn adopt_asset(&mut self, asset: &Arc<Asset>) -> u64 {
+        match self.assets.iter().find(|a| Arc::ptr_eq(&a.0, asset)) {
+            Some(a) => a.0.id,
+            None => self.add_asset((**asset).clone()),
+        }
+    }
+
+    /// A second artboard with the same size and layout as `id`.
+    pub fn duplicate_format(&mut self, id: FormatId) -> Option<FormatId> {
+        let source = self.format(id)?.clone();
+        let new = self.add_format(
+            &format!("{} copy", source.name),
+            source.width,
+            source.height,
+        );
+        if let Some(f) = self.format_mut(new) {
+            f.background = source.background;
+        }
+        for layer in &mut self.layers {
+            if let Some(p) = layer.placements.get(&id).cloned() {
+                layer.placements.insert(new, p);
+            }
+        }
+        Some(new)
+    }
+
+    /// Makes everything about a layer in `format` the version for all formats:
+    /// overridden properties become shared and the layout is adapted again.
+    pub fn apply_to_all(&mut self, id: LayerId, format: FormatId) {
+        let overridden: Vec<Prop> = match self.layer(id).and_then(|l| l.placements.get(&format)) {
+            Some(p) => Prop::ALL
+                .iter()
+                .copied()
+                .filter(|prop| p.overrides.has(*prop))
+                .collect(),
+            None => return,
+        };
+        for prop in overridden {
+            self.apply_prop_to_all(id, format, prop);
+        }
+        let Some(index) = self.layer_index(id) else {
+            return;
+        };
+        if !self.layers[index].placements[&format].custom {
+            return;
+        }
+        self.layers[index].home = format;
+        for f in self.formats.clone() {
+            if f.id == format {
+                continue;
+            }
+            // Adapted from the new home; property overrides elsewhere survive.
+            if let Some(mut p) = self.adapted(index, f.size(), Some(f.id)) {
+                if let Some(old) = self.layers[index].placements.get(&f.id) {
+                    p.overrides = old.overrides.clone();
+                }
+                self.layers[index].placements.insert(f.id, p);
+            }
+        }
+        if let Some(p) = self.layers[index].placements.get_mut(&format) {
+            p.custom = false;
+        }
+    }
+
+    /// Multiplies the font size, stroke and radius along with a resize.
+    pub fn scale_lengths(&mut self, id: LayerId, format: FormatId, scope: Scope, factor: f32) {
+        if let Some(layer) = self.layer_mut(id) {
+            for (other, p) in layer.placements.iter_mut() {
+                if *other == format || (scope == Scope::All && !p.custom) {
+                    p.scale = (p.scale * factor).clamp(0.01, 100.0);
+                }
+            }
+        }
     }
 
     pub fn remove_layers(&mut self, ids: &[LayerId]) {
@@ -491,15 +635,28 @@ mod tests {
     #[test]
     fn new_layers_appear_in_every_format() {
         let (doc, _, story, layer) = setup();
-        assert_eq!(rect(&doc, layer, story), Rect::new(100.0, 100.0, 300.0, 200.0));
+        assert_eq!(
+            rect(&doc, layer, story),
+            Rect::new(100.0, 100.0, 300.0, 200.0)
+        );
     }
 
     #[test]
     fn all_scope_moves_followers_and_leaves_custom_ones() {
         let (mut doc, feed, story, layer) = setup();
         let square = doc.add_format("Square", 1080, 1080);
-        doc.set_rect(layer, square, Scope::Format, Rect::new(5.0, 5.0, 300.0, 200.0));
-        doc.set_rect(layer, feed, Scope::All, Rect::new(150.0, 120.0, 300.0, 200.0));
+        doc.set_rect(
+            layer,
+            square,
+            Scope::Format,
+            Rect::new(5.0, 5.0, 300.0, 200.0),
+        );
+        doc.set_rect(
+            layer,
+            feed,
+            Scope::All,
+            Rect::new(150.0, 120.0, 300.0, 200.0),
+        );
         assert_eq!(rect(&doc, layer, story).x, 150.0);
         assert_eq!(rect(&doc, layer, story).y, 120.0);
         assert_eq!(rect(&doc, layer, square).x, 5.0);
@@ -545,6 +702,34 @@ mod tests {
         let layer = doc.layer(t).unwrap();
         let px = layer.shared.font_size * layer.placements[&wide].scale;
         assert!((px - 100.0 * 628.0 / 1080.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn apply_to_all_spreads_a_custom_format() {
+        let (mut doc, feed, story, layer) = setup();
+        doc.set_prop(layer, story, Scope::Format, Value::Opacity(0.5));
+        doc.set_rect(
+            layer,
+            story,
+            Scope::Format,
+            Rect::new(40.0, 40.0, 300.0, 200.0),
+        );
+        doc.apply_to_all(layer, story);
+        assert_eq!(rect(&doc, layer, feed).x, 40.0);
+        assert_eq!(doc.layer(layer).unwrap().shared.opacity, 0.5);
+        assert!(!doc.layer(layer).unwrap().is_custom(story));
+        assert!(!doc.layer(layer).unwrap().is_custom(feed));
+    }
+
+    #[test]
+    fn paste_works_into_a_different_document() {
+        let (doc, _, _, layer) = setup();
+        let clip = doc.copy(&[layer]);
+        let mut other = Document::default();
+        let only = other.add_format("Wide", 1920, 1080);
+        let ids = other.paste(&clip, 0.0);
+        assert_eq!(ids.len(), 1);
+        assert!(other.layer(ids[0]).unwrap().placements.contains_key(&only));
     }
 
     #[test]
