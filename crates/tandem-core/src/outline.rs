@@ -9,7 +9,7 @@ use vector_tools::offset::offset;
 use vector_tools::shapes::Shape;
 use vector_tools::simplify::{SimplifyOptions, add_midpoints, simplify, smooth};
 use vector_tools::stroke::{Arrowhead, Join, StrokeStyle, outline};
-use vector_tools::{Affine, FillRule, Path, Rect as KRect};
+use vector_tools::{Affine, FillRule, Path, Point, Rect as KRect};
 
 use crate::geom::Rect;
 use crate::model::{Document, FormatId, LayerId, LayerKind, Scope};
@@ -227,6 +227,21 @@ impl Document {
         }
     }
 
+    /// `outline_in`, turned the way the layer shows in that format.
+    fn shown_outline(&self, id: LayerId, format: FormatId) -> Option<Path> {
+        let path = self.outline_in(id, format)?;
+        let p = self.layer(id)?.placements.get(&format)?;
+        if p.rotation == 0.0 {
+            return Some(path);
+        }
+        let (x, y) = p.rect.center();
+        let turn = Affine::rotate_about(
+            f64::from(p.rotation).to_radians(),
+            Point::new(f64::from(x), f64::from(y)),
+        );
+        Some(path.transformed(turn))
+    }
+
     /// Applies `op` to a shape or path, separately in each format so that
     /// every one keeps its own layout. Returns the layer holding the result:
     /// a new one for an offset, or for outlining the line of a filled shape.
@@ -377,7 +392,7 @@ impl Document {
             p.overrides.clear(Prop::Outline);
             match shape {
                 Some((unit, rect)) => {
-                    p.rect = rect;
+                    p.rect = rect.pinned(&p.rect, p.rotation);
                     let same = layer
                         .shared
                         .outline
@@ -443,7 +458,7 @@ impl Document {
             };
             let paths: Vec<Path> = used
                 .iter()
-                .filter_map(|id| self.outline_in(*id, format))
+                .filter_map(|id| self.shown_outline(*id, format))
                 .collect();
             let result = match op {
                 BooleanOp::Unite => boolean::unite(&paths),
@@ -482,6 +497,7 @@ impl Document {
                 continue;
             };
             p.custom = result.custom;
+            p.rotation = 0.0;
             p.overrides.clear(Prop::CornerRadius);
             p.overrides.clear(Prop::Outline);
             p.overrides.clear(Prop::Visible);

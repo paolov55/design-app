@@ -238,6 +238,7 @@ pub fn render(
             index = end;
             continue;
         };
+        let upright = turned(view, text, base, format, placement);
         draw_layer(
             doc,
             base.kind,
@@ -246,11 +247,11 @@ pub fn render(
             placement.scale,
             text,
             target,
-            view,
+            upright,
         );
         let run: Vec<_> = doc.layers[index + 1..end]
             .iter()
-            .filter_map(|l| shown(l, format).map(|(props, p)| (l.kind, props, p)))
+            .filter_map(|l| shown(l, format).map(|(props, p)| (l, props, p)))
             .collect();
         index = end;
         if run.is_empty() {
@@ -275,23 +276,41 @@ pub fn render(
             placement.scale,
             text,
             &mut mask.as_mut(),
-            view,
+            upright,
         );
         // Clipped layers blend with what is really under them.
         inside.data_mut().copy_from_slice(target.data_mut());
-        for (kind, props, p) in run {
+        for (layer, props, p) in run {
+            let upright = turned(view, text, layer, format, p);
             draw_layer(
                 doc,
-                kind,
+                layer.kind,
                 &props,
                 p.rect,
                 p.scale,
                 text,
                 &mut inside.as_mut(),
-                view,
+                upright,
             );
         }
         through_mask(target.data_mut(), inside.data(), mask.data());
+    }
+}
+
+/// `view` turned the way the layer is, about the centre of its box.
+fn turned(
+    view: Transform,
+    text: &mut TextEngine,
+    layer: &Layer,
+    format: FormatId,
+    placement: &Placement,
+) -> Transform {
+    match layer_rect(text, layer, format) {
+        Some(r) if placement.rotation != 0.0 => {
+            let (cx, cy) = r.center();
+            view.pre_concat(Transform::from_rotate_at(placement.rotation, cx, cy))
+        }
+        _ => view,
     }
 }
 

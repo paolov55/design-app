@@ -162,12 +162,11 @@ impl Canvas {
                 && let (Some(r), Some(board)) =
                     (editor.rect(id, format), self.board(&editor.doc, format))
             {
-                painter.rect_stroke(
-                    self.screen_rect(board, r),
-                    0.0,
+                let outline = Self::quad(self.screen_rect(board, r), editor.rotation(id, format));
+                painter.add(Shape::closed_line(
+                    outline.to_vec(),
                     Stroke::new(1.0, accent),
-                    StrokeKind::Middle,
-                );
+                ));
             }
         }
 
@@ -190,16 +189,14 @@ impl Canvas {
                 if active && editor.tool == Tool::Node && editor.placed_path(id, format).is_some() {
                     continue;
                 }
+                let [a, b, c, d] = Self::quad(r, editor.rotation(id, format));
                 if active {
-                    painter.rect_stroke(r, 0.0, Stroke::new(1.5, accent), StrokeKind::Middle);
+                    painter.add(Shape::closed_line(
+                        vec![a, b, c, d],
+                        Stroke::new(1.5, accent),
+                    ));
                 } else {
-                    let corners = [
-                        r.left_top(),
-                        r.right_top(),
-                        r.right_bottom(),
-                        r.left_bottom(),
-                        r.left_top(),
-                    ];
+                    let corners = [a, b, c, d, a];
                     painter.extend(Shape::dashed_line(
                         &corners,
                         Stroke::new(1.0, accent),
@@ -211,10 +208,11 @@ impl Canvas {
         }
         if editor.tool == Tool::Move
             && !self.is_editing_text()
-            && let Some((_, kind, r)) = self.resizable(editor)
+            && let Some((id, kind, r)) = self.resizable(editor)
             && let Some(board) = self.board(&editor.doc, editor.active)
         {
-            for (_, p) in Self::handle_points(self.screen_rect(board, r), kind) {
+            let degrees = editor.rotation(id, editor.active);
+            for (_, p) in Self::handle_points(self.screen_rect(board, r), degrees, kind) {
                 let square = Rect::from_center_size(p, vec2(8.0, 8.0));
                 painter.rect_filled(square, 1.0, Color32::WHITE);
                 painter.rect_stroke(square, 1.0, Stroke::new(1.0, accent), StrokeKind::Middle);
@@ -284,6 +282,15 @@ impl Canvas {
                             r.width() / self.zoom,
                             r.height() / self.zoom
                         ),
+                        FontId::proportional(11.0),
+                        theme::TEXT,
+                    );
+                }
+                Drag::Rotate { id, .. } => {
+                    painter.text(
+                        pos + vec2(14.0, 14.0),
+                        Align2::LEFT_TOP,
+                        format!("{:.0}°", editor.rotation(*id, editor.active)),
                         FontId::proportional(11.0),
                         theme::TEXT,
                     );

@@ -11,7 +11,7 @@ use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::vector_tools::{self, Affine, Point, Rect as PathRect};
 use tandem_core::{
     Asset, Clip, Command, Document, FormatId, History, LayerId, LayerKind, PathOp, Props, Rect,
-    Scope, Target, TextEngine, Value, command, io,
+    Scope, Target, TextEngine, Value, command, io, turn,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -286,11 +286,25 @@ impl Editor {
         self.set_clipped(!in_a_mask);
     }
 
+    /// Degrees the layer is turned by in a format.
+    pub fn rotation(&self, id: LayerId, format: FormatId) -> f32 {
+        self.doc
+            .layer(id)
+            .and_then(|l| l.placements.get(&format))
+            .map_or(0.0, |p| p.rotation)
+    }
+
+    /// The upright box around a layer as it shows, turned or not.
+    pub fn bounds(&mut self, id: LayerId, format: FormatId) -> Option<Rect> {
+        let degrees = self.rotation(id, format);
+        self.rect(id, format).map(|r| r.turned_bounds(degrees))
+    }
+
     /// Bounding box of the selection in a format.
     pub fn selection_bounds(&mut self, format: FormatId) -> Option<Rect> {
         let ids = self.selection.clone();
         ids.into_iter()
-            .filter_map(|id| self.rect(id, format))
+            .filter_map(|id| self.bounds(id, format))
             .reduce(|a, b| a.union(&b))
     }
 
@@ -328,6 +342,45 @@ impl Editor {
         let rect = layer.placements.get(&format)?.rect;
         let unit = layer.props(format).outline?;
         Some(outline::place(&unit, rect))
+    }
+
+    /// `placed_path`, turned the way the layer shows.
+    pub fn shown_path(&self, id: LayerId, format: FormatId) -> Option<vector_tools::Path> {
+        let path = self.placed_path(id, format)?;
+        Some(self.turned_path(id, format, path, 1.0))
+    }
+
+    /// A path edited where it shows, back in the upright frame it is stored in.
+    pub fn upright_path(
+        &self,
+        id: LayerId,
+        format: FormatId,
+        path: vector_tools::Path,
+    ) -> vector_tools::Path {
+        self.turned_path(id, format, path, -1.0)
+    }
+
+    fn turned_path(
+        &self,
+        id: LayerId,
+        format: FormatId,
+        path: vector_tools::Path,
+        direction: f32,
+    ) -> vector_tools::Path {
+        let degrees = self.rotation(id, format) * direction;
+        let Some(layer) = self.doc.layer(id) else {
+            return path;
+        };
+        match layer.placements.get(&format) {
+            Some(p) if degrees != 0.0 => {
+                let (x, y) = p.rect.center();
+                path.transformed(vector_tools::Affine::rotate_about(
+                    f64::from(degrees).to_radians(),
+                    Point::new(f64::from(x), f64::from(y)),
+                ))
+            }
+            _ => path,
+        }
     }
 
     /// Adds a path drawn in the pixels of the active format.
@@ -471,7 +524,7 @@ impl Editor {
         let ids = self.unlocked_selection();
         let shown: Vec<(LayerId, Rect)> = ids
             .into_iter()
-            .filter_map(|id| Some((id, self.rect(id, format)?)))
+            .filter_map(|id| Some((id, self.bounds(id, format)?)))
             .collect();
         if shown.len() < 3 {
             self.say("Select three or more layers to space them evenly.");
@@ -507,7 +560,8 @@ impl Editor {
         let commands: Vec<Command> = self
             .unlocked_selection()
             .into_iter()
-            .filter_map(|id| {
+            .flat_map(|id| {
+                let degrees = self.rotation(id, format);
                 let path = self.placed_path(id, format)?;
                 let centre = path.bounds()?.center().to_vec2();
                 let mirror = if horizontal {
@@ -516,11 +570,18 @@ impl Editor {
                     Affine::scale_non_uniform(1.0, -1.0)
                 };
                 let about = Affine::translate(centre) * mirror * Affine::translate(-centre);
-                Some(Command::SetOutline {
+                let mirrored = Command::SetOutline {
                     id,
                     path: Box::new(path.transformed(about)),
-                })
+                };
+                // A mirrored shape leans the other way.
+                let turned = (degrees != 0.0).then_some(Command::SetRotation {
+                    id,
+                    degrees: -degrees,
+                });
+                Some([Some(mirrored), turned].into_iter().flatten())
             })
+            .flatten()
             .collect();
         if commands.is_empty() {
             self.say("Flip works on paths. Use Object > Convert to path first.");
@@ -748,7 +809,7 @@ impl Editor {
         };
         let mut commands = Vec::new();
         for id in self.unlocked_selection() {
-            let Some(shown) = self.rect(id, format) else {
+            let Some(shown) = self.bounds(id, format) else {
                 continue;
             };
             let (dx, dy) = match how {
@@ -823,6 +884,9 @@ fn covers(
     let Some(r) = layer_rect(text, layer, format) else {
         return false;
     };
+    // Test a turned layer in its own upright frame.
+    let degrees = layer.placements.get(&format).map_or(0.0, |p| p.rotation);
+    let (x, y) = turn((x, y), r.center(), -degrees);
     if layer.kind == LayerKind::Path {
         let near = Rect::new(
             r.x - reach,
@@ -1046,5 +1110,26 @@ mod tests {
         assert_eq!(other.doc.layers, e.doc.layers);
         assert_eq!(other.doc.assets.len(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_turned_layer_is_picked_where_it_shows() {
+        let mut e = editor();
+        let id = e
+            .add_layer(
+                LayerKind::Rect,
+                Rect::new(340.0, 600.0, 400.0, 100.0),
+                Props::default(),
+            )
+            .unwrap();
+        let f = e.active;
+        e.run_step([Command::SetRotation { id, degrees: 90.0 }]);
+        assert_eq!(e.hit(f, 540.0, 500.0), Some(id));
+        assert_eq!(e.hit(f, 360.0, 650.0), None);
+        let b = e.bounds(id, f).unwrap();
+        assert!(
+            (b.w - 100.0).abs() < 0.1 && (b.h - 400.0).abs() < 0.1,
+            "{b:?}"
+        );
     }
 }
