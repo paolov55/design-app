@@ -245,43 +245,45 @@ impl Editor {
 
     /// Topmost visible, unlocked layer under a point of a format.
     pub fn hit(&mut self, format: FormatId, x: f32, y: f32) -> Option<LayerId> {
-        for layer in self.doc.layers.iter().rev() {
+        for (index, layer) in self.doc.layers.iter().enumerate().rev() {
             if layer.locked || !layer.props(format).visible {
                 continue;
             }
-            let Some(r) = layer_rect(&mut self.text, layer, format) else {
-                continue;
-            };
-            // Test a turned layer in its own upright frame.
-            let degrees = layer.placements.get(&format).map_or(0.0, |p| p.rotation);
-            let (x, y) = turn((x, y), r.center(), -degrees);
-            if layer.kind == LayerKind::Path {
-                let reach = self.reach;
-                let near = Rect::new(
-                    r.x - reach,
-                    r.y - reach,
-                    r.w + reach * 2.0,
-                    r.h + reach * 2.0,
-                );
-                if near.contains(x, y) && path_hit(layer, format, r, x, y, reach) {
-                    return Some(layer.id);
-                }
+            if !covers(layer, format, &mut self.text, self.reach, x, y) {
                 continue;
             }
-            if !r.contains(x, y) {
-                continue;
-            }
-            if layer.kind == LayerKind::Ellipse {
-                let (cx, cy) = r.center();
-                let dx = (x - cx) / (r.w / 2.0).max(0.5);
-                let dy = (y - cy) / (r.h / 2.0).max(0.5);
-                if dx * dx + dy * dy > 1.0 {
+            // A clipped layer is only there where its mask is.
+            if let Some(base) = self.doc.clip_base(index) {
+                let base = &self.doc.layers[base];
+                if !base.props(format).visible
+                    || !covers(base, format, &mut self.text, self.reach, x, y)
+                {
                     continue;
                 }
             }
             return Some(layer.id);
         }
         None
+    }
+
+    /// Clips the selection (see `Command::SetClipped`) or releases it.
+    pub fn set_clipped(&mut self, clipped: bool) {
+        let ids = self.selection.clone();
+        if ids.is_empty() {
+            return;
+        }
+        self.note_shared_only("A clipping mask");
+        self.run_step([Command::SetClipped { ids, clipped }]);
+    }
+
+    /// Makes a clipping mask, or releases it if the selection is one already.
+    pub fn toggle_clipped(&mut self) {
+        let in_a_mask = self.selection.iter().any(|id| {
+            self.doc
+                .layer_index(*id)
+                .is_some_and(|i| self.doc.layers[i].clipped)
+        });
+        self.set_clipped(!in_a_mask);
     }
 
     /// Degrees the layer is turned by in a format.
@@ -870,6 +872,42 @@ impl Editor {
     }
 }
 
+/// Whether a layer's own shape is under a point of a format.
+fn covers(
+    layer: &tandem_core::Layer,
+    format: FormatId,
+    text: &mut TextEngine,
+    reach: f32,
+    x: f32,
+    y: f32,
+) -> bool {
+    let Some(r) = layer_rect(text, layer, format) else {
+        return false;
+    };
+    // Test a turned layer in its own upright frame.
+    let degrees = layer.placements.get(&format).map_or(0.0, |p| p.rotation);
+    let (x, y) = turn((x, y), r.center(), -degrees);
+    if layer.kind == LayerKind::Path {
+        let near = Rect::new(
+            r.x - reach,
+            r.y - reach,
+            r.w + reach * 2.0,
+            r.h + reach * 2.0,
+        );
+        return near.contains(x, y) && path_hit(layer, format, r, x, y, reach);
+    }
+    if !r.contains(x, y) {
+        return false;
+    }
+    if layer.kind == LayerKind::Ellipse {
+        let (cx, cy) = r.center();
+        let dx = (x - cx) / (r.w / 2.0).max(0.5);
+        let dy = (y - cy) / (r.h / 2.0).max(0.5);
+        return dx * dx + dy * dy <= 1.0;
+    }
+    true
+}
+
 /// Whether a point is on the fill or the line of a path layer.
 fn path_hit(
     layer: &tandem_core::Layer,
@@ -987,6 +1025,34 @@ mod tests {
         let blade = vector_tools::Path::from_svg("M 200 0 L 200 400").unwrap();
         e.knife(blade);
         assert_eq!(e.doc.layers.len(), 3);
+    }
+
+    #[test]
+    fn a_clipped_layer_is_only_clickable_inside_its_mask() {
+        let mut e = editor();
+        let mask = e
+            .add_layer(
+                LayerKind::Ellipse,
+                Rect::new(100.0, 100.0, 200.0, 200.0),
+                Props::default(),
+            )
+            .unwrap();
+        let photo = e
+            .add_layer(
+                LayerKind::Rect,
+                Rect::new(200.0, 100.0, 300.0, 200.0),
+                Props::default(),
+            )
+            .unwrap();
+        let format = e.active;
+        assert_eq!(e.hit(format, 450.0, 200.0), Some(photo));
+        e.selection = vec![photo];
+        e.toggle_clipped();
+        assert_eq!(e.hit(format, 450.0, 200.0), None);
+        assert_eq!(e.hit(format, 250.0, 200.0), Some(photo));
+        assert_eq!(e.hit(format, 120.0, 200.0), Some(mask));
+        e.toggle_clipped();
+        assert_eq!(e.hit(format, 450.0, 200.0), Some(photo));
     }
 
     #[test]

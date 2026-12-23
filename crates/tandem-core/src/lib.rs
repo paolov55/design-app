@@ -2,6 +2,7 @@
 
 pub mod adapt;
 pub mod asset;
+pub mod clipping;
 pub mod command;
 pub mod cut;
 pub mod geom;
