@@ -1,0 +1,214 @@
+use design_import::*;
+
+fn fixture(name: &str) -> ImportedDocument {
+    let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+    import_path(path, &ImportOptions::default()).unwrap()
+}
+
+fn svg(body: &str) -> ImportedDocument {
+    let text =
+        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">{body}</svg>"#);
+    import_bytes(text.as_bytes(), None, &ImportOptions::default()).unwrap()
+}
+
+fn find<'a>(doc: &'a ImportedDocument, name: &str) -> &'a Layer {
+    fn go<'a>(layers: &'a [Layer], name: &str) -> Option<&'a Layer> {
+        layers.iter().find_map(|l| {
+            if l.name == name {
+                return Some(l);
+            }
+            match &l.kind {
+                LayerKind::Group(g) => go(&g.children, name),
+                _ => None,
+            }
+        })
+    }
+    go(&doc.layers, name).unwrap_or_else(|| panic!("no layer called {name}"))
+}
+
+fn text(layer: &Layer) -> &Text {
+    match &layer.kind {
+        LayerKind::Text(t) => t,
+        other => panic!("not text: {other:?}"),
+    }
+}
+
+fn codes(doc: &ImportedDocument) -> Vec<&str> {
+    doc.warnings.iter().map(|w| w.code.as_str()).collect()
+}
+
+#[test]
+fn figma_export_keeps_frame_names_text_and_photo() {
+    let doc = fixture("figma.svg");
+    assert_eq!((doc.width, doc.height), (1080.0, 1350.0));
+    // The canvas-sized clip Figma adds around a frame is not a real clip.
+    assert!(find(&doc, "Feed card").clip.is_none());
+
+    let photo = find(&doc, "Photo");
+    assert!(matches!(&photo.kind, LayerKind::Image(r) if (r.width, r.height) == (4, 2)));
+    assert_eq!(photo.bounds, Some(Rect::new(90.0, 120.0, 900.0, 600.0)));
+    assert!(photo.clip.is_some(), "rounded corners come from the clip");
+
+    let title = text(find(&doc, "Title"));
+    assert_eq!(title.content, "Summer sale \nstarts Friday");
+    assert_eq!(title.line_height, Some(90.0));
+    let style = &title.runs[0].style;
+    assert_eq!(
+        (style.font_family.as_str(), style.size, style.weight),
+        ("Inter", 72.0, 700)
+    );
+
+    assert_eq!(find(&doc, "Rotated").blend_mode, BlendMode::Multiply);
+    assert_eq!(find(&doc, "Badge").opacity, 0.8);
+    assert_eq!(codes(&doc), ["svg.filter"]);
+}
+
+#[test]
+fn illustrator_export_keeps_classes_hidden_layers_and_positions() {
+    let doc = fixture("illustrator.svg");
+    assert!(!find(&doc, "Hidden notes").visible);
+    let background = find(&doc, "Story background");
+    let LayerKind::Group(g) = &background.kind else {
+        panic!()
+    };
+    let LayerKind::Shape(rect) = &g.children[0].kind else {
+        panic!()
+    };
+    assert_eq!(rect.fill, Some(Paint::Solid(Color::rgb(0x1A, 0x1A, 0x2E))));
+
+    let big = find(&doc, "BIG NEWS");
+    assert_eq!(big.transform, Transform::translate(60.0, 640.0));
+    let style = &text(big).runs[0].style;
+    assert_eq!(
+        (style.font_family.as_str(), style.weight),
+        ("Montserrat", 800)
+    );
+    assert_eq!(
+        style.postscript_name.as_deref(),
+        Some("Montserrat-ExtraBold")
+    );
+    // Lines centered by hand stay where they were.
+    assert_eq!(
+        find(&doc, "by hand").transform,
+        Transform::translate(180.5, 778.0)
+    );
+    assert_eq!(codes(&doc), ["svg.text-split-lines"]);
+}
+
+#[test]
+fn inkscape_export_keeps_labels_locks_and_copies() {
+    let doc = fixture("inkscape.svg");
+    let art = find(&doc, "Art");
+    assert!(art.locked);
+    let text = text(find(&doc, "Line one"));
+    assert_eq!(text.content, "Line one\nLine two");
+    assert_eq!(text.align, TextAlign::Center);
+    assert_eq!(text.runs.len(), 2);
+    assert_eq!(&text.content[text.runs[1].start..text.runs[1].end], "two");
+    assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+}
+
+#[test]
+fn unsupported_content_is_reported_not_ignored() {
+    let doc = svg(r##"<foreignObject width="5" height="5"/>
+        <rect width="10" height="10" fill="url(#p)" mask="url(#m)"/>
+        <pattern id="p" width="2" height="2"><circle r="1"/></pattern>
+        <image href="https://example.com/a.png" width="5" height="5"/>
+        <animate attributeName="x"/>"##);
+    let codes = codes(&doc);
+    for expected in [
+        "svg.element.foreignObject",
+        "svg.mask",
+        "svg.pattern",
+        "svg.linked-image",
+        "svg.animation",
+    ] {
+        assert!(codes.contains(&expected), "missing {expected} in {codes:?}");
+    }
+}
+
+#[test]
+fn linked_images_cannot_leave_the_folder() {
+    let dir = std::env::temp_dir().join(format!("design-import-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("inner")).unwrap();
+    let png = {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(2, 2)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        bytes.into_inner()
+    };
+    std::fs::write(dir.join("secret.png"), &png).unwrap();
+    std::fs::write(dir.join("inner/ok picture.png"), &png).unwrap();
+    let absolute = dir.join("secret.png").display().to_string();
+    let file = dir.join("inner/card.svg");
+    std::fs::write(
+        &file,
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">
+            <image id="ok" href="ok%20picture.png"/><image id="up" href="../secret.png"/>
+            <image id="abs" href="{absolute}"/></svg>"#
+        ),
+    )
+    .unwrap();
+    let doc = import_path(&file, &ImportOptions::default()).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(
+        doc.layers
+            .iter()
+            .map(|l| l.name.as_str())
+            .collect::<Vec<_>>(),
+        ["ok"]
+    );
+    assert_eq!(doc.warnings.len(), 2);
+}
+
+#[test]
+fn hostile_files_fail_cleanly() {
+    let options = ImportOptions::default();
+    let import = |s: String| import_bytes(s.as_bytes(), None, &options);
+    let open = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="http://www.w3.org/1999/xlink" width="9" height="9">"#;
+
+    let deep = format!(
+        "{open}{}{}</svg>",
+        "<g>".repeat(100_000),
+        "</g>".repeat(100_000)
+    );
+    assert!(matches!(import(deep), Err(ImportError::Malformed(_))));
+
+    // Each level copies the previous one ten times.
+    let mut bomb = format!(r##"{open}<defs><g id="a0"><rect width="1" height="1"/></g>"##);
+    for i in 1..12 {
+        let uses = format!(r##"<use x:href="#a{}"/>"##, i - 1).repeat(10);
+        bomb.push_str(&format!(r#"<g id="a{i}">{uses}</g>"#));
+    }
+    bomb.push_str(r##"</defs><use x:href="#a11"/></svg>"##);
+    assert!(matches!(import(bomb), Err(ImportError::TooLarge(_))));
+
+    let cycle = format!(
+        r##"{open}<g id="a"><use x:href="#b"/></g><g id="b"><use x:href="#a"/></g></svg>"##
+    );
+    assert!(import(cycle).is_ok());
+
+    let huge = r#"<svg xmlns="http://www.w3.org/2000/svg" width="1e9" height="1e9"/>"#;
+    assert!(matches!(import(huge.into()), Err(ImportError::TooLarge(_))));
+}
+
+/// Windows gives the main thread only 1 MB of stack.
+#[test]
+fn deepest_allowed_nesting_fits_in_a_small_stack() {
+    let run = || {
+        let doc = svg(&format!(
+            "{}<text>x</text>{}",
+            r#"<g id="g">"#.repeat(250),
+            "</g>".repeat(250)
+        ));
+        assert!(doc.warnings.iter().any(|w| w.code == "svg.nesting"));
+    };
+    std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(run)
+        .unwrap()
+        .join()
+        .unwrap();
+}

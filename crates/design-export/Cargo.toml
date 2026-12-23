@@ -1,0 +1,28 @@
+[package]
+name = "design-export"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.92"
+description = "Save every format of a design at once: PNG, JPG, WebP, PDF and SVG"
+
+[features]
+default = ["serde"]
+serde = ["dep:serde"]
+
+[dependencies]
+png = "0.18"
+jpeg-encoder = "0.7"
+libwebp-sys = "0.14"
+moxcms = "0.9"
+krilla = { version = "0.8", default-features = false, features = ["simple-text", "raster-images"] }
+rustybuzz = "0.20"
+unicode-bidi = "0.3"
+unicode-script = "0.5"
+zune-jpeg = "0.5"
+color_quant = "1.1"
+base64.workspace = true
+serde = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true
+image-webp = "0.2"

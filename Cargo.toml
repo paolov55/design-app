@@ -20,6 +20,10 @@ rfd = "0.18"
 [profile.dev.package."*"]
 opt-level = 3
 
+# "*" leaves out workspace members, and pixel loops are unusable unoptimized.
+[profile.dev.package.raster-tools]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 4
