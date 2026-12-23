@@ -1,6 +1,7 @@
 //! Editing state and commands, independent of the widgets that trigger them.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 use tandem_core::outline;
@@ -82,6 +83,8 @@ pub struct Editor {
     /// Changes whenever the document does, to know when to draw again.
     pub revision: u64,
     pub status: Option<(String, Instant)>,
+    /// Goes up when another document replaces this one.
+    pub generation: u64,
     history: History,
     /// The document before the edit that is in progress.
     pending: Option<Document>,
@@ -105,6 +108,7 @@ impl Editor {
             dirty: false,
             revision: 1,
             status: None,
+            generation: 0,
             history: History::default(),
             pending: None,
             clipboard: None,
@@ -452,6 +456,28 @@ impl Editor {
         }
     }
 
+    /// Puts another picture in the selected image layers.
+    pub fn replace_selected_image(&mut self, asset: Asset) {
+        let asset = Arc::new(asset);
+        let commands: Vec<_> = self
+            .selection
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.doc
+                    .layer(*id)
+                    .is_some_and(|l| !l.locked && l.kind == LayerKind::Image)
+            })
+            .map(|id| Command::ReplaceImage {
+                id,
+                asset: asset.clone(),
+            })
+            .collect();
+        if !commands.is_empty() {
+            self.run_step(commands);
+        }
+    }
+
     /// Places an image in the active format, centred on `center` if given.
     pub fn add_image(
         &mut self,
@@ -472,18 +498,12 @@ impl Editor {
         let title = Path::new(name)
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned());
-        // The image and its layer undo together.
         self.commit();
         let target = self.target();
-        let asset = self.change(|doc, _| doc.add_asset(asset));
         let created = self.change(|doc, _| {
-            Command::AddLayer {
-                kind: LayerKind::Image,
+            Command::AddImage {
+                asset: Arc::new(asset),
                 rect,
-                props: Box::new(Props {
-                    asset: Some(asset),
-                    ..Props::default()
-                }),
                 name: title,
             }
             .apply(doc, target)
@@ -683,6 +703,7 @@ impl Editor {
         self.scope = Scope::All;
         self.tool = Tool::Move;
         self.revision += 1;
+        self.generation += 1;
         self.dirty = false;
     }
 

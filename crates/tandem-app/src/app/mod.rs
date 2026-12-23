@@ -6,6 +6,7 @@ use std::time::Instant;
 use eframe::egui::{self};
 use tandem_core::{Document, TextEngine};
 
+use crate::ai::Ai;
 use crate::canvas::Canvas;
 use crate::editor::Editor;
 use crate::icons::Icons;
@@ -60,6 +61,7 @@ pub struct TandemApp {
     export_options: export_window::ExportOptions,
     q_down_since: Option<Instant>,
     title: String,
+    ai: Ai,
 }
 
 impl TandemApp {
@@ -92,11 +94,18 @@ impl TandemApp {
             export_options: Default::default(),
             q_down_since: None,
             title: String::new(),
+            ai: Ai::new(&cc.egui_ctx),
         }
     }
 }
 
 impl eframe::App for TandemApp {
+    // Also runs while the window is hidden, so assistants are served then too.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let dragging = ctx.input(|i| i.pointer.any_down()) || self.canvas.is_dragging();
+        self.ai.update(&mut self.editor, dragging);
+    }
+
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = root.ctx().clone();
         self.editor.validate();
@@ -187,6 +196,7 @@ impl eframe::App for TandemApp {
         self.template_picker(&ctx);
         self.dialogs(&ctx);
         self.export_dialog(&ctx);
+        self.ai.window(&ctx);
 
         // An edit becomes one undo step when the mouse and text fields let go.
         let busy = ctx.input(|i| i.pointer.any_down())
