@@ -43,6 +43,8 @@ pub struct Editor {
     pub scope: Scope,
     pub tool: Tool,
     pub path: Option<PathBuf>,
+    /// What an unsaved design is called, such as the file it was imported from.
+    pub name: Option<String>,
     pub dirty: bool,
     /// Changes whenever the document does, to know when to draw again.
     pub revision: u64,
@@ -64,6 +66,7 @@ impl Editor {
             scope: Scope::All,
             tool: Tool::Move,
             path: None,
+            name: None,
             dirty: false,
             revision: 1,
             status: None,
@@ -479,6 +482,7 @@ impl Editor {
         self.active = doc.formats[0].id;
         self.doc = doc;
         self.path = path;
+        self.name = None;
         self.selection.clear();
         self.history = History::default();
         self.pending = None;
@@ -507,6 +511,7 @@ impl Editor {
             .as_ref()
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().into_owned())
+            .or_else(|| self.name.clone())
             .unwrap_or_else(|| "Untitled".into())
     }
 
@@ -515,6 +520,7 @@ impl Editor {
             .as_ref()
             .and_then(|p| p.file_stem())
             .map(|n| n.to_string_lossy().into_owned())
+            .or_else(|| self.name.clone())
             .unwrap_or_else(|| "design".into())
     }
 }

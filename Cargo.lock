@@ -3603,6 +3603,7 @@ dependencies = [
  "rfd",
  "tandem-core",
  "tandem-icons",
+ "tandem-import",
  "tiny-skia 0.12.0",
 ]
 
@@ -3623,6 +3624,15 @@ name = "tandem-icons"
 version = "0.1.0"
 dependencies = [
  "resvg",
+]
+
+[[package]]
+name = "tandem-import"
+version = "0.1.0"
+dependencies = [
+ "design-import",
+ "tandem-core",
+ "tiny-skia 0.12.0",
 ]
 
 [[package]]

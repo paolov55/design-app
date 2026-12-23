@@ -1,0 +1,9 @@
+[package]
+name = "tandem-import"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+design-import = { path = "../design-import" }
+tandem-core = { path = "../tandem-core" }
+tiny-skia.workspace = true

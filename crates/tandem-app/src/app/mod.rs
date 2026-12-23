@@ -15,6 +15,7 @@ use crate::{sample, theme};
 mod actions;
 mod dialogs;
 mod files;
+mod import;
 mod keyboard;
 
 /// Put on the system clipboard so that paste events arrive for copied layers.
@@ -51,6 +52,8 @@ pub struct TandemApp {
     shortcuts_open: bool,
     q_down_since: Option<Instant>,
     title: String,
+    importing: Option<import::Importing>,
+    import_notes: Option<import::ImportNotes>,
 }
 
 impl TandemApp {
@@ -62,12 +65,16 @@ impl TandemApp {
             Document::new_social()
         };
         let mut editor = Editor::new(doc, TextEngine::new());
-        if let Some(path) = open
-            && let Err(error) = editor.open(&path)
-        {
-            editor.say(error);
+        // A file from other software is read once the window exists.
+        let mut foreign = None;
+        if let Some(path) = open {
+            if import::can_import(&path) {
+                foreign = Some(path);
+            } else if let Err(error) = editor.open(&path) {
+                editor.say(error);
+            }
         }
-        TandemApp {
+        let mut app = TandemApp {
             editor,
             canvas: Canvas::default(),
             icons: Icons::default(),
@@ -79,7 +86,13 @@ impl TandemApp {
             shortcuts_open: false,
             q_down_since: None,
             title: String::new(),
+            importing: None,
+            import_notes: None,
+        };
+        if let Some(path) = foreign {
+            app.import_design(&cc.egui_ctx, path);
         }
+        app
     }
 }
 
@@ -93,8 +106,12 @@ impl eframe::App for TandemApp {
             self.canvas.finish_text_editing(&mut self.editor);
             self.leaving = Some(Leaving::Quit);
         }
+        self.poll_import();
         self.dropped_files(&ctx);
-        self.keyboard(&ctx);
+        // Nothing can be edited while a file is being read or reported on.
+        if self.importing.is_none() && self.import_notes.is_none() {
+            self.keyboard(&ctx);
+        }
 
         let mut actions = Vec::new();
         let bar = |fill| {
@@ -172,6 +189,7 @@ impl eframe::App for TandemApp {
             self.run(&ctx, action);
         }
         self.dialogs(&ctx);
+        self.import_dialogs(&ctx);
 
         // An edit becomes one undo step when the mouse and text fields let go.
         let busy = ctx.input(|i| i.pointer.any_down())

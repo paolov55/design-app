@@ -43,7 +43,13 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                 act(ui, "Save", "Ctrl+S", true, Action::Save);
                 act(ui, "Save as…", "Ctrl+Shift+S", true, Action::SaveAs);
                 ui.separator();
-                act(ui, "Place image…", "Ctrl+Shift+K", true, Action::PlaceImage);
+                act(
+                    ui,
+                    "Place image or design…",
+                    "Ctrl+Shift+K",
+                    true,
+                    Action::PlaceImage,
+                );
                 act(
                     ui,
                     "Export all formats…",
