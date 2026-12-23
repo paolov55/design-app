@@ -22,6 +22,16 @@ Every format shows the same layers. The switch at the top left (or **Q**) sets t
 Tools and shortcuts follow common design software: V move, T text, R rectangle,
 O ellipse, H or Space pan, Z zoom, Ctrl (Cmd on macOS) + Z, C, V, D, Alt+drag to copy.
 
+## AI assistant
+
+**Ask AI** (top right) opens the assistant.
+
+* Prompts typed there use your own Anthropic API key, kept in the system's password store.
+* **Allow AI connections** lets an assistant on the same computer, such as Claude, edit
+  the open design over MCP. It is off each time Tandem starts.
+
+Each change made by the AI is one undo step.
+
 ## Layout
 
 | Path | Content |
