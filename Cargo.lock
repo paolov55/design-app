@@ -3378,6 +3378,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tandem-templates"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "layout-adapt",
+ "tandem-core",
+ "tiny-skia 0.12.0",
+]
+
+[[package]]
 name = "tempfile"
 version = "3.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
