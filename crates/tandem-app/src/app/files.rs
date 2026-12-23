@@ -66,6 +66,12 @@ impl TandemApp {
                 self.editor.replace_document(sample::document(), None);
                 self.canvas.reset();
             }
+            Leaving::Template => {
+                if let Some(document) = self.chosen_template.take() {
+                    self.editor.replace_document(document, None);
+                    self.canvas.reset();
+                }
+            }
             Leaving::Open => {
                 if let Some(path) = self.file_dialog().pick_file() {
                     self.open_path(&path);

@@ -4845,6 +4845,7 @@ dependencies = [
  "rfd",
  "tandem-core",
  "tandem-icons",
+ "tandem-templates",
  "tiny-skia 0.12.0",
 ]
 

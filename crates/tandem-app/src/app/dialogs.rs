@@ -117,6 +117,7 @@ impl TandemApp {
                         ("N, Shift+N", "Next, previous format"),
                         ("Ctrl+0, Ctrl+1", "Fit all, actual size"),
                         ("Tab", "Show or hide panels"),
+                        ("Ctrl+Shift+N", "New from template"),
                         ("Ctrl+Shift+E", "Export all formats"),
                     ] {
                         ui.label(keys);

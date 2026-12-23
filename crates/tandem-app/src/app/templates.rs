@@ -1,0 +1,189 @@
+//! The "New from template" screen.
+//!
+//! Templates are laid out and drawn on a background thread, so the window stays
+//! responsive while the cards appear one by one.
+
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::thread;
+
+use eframe::egui::{self, RichText, vec2};
+use tandem_core::{Document, TextEngine, render::render_format};
+use tandem_templates::{Info, Library};
+
+use crate::theme;
+
+use super::*;
+
+const PICTURE: egui::Vec2 = vec2(176.0, 220.0);
+const COLUMNS: usize = 4;
+
+struct Made {
+    info: Info,
+    picture: egui::ColorImage,
+    document: Document,
+}
+
+struct Card {
+    info: Info,
+    picture: egui::TextureHandle,
+    document: Document,
+}
+
+/// Exists while the screen is open; closing it frees the documents.
+pub(super) struct Picker {
+    incoming: Receiver<Made>,
+    cards: Vec<Card>,
+    loading: bool,
+}
+
+impl Picker {
+    pub(super) fn open(ctx: &egui::Context) -> Self {
+        let (send, incoming) = channel();
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let library = Library::new();
+            let mut text = TextEngine::bundled_only();
+            for info in library.list() {
+                let Some(document) = library.document(info.slug) else {
+                    continue;
+                };
+                let Some(picture) = picture(&document, &mut text) else {
+                    continue;
+                };
+                let made = Made {
+                    info,
+                    picture,
+                    document,
+                };
+                // The screen was closed.
+                if send.send(made).is_err() {
+                    return;
+                }
+                ctx.request_repaint();
+            }
+            drop(send);
+            ctx.request_repaint();
+        });
+        Picker {
+            incoming,
+            cards: Vec::new(),
+            loading: true,
+        }
+    }
+
+    fn receive(&mut self, ctx: &egui::Context) {
+        loop {
+            match self.incoming.try_recv() {
+                Ok(made) => self.cards.push(Card {
+                    picture: ctx.load_texture(made.info.slug, made.picture, Default::default()),
+                    info: made.info,
+                    document: made.document,
+                }),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.loading = false;
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// The first format of a document, at twice the card size for sharp screens.
+fn picture(document: &Document, text: &mut TextEngine) -> Option<egui::ColorImage> {
+    let format = document.formats.first()?;
+    let factor = PICTURE.y * 2.0 / format.height as f32;
+    let pixmap = render_format(document, format.id, text, factor)?;
+    Some(egui::ColorImage::from_rgba_premultiplied(
+        [pixmap.width() as usize, pixmap.height() as usize],
+        pixmap.data(),
+    ))
+}
+
+enum Choice {
+    Start(Box<Document>),
+    Close,
+}
+
+impl TandemApp {
+    pub(super) fn template_picker(&mut self, ctx: &egui::Context) {
+        let Some(picker) = &mut self.templates else {
+            return;
+        };
+        picker.receive(ctx);
+        let mut choice = None;
+        let modal = egui::Modal::new(egui::Id::unique("templates")).show(ctx, |ui| {
+            let gap = ui.spacing().item_spacing.x;
+            ui.set_width(PICTURE.x * COLUMNS as f32 + gap * (COLUMNS - 1) as f32);
+            ui.label(RichText::new("New from template").font(theme::semibold(14.0)));
+            ui.label(
+                RichText::new("Each one comes in Feed, Story, Square, Link preview and Pin.")
+                    .color(theme::DIM),
+            );
+            ui.add_space(8.0);
+            // Leave room for the heading and the button on small windows.
+            let height = (ui.ctx().content_rect().height() - 180.0).max(200.0);
+            egui::ScrollArea::vertical()
+                .max_height(height)
+                .show(ui, |ui| {
+                    for row in picker.cards.chunks(COLUMNS) {
+                        ui.horizontal_top(|ui| {
+                            for card in row {
+                                if card_button(ui, card) {
+                                    choice = Some(Choice::Start(Box::new(card.document.clone())));
+                                }
+                            }
+                        });
+                        ui.add_space(8.0);
+                    }
+                    if picker.loading {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(RichText::new("Loading templates…").color(theme::DIM));
+                        });
+                    }
+                });
+            ui.add_space(4.0);
+            if ui.button("Cancel").clicked() {
+                choice = Some(Choice::Close);
+            }
+        });
+        if choice.is_none() && modal.should_close() {
+            choice = Some(Choice::Close);
+        }
+        match choice {
+            Some(Choice::Start(document)) => {
+                self.templates = None;
+                self.chosen_template = Some(*document);
+                self.request_leave(ctx, Leaving::Template);
+            }
+            Some(Choice::Close) => self.templates = None,
+            None => {}
+        }
+    }
+}
+
+/// A picture with its name and description. True when clicked.
+fn card_button(ui: &mut egui::Ui, card: &Card) -> bool {
+    ui.vertical(|ui| {
+        ui.set_width(PICTURE.x);
+        let image = egui::Image::new(&card.picture).fit_to_exact_size(PICTURE);
+        let picture = ui
+            .add(egui::Button::image(image).frame(false))
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if picture.hovered() || picture.has_focus() {
+            ui.painter().rect_stroke(
+                picture.rect,
+                0.0,
+                egui::Stroke::new(2.0, theme::SHARED),
+                egui::StrokeKind::Outside,
+            );
+        }
+        ui.label(RichText::new(card.info.title).font(theme::semibold(12.5)));
+        ui.add(
+            egui::Label::new(RichText::new(card.info.about).color(theme::DIM).size(11.0)).wrap(),
+        );
+        picture.clicked()
+    })
+    .inner
+}

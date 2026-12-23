@@ -11,6 +11,10 @@ impl TandemApp {
     pub(super) fn run(&mut self, ctx: &egui::Context, action: Action) {
         match action {
             Action::New => self.request_leave(ctx, Leaving::New),
+            Action::NewFromTemplate => {
+                self.canvas.finish_text_editing(&mut self.editor);
+                self.templates = Some(templates::Picker::open(ctx));
+            }
             Action::Open => self.request_leave(ctx, Leaving::Open),
             Action::OpenSample => self.request_leave(ctx, Leaving::Sample),
             Action::Quit => self.request_leave(ctx, Leaving::Quit),

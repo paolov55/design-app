@@ -10,6 +10,9 @@ cargo run --release -p tandem-app              # empty document
 cargo run --release -p tandem-app -- --sample  # example campaign in three formats
 ```
 
+**File > New from template** (Ctrl+Shift+N, Cmd on macOS) starts from one of the
+designs in `crates/tandem-templates`.
+
 ## How editing works
 
 Every format shows the same layers. The switch at the top left (or **Q**) sets the scope:
