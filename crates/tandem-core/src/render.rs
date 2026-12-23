@@ -17,8 +17,10 @@ use vector_tools::stroke::{Arrowhead, StrokeStyle, render_outline};
 pub fn layer_rect(text: &mut TextEngine, layer: &Layer, format: FormatId) -> Option<Rect> {
     let placement = layer.placements.get(&format)?;
     let mut rect = placement.rect;
-    if layer.kind == LayerKind::Text {
-        let props = layer.props(format);
+    if layer.kind == LayerKind::Text
+        && let props = layer.props(format)
+        && !props.is_on_path()
+    {
         rect.h = text.height(&props, props.font_size * placement.scale, rect.w);
     }
     Some(rect)
@@ -361,7 +363,7 @@ fn draw_layer(
         ..solid(c, props.opacity)
     };
     // A gradient is laid over the layer's box; text is drawn from its corner.
-    let area = if kind == LayerKind::Text {
+    let area = if kind == LayerKind::Text && !props.is_on_path() {
         Rect::new(0.0, 0.0, rect.w, rect.h)
     } else {
         rect
@@ -397,10 +399,20 @@ fn draw_layer(
     }
 
     if kind == LayerKind::Text {
-        let Some(path) = text.path(props, props.font_size * scale, rect.w) else {
+        let size = props.font_size * scale;
+        // Text on a path is built in format pixels, other text from its box.
+        let (path, at) = if props.is_on_path() {
+            (
+                crate::textpath::glyphs_on_path(text, props, size, rect),
+                view,
+            )
+        } else {
+            let at = view.pre_translate(rect.x, rect.y);
+            (text.path(props, size, rect.w), at)
+        };
+        let Some(path) = path else {
             return;
         };
-        let at = view.pre_translate(rect.x, rect.y);
         // Outline behind the fill, so it does not eat into the letters.
         if stroked {
             let outline = Stroke {

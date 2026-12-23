@@ -93,6 +93,15 @@ pub enum Command {
         ids: Vec<LayerId>,
         clipped: bool,
     },
+    /// Makes a text layer run along a shape or path, which it takes over.
+    TextOnPath {
+        text: LayerId,
+        path: LayerId,
+    },
+    /// Turns text on a path back into ordinary text.
+    ReleaseTextPath {
+        id: LayerId,
+    },
     /// Turns a rectangle or ellipse into an editable path.
     ConvertToPath {
         id: LayerId,
@@ -326,6 +335,17 @@ impl Command {
                     need(doc, *id)?;
                 }
                 doc.set_clipped(ids, *clipped)?;
+                Vec::new()
+            }
+            Command::TextOnPath { text, path } => {
+                need(doc, *text)?;
+                need(doc, *path)?;
+                doc.text_on_path(*text, *path)?;
+                Vec::new()
+            }
+            Command::ReleaseTextPath { id } => {
+                need(doc, *id)?;
+                doc.release_text_path(*id);
                 Vec::new()
             }
             Command::ConvertToPath { id } => {

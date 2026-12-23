@@ -313,8 +313,10 @@ impl Canvas {
                 let delta = (pos - *start) / zoom;
                 let (dx, dy) = turn((delta.x, delta.y), (0.0, 0.0), -degrees);
                 let delta = vec2(dx, dy).round();
-                let kind = editor.doc.layer(*id).map(|l| l.kind);
-                let text = kind == Some(LayerKind::Text);
+                let layer = editor.doc.layer(*id);
+                let on_path = layer.is_some_and(|l| l.props(*format).is_on_path());
+                let kind = layer.map(|l| l.kind);
+                let text = kind == Some(LayerKind::Text) && !on_path;
                 let keeps = text || kind == Some(LayerKind::Image);
                 let keep_ratio = keeps != modifiers.shift;
                 let mut new = resized(*shown, *handle, delta, keep_ratio, modifiers.alt);

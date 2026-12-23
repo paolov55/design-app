@@ -90,6 +90,18 @@ pub enum FillStyle {
     Gradient(Gradient),
 }
 
+/// The line a text layer runs along instead of wrapping in its box.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OnPath {
+    /// In the unit box, like `Props::outline`. Empty for ordinary text.
+    pub path: Path,
+    /// Moves the text along the line, as a fraction of its length.
+    pub offset: f32,
+    /// Runs the other way, on the other side of the line.
+    pub flip: bool,
+}
+
 /// Declares the shared properties once and derives the matching override set.
 macro_rules! properties {
     ($( $variant:ident => $field:ident : $ty:ty ),+ $(,)?) => {
@@ -183,9 +195,15 @@ properties! {
     Outline => outline: Option<Path>,
     Line => line: LineStyle,
     FillStyle => fill_style: FillStyle,
+    OnPath => on_path: OnPath,
 }
 
 impl Props {
+    /// Whether this is text running along a path.
+    pub fn is_on_path(&self) -> bool {
+        !self.on_path.path.is_empty()
+    }
+
     /// Whether the inside is painted at all.
     pub fn has_fill(&self) -> bool {
         self.fill[3] > 0 || self.fill_style != FillStyle::Solid
@@ -213,6 +231,7 @@ impl Default for Props {
             outline: None,
             line: LineStyle::default(),
             fill_style: FillStyle::Solid,
+            on_path: OnPath::default(),
         }
     }
 }

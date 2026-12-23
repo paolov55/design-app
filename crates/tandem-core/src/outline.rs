@@ -72,7 +72,7 @@ pub(crate) fn shape_in(kind: LayerKind, rect: Rect, radius: f32) -> Path {
 
 /// How far two unit paths are apart, for deciding whether a format needs its
 /// own outline.
-fn differs(a: &Path, b: &Path) -> bool {
+pub(crate) fn differs(a: &Path, b: &Path) -> bool {
     let points = |p: &Path| {
         p.subpaths
             .iter()
