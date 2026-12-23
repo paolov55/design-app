@@ -1,0 +1,339 @@
+//! Drawing the formats and everything on top of them.
+
+use eframe::egui::{
+    self, Align2, Color32, FontId, Rect, Shape, Stroke, StrokeKind, TextureOptions, pos2, vec2,
+};
+use tandem_core::presets::story_safe_area;
+use tandem_core::render::render;
+use tandem_core::{FormatId, Scope};
+
+use crate::editor::{Editor, Tool};
+use crate::theme;
+
+use super::*;
+
+impl Canvas {
+    pub(super) fn paint_formats(
+        &mut self,
+        ctx: &egui::Context,
+        painter: &egui::Painter,
+        editor: &mut Editor,
+    ) {
+        let ppp = ctx.pixels_per_point();
+        let scale = self.zoom * ppp;
+        for (format, board) in self.boards(&editor.doc) {
+            let screen = Rect::from_min_max(self.to_screen(board.min), self.to_screen(board.max));
+            if !screen.intersects(self.area) {
+                continue;
+            }
+            // Whole pixels, so that panning reuses the drawn image.
+            let origin = (screen.min.to_vec2() * ppp).round();
+            let size = vec2(board.width(), board.height()) * scale;
+            let clip_min = (self.area.min.to_vec2() * ppp).floor();
+            let clip_max = (self.area.max.to_vec2() * ppp).ceil();
+            let x0 = origin.x.max(clip_min.x);
+            let y0 = origin.y.max(clip_min.y);
+            let x1 = (origin.x + size.x).ceil().min(clip_max.x);
+            let y1 = (origin.y + size.y).ceil().min(clip_max.y);
+            let (w, h) = ((x1 - x0) as u32, (y1 - y0) as u32);
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            let (tx, ty) = (origin.x - x0, origin.y - y0);
+            let key = (
+                editor.revision,
+                w,
+                h,
+                tx.to_bits(),
+                ty.to_bits(),
+                scale.to_bits(),
+            );
+            let fresh = self.textures.get(&format).is_some_and(|c| c.key == key);
+            if !fresh {
+                let Some(mut pixmap) = tiny_skia::Pixmap::new(w, h) else {
+                    continue;
+                };
+                let view = tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, tx, ty);
+                render(
+                    &editor.doc,
+                    format,
+                    &mut editor.text,
+                    &mut pixmap.as_mut(),
+                    view,
+                );
+                let image = egui::ColorImage::from_rgba_premultiplied(
+                    [w as usize, h as usize],
+                    pixmap.data(),
+                );
+                match self.textures.get_mut(&format) {
+                    Some(cached) => {
+                        cached.texture.set(image, TextureOptions::NEAREST);
+                        cached.key = key;
+                    }
+                    None => {
+                        let texture = ctx.load_texture(
+                            format!("format-{format}"),
+                            image,
+                            TextureOptions::NEAREST,
+                        );
+                        self.textures.insert(format, Cached { key, texture });
+                    }
+                }
+            }
+            if let Some(cached) = self.textures.get(&format) {
+                let at = Rect::from_min_size(
+                    pos2(x0 / ppp, y0 / ppp),
+                    vec2(w as f32 / ppp, h as f32 / ppp),
+                );
+                let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                painter.image(cached.texture.id(), at, uv, Color32::WHITE);
+            }
+        }
+        let alive: Vec<FormatId> = editor.doc.formats.iter().map(|f| f.id).collect();
+        self.textures.retain(|id, _| alive.contains(id));
+    }
+
+    pub(super) fn paint_overlays(
+        &mut self,
+        painter: &egui::Painter,
+        response: &egui::Response,
+        editor: &mut Editor,
+    ) {
+        let accent = match editor.scope {
+            Scope::All => theme::SHARED,
+            Scope::Format => theme::LOCAL,
+        };
+        let formats: Vec<(FormatId, String, u32, u32, bool)> = editor
+            .doc
+            .formats
+            .iter()
+            .map(|f| {
+                let overridden = editor.doc.layers.iter().any(|l| l.is_custom(f.id));
+                (f.id, f.name.clone(), f.width, f.height, overridden)
+            })
+            .collect();
+        for (format, board) in self.boards(&editor.doc) {
+            let Some((_, name, w, h, overridden)) = formats.iter().find(|f| f.0 == format) else {
+                continue;
+            };
+            let screen = Rect::from_min_max(self.to_screen(board.min), self.to_screen(board.max));
+            let active = format == editor.active;
+            let color = if active { accent } else { theme::TEXT };
+            let named = painter.text(
+                screen.left_top() - vec2(0.0, 6.0),
+                Align2::LEFT_BOTTOM,
+                name,
+                theme::semibold(12.0),
+                color,
+            );
+            let sized = painter.text(
+                pos2(named.right() + 6.0, named.bottom()),
+                Align2::LEFT_BOTTOM,
+                format!("{w} × {h}"),
+                FontId::proportional(12.0),
+                theme::DIM,
+            );
+            if *overridden {
+                let x = (screen.right() - 4.0).max(sized.right() + 8.0);
+                painter.circle_filled(pos2(x, sized.center().y), 3.5, theme::LOCAL);
+            }
+            if self.show_safe_zones
+                && let Some((top, bottom)) = story_safe_area(*w, *h)
+            {
+                let mut upper = screen;
+                upper.set_bottom(screen.top() + screen.height() * top);
+                let mut lower = screen;
+                lower.set_top(screen.bottom() - screen.height() * bottom);
+                for zone in [upper, lower] {
+                    hatch(&painter.with_clip_rect(zone.intersect(self.area)), zone);
+                }
+            }
+            if active && editor.scope == Scope::Format {
+                painter.rect_stroke(screen, 0.0, Stroke::new(1.0, accent), StrokeKind::Outside);
+            }
+        }
+
+        // Where the pointer would select.
+        if editor.tool == Tool::Move && !self.is_dragging() && response.contains_pointer() {
+            let hover = painter.ctx().input(|i| i.pointer.hover_pos());
+            if let Some((format, x, y)) = hover.and_then(|p| self.format_at(&editor.doc, p))
+                && let Some(id) = editor.hit(format, x, y)
+                && !(editor.selection.contains(&id) && format == editor.active)
+                && let (Some(r), Some(board)) =
+                    (editor.rect(id, format), self.board(&editor.doc, format))
+            {
+                painter.rect_stroke(
+                    self.screen_rect(board, r),
+                    0.0,
+                    Stroke::new(1.0, accent),
+                    StrokeKind::Middle,
+                );
+            }
+        }
+
+        // Selection, and in All scope the same layers in the other formats.
+        for (format, board) in self.boards(&editor.doc) {
+            let active = format == editor.active;
+            if !active && editor.scope != Scope::All {
+                continue;
+            }
+            for id in editor.selection.clone() {
+                let visible = editor
+                    .doc
+                    .layer(id)
+                    .is_some_and(|l| l.props(format).visible);
+                let Some(r) = visible.then(|| editor.rect(id, format)).flatten() else {
+                    continue;
+                };
+                let r = self.screen_rect(board, r);
+                if active {
+                    painter.rect_stroke(r, 0.0, Stroke::new(1.5, accent), StrokeKind::Middle);
+                } else {
+                    let corners = [
+                        r.left_top(),
+                        r.right_top(),
+                        r.right_bottom(),
+                        r.left_bottom(),
+                        r.left_top(),
+                    ];
+                    painter.extend(Shape::dashed_line(
+                        &corners,
+                        Stroke::new(1.0, accent),
+                        4.0,
+                        4.0,
+                    ));
+                }
+            }
+        }
+        if editor.tool == Tool::Move
+            && !self.is_editing_text()
+            && let Some((_, kind, r)) = self.resizable(editor)
+            && let Some(board) = self.board(&editor.doc, editor.active)
+        {
+            for (_, p) in Self::handle_points(self.screen_rect(board, r), kind) {
+                let square = Rect::from_center_size(p, vec2(8.0, 8.0));
+                painter.rect_filled(square, 1.0, Color32::WHITE);
+                painter.rect_stroke(square, 1.0, Stroke::new(1.0, accent), StrokeKind::Middle);
+            }
+        }
+
+        for guide in &self.guides {
+            let Some(board) = self.board(&editor.doc, guide.format) else {
+                continue;
+            };
+            let stroke = Stroke::new(1.0, theme::GUIDE);
+            if guide.vertical {
+                let x = self.to_screen(board.min + vec2(guide.at, 0.0)).x;
+                let span = [
+                    pos2(x, self.to_screen(board.min).y),
+                    pos2(x, self.to_screen(board.max).y),
+                ];
+                painter.line_segment(span, stroke);
+            } else {
+                let y = self.to_screen(board.min + vec2(0.0, guide.at)).y;
+                let span = [
+                    pos2(self.to_screen(board.min).x, y),
+                    pos2(self.to_screen(board.max).x, y),
+                ];
+                painter.line_segment(span, stroke);
+            }
+        }
+
+        let pointer = painter.ctx().input(|i| i.pointer.interact_pos());
+        if let Some(pos) = pointer {
+            match &self.drag {
+                Drag::Marquee { start, .. } | Drag::ZoomBox { start } => {
+                    let r = Rect::from_two_pos(*start, pos);
+                    painter.rect_filled(r, 0.0, theme::SHARED.linear_multiply(0.15));
+                    painter.rect_stroke(
+                        r,
+                        0.0,
+                        Stroke::new(1.0, theme::SHARED),
+                        StrokeKind::Middle,
+                    );
+                }
+                Drag::Create { start, .. } | Drag::NewFormat { start } => {
+                    let shift_alt = painter.ctx().input(|i| i.modifiers);
+                    let r = drawn(
+                        (start.x, start.y),
+                        (pos.x, pos.y),
+                        shift_alt.shift,
+                        shift_alt.alt,
+                    );
+                    let r = Rect::from_min_size(pos2(r.x, r.y), vec2(r.w, r.h));
+                    if editor.tool == Tool::Ellipse {
+                        painter.add(Shape::ellipse_stroke(
+                            r.center(),
+                            r.size() / 2.0,
+                            Stroke::new(1.0, accent),
+                        ));
+                    } else {
+                        painter.rect_stroke(r, 0.0, Stroke::new(1.0, accent), StrokeKind::Middle);
+                    }
+                    painter.text(
+                        pos + vec2(12.0, 12.0),
+                        Align2::LEFT_TOP,
+                        format!(
+                            "{:.0} × {:.0}",
+                            r.width() / self.zoom,
+                            r.height() / self.zoom
+                        ),
+                        FontId::proportional(11.0),
+                        theme::TEXT,
+                    );
+                }
+                _ => {}
+            }
+        }
+
+        // The scope, stated where the eyes are.
+        let label = match editor.scope {
+            Scope::All => "All formats".to_string(),
+            Scope::Format => format!("{} only", editor.format_name(editor.active)),
+        };
+        let galley = painter.layout_no_wrap(label, theme::semibold(12.0), theme::ON_ACCENT);
+        let pill = Rect::from_center_size(
+            pos2(self.area.center().x, self.area.top() + 24.0),
+            galley.size() + vec2(28.0, 10.0),
+        );
+        painter.rect_filled(pill, pill.height() / 2.0, accent);
+        painter.galley(
+            pill.center() - galley.size() / 2.0,
+            galley,
+            theme::ON_ACCENT,
+        );
+
+        if editor.doc.layers.is_empty() {
+            painter.text(
+                pos2(self.area.center().x, self.area.bottom() - 24.0),
+                Align2::CENTER_CENTER,
+                "Press R, O or T to draw, or drop an image on a format. File > Open sample shows an example.",
+                FontId::proportional(12.0),
+                theme::DIM,
+            );
+        }
+    }
+}
+
+pub(super) fn hatch(painter: &egui::Painter, zone: Rect) {
+    painter.rect_filled(zone, 0.0, Color32::from_black_alpha(28));
+    let stroke = Stroke::new(1.0, Color32::from_white_alpha(45));
+    let visible = zone.intersect(painter.clip_rect());
+    if !visible.is_positive() {
+        return;
+    }
+    let step = 10.0;
+    let mut x = visible.left() - visible.height();
+    // Aligned to the zone, so the lines move with the artboard.
+    x -= (x - zone.left()).rem_euclid(step);
+    while x < visible.right() {
+        painter.line_segment(
+            [
+                pos2(x, visible.bottom()),
+                pos2(x + visible.height(), visible.top()),
+            ],
+            stroke,
+        );
+        x += step;
+    }
+}

@@ -1,0 +1,180 @@
+//! The list of formats.
+
+use eframe::egui::{self, Align, Color32, FontId, Layout, Rect, Stroke, StrokeKind, pos2, vec2};
+use tandem_core::presets::PRESETS;
+use tandem_core::{Command, FormatId};
+
+use crate::canvas::Canvas;
+use crate::editor::Editor;
+use crate::icons::{Icon, Icons};
+use crate::theme;
+
+use super::*;
+
+pub(super) fn formats(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    canvas: &mut Canvas,
+    icons: &mut Icons,
+    state: &mut PanelState,
+    actions: &mut Vec<Action>,
+) {
+    ui.horizontal(|ui| {
+        heading(ui, "Formats");
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let plus = icons.button(ui, Icon::Plus, 22.0, false, "Add a format");
+            egui::Popup::menu(&plus).show(|ui| {
+                for (name, w, h) in PRESETS {
+                    if ui.button(format!("{name}   {w} × {h}")).clicked() {
+                        let made = editor.run_step([Command::AddFormat {
+                            name: (*name).into(),
+                            width: *w,
+                            height: *h,
+                        }]);
+                        if let Some(id) = made.first() {
+                            editor.active = *id;
+                            canvas.fit_requested = true;
+                        }
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                if ui.button("Custom size…").clicked() {
+                    actions.push(Action::CustomFormat);
+                    ui.close();
+                }
+            });
+        });
+    });
+
+    let list: Vec<(FormatId, String, u32, u32, usize)> = editor
+        .doc
+        .formats
+        .iter()
+        .map(|f| {
+            let custom = editor
+                .doc
+                .layers
+                .iter()
+                .filter(|l| l.is_custom(f.id))
+                .count();
+            (f.id, f.name.clone(), f.width, f.height, custom)
+        })
+        .collect();
+    let only = list.len() == 1;
+    egui::ScrollArea::vertical()
+        .id_salt("formats")
+        .max_height(190.0)
+        .show(ui, |ui| {
+            for (id, name, w, h, custom) in list {
+                let active = editor.active == id;
+                let (rect, response) = row(
+                    ui,
+                    if active {
+                        theme::ROW_ACTIVE
+                    } else {
+                        Color32::TRANSPARENT
+                    },
+                );
+                if active {
+                    let bar = Rect::from_min_size(rect.min, vec2(3.0, rect.height()));
+                    ui.painter().rect_filled(bar, 1.0, accent(editor.scope));
+                }
+                // A thumbnail with the proportions of the format.
+                let long = 16.0 / w.max(h) as f32;
+                let thumb = Rect::from_center_size(
+                    pos2(rect.left() + 16.0, rect.center().y),
+                    vec2(w as f32 * long, h as f32 * long),
+                );
+                ui.painter().rect_stroke(
+                    thumb,
+                    2.0,
+                    Stroke::new(1.0, theme::DIM),
+                    StrokeKind::Inside,
+                );
+                let size = ui.painter().layout_no_wrap(
+                    format!("{w}×{h}"),
+                    FontId::proportional(11.0),
+                    theme::DIM,
+                );
+                let right = rect.right() - 6.0;
+                let pill_width = if custom > 0 { 24.0 } else { 0.0 };
+                let size_at = pos2(
+                    right - pill_width - size.size().x,
+                    rect.center().y - size.size().y / 2.0,
+                );
+                let name_rect = Rect::from_min_max(
+                    pos2(rect.left() + 32.0, rect.top() + 3.0),
+                    pos2(size_at.x - 6.0, rect.bottom() - 3.0),
+                );
+                ui.painter().galley(size_at, size, theme::DIM);
+                if custom > 0 {
+                    let pill = Rect::from_center_size(
+                        pos2(right - 9.0, rect.center().y),
+                        vec2(18.0, 14.0),
+                    );
+                    ui.painter().rect_filled(pill, 7.0, theme::LOCAL);
+                    ui.painter().text(
+                        pill.center(),
+                        egui::Align2::CENTER_CENTER,
+                        custom.to_string(),
+                        theme::semibold(10.0),
+                        theme::ON_ACCENT,
+                    );
+                }
+                if let Some(new) = name_field(
+                    ui,
+                    state,
+                    Renamed::Format(id),
+                    name_rect,
+                    &name,
+                    theme::TEXT,
+                ) {
+                    editor.run_step([Command::RenameFormat { id, name: new }]);
+                }
+                if response.clicked() {
+                    editor.active = id;
+                }
+                if response.double_clicked() {
+                    state.renaming = Some((Renamed::Format(id), name.clone(), true));
+                }
+                response.context_menu(|ui| {
+                    if ui.button("Rename").clicked() {
+                        state.renaming = Some((Renamed::Format(id), name.clone(), true));
+                        ui.close();
+                    }
+                    if ui.button("Duplicate").clicked() {
+                        editor.run_step([Command::DuplicateFormat { id }]);
+                        canvas.fit_requested = true;
+                        ui.close();
+                    }
+                    ui.menu_button("Change size", |ui| {
+                        for (preset, w, h) in PRESETS {
+                            if ui.button(format!("{preset}   {w} × {h}")).clicked() {
+                                editor.run_step([Command::ResizeFormat {
+                                    id,
+                                    width: *w,
+                                    height: *h,
+                                }]);
+                                canvas.fit_requested = true;
+                                ui.close();
+                            }
+                        }
+                    });
+                    if ui.button("Export this format…").clicked() {
+                        actions.push(Action::ExportFormat(id));
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui
+                        .add_enabled(!only, egui::Button::new("Delete format"))
+                        .clicked()
+                    {
+                        editor.run_step([Command::RemoveFormat { id }]);
+                        canvas.fit_requested = true;
+                        ui.close();
+                    }
+                });
+            }
+        });
+}

@@ -1,0 +1,263 @@
+//! Keyboard shortcuts.
+
+use std::time::Instant;
+
+use eframe::egui::{self, Event, Key, Modifiers};
+use tandem_core::{LayerKind, Value};
+
+use crate::editor::Tool;
+use crate::panels::Action;
+
+use super::*;
+
+impl TandemApp {
+    pub(super) fn keyboard(&mut self, ctx: &egui::Context) {
+        let typing = ctx.egui_wants_keyboard_input() || self.canvas.is_editing_text();
+        let dialog = self.leaving.is_some() || self.custom_format.is_some() || self.shortcuts_open;
+        self.canvas.space_held = !typing && !dialog && ctx.input(|i| i.key_down(Key::Space));
+        if dialog {
+            return;
+        }
+        let mut actions = Vec::new();
+        let command = Modifiers::COMMAND;
+        let shift = Modifiers::SHIFT;
+        let command_shift = Modifiers::COMMAND | Modifiers::SHIFT;
+        let none = Modifiers::NONE;
+        let key = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
+
+        // Commands that also work while a field has the keyboard. Those with
+        // more modifiers come first, because matching ignores extra Shift.
+        for (modifiers, k, action) in [
+            (command_shift, Key::S, Action::SaveAs),
+            (command, Key::S, Action::Save),
+            (command, Key::N, Action::New),
+            (command, Key::O, Action::Open),
+            (command_shift, Key::E, Action::ExportAll),
+            (command_shift, Key::K, Action::PlaceImage),
+        ] {
+            if key(modifiers, k) {
+                actions.push(action);
+            }
+        }
+
+        if !typing {
+            self.scope_key(ctx);
+            for (modifiers, k, action) in [
+                (command_shift, Key::Z, Action::Redo),
+                (command, Key::Z, Action::Undo),
+                (command, Key::Y, Action::Redo),
+                (command_shift, Key::A, Action::Deselect),
+                (command, Key::A, Action::SelectAll),
+                (command, Key::D, Action::Duplicate),
+                (command, Key::J, Action::Duplicate),
+                (command_shift, Key::H, Action::Hide),
+                (command, Key::Num3, Action::Hide),
+                (command_shift, Key::L, Action::Lock),
+                (command, Key::Num2, Action::Lock),
+                (command_shift, Key::CloseBracket, Action::Front),
+                (command_shift, Key::OpenBracket, Action::Back),
+                (command, Key::CloseBracket, Action::Forward),
+                (command, Key::OpenBracket, Action::Backward),
+                (none, Key::CloseBracket, Action::Front),
+                (none, Key::OpenBracket, Action::Back),
+                (command, Key::Plus, Action::ZoomIn),
+                (command, Key::Equals, Action::ZoomIn),
+                (command, Key::Minus, Action::ZoomOut),
+                (command, Key::Num0, Action::FitAll),
+                (command, Key::Num1, Action::Zoom100),
+                (shift, Key::Num1, Action::FitAll),
+                (shift, Key::Num2, Action::FitSelection),
+                (shift, Key::Num0, Action::Zoom100),
+                (command, Key::Backslash, Action::TogglePanels),
+                (none, Key::Tab, Action::TogglePanels),
+                (none, Key::Delete, Action::Delete),
+                (none, Key::Backspace, Action::Delete),
+            ] {
+                // Plain bracket keys must not swallow the Ctrl versions.
+                let plain = modifiers == none;
+                let held = ctx.input(|i| i.modifiers);
+                if plain && (held.command || held.alt) {
+                    continue;
+                }
+                if key(modifiers, k) {
+                    actions.push(action);
+                }
+            }
+            self.clipboard_events(ctx, &mut actions);
+            if key(command, Key::B) {
+                self.toggle_style(true);
+            }
+            if key(command, Key::I) {
+                self.toggle_style(false);
+            }
+            self.single_keys(ctx);
+            self.arrows(ctx);
+        }
+        for action in actions {
+            self.run(ctx, action);
+        }
+    }
+
+    pub(super) fn scope_key(&mut self, ctx: &egui::Context) {
+        let events: Vec<(bool, bool, bool)> = ctx.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    Event::Key {
+                        key: Key::Q,
+                        pressed,
+                        repeat,
+                        modifiers,
+                        ..
+                    } => Some((*pressed, *repeat, modifiers.command || modifiers.alt)),
+                    _ => None,
+                })
+                .collect()
+        });
+        for (pressed, repeat, modified) in events {
+            if pressed && !repeat && !modified {
+                self.q_down_since = Some(Instant::now());
+                self.toggle_scope();
+            } else if !pressed
+                && let Some(since) = self.q_down_since.take()
+                && since.elapsed().as_millis() > SPRING_AFTER_MS
+            {
+                self.toggle_scope();
+            }
+        }
+    }
+
+    pub(super) fn clipboard_events(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
+        let (events, shift) = ctx.input(|i| (i.events.clone(), i.modifiers.shift));
+        for event in events {
+            match event {
+                Event::Copy => actions.push(Action::Copy),
+                Event::Cut => actions.push(Action::Cut),
+                Event::Paste(text) if text == CLIPBOARD_MARKER => actions.push(if shift {
+                    Action::PasteInPlace
+                } else {
+                    Action::Paste
+                }),
+                Event::Paste(text) if !text.trim().is_empty() => self.paste_text(&text),
+                _ => {}
+            }
+        }
+    }
+
+    /// Text copied from elsewhere becomes a text layer.
+    pub(super) fn paste_text(&mut self, text: &str) {
+        let Some(size) = self.editor.doc.format(self.editor.active).map(|f| f.size()) else {
+            return;
+        };
+        let unit = tandem_core::adapt::unit(size);
+        let (w, h) = (800.0 * unit, 80.0 * unit);
+        let rect = tandem_core::Rect::new((size.0 - w) / 2.0, (size.1 - h) / 2.0, w, h);
+        let props = tandem_core::Props {
+            text: text.trim_end().to_string(),
+            font_size: 64.0 * unit,
+            fill: [20, 20, 20, 255],
+            ..Default::default()
+        };
+        self.editor.add_layer(LayerKind::Text, rect, props);
+    }
+
+    pub(super) fn toggle_style(&mut self, bold: bool) {
+        let format = self.editor.active;
+        let Some(props) = self
+            .editor
+            .selection
+            .first()
+            .and_then(|id| self.editor.doc.layer(*id))
+            .map(|l| l.props(format))
+        else {
+            return;
+        };
+        self.editor.set_selected(if bold {
+            Value::Bold(!props.bold)
+        } else {
+            Value::Italic(!props.italic)
+        });
+        self.editor.commit();
+    }
+
+    pub(super) fn single_keys(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.modifiers.command || i.modifiers.alt) {
+            return;
+        }
+        let pressed = |k: Key| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k));
+        for (k, tool) in [
+            (Key::V, Tool::Move),
+            (Key::F, Tool::Format),
+            (Key::T, Tool::Text),
+            (Key::R, Tool::Rect),
+            (Key::M, Tool::Rect),
+            (Key::O, Tool::Ellipse),
+            (Key::H, Tool::Hand),
+            (Key::Z, Tool::Zoom),
+        ] {
+            if pressed(k) {
+                self.editor.tool = tool;
+            }
+        }
+        let shift = ctx.input(|i| i.modifiers.shift);
+        if pressed(Key::N) {
+            self.next_format(if shift { -1 } else { 1 });
+        }
+        if pressed(Key::Escape) {
+            if self.editor.tool == Tool::Move {
+                self.editor.selection.clear();
+            } else {
+                self.editor.tool = Tool::Move;
+            }
+        }
+        if pressed(Key::Enter)
+            && let [id] = self.editor.selection[..]
+            && self
+                .editor
+                .doc
+                .layer(id)
+                .is_some_and(|l| l.kind == LayerKind::Text)
+        {
+            self.canvas.edit_text(&mut self.editor, id);
+        }
+        if !shift && !self.editor.selection.is_empty() {
+            for (k, opacity) in [
+                (Key::Num1, 0.1),
+                (Key::Num2, 0.2),
+                (Key::Num3, 0.3),
+                (Key::Num4, 0.4),
+                (Key::Num5, 0.5),
+                (Key::Num6, 0.6),
+                (Key::Num7, 0.7),
+                (Key::Num8, 0.8),
+                (Key::Num9, 0.9),
+                (Key::Num0, 1.0),
+            ] {
+                if pressed(k) {
+                    self.editor.set_opacity(opacity);
+                }
+            }
+        }
+    }
+
+    pub(super) fn arrows(&mut self, ctx: &egui::Context) {
+        if self.editor.selection.is_empty() {
+            return;
+        }
+        for (k, dx, dy) in [
+            (Key::ArrowLeft, -1.0, 0.0),
+            (Key::ArrowRight, 1.0, 0.0),
+            (Key::ArrowUp, 0.0, -1.0),
+            (Key::ArrowDown, 0.0, 1.0),
+        ] {
+            let step = if ctx.input(|i| i.modifiers.shift) {
+                10.0
+            } else {
+                1.0
+            };
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k)) {
+                self.editor.nudge(dx * step, dy * step);
+            }
+        }
+    }
+}

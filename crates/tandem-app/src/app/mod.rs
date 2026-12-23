@@ -1,0 +1,192 @@
+//! The window and its layout.
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+use eframe::egui::{self};
+use tandem_core::{Document, TextEngine};
+
+use crate::canvas::Canvas;
+use crate::editor::Editor;
+use crate::icons::Icons;
+use crate::panels::{self, PanelState};
+use crate::{sample, theme};
+
+mod actions;
+mod dialogs;
+mod files;
+mod keyboard;
+
+/// Put on the system clipboard so that paste events arrive for copied layers.
+pub(super) const CLIPBOARD_MARKER: &str = "tandem:layers";
+pub(super) const IMAGE_TYPES: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
+/// Q held longer than this switches the scope only while held.
+pub(super) const SPRING_AFTER_MS: u128 = 300;
+
+/// Something that would lose unsaved work.
+#[derive(Clone, PartialEq)]
+pub(super) enum Leaving {
+    New,
+    Open,
+    OpenPath(PathBuf),
+    Sample,
+    Quit,
+}
+
+pub(super) struct CustomFormat {
+    pub(super) name: String,
+    pub(super) width: u32,
+    pub(super) height: u32,
+}
+
+pub struct TandemApp {
+    editor: Editor,
+    canvas: Canvas,
+    icons: Icons,
+    panels: PanelState,
+    show_panels: bool,
+    leaving: Option<Leaving>,
+    quitting: bool,
+    custom_format: Option<CustomFormat>,
+    shortcuts_open: bool,
+    q_down_since: Option<Instant>,
+    title: String,
+}
+
+impl TandemApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>, show_sample: bool) -> Self {
+        theme::apply(&cc.egui_ctx);
+        let doc = if show_sample {
+            sample::document()
+        } else {
+            Document::new_social()
+        };
+        let mut editor = Editor::new(doc, TextEngine::new());
+        if let Some(path) = open
+            && let Err(error) = editor.open(&path)
+        {
+            editor.say(error);
+        }
+        TandemApp {
+            editor,
+            canvas: Canvas::default(),
+            icons: Icons::default(),
+            panels: PanelState::default(),
+            show_panels: true,
+            leaving: None,
+            quitting: false,
+            custom_format: None,
+            shortcuts_open: false,
+            q_down_since: None,
+            title: String::new(),
+        }
+    }
+}
+
+impl eframe::App for TandemApp {
+    fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = root.ctx().clone();
+        self.editor.validate();
+
+        if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && self.editor.dirty {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.canvas.finish_text_editing(&mut self.editor);
+            self.leaving = Some(Leaving::Quit);
+        }
+        self.dropped_files(&ctx);
+        self.keyboard(&ctx);
+
+        let mut actions = Vec::new();
+        let bar = |fill| {
+            egui::Frame::new()
+                .fill(fill)
+                .inner_margin(egui::Margin::symmetric(10, 0))
+        };
+        let side = egui::Frame::new().fill(theme::PANEL).inner_margin(12);
+
+        egui::Panel::top("menu")
+            .exact_size(40.0)
+            .frame(bar(theme::PANEL))
+            .show(root, |ui| {
+                panels::menu_bar(ui, &self.editor, &self.canvas, &mut actions);
+            });
+        egui::Panel::top("context")
+            .exact_size(40.0)
+            .frame(bar(theme::PANEL))
+            .show(root, |ui| {
+                panels::context_bar(ui, &mut self.editor, &mut self.icons, &mut actions);
+            });
+        egui::Panel::bottom("status")
+            .exact_size(28.0)
+            .frame(bar(theme::PANEL))
+            .show(root, |ui| {
+                panels::status_bar(ui, &self.editor, &mut self.canvas, &mut actions);
+            });
+        if self.show_panels {
+            egui::Panel::left("tools")
+                .exact_size(44.0)
+                .resizable(false)
+                .frame(egui::Frame::new().fill(theme::PANEL))
+                .show(root, |ui| {
+                    panels::tool_rail(ui, &mut self.editor, &mut self.icons, &mut actions);
+                });
+            let narrow = root.ctx().content_rect().width() < 1280.0;
+            egui::Panel::left("layers")
+                .default_size(if narrow { 200.0 } else { 248.0 })
+                .size_range(180.0..=360.0)
+                .resizable(true)
+                .frame(side)
+                .show(root, |ui| {
+                    panels::left_panel(
+                        ui,
+                        &mut self.editor,
+                        &mut self.canvas,
+                        &mut self.icons,
+                        &mut self.panels,
+                        &mut actions,
+                    );
+                });
+            egui::Panel::right("inspector")
+                .default_size(if narrow { 260.0 } else { 280.0 })
+                .size_range(240.0..=380.0)
+                .resizable(true)
+                .frame(side)
+                .show(root, |ui| {
+                    panels::inspector(
+                        ui,
+                        &mut self.editor,
+                        &mut self.canvas,
+                        &mut self.icons,
+                        &mut self.panels,
+                        &mut actions,
+                    );
+                });
+        }
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(theme::CANVAS))
+            .show(root, |ui| {
+                self.canvas.show(ui, &mut self.editor);
+            });
+
+        for action in actions {
+            self.run(&ctx, action);
+        }
+        self.dialogs(&ctx);
+
+        // An edit becomes one undo step when the mouse and text fields let go.
+        let busy = ctx.input(|i| i.pointer.any_down())
+            || ctx.egui_wants_keyboard_input()
+            || self.canvas.is_dragging()
+            || self.canvas.is_editing_text();
+        if !busy {
+            self.editor.commit();
+        }
+
+        let mark = if self.editor.dirty { " •" } else { "" };
+        let title = format!("{}{mark} - Tandem", self.editor.title());
+        if title != self.title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
+    }
+}

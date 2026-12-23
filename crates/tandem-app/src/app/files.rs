@@ -1,0 +1,173 @@
+//! New, open, save, images, export and drag and drop.
+
+use std::path::Path;
+
+use eframe::egui::{self};
+use tandem_core::{Document, FormatId, Value, io};
+
+use crate::editor::Tool;
+use crate::sample;
+
+use super::*;
+
+pub(super) fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "image".into())
+}
+
+impl TandemApp {
+    pub(super) fn file_dialog(&self) -> rfd::FileDialog {
+        let dialog = rfd::FileDialog::new().add_filter("Tandem design", &[io::EXTENSION]);
+        match self.editor.path.as_ref().and_then(|p| p.parent()) {
+            Some(folder) => dialog.set_directory(folder),
+            None => dialog,
+        }
+    }
+
+    /// Returns false when the user cancels or saving fails.
+    pub(super) fn save(&mut self, choose: bool) -> bool {
+        let path = match &self.editor.path {
+            Some(path) if !choose => Some(path.clone()),
+            _ => self
+                .file_dialog()
+                .set_file_name(format!("{}.{}", self.editor.stem(), io::EXTENSION))
+                .save_file(),
+        };
+        let Some(path) = path else {
+            return false;
+        };
+        match self.editor.save_to(&path) {
+            Ok(()) => {
+                self.editor.say("Saved.");
+                true
+            }
+            Err(error) => {
+                self.editor.say(format!("Could not save: {error}"));
+                false
+            }
+        }
+    }
+
+    pub(super) fn open_path(&mut self, path: &Path) {
+        match self.editor.open(path) {
+            Ok(()) => self.canvas.reset(),
+            Err(error) => self.editor.say(format!("Could not open: {error}")),
+        }
+    }
+
+    pub(super) fn leave(&mut self, ctx: &egui::Context, leaving: Leaving) {
+        match leaving {
+            Leaving::New => {
+                self.editor.replace_document(Document::new_social(), None);
+                self.canvas.reset();
+            }
+            Leaving::Sample => {
+                self.editor.replace_document(sample::document(), None);
+                self.canvas.reset();
+            }
+            Leaving::Open => {
+                if let Some(path) = self.file_dialog().pick_file() {
+                    self.open_path(&path);
+                }
+            }
+            Leaving::OpenPath(path) => self.open_path(&path),
+            Leaving::Quit => {
+                self.quitting = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+    }
+
+    /// Asks first if there is unsaved work.
+    pub(super) fn request_leave(&mut self, ctx: &egui::Context, leaving: Leaving) {
+        self.canvas.finish_text_editing(&mut self.editor);
+        if self.editor.dirty {
+            self.leaving = Some(leaving);
+        } else {
+            self.leave(ctx, leaving);
+        }
+    }
+
+    pub(super) fn pick_image(&self) -> Option<(String, Result<Vec<u8>, String>)> {
+        let path = rfd::FileDialog::new()
+            .add_filter("Images", &IMAGE_TYPES)
+            .pick_file()?;
+        let name = file_name(&path);
+        Some((name, std::fs::read(&path).map_err(|e| e.to_string())))
+    }
+
+    pub(super) fn place_image(
+        &mut self,
+        name: &str,
+        data: Result<Vec<u8>, String>,
+        at: Option<(f32, f32)>,
+    ) {
+        let result = data.and_then(|data| self.editor.add_image(name, data, at));
+        if let Err(error) = result {
+            self.editor.say(format!("Could not place {name}: {error}"));
+        }
+        self.editor.tool = Tool::Move;
+    }
+
+    pub(super) fn replace_image(&mut self) {
+        let Some((name, data)) = self.pick_image() else {
+            return;
+        };
+        match data.and_then(|d| tandem_core::Asset::decode(&name, d)) {
+            Ok(asset) => {
+                self.editor.commit();
+                let asset = self.editor.change(|doc, _| doc.add_asset(asset));
+                self.editor.set_selected(Value::Asset(Some(asset)));
+                self.editor.commit();
+            }
+            Err(error) => self.editor.say(error),
+        }
+    }
+
+    pub(super) fn export(&mut self, only: Option<FormatId>) {
+        let Some(folder) = rfd::FileDialog::new()
+            .set_title("Choose a folder for the PNG files")
+            .pick_folder()
+        else {
+            return;
+        };
+        let mut doc = self.editor.doc.clone();
+        if let Some(only) = only {
+            doc.formats.retain(|f| f.id == only);
+        }
+        let stem = self.editor.stem();
+        match io::export_png(&doc, &mut self.editor.text, &folder, &stem, 1.0) {
+            Ok(files) => self.editor.say(format!(
+                "Exported {} PNG file{} to {}",
+                files.len(),
+                if files.len() == 1 { "" } else { "s" },
+                folder.display()
+            )),
+            Err(error) => self.editor.say(format!("Export failed: {error}")),
+        }
+    }
+
+    pub(super) fn dropped_files(&mut self, ctx: &egui::Context) {
+        let (files, pointer) = ctx.input(|i| (i.raw.dropped_files.clone(), i.pointer.latest_pos()));
+        for file in files {
+            let path = file.path().to_path_buf();
+            let extension = path
+                .extension()
+                .map(|e| e.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            if extension == io::EXTENSION {
+                self.request_leave(ctx, Leaving::OpenPath(path));
+            } else if IMAGE_TYPES.contains(&extension.as_str()) {
+                let at = pointer.and_then(|p| self.canvas.drop_target(&self.editor.doc, p));
+                if let Some((format, ..)) = at {
+                    self.editor.active = format;
+                }
+                self.place_image(&file_name(&path), file.bytes(), at.map(|a| (a.1, a.2)));
+            } else {
+                self.editor
+                    .say("Drop a .tandem design or a PNG, JPEG, WebP, GIF or BMP image.");
+            }
+        }
+    }
+}

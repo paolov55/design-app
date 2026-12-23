@@ -1,0 +1,62 @@
+//! Small widgets shared by the side panels.
+
+use eframe::egui::{self, Color32, CornerRadius, FontId, Key, Rect, RichText, Sense, vec2};
+
+use crate::theme;
+
+use super::*;
+
+pub(super) fn heading(ui: &mut egui::Ui, title: &str) {
+    ui.label(
+        RichText::new(title)
+            .font(theme::semibold(11.0))
+            .color(theme::DIM),
+    );
+}
+
+pub(super) fn row(ui: &mut egui::Ui, fill: Color32) -> (Rect, egui::Response) {
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click_and_drag());
+    let fill = if fill == Color32::TRANSPARENT && response.hovered() {
+        theme::ROW_ACTIVE.linear_multiply(0.5)
+    } else {
+        fill
+    };
+    ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
+    (rect, response)
+}
+
+/// Draws the name of a row, or the field that renames it. Returns a new name.
+pub(super) fn name_field(
+    ui: &mut egui::Ui,
+    state: &mut PanelState,
+    what: Renamed,
+    rect: Rect,
+    name: &str,
+    color: Color32,
+) -> Option<String> {
+    if let Some((target, text, first)) = &mut state.renaming
+        && *target == what
+    {
+        let response = ui.put(rect, egui::TextEdit::singleline(text));
+        if std::mem::take(first) {
+            response.request_focus();
+            return None;
+        }
+        if response.lost_focus() {
+            let new = text.trim().to_string();
+            let cancelled = ui.input(|i| i.key_pressed(Key::Escape));
+            state.renaming = None;
+            return (!cancelled && !new.is_empty() && new != name).then_some(new);
+        }
+        return None;
+    }
+    ui.painter().with_clip_rect(rect).text(
+        rect.left_center(),
+        egui::Align2::LEFT_CENTER,
+        name,
+        FontId::proportional(12.5),
+        color,
+    );
+    None
+}

@@ -29,7 +29,7 @@ O ellipse, H or Space pan, Z zoom, Ctrl (Cmd on macOS) + Z, C, V, D, Alt+drag to
 | `crates/tandem-core` | Document model, commands, adaptation, renderer, file format, export |
 | `crates/tandem-app` | The `tandem` program: window, canvas, panels, shortcuts |
 | `crates/tandem-icons` | Icons and app icon |
-| `assets/fonts` | Bundled fonts (Inter and Poppins, SIL Open Font License) |
+| `assets/fonts` | Bundled fonts (Inter, Poppins, Anton, DM Serif Display; SIL Open Font License) |
 
 ## Tests
 
@@ -39,3 +39,19 @@ cargo test --workspace
 
 On Linux the build needs the usual X11 or Wayland development packages that
 `winit` uses. Windows and macOS need nothing beyond the Rust toolchain.
+
+## Adding a part
+
+A new library goes in its own crate under `crates/`. In the app, each area has its
+own file, so work on different features rarely touches the same lines:
+
+| To add | Edit |
+|---|---|
+| A menu item or button action | `Action` in `panels/mod.rs`, the menu in `panels/menu.rs`, the handler in `app/actions.rs` |
+| A tool | `Tool` in `editor.rs`, the button in `panels/tool_rail.rs`, the pointer work in `canvas/pointer.rs` |
+| A property of a layer | the list in `tandem-core/src/props.rs`, drawing in `render.rs`, controls in `panels/inspector.rs` |
+| A kind of edit | `Command` in `tandem-core/src/command.rs` |
+
+Every change to a document goes through a `Command`, so it can be undone, respects
+the scope, and is available to AI tools. `Editor::apply_batch` applies several
+commands as one undo step.

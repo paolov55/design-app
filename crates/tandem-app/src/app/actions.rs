@@ -1,0 +1,98 @@
+//! What menu items and buttons do.
+
+use eframe::egui::{self};
+use tandem_core::Scope;
+
+use crate::panels::Action;
+
+use super::*;
+
+impl TandemApp {
+    pub(super) fn run(&mut self, ctx: &egui::Context, action: Action) {
+        match action {
+            Action::New => self.request_leave(ctx, Leaving::New),
+            Action::Open => self.request_leave(ctx, Leaving::Open),
+            Action::OpenSample => self.request_leave(ctx, Leaving::Sample),
+            Action::Quit => self.request_leave(ctx, Leaving::Quit),
+            Action::Save => {
+                self.save(false);
+            }
+            Action::SaveAs => {
+                self.save(true);
+            }
+            Action::PlaceImage => {
+                if let Some((name, data)) = self.pick_image() {
+                    self.place_image(&name, data, None);
+                }
+            }
+            Action::ReplaceImage => self.replace_image(),
+            Action::ExportAll => self.export(None),
+            Action::ExportFormat(id) => self.export(Some(id)),
+            Action::Undo => self.editor.undo(),
+            Action::Redo => self.editor.redo(),
+            Action::Copy => {
+                if self.editor.copy() {
+                    ctx.copy_text(CLIPBOARD_MARKER.into());
+                }
+            }
+            Action::Cut => {
+                if self.editor.copy() {
+                    ctx.copy_text(CLIPBOARD_MARKER.into());
+                    self.editor.delete_selected();
+                }
+            }
+            Action::Paste => self.editor.paste(false),
+            Action::PasteInPlace => self.editor.paste(true),
+            Action::Duplicate => self.editor.duplicate(),
+            Action::Delete => self.editor.delete_selected(),
+            Action::SelectAll => self.editor.select_all(),
+            Action::Deselect => self.editor.selection.clear(),
+            Action::Forward => self.editor.reorder(true, false),
+            Action::Backward => self.editor.reorder(false, false),
+            Action::Front => self.editor.reorder(true, true),
+            Action::Back => self.editor.reorder(false, true),
+            Action::Hide => self.editor.toggle_hidden(),
+            Action::Lock => self.editor.toggle_locked(),
+            Action::ResetToShared => self.editor.reset_selected(),
+            Action::ApplyToAll => self.editor.apply_selected_to_all(),
+            Action::ToggleScope => self.toggle_scope(),
+            Action::ZoomIn => self.canvas.zoom_about(1.25, None),
+            Action::ZoomOut => self.canvas.zoom_about(0.8, None),
+            Action::Zoom100 => self.canvas.zoom_to = Some(1.0 / ctx.pixels_per_point()),
+            Action::FitAll => self.canvas.fit_requested = true,
+            Action::FitSelection => self.canvas.fit_selection_requested = true,
+            Action::ToggleSafeZones => {
+                self.canvas.show_safe_zones = !self.canvas.show_safe_zones;
+            }
+            Action::ToggleSnapping => self.canvas.snapping = !self.canvas.snapping,
+            Action::TogglePanels => self.show_panels = !self.show_panels,
+            Action::Shortcuts => self.shortcuts_open = true,
+            Action::CustomFormat => {
+                self.custom_format = Some(CustomFormat {
+                    name: "Custom".into(),
+                    width: 1080,
+                    height: 1080,
+                });
+            }
+        }
+    }
+
+    pub(super) fn toggle_scope(&mut self) {
+        self.editor.commit();
+        self.editor.scope = match self.editor.scope {
+            Scope::All => Scope::Format,
+            Scope::Format => Scope::All,
+        };
+        self.editor.status = None;
+    }
+
+    pub(super) fn next_format(&mut self, step: isize) {
+        let formats = &self.editor.doc.formats;
+        let at = formats
+            .iter()
+            .position(|f| f.id == self.editor.active)
+            .unwrap_or(0);
+        let next = (at as isize + step).rem_euclid(formats.len() as isize) as usize;
+        self.editor.active = formats[next].id;
+    }
+}

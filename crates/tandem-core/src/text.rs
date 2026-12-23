@@ -13,7 +13,7 @@ use crate::props::{Props, TextAlign};
 /// Bundled with the app, so designs look the same on Windows and macOS.
 pub const DEFAULT_FAMILY: &str = "Poppins";
 
-const BUNDLED: [&[u8]; 9] = [
+const BUNDLED: [&[u8]; 13] = [
     include_bytes!("../../../assets/fonts/Poppins-Regular.ttf"),
     include_bytes!("../../../assets/fonts/Poppins-Bold.ttf"),
     include_bytes!("../../../assets/fonts/Poppins-Italic.ttf"),
@@ -23,6 +23,10 @@ const BUNDLED: [&[u8]; 9] = [
     include_bytes!("../../../assets/fonts/Inter-Bold.ttf"),
     include_bytes!("../../../assets/fonts/Inter-Italic.ttf"),
     include_bytes!("../../../assets/fonts/Inter-BoldItalic.ttf"),
+    include_bytes!("../../../assets/fonts/Poppins-SemiBold.ttf"),
+    include_bytes!("../../../assets/fonts/Anton-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/DMSerifDisplay-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/DMSerifDisplay-Italic.ttf"),
 ];
 
 pub struct TextEngine {

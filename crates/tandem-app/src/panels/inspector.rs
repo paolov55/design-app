@@ -1,0 +1,559 @@
+//! Properties of the selection or of the active format.
+
+use eframe::egui::{self, Align, Layout, RichText, vec2};
+use tandem_core::presets::PRESETS;
+use tandem_core::{
+    Blend, Command, LayerKind, Prop, Rect as DocRect, Rgba, Scope, TextAlign, Value,
+};
+
+use crate::canvas::Canvas;
+use crate::editor::{Align as AlignTo, Editor};
+use crate::icons::{Icon, Icons};
+use crate::theme;
+
+use super::*;
+
+/// Marks a field whose value differs in this format.
+fn dot(ui: &egui::Ui, response: &egui::Response, on: bool) {
+    if on {
+        ui.painter().circle_filled(
+            response.rect.right_top() + vec2(-3.0, 3.0),
+            3.5,
+            theme::LOCAL,
+        );
+    }
+}
+
+fn field(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    overridden: bool,
+    suffix: &str,
+) -> bool {
+    let response = ui.add_sized(
+        vec2((ui.available_width()).min(120.0), 26.0),
+        egui::DragValue::new(value)
+            .range(range)
+            .speed(1.0)
+            .max_decimals(1)
+            .prefix(format!("{label}  "))
+            .suffix(suffix),
+    );
+    dot(ui, &response, overridden);
+    response.changed()
+}
+
+/// Two number fields side by side.
+fn pair(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui, &mut egui::Ui)) {
+    ui.columns(2, |columns| {
+        let (a, b) = columns.split_at_mut(1);
+        add(&mut a[0], &mut b[0]);
+    });
+}
+
+fn hex(c: Rgba) -> String {
+    format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2])
+}
+
+pub fn parse_hex(text: &str) -> Option<[u8; 3]> {
+    let digits = text.trim().trim_start_matches('#');
+    if !digits.is_ascii() {
+        return None;
+    }
+    let full: String = match digits.len() {
+        3 => digits.chars().flat_map(|c| [c, c]).collect(),
+        6 => digits.into(),
+        _ => return None,
+    };
+    let byte = |i: usize| u8::from_str_radix(&full[i..i + 2], 16).ok();
+    Some([byte(0)?, byte(2)?, byte(4)?])
+}
+
+/// Swatch and hex code for one color.
+fn color_row(ui: &mut egui::Ui, label: &str, color: Rgba, overridden: bool) -> Option<Rgba> {
+    let mut out = None;
+    ui.horizontal(|ui| {
+        let mut picked = color;
+        if ui
+            .color_edit_button_srgba_unmultiplied(&mut picked)
+            .changed()
+        {
+            out = Some(picked);
+        }
+        let name = ui.label(label);
+        dot(ui, &name, overridden);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let id = ui.scope_id().with((label, "hex"));
+            let shown = if color[3] == 0 {
+                "None".to_string()
+            } else {
+                hex(color)
+            };
+            let mut text = ui
+                .data(|d| d.get_temp::<String>(id))
+                .unwrap_or_else(|| shown.clone());
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut text)
+                    .id(id)
+                    .desired_width(64.0),
+            );
+            if response.has_focus() {
+                ui.data_mut(|d| d.insert_temp(id, text.clone()));
+            } else {
+                if response.lost_focus()
+                    && let Some([r, g, b]) = parse_hex(&text)
+                {
+                    let alpha = if color[3] == 0 { 255 } else { color[3] };
+                    out = Some([r, g, b, alpha]);
+                }
+                ui.data_mut(|d| d.remove::<String>(id));
+            }
+            if color[3] > 0 && ui.small_button("✖").on_hover_text("No color").clicked() {
+                out = Some([color[0], color[1], color[2], 0]);
+            }
+        });
+    });
+    out
+}
+
+pub fn inspector(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    canvas: &mut Canvas,
+    icons: &mut Icons,
+    state: &mut PanelState,
+    actions: &mut Vec<Action>,
+) {
+    egui::ScrollArea::vertical()
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            if editor.selection.is_empty() {
+                format_inspector(ui, editor, canvas);
+            } else {
+                layer_inspector(ui, editor, icons, state, actions);
+            }
+        });
+}
+
+fn format_inspector(ui: &mut egui::Ui, editor: &mut Editor, canvas: &mut Canvas) {
+    let id = editor.active;
+    let Some(format) = editor.doc.format(id).cloned() else {
+        return;
+    };
+    ui.label(RichText::new(&format.name).font(theme::semibold(13.0)));
+    ui.separator();
+    heading(ui, "Size");
+    let mut width = format.width as f32;
+    let mut height = format.height as f32;
+    let mut changed = false;
+    pair(ui, |a, b| {
+        changed |= field(a, "W", &mut width, 16.0..=8192.0, false, "");
+        changed |= field(b, "H", &mut height, 16.0..=8192.0, false, "");
+    });
+    if changed {
+        editor.run(Command::ResizeFormat {
+            id,
+            width: width as u32,
+            height: height as u32,
+        });
+    }
+    egui::ComboBox::from_id_salt("preset")
+        .selected_text("Presets")
+        .width(ui.available_width() - 8.0)
+        .show_ui(ui, |ui| {
+            for (name, w, h) in PRESETS {
+                if ui.button(format!("{name}   {w} × {h}")).clicked() {
+                    editor.run_step([Command::ResizeFormat {
+                        id,
+                        width: *w,
+                        height: *h,
+                    }]);
+                    canvas.fit_requested = true;
+                }
+            }
+        });
+    ui.separator();
+    heading(ui, "Background");
+    let color = editor.doc.background_of(id);
+    if let Some(color) = color_row(ui, "Color", color, format.background.is_some()) {
+        editor.run(Command::SetBackground { color });
+    }
+    ui.add_space(12.0);
+    let note = match editor.scope {
+        Scope::All => "Background changes apply to every format.",
+        Scope::Format => "Background changes apply to this format only.",
+    };
+    ui.label(RichText::new(note).small().color(theme::DIM));
+}
+
+fn prop_name(prop: Prop) -> &'static str {
+    match prop {
+        Prop::Visible => "Visibility",
+        Prop::Text => "Text",
+        Prop::Asset => "Image",
+        Prop::Fill => "Fill",
+        Prop::Stroke | Prop::StrokeWidth => "Stroke",
+        Prop::CornerRadius => "Radius",
+        Prop::Opacity => "Opacity",
+        Prop::BlendMode => "Blend mode",
+        Prop::FontFamily => "Font",
+        Prop::FontSize => "Font size",
+        Prop::Bold => "Bold",
+        Prop::Italic => "Italic",
+        Prop::Align => "Alignment",
+        Prop::LineHeight => "Line height",
+    }
+}
+
+fn layer_inspector(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    icons: &mut Icons,
+    state: &mut PanelState,
+    actions: &mut Vec<Action>,
+) {
+    let format = editor.active;
+    let id = editor.selection[0];
+    let count = editor.selection.len();
+    let Some(layer) = editor.doc.layer(id).cloned() else {
+        return;
+    };
+    let Some(placement) = layer.placements.get(&format).cloned() else {
+        return;
+    };
+    let props = layer.props(format);
+    let over = |p: Prop| placement.overrides.has(p);
+    let scale = placement.scale.max(0.001);
+
+    let title = if count > 1 {
+        format!("{count} layers")
+    } else {
+        layer.name.clone()
+    };
+    ui.label(RichText::new(title).font(theme::semibold(13.0)));
+
+    if count == 1 && layer.is_custom(format) {
+        let mut what: Vec<&str> = Vec::new();
+        if placement.custom {
+            what.push("Position or size");
+        }
+        for p in Prop::ALL {
+            if over(*p) && !what.contains(&prop_name(*p)) {
+                what.push(prop_name(*p));
+            }
+        }
+        egui::Frame::new()
+            .fill(theme::SELECTED_THIS)
+            .corner_radius(6.0)
+            .inner_margin(8.0)
+            .show(ui, |ui| {
+                ui.label(format!(
+                    "{} only for {}.",
+                    what.join(", "),
+                    editor.format_name(format)
+                ));
+                ui.horizontal(|ui| {
+                    if ui
+                        .link(RichText::new("Reset to shared").color(theme::LOCAL))
+                        .clicked()
+                    {
+                        actions.push(Action::ResetToShared);
+                    }
+                    if ui
+                        .link(RichText::new("Apply to all").color(theme::LOCAL))
+                        .clicked()
+                    {
+                        actions.push(Action::ApplyToAll);
+                    }
+                });
+            });
+    }
+
+    ui.separator();
+    heading(ui, "Align");
+    ui.horizontal(|ui| {
+        for (how, icon, tip) in [
+            (AlignTo::Left, Icon::AlignLeft, "Align left"),
+            (AlignTo::HCenter, Icon::AlignHcenter, "Centre horizontally"),
+            (AlignTo::Right, Icon::AlignRight, "Align right"),
+            (AlignTo::Top, Icon::AlignTop, "Align top"),
+            (AlignTo::VCenter, Icon::AlignVcenter, "Centre vertically"),
+            (AlignTo::Bottom, Icon::AlignBottom, "Align bottom"),
+        ] {
+            if icons.button(ui, icon, 30.0, false, tip).clicked() {
+                editor.align(how);
+            }
+        }
+    });
+
+    ui.separator();
+    ui.horizontal(|ui| {
+        heading(ui, "Layout");
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let name = editor.format_name(format);
+            ui.label(RichText::new(name).small().color(accent(editor.scope)));
+        });
+    });
+    if let Some(shown) = editor.rect(id, format) {
+        let placed = placement.rect;
+        let (mut x, mut y, mut w, mut h) = (shown.x, shown.y, shown.w, shown.h);
+        let mut moved = false;
+        pair(ui, |a, b| {
+            moved |= field(a, "X", &mut x, -20000.0..=20000.0, placement.custom, "");
+            moved |= field(b, "Y", &mut y, -20000.0..=20000.0, placement.custom, "");
+        });
+        pair(ui, |a, b| {
+            moved |= field(a, "W", &mut w, 1.0..=20000.0, false, "");
+            if layer.kind == LayerKind::Text {
+                b.add_enabled_ui(false, |b| field(b, "H", &mut h, 1.0..=20000.0, false, ""));
+            } else {
+                moved |= field(b, "H", &mut h, 1.0..=20000.0, false, "");
+            }
+        });
+        if moved {
+            let height = if layer.kind == LayerKind::Text {
+                placed.h
+            } else {
+                h
+            };
+            editor.run(Command::SetRect {
+                id,
+                rect: DocRect::new(placed.x + x - shown.x, placed.y + y - shown.y, w, height),
+            });
+        }
+        let unit = editor
+            .doc
+            .format(format)
+            .map_or(1.0, |f| tandem_core::adapt::unit(f.size()));
+        let mut percent = scale / unit * 100.0;
+        let before = percent;
+        if field(ui, "Scale", &mut percent, 5.0..=2000.0, false, "%") && before > 0.0 {
+            editor.run(Command::ScaleLengths {
+                id,
+                factor: percent / before,
+            });
+        }
+    }
+
+    ui.separator();
+    heading(ui, "Appearance");
+    let mut opacity = props.opacity * 100.0;
+    let mut radius = props.corner_radius * scale;
+    let round = matches!(layer.kind, LayerKind::Rect | LayerKind::Image);
+    let (mut set_opacity, mut set_radius) = (false, false);
+    pair(ui, |a, b| {
+        set_opacity = field(
+            a,
+            "Opacity",
+            &mut opacity,
+            0.0..=100.0,
+            over(Prop::Opacity),
+            "%",
+        );
+        if round {
+            set_radius = field(
+                b,
+                "Radius",
+                &mut radius,
+                0.0..=4000.0,
+                over(Prop::CornerRadius),
+                "",
+            );
+        }
+    });
+    if set_opacity {
+        editor.set_selected(Value::Opacity(opacity / 100.0));
+    }
+    if set_radius {
+        editor.set_selected(Value::CornerRadius(radius / scale));
+    }
+    let mut blend = props.blend;
+    ui.horizontal(|ui| {
+        let label = ui.label("Blend");
+        dot(ui, &label, over(Prop::BlendMode));
+        egui::ComboBox::from_id_salt("blend")
+            .selected_text(blend.label())
+            .show_ui(ui, |ui| {
+                for mode in Blend::ALL {
+                    ui.selectable_value(&mut blend, mode, mode.label());
+                }
+            });
+    });
+    if blend != props.blend {
+        editor.set_selected(Value::BlendMode(blend));
+    }
+    if layer.kind != LayerKind::Image
+        && let Some(c) = color_row(ui, "Fill", props.fill, over(Prop::Fill))
+    {
+        editor.set_selected(Value::Fill(c));
+    }
+    let stroke_shown = if props.stroke_width > 0.0 {
+        props.stroke
+    } else {
+        [props.stroke[0], props.stroke[1], props.stroke[2], 0]
+    };
+    if let Some(c) = color_row(ui, "Stroke", stroke_shown, over(Prop::Stroke)) {
+        editor.set_selected(Value::Stroke(c));
+        if c[3] > 0 && props.stroke_width <= 0.0 {
+            editor.set_selected(Value::StrokeWidth(4.0));
+        }
+        if c[3] == 0 {
+            editor.set_selected(Value::StrokeWidth(0.0));
+        }
+    }
+    if props.stroke_width > 0.0 {
+        let mut width = props.stroke_width * scale;
+        if field(
+            ui,
+            "Width",
+            &mut width,
+            0.0..=500.0,
+            over(Prop::StrokeWidth),
+            "",
+        ) {
+            editor.set_selected(Value::StrokeWidth(width / scale));
+        }
+    }
+
+    if layer.kind == LayerKind::Text {
+        text_section(
+            ui,
+            editor,
+            icons,
+            state,
+            &props,
+            scale,
+            &placement.overrides,
+        );
+    }
+    if layer.kind == LayerKind::Image {
+        ui.separator();
+        heading(ui, "Image");
+        if let Some(asset) = props.asset.and_then(|a| editor.doc.asset(a)) {
+            ui.label(format!(
+                "{}  {}×{}",
+                asset.name,
+                asset.width(),
+                asset.height()
+            ));
+        }
+        let button = ui.button("Replace image…");
+        dot(ui, &button, over(Prop::Asset));
+        if button.clicked() {
+            actions.push(Action::ReplaceImage);
+        }
+    }
+}
+
+fn text_section(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    icons: &mut Icons,
+    state: &mut PanelState,
+    props: &tandem_core::Props,
+    scale: f32,
+    overrides: &tandem_core::props::Overrides,
+) {
+    let over = |p: Prop| overrides.has(p);
+    ui.separator();
+    heading(ui, "Text");
+    let mut text = props.text.clone();
+    let response = ui.add(
+        egui::TextEdit::multiline(&mut text)
+            .desired_rows(2)
+            .desired_width(f32::INFINITY),
+    );
+    dot(ui, &response, over(Prop::Text));
+    if response.changed() {
+        editor.set_selected(Value::Text(text));
+    }
+
+    let combo = egui::ComboBox::from_id_salt("font")
+        .selected_text(&props.font_family)
+        .width(ui.available_width() - 8.0)
+        .height(360.0)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show_ui(ui, |ui| {
+            ui.add(egui::TextEdit::singleline(&mut state.font_filter).hint_text("Search fonts"));
+            let wanted = state.font_filter.to_lowercase();
+            let matches: Vec<String> = editor
+                .text
+                .families()
+                .iter()
+                .filter(|f| f.to_lowercase().contains(&wanted))
+                .cloned()
+                .collect();
+            for family in matches {
+                if ui
+                    .selectable_label(family == props.font_family, &family)
+                    .clicked()
+                {
+                    editor.set_selected(Value::FontFamily(family));
+                    ui.close();
+                }
+            }
+        });
+    dot(ui, &combo.response, over(Prop::FontFamily));
+
+    let mut size = props.font_size * scale;
+    let mut leading = props.line_height;
+    let (mut set_size, mut set_leading) = (false, false);
+    pair(ui, |a, b| {
+        set_size = field(a, "Size", &mut size, 1.0..=2000.0, over(Prop::FontSize), "");
+        let response = b.add_sized(
+            vec2(b.available_width().min(120.0), 26.0),
+            egui::DragValue::new(&mut leading)
+                .range(0.5..=4.0)
+                .speed(0.01)
+                .max_decimals(2)
+                .prefix("Line  "),
+        );
+        dot(b, &response, over(Prop::LineHeight));
+        set_leading = response.changed();
+    });
+    if set_size {
+        editor.set_selected(Value::FontSize(size / scale));
+    }
+    if set_leading {
+        editor.set_selected(Value::LineHeight(leading));
+    }
+    ui.horizontal(|ui| {
+        let bold = icons.button(ui, Icon::Bold, 28.0, props.bold, "Bold (Ctrl+B)");
+        dot(ui, &bold, over(Prop::Bold));
+        if bold.clicked() {
+            editor.set_selected(Value::Bold(!props.bold));
+        }
+        let italic = icons.button(ui, Icon::Italic, 28.0, props.italic, "Italic (Ctrl+I)");
+        dot(ui, &italic, over(Prop::Italic));
+        if italic.clicked() {
+            editor.set_selected(Value::Italic(!props.italic));
+        }
+        ui.separator();
+        for (align, icon, tip) in [
+            (TextAlign::Left, Icon::TextAlignLeft, "Align text left"),
+            (TextAlign::Center, Icon::TextAlignCenter, "Centre text"),
+            (TextAlign::Right, Icon::TextAlignRight, "Align text right"),
+        ] {
+            let button = icons.button(ui, icon, 28.0, props.align == align, tip);
+            dot(ui, &button, over(Prop::Align) && props.align == align);
+            if button.clicked() {
+                editor.set_selected(Value::Align(align));
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_hex;
+
+    #[test]
+    fn hex_codes() {
+        assert_eq!(parse_hex("#E8A34B"), Some([232, 163, 75]));
+        assert_eq!(parse_hex("fff"), Some([255, 255, 255]));
+        assert_eq!(parse_hex("nope"), None);
+        assert_eq!(parse_hex("ação12"), None);
+    }
+}

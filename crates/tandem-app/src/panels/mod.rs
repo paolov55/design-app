@@ -1,0 +1,106 @@
+//! Menu bar, context bar, tool rail, formats and layers, inspector, status bar.
+
+use eframe::egui::{self, Color32};
+use tandem_core::{FormatId, LayerId, Scope};
+
+use crate::canvas::Canvas;
+use crate::editor::Editor;
+use crate::icons::Icons;
+use crate::theme;
+
+mod context_bar;
+mod formats;
+mod inspector;
+mod layers;
+mod menu;
+mod status;
+mod tool_rail;
+mod widgets;
+
+use formats::formats;
+use layers::layers;
+use widgets::*;
+
+pub use context_bar::context_bar;
+pub use inspector::inspector;
+pub use menu::menu_bar;
+pub use status::status_bar;
+pub use tool_rail::tool_rail;
+
+/// Something a menu or button asks the app to do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action {
+    New,
+    Open,
+    OpenSample,
+    Save,
+    SaveAs,
+    PlaceImage,
+    ReplaceImage,
+    ExportAll,
+    ExportFormat(FormatId),
+    Quit,
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    PasteInPlace,
+    Duplicate,
+    Delete,
+    SelectAll,
+    Deselect,
+    Forward,
+    Backward,
+    Front,
+    Back,
+    Hide,
+    Lock,
+    ResetToShared,
+    ApplyToAll,
+    ToggleScope,
+    ZoomIn,
+    ZoomOut,
+    Zoom100,
+    FitAll,
+    FitSelection,
+    ToggleSafeZones,
+    ToggleSnapping,
+    TogglePanels,
+    Shortcuts,
+    CustomFormat,
+}
+
+/// Widget state that is not part of the document.
+#[derive(Default)]
+pub struct PanelState {
+    pub(super) renaming: Option<(Renamed, String, bool)>,
+    pub(super) dragged_layer: Option<LayerId>,
+    pub(super) font_filter: String,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Renamed {
+    Layer(LayerId),
+    Format(FormatId),
+}
+
+pub(super) fn accent(scope: Scope) -> Color32 {
+    match scope {
+        Scope::All => theme::SHARED,
+        Scope::Format => theme::LOCAL,
+    }
+}
+
+pub fn left_panel(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    canvas: &mut Canvas,
+    icons: &mut Icons,
+    state: &mut PanelState,
+    actions: &mut Vec<Action>,
+) {
+    formats(ui, editor, canvas, icons, state, actions);
+    ui.separator();
+    layers(ui, editor, icons, state);
+}

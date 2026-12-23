@@ -1,0 +1,137 @@
+//! The menu bar.
+
+use eframe::egui::{self, Align, Layout, RichText, vec2};
+
+use crate::canvas::Canvas;
+use crate::editor::Editor;
+use crate::theme;
+
+use super::*;
+
+fn item(ui: &mut egui::Ui, label: &str, keys: &str, enabled: bool) -> bool {
+    let command = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
+    let button = egui::Button::new(label)
+        .shortcut_text(keys.replace("Ctrl", command))
+        .min_size(vec2(220.0, 0.0));
+    let clicked = ui.add_enabled(enabled, button).clicked();
+    if clicked {
+        ui.close();
+    }
+    clicked
+}
+
+pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &mut Vec<Action>) {
+    let selected = !editor.selection.is_empty();
+    ui.horizontal_centered(|ui| {
+        ui.label(RichText::new("Tandem").font(theme::semibold(13.0)));
+        ui.add_space(8.0);
+        egui::MenuBar::new().ui(ui, |ui| {
+            let mut act = |ui: &mut egui::Ui, label: &str, keys: &str, on: bool, action: Action| {
+                if item(ui, label, keys, on) {
+                    actions.push(action);
+                }
+            };
+            ui.menu_button("File", |ui| {
+                act(ui, "New", "Ctrl+N", true, Action::New);
+                act(ui, "Open…", "Ctrl+O", true, Action::Open);
+                act(ui, "Open sample", "", true, Action::OpenSample);
+                ui.separator();
+                act(ui, "Save", "Ctrl+S", true, Action::Save);
+                act(ui, "Save as…", "Ctrl+Shift+S", true, Action::SaveAs);
+                ui.separator();
+                act(ui, "Place image…", "Ctrl+Shift+K", true, Action::PlaceImage);
+                act(
+                    ui,
+                    "Export all formats…",
+                    "Ctrl+Shift+E",
+                    true,
+                    Action::ExportAll,
+                );
+                ui.separator();
+                act(ui, "Quit", "", true, Action::Quit);
+            });
+            ui.menu_button("Edit", |ui| {
+                act(ui, "Undo", "Ctrl+Z", editor.can_undo(), Action::Undo);
+                act(ui, "Redo", "Ctrl+Shift+Z", editor.can_redo(), Action::Redo);
+                ui.separator();
+                act(ui, "Cut", "Ctrl+X", selected, Action::Cut);
+                act(ui, "Copy", "Ctrl+C", selected, Action::Copy);
+                act(ui, "Paste", "Ctrl+V", true, Action::Paste);
+                act(
+                    ui,
+                    "Paste in place",
+                    "Ctrl+Shift+V",
+                    true,
+                    Action::PasteInPlace,
+                );
+                act(ui, "Duplicate", "Ctrl+D", selected, Action::Duplicate);
+                act(ui, "Delete", "Del", selected, Action::Delete);
+                ui.separator();
+                act(ui, "Select all", "Ctrl+A", true, Action::SelectAll);
+                act(ui, "Deselect", "Esc", selected, Action::Deselect);
+            });
+            ui.menu_button("Object", |ui| {
+                act(ui, "Bring forward", "Ctrl+]", selected, Action::Forward);
+                act(ui, "Send backward", "Ctrl+[", selected, Action::Backward);
+                act(ui, "Bring to front", "]", selected, Action::Front);
+                act(ui, "Send to back", "[", selected, Action::Back);
+                ui.separator();
+                act(ui, "Hide or show", "Ctrl+Shift+H", selected, Action::Hide);
+                act(ui, "Lock or unlock", "Ctrl+Shift+L", selected, Action::Lock);
+                ui.separator();
+                act(ui, "Reset to shared", "", selected, Action::ResetToShared);
+                act(ui, "Apply to all formats", "", selected, Action::ApplyToAll);
+            });
+            ui.menu_button("View", |ui| {
+                act(ui, "Zoom in", "Ctrl+=", true, Action::ZoomIn);
+                act(ui, "Zoom out", "Ctrl+-", true, Action::ZoomOut);
+                act(ui, "Actual size", "Ctrl+1", true, Action::Zoom100);
+                act(ui, "Fit all formats", "Ctrl+0", true, Action::FitAll);
+                act(
+                    ui,
+                    "Fit selection",
+                    "Shift+2",
+                    selected,
+                    Action::FitSelection,
+                );
+                ui.separator();
+                let safe = if canvas.show_safe_zones {
+                    "Hide safe zones"
+                } else {
+                    "Show safe zones"
+                };
+                act(ui, safe, "", true, Action::ToggleSafeZones);
+                let snap = if canvas.snapping {
+                    "Turn snapping off"
+                } else {
+                    "Turn snapping on"
+                };
+                act(ui, snap, "", true, Action::ToggleSnapping);
+                act(ui, "Show or hide panels", "Tab", true, Action::TogglePanels);
+            });
+            ui.menu_button("Help", |ui| {
+                act(ui, "Keyboard shortcuts", "", true, Action::Shortcuts);
+            });
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let export = egui::Button::new(
+                RichText::new("Export all")
+                    .color(theme::ON_ACCENT)
+                    .font(theme::semibold(12.5)),
+            )
+            .fill(theme::TEXT)
+            .min_size(vec2(92.0, 28.0));
+            if ui.add(export).clicked() {
+                actions.push(Action::ExportAll);
+            }
+            let mark = if editor.dirty { "  •" } else { "" };
+            let space = ui.available_width();
+            ui.add_space((space / 2.0 - 80.0).max(8.0));
+            ui.label(RichText::new(format!("{}{mark}", editor.title())).color(theme::DIM));
+        });
+    });
+}

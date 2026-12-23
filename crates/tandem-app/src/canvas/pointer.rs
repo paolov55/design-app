@@ -1,0 +1,535 @@
+//! Selecting, moving, resizing and drawing with the pointer.
+
+use eframe::egui::{self, CursorIcon, Modifiers, PointerButton, Pos2, Rect};
+use tandem_core::presets::story_safe_area;
+use tandem_core::{Command, FormatId, LayerId, LayerKind, Props, Rect as DocRect};
+
+use crate::editor::{Editor, Tool};
+
+use super::*;
+
+impl Canvas {
+    pub(super) fn pointer(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        editor: &mut Editor,
+    ) {
+        let (pos, pressed, down, middle, modifiers) = ui.input(|i| {
+            (
+                i.pointer.interact_pos(),
+                i.pointer.button_pressed(PointerButton::Primary)
+                    || i.pointer.button_pressed(PointerButton::Middle),
+                i.pointer.button_down(PointerButton::Primary)
+                    || i.pointer.button_down(PointerButton::Middle),
+                i.pointer.button_pressed(PointerButton::Middle),
+                i.modifiers,
+            )
+        });
+        let Some(pos) = pos else { return };
+
+        if pressed && !self.is_dragging() && response.contains_pointer() {
+            // Leave any text field before acting on the canvas.
+            ui.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
+            self.finish_text_editing(editor);
+            editor.commit();
+            self.begin(editor, pos, middle, modifiers);
+        }
+        if self.is_dragging() {
+            self.update(editor, pos, modifiers);
+            if !down {
+                self.end(editor, pos, modifiers);
+            }
+            ui.ctx().request_repaint();
+        }
+        if response.double_clicked()
+            && editor.tool == Tool::Move
+            && let Some((format, x, y)) = self.format_at(&editor.doc, pos)
+            && let Some(id) = editor.hit(format, x, y)
+            && editor
+                .doc
+                .layer(id)
+                .is_some_and(|l| l.kind == LayerKind::Text)
+        {
+            self.edit_text(editor, id);
+        }
+    }
+
+    pub fn edit_text(&mut self, editor: &mut Editor, layer: LayerId) {
+        editor.selection = vec![layer];
+        self.editing = Some(TextEditing {
+            layer,
+            first_frame: true,
+        });
+    }
+
+    pub(super) fn begin(
+        &mut self,
+        editor: &mut Editor,
+        pos: Pos2,
+        middle: bool,
+        modifiers: Modifiers,
+    ) {
+        if middle || self.space_held || editor.tool == Tool::Hand {
+            self.drag = Drag::Pan;
+            return;
+        }
+        let under = self.format_at(&editor.doc, pos);
+        match editor.tool {
+            Tool::Zoom => self.drag = Drag::ZoomBox { start: pos },
+            Tool::Format => self.drag = Drag::NewFormat { start: pos },
+            Tool::Rect | Tool::Ellipse | Tool::Text => {
+                if let Some((format, ..)) = under {
+                    editor.active = format;
+                    self.drag = Drag::Create { format, start: pos };
+                } else {
+                    editor.say("Draw inside a format.");
+                }
+            }
+            Tool::Move | Tool::Image | Tool::Hand => self.begin_move(editor, pos, under, modifiers),
+        }
+    }
+
+    pub(super) fn begin_move(
+        &mut self,
+        editor: &mut Editor,
+        pos: Pos2,
+        under: Option<(FormatId, f32, f32)>,
+        modifiers: Modifiers,
+    ) {
+        if let Some(handle) = self.handle_at(editor, pos)
+            && let Some((id, _, shown)) = self.resizable(editor)
+        {
+            let format = editor.active;
+            let placed = editor
+                .doc
+                .layer(id)
+                .and_then(|l| l.placements.get(&format))
+                .map(|p| p.rect);
+            if let Some(placed) = placed {
+                self.drag = Drag::Resize {
+                    format,
+                    start: pos,
+                    base: Box::new(editor.doc.clone()),
+                    id,
+                    handle,
+                    shown,
+                    placed,
+                };
+                return;
+            }
+        }
+        let additive = modifiers.shift;
+        let Some((format, x, y)) = under else {
+            if let Some(format) = self.label_at(&editor.doc, pos) {
+                editor.active = format;
+                editor.selection.clear();
+            } else {
+                let keep = if additive {
+                    editor.selection.clone()
+                } else {
+                    Vec::new()
+                };
+                editor.selection = keep.clone();
+                self.drag = Drag::Marquee { start: pos, keep };
+            }
+            return;
+        };
+        editor.active = format;
+        let Some(id) = editor.hit(format, x, y) else {
+            let keep = if additive {
+                editor.selection.clone()
+            } else {
+                Vec::new()
+            };
+            editor.selection = keep.clone();
+            self.drag = Drag::Marquee { start: pos, keep };
+            return;
+        };
+        let mut click_selects = None;
+        if additive {
+            if let Some(i) = editor.selection.iter().position(|s| *s == id) {
+                editor.selection.remove(i);
+                return;
+            }
+            editor.selection.push(id);
+        } else if editor.selection.contains(&id) {
+            click_selects = Some(id);
+        } else {
+            editor.selection = vec![id];
+        }
+        let originals = self.originals(editor, format);
+        self.drag = Drag::Move {
+            format,
+            start: pos,
+            base: Box::new(editor.doc.clone()),
+            originals,
+            moved: false,
+            duplicated: false,
+            click_selects,
+        };
+    }
+
+    /// Selected layers with their stored and shown boxes.
+    pub(super) fn originals(
+        &self,
+        editor: &mut Editor,
+        format: FormatId,
+    ) -> Vec<(LayerId, DocRect, DocRect)> {
+        editor
+            .selection
+            .clone()
+            .into_iter()
+            .filter_map(|id| {
+                let layer = editor.doc.layer(id)?;
+                if layer.locked {
+                    return None;
+                }
+                let placed = layer.placements.get(&format)?.rect;
+                let shown = editor.rect(id, format)?;
+                Some((id, placed, shown))
+            })
+            .collect()
+    }
+
+    pub(super) fn update(&mut self, editor: &mut Editor, pos: Pos2, modifiers: Modifiers) {
+        let zoom = self.zoom;
+        let snap = self.snapping && !modifiers.command;
+        self.guides.clear();
+        let mut drag = std::mem::replace(&mut self.drag, Drag::None);
+        match &mut drag {
+            Drag::Pan => {
+                // Uses the movement since the last frame.
+                let delta = pos - self.last_pan.unwrap_or(pos);
+                self.center -= delta / zoom;
+                self.last_pan = Some(pos);
+            }
+            Drag::Move {
+                format,
+                start,
+                base,
+                originals,
+                moved,
+                duplicated,
+                ..
+            } => {
+                let mut delta = (pos - *start) / zoom;
+                if !*moved && (pos - *start).length() < DRAG_START {
+                    self.drag = drag;
+                    return;
+                }
+                *moved = true;
+                editor.replace((**base).clone());
+                // Alt drags a copy and leaves the original in place.
+                if modifiers.alt && !*duplicated {
+                    let ids: Vec<LayerId> = originals.iter().map(|o| o.0).collect();
+                    editor.selection = editor.run(Command::Duplicate { ids, offset: 0.0 });
+                    **base = editor.doc.clone();
+                    *originals = self.originals(editor, *format);
+                    *duplicated = true;
+                }
+                if modifiers.shift {
+                    if delta.x.abs() > delta.y.abs() {
+                        delta.y = 0.0;
+                    } else {
+                        delta.x = 0.0;
+                    }
+                }
+                let bounds = originals.iter().map(|o| o.2).reduce(|a, b| a.union(&b));
+                if let Some(bounds) = bounds {
+                    delta = delta.round();
+                    if snap {
+                        let moved_box = bounds.translated(delta.x, delta.y);
+                        let skip: Vec<LayerId> = originals.iter().map(|o| o.0).collect();
+                        let (xs, ys) = self.snap_lines(editor, *format, &skip);
+                        let reach = SNAP_REACH / zoom;
+                        let own_x = [moved_box.x, moved_box.center().0, moved_box.right()];
+                        let own_y = [moved_box.y, moved_box.center().1, moved_box.bottom()];
+                        if let Some((adjust, line)) = best_snap(&own_x, &xs, reach) {
+                            delta.x += adjust;
+                            self.guides.push(Guide {
+                                format: *format,
+                                vertical: true,
+                                at: line,
+                            });
+                        }
+                        if let Some((adjust, line)) = best_snap(&own_y, &ys, reach) {
+                            delta.y += adjust;
+                            self.guides.push(Guide {
+                                format: *format,
+                                vertical: false,
+                                at: line,
+                            });
+                        }
+                    }
+                }
+                for (id, placed, _) in originals.iter() {
+                    editor.run(Command::SetRect {
+                        id: *id,
+                        rect: placed.translated(delta.x, delta.y),
+                    });
+                }
+            }
+            Drag::Resize {
+                format,
+                start,
+                base,
+                id,
+                handle,
+                shown,
+                placed,
+            } => {
+                if (pos - *start).length() < 1.0 {
+                    self.drag = drag;
+                    return;
+                }
+                editor.replace((**base).clone());
+                let delta = ((pos - *start) / zoom).round();
+                let kind = editor.doc.layer(*id).map(|l| l.kind);
+                let text = kind == Some(LayerKind::Text);
+                let keeps = text || kind == Some(LayerKind::Image);
+                let keep_ratio = keeps != modifiers.shift;
+                let mut new = resized(*shown, *handle, delta, keep_ratio, modifiers.alt);
+                if snap && !keep_ratio && !modifiers.alt {
+                    let (xs, ys) = self.snap_lines(editor, *format, &[*id]);
+                    let reach = SNAP_REACH / zoom;
+                    if handle.0 != 0 {
+                        let edge = if handle.0 < 0 { new.x } else { new.right() };
+                        if let Some((adjust, line)) = best_snap(&[edge], &xs, reach) {
+                            if handle.0 < 0 {
+                                new.x += adjust;
+                                new.w = (new.w - adjust).max(1.0);
+                            } else {
+                                new.w = (new.w + adjust).max(1.0);
+                            }
+                            self.guides.push(Guide {
+                                format: *format,
+                                vertical: true,
+                                at: line,
+                            });
+                        }
+                    }
+                    if handle.1 != 0 {
+                        let edge = if handle.1 < 0 { new.y } else { new.bottom() };
+                        if let Some((adjust, line)) = best_snap(&[edge], &ys, reach) {
+                            if handle.1 < 0 {
+                                new.y += adjust;
+                                new.h = (new.h - adjust).max(1.0);
+                            } else {
+                                new.h = (new.h + adjust).max(1.0);
+                            }
+                            self.guides.push(Guide {
+                                format: *format,
+                                vertical: false,
+                                at: line,
+                            });
+                        }
+                    }
+                }
+                if text {
+                    // Corners scale the lettering, sides change the wrap width.
+                    let k = new.w / shown.w.max(1.0);
+                    let corner = handle.0 != 0 && handle.1 != 0;
+                    let h = if corner { placed.h * k } else { placed.h };
+                    let y = if corner && handle.1 < 0 {
+                        shown.bottom() - shown.h * k
+                    } else {
+                        shown.y
+                    };
+                    editor.run(Command::SetRect {
+                        id: *id,
+                        rect: DocRect::new(new.x, y, new.w, h),
+                    });
+                    if corner {
+                        editor.run(Command::ScaleLengths { id: *id, factor: k });
+                    }
+                } else {
+                    editor.run(Command::SetRect { id: *id, rect: new });
+                }
+            }
+            Drag::Marquee { start, keep } => {
+                let format = self
+                    .format_at(&editor.doc, *start)
+                    .map(|f| f.0)
+                    .unwrap_or(editor.active);
+                if let Some(board) = self.board(&editor.doc, format) {
+                    let marquee = Rect::from_two_pos(*start, pos);
+                    let mut selected = keep.clone();
+                    let ids: Vec<LayerId> = editor.doc.layers.iter().map(|l| l.id).collect();
+                    for id in ids {
+                        let usable = editor
+                            .doc
+                            .layer(id)
+                            .is_some_and(|l| !l.locked && l.props(format).visible);
+                        let Some(r) = usable.then(|| editor.rect(id, format)).flatten() else {
+                            continue;
+                        };
+                        let r = self.screen_rect(board, r);
+                        if marquee.area() > 4.0 && marquee.intersects(r) && !selected.contains(&id)
+                        {
+                            // A background that surrounds the marquee is not caught.
+                            if !r.contains_rect(marquee) {
+                                selected.push(id);
+                            }
+                        }
+                    }
+                    editor.selection = selected;
+                }
+            }
+            Drag::Create { .. } | Drag::NewFormat { .. } | Drag::ZoomBox { .. } | Drag::None => {}
+        }
+        self.drag = drag;
+    }
+
+    pub(super) fn end(&mut self, editor: &mut Editor, pos: Pos2, modifiers: Modifiers) {
+        let drag = std::mem::replace(&mut self.drag, Drag::None);
+        self.guides.clear();
+        self.last_pan = None;
+        match drag {
+            Drag::Move {
+                moved: false,
+                click_selects: Some(id),
+                ..
+            } => editor.selection = vec![id],
+            Drag::Create { format, start } => self.create(editor, format, start, pos, modifiers),
+            Drag::NewFormat { start } => {
+                let size = (pos - start) / self.zoom;
+                let (w, h) = if (pos - start).length() < DRAG_START {
+                    (1080.0, 1080.0)
+                } else {
+                    (size.x.abs().max(16.0), size.y.abs().max(16.0))
+                };
+                let name = format!("Format {}", editor.doc.formats.len() + 1);
+                let made = editor.run_step([Command::AddFormat {
+                    name,
+                    width: w.round() as u32,
+                    height: h.round() as u32,
+                }]);
+                if let Some(id) = made.first() {
+                    editor.active = *id;
+                    editor.selection.clear();
+                    self.fit_requested = true;
+                }
+                editor.tool = Tool::Move;
+            }
+            Drag::ZoomBox { start } => {
+                let area = Rect::from_two_pos(start, pos);
+                if area.width() < 8.0 || area.height() < 8.0 {
+                    let factor = if modifiers.alt { 0.5 } else { 2.0 };
+                    self.zoom_about(factor, Some(pos));
+                } else {
+                    let target =
+                        Rect::from_two_pos(self.to_board(area.min), self.to_board(area.max));
+                    self.fit(target);
+                }
+            }
+            _ => {}
+        }
+        editor.commit();
+    }
+
+    pub(super) fn create(
+        &mut self,
+        editor: &mut Editor,
+        format: FormatId,
+        start: Pos2,
+        end: Pos2,
+        modifiers: Modifiers,
+    ) {
+        let tool = editor.tool;
+        let a = self.in_format(&editor.doc, format, start);
+        let b = self.in_format(&editor.doc, format, end);
+        let Some(size) = editor.doc.format(format).map(|f| f.size()) else {
+            return;
+        };
+        let unit = tandem_core::adapt::unit(size);
+        let clicked = (end - start).length() < DRAG_START;
+        let rect = if clicked {
+            match tool {
+                Tool::Text => DocRect::new(a.0, a.1 - 40.0 * unit, 600.0 * unit, 80.0 * unit),
+                _ => DocRect::new(
+                    a.0 - 150.0 * unit,
+                    a.1 - 150.0 * unit,
+                    300.0 * unit,
+                    300.0 * unit,
+                ),
+            }
+        } else {
+            drawn(a, b, modifiers.shift, modifiers.alt)
+        };
+        let rect = DocRect::new(
+            rect.x.round(),
+            rect.y.round(),
+            rect.w.round().max(1.0),
+            rect.h.round().max(1.0),
+        );
+        let (kind, props) = match tool {
+            Tool::Ellipse => (LayerKind::Ellipse, Props::default()),
+            Tool::Text => (
+                LayerKind::Text,
+                Props {
+                    text: "Your text".into(),
+                    fill: [20, 20, 20, 255],
+                    font_size: (64.0 * unit).round(),
+                    ..Props::default()
+                },
+            ),
+            _ => (LayerKind::Rect, Props::default()),
+        };
+        editor.active = format;
+        if let Some(id) = editor.add_layer(kind, rect, props)
+            && kind == LayerKind::Text
+        {
+            self.edit_text(editor, id);
+        }
+        editor.tool = Tool::Move;
+    }
+
+    /// Lines that moving edges and centres can stick to.
+    pub(super) fn snap_lines(
+        &self,
+        editor: &mut Editor,
+        format: FormatId,
+        skip: &[LayerId],
+    ) -> (Vec<f32>, Vec<f32>) {
+        let Some((w, h)) = editor.doc.format(format).map(|f| f.size()) else {
+            return (Vec::new(), Vec::new());
+        };
+        let mut xs = vec![0.0, w / 2.0, w];
+        let mut ys = vec![0.0, h / 2.0, h];
+        if self.show_safe_zones
+            && let Some((top, bottom)) = story_safe_area(w as u32, h as u32)
+        {
+            ys.extend([(h * top).round(), (h * (1.0 - bottom)).round()]);
+        }
+        let ids: Vec<LayerId> = editor.doc.layers.iter().map(|l| l.id).collect();
+        for id in ids {
+            if skip.contains(&id)
+                || !editor
+                    .doc
+                    .layer(id)
+                    .is_some_and(|l| l.props(format).visible)
+            {
+                continue;
+            }
+            if let Some(r) = editor.rect(id, format) {
+                xs.extend([r.x, r.center().0, r.right()]);
+                ys.extend([r.y, r.center().1, r.bottom()]);
+            }
+        }
+        (xs, ys)
+    }
+}
+
+pub(super) fn handle_cursor((hx, hy): (i8, i8)) -> CursorIcon {
+    match (hx, hy) {
+        (0, _) => CursorIcon::ResizeVertical,
+        (_, 0) => CursorIcon::ResizeHorizontal,
+        _ if hx == hy => CursorIcon::ResizeNwSe,
+        _ => CursorIcon::ResizeNeSw,
+    }
+}
