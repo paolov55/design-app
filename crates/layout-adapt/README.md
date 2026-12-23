@@ -1,0 +1,81 @@
+# layout-adapt
+
+Takes a design made in one format and lays it out in others (story, square,
+banner and so on). Pure Rust, no UI, no font stack; the only dependency is
+optional `serde` (on by default).
+
+## Using it
+
+```toml
+layout-adapt = { path = "../layout-adapt" }
+```
+
+```rust
+use layout_adapt::*;
+
+// 1. Describe the shared design in its source format (back to front).
+let design = Design { format: presets::instagram_post(), elements };
+
+// 2. Lay it out in every open artboard. Cheap enough to run on each edit.
+let opts = Options { measurer: &my_text_shaper, overrides: Some(&overrides) };
+let story = adapt_with(&design, &presets::instagram_story(), opts);
+for p in &story.placements {
+    // p.id, p.rect, p.font_size, p.crop, p.scale, p.rotation, p.visible
+}
+
+// 3. The designer drags or resizes something on the story artboard.
+overrides.record(&presets::instagram_story(), element, story.placement(&element.id).unwrap(),
+    Edit { rect: Some(new_rect), ..Default::default() });
+```
+
+- `Placement` rects are target pixels. Multiply stroke widths, corner radii and
+  shadows by `p.scale`. `p.crop` is the visible part of a picture in 0..1 units.
+- Changes to content (copy, picture, colour) belong in the shared `Design`.
+  Moves, resizes, font size, rotation and hiding on one artboard go into
+  `OverrideSet`, which is stored as differences so they survive later edits to
+  the design. `reset(format_id, element_id)` returns an element to automatic.
+- Implement `TextMeasurer` with the app's real text shaper. `ApproxMeasurer`
+  only estimates glyph widths.
+- `Role` and Figma-style `Constraints` on an element override the guesswork;
+  expose them in the inspector panel. `group` keeps elements together.
+- `Adaptation::warnings` lists what needs a designer's eye on that artboard.
+- `presets::all()` is the "new artboard" menu.
+
+## What the engine does
+
+| Element | Behaviour |
+|---|---|
+| Covers the whole canvas | Fills the new canvas, cropped around the focal point |
+| Touches three edges (photo half, footer bar) | Stays on an edge; a large one turns sideways on wide canvases |
+| Sits on such a panel | Keeps its relative spot on it |
+| Logo at top or bottom, corner badge, fine print | Stays pinned |
+| Ornament bleeding off the canvas | Keeps its distance to the nearest edge |
+| Has constraints | Follows them |
+| Everything else | Flows: restacked in one column, or split into picture and copy on wide canvases; text rewraps and shrinks, picture frames flex |
+
+`cargo run -p layout-adapt --example preview -- out` writes SVG sheets of two sample designs in
+seven formats. `cargo test -p layout-adapt` covers the behaviour above.
+
+## Known limits
+
+- The rules are heuristics, tested on simple card designs. Dense or unusual
+  compositions will need overrides.
+- Text inside a group (for example a label on a button) scales with the group
+  and does not rewrap. Rotated elements scale uniformly.
+- Columns are ordered left to right; there is no right-to-left mode.
+- Profile pictures that overlap LinkedIn, X and Facebook covers are not
+  modelled as unsafe areas.
+
+## Preset sources (checked 2026-12-23)
+
+Third-party summaries, not the platforms' own pages:
+
+- Instagram sizes and organic story margins:
+  <https://www.post-bridge.com/blog/instagram-post-sizes>
+- Meta ad safe zone (14% top, 35% bottom, 6% sides):
+  <https://terrads.com/blog/meta-safe-zones-are-percentages>
+- TikTok safe zone: <https://www.manypixels.co/blog/social-media-design/tiktok-ad-specs>
+- Facebook, LinkedIn, X, YouTube, Pinterest, Threads:
+  <https://www.linearity.io/guide/social-media-image-sizes/>
+
+WhatsApp Status reuses the Instagram story values and was not checked separately.
