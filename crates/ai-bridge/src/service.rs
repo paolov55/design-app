@@ -194,6 +194,9 @@ impl AiService {
             return;
         };
         running.task.abort();
+        // Waits for the task to be dropped, so that an edit it had asked for but the UI
+        // thread had not yet picked up can no longer run, for example on another document.
+        let _ = self.runtime.block_on(running.task);
         if !running.reported.swap(true, Ordering::SeqCst) {
             let _ = self
                 .events

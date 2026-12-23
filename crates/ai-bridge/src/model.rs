@@ -176,6 +176,8 @@ pub struct StylePatch {
     pub opacity: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blend: Option<BlendMode>,
+    /// Bundled with the app: "Inter", "Poppins", "Anton", "DM Serif Display". Fonts installed
+    /// on the person's computer also work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_family: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
