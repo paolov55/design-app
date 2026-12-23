@@ -786,6 +786,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "design-import"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "flate2",
+ "image",
+ "roxmltree",
+ "serde",
+ "simplecss",
+ "svgtypes",
+ "thiserror 2.0.24",
+]
+
+[[package]]
 name = "dispatch"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2914,7 +2928,7 @@ checksum = "29c02dfcabcb2d496f41c9cdf9d5a33e115455225c68012e1a98f589e04dbffd"
 name = "raster-tools"
 version = "0.1.0"
 dependencies = [
- "base64",
+ "base64 0.23.1",
  "png",
  "rayon",
  "serde",
