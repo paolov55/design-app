@@ -1,0 +1,560 @@
+//! Path tools: what the pointer and keyboard do with them, and their overlays.
+//! The pen is in `pen.rs` and point editing in `nodes.rs`.
+
+use eframe::egui::{self, Color32, Key, Modifiers, Pos2, Stroke, StrokeKind, vec2};
+use tandem_core::vector_tools::edit::AnchorRef;
+use tandem_core::vector_tools::freehand::{FitOptions, fit};
+use tandem_core::vector_tools::pen::snap_45;
+use tandem_core::vector_tools::shapes::{Shape, drag_rect};
+use tandem_core::vector_tools::{Path, Point, Rect as PathRect, Subpath};
+use tandem_core::{Document, FormatId, LayerId, Props};
+
+use crate::editor::{Editor, Tool};
+
+use super::nodes::NodeDrag;
+use super::pen::Drawing;
+use super::*;
+
+#[derive(Default)]
+pub(super) struct VectorState {
+    /// The pen path in progress.
+    pub(super) drawing: Option<Drawing>,
+    /// Anchors picked with the node tool, in the layer `picked_in`.
+    pub(super) anchors: Vec<AnchorRef>,
+    pub(super) picked_in: Option<LayerId>,
+    /// What the pressed pointer is doing.
+    pub(super) gesture: Gesture,
+}
+
+#[derive(Default)]
+pub(super) enum Gesture {
+    #[default]
+    Idle,
+    Pen,
+    Node(Box<NodeDrag>),
+    /// A marquee around anchors.
+    Anchors {
+        start: Pos2,
+        keep: Vec<AnchorRef>,
+    },
+    Line {
+        format: FormatId,
+        start: Pos2,
+    },
+    Pencil {
+        format: FormatId,
+        points: Vec<Point>,
+    },
+    Shape {
+        format: FormatId,
+        start: Pos2,
+    },
+}
+
+/// Line width of new open paths, in design units.
+const LINE_WIDTH: f32 = 4.0;
+
+/// How a new path looks: closed ones are filled like other shapes, open ones
+/// are a line.
+pub(super) fn drawn_props(size: (f32, f32), closed: bool) -> Props {
+    if closed {
+        Props::default()
+    } else {
+        Props {
+            fill: [0, 0, 0, 0],
+            stroke: [20, 20, 20, 255],
+            stroke_width: LINE_WIDTH * tandem_core::adapt::unit(size),
+            ..Props::default()
+        }
+    }
+}
+
+impl Canvas {
+    /// A screen position in the pixels of a format.
+    pub(super) fn point_in(&self, doc: &Document, format: FormatId, pos: Pos2) -> Point {
+        let (x, y) = self.in_format(doc, format, pos);
+        Point::new(f64::from(x), f64::from(y))
+    }
+
+    pub(super) fn point_on_screen(&self, board: egui::Rect, p: Point) -> Pos2 {
+        self.to_screen(board.min + vec2(p.x as f32, p.y as f32))
+    }
+
+    /// Finishes or forgets state that the last change of tool, selection or
+    /// document left behind.
+    pub(super) fn settle_vector(&mut self, editor: &mut Editor) {
+        if let Some(drawing) = &self.vector.drawing {
+            if editor.doc.format(drawing.format).is_none() {
+                self.vector.drawing = None;
+            } else if editor.tool != Tool::Pen && !self.is_dragging() {
+                self.finish_pen(editor);
+                editor.commit();
+            }
+        }
+        let selected = match editor.selection[..] {
+            [id] => Some(id),
+            _ => None,
+        };
+        if editor.tool != Tool::Node || self.vector.picked_in != selected {
+            self.vector.anchors.clear();
+            self.vector.picked_in = selected;
+        }
+    }
+
+    pub(super) fn begin_vector(&mut self, editor: &mut Editor, pos: Pos2, modifiers: Modifiers) {
+        match editor.tool {
+            Tool::Pen => self.pen_press(editor, pos, modifiers),
+            Tool::Node => self.node_press(editor, pos, modifiers),
+            tool => {
+                let Some((format, ..)) = self.format_at(&editor.doc, pos) else {
+                    editor.say("Draw inside a format.");
+                    return;
+                };
+                editor.active = format;
+                self.vector.gesture = match tool {
+                    Tool::Line => Gesture::Line { format, start: pos },
+                    Tool::Pencil => Gesture::Pencil {
+                        format,
+                        points: vec![self.point_in(&editor.doc, format, pos)],
+                    },
+                    _ => Gesture::Shape { format, start: pos },
+                };
+                self.drag = Drag::Vector;
+            }
+        }
+    }
+
+    pub(super) fn update_vector(&mut self, editor: &mut Editor, pos: Pos2, modifiers: Modifiers) {
+        let mut gesture = std::mem::take(&mut self.vector.gesture);
+        match &mut gesture {
+            Gesture::Pen => self.pen_drag(editor, pos, modifiers),
+            Gesture::Node(drag) => self.node_drag(editor, drag, pos, modifiers),
+            Gesture::Anchors { start, keep } => {
+                self.anchor_marquee(editor, *start, keep, pos);
+            }
+            Gesture::Pencil { format, points } => {
+                let p = self.point_in(&editor.doc, *format, pos);
+                let step = f64::from(1.0 / self.zoom);
+                if points.last().is_none_or(|last| last.distance(p) >= step) {
+                    points.push(p);
+                }
+            }
+            Gesture::Line { .. } | Gesture::Shape { .. } | Gesture::Idle => {}
+        }
+        self.vector.gesture = gesture;
+    }
+
+    pub(super) fn end_vector(&mut self, editor: &mut Editor, pos: Pos2, modifiers: Modifiers) {
+        match std::mem::take(&mut self.vector.gesture) {
+            Gesture::Pen => self.pen_release(editor),
+            Gesture::Line { format, start } => {
+                let Some((size, path)) = self.line(&editor.doc, format, start, pos, modifiers)
+                else {
+                    return;
+                };
+                editor.add_path(&path, drawn_props(size, false));
+                editor.tool = Tool::Move;
+            }
+            Gesture::Pencil { format, points } => {
+                let tolerance = f64::from(2.0 / self.zoom);
+                let options = FitOptions {
+                    tolerance,
+                    close_distance: tolerance * 4.0,
+                    ..FitOptions::default()
+                };
+                let size = editor.doc.format(format).map(|f| f.size());
+                if let (Some(path), Some(size)) = (fit(&points, options), size) {
+                    let closed = path.subpaths.iter().all(|s| s.closed);
+                    editor.add_path(&path, drawn_props(size, closed));
+                }
+            }
+            Gesture::Shape { format, start } => {
+                if let Some(path) = self.shape(editor, format, start, pos, modifiers) {
+                    editor.add_path(&path, Props::default());
+                    editor.tool = Tool::Move;
+                }
+            }
+            Gesture::Node(_) | Gesture::Anchors { .. } | Gesture::Idle => {}
+        }
+    }
+
+    /// The line tool's path for a drag, and the size of its format.
+    fn line(
+        &self,
+        doc: &Document,
+        format: FormatId,
+        start: Pos2,
+        end: Pos2,
+        modifiers: Modifiers,
+    ) -> Option<((f32, f32), Path)> {
+        let size = doc.format(format)?.size();
+        let mut from = self.point_in(doc, format, start);
+        let mut to = self.point_in(doc, format, end);
+        if (end - start).length() < DRAG_START {
+            let half = f64::from(150.0 * tandem_core::adapt::unit(size));
+            to = Point::new(from.x + half, from.y);
+            from.x -= half;
+        } else if modifiers.shift {
+            to = snap_45(from, to);
+        }
+        let line = Subpath::polyline([from, to], false);
+        Some((size, Path::new(vec![line])))
+    }
+
+    /// The polygon or star for a drag.
+    fn shape(
+        &self,
+        editor: &Editor,
+        format: FormatId,
+        start: Pos2,
+        end: Pos2,
+        modifiers: Modifiers,
+    ) -> Option<Path> {
+        let size = editor.doc.format(format)?.size();
+        let a = self.point_in(&editor.doc, format, start);
+        let b = self.point_in(&editor.doc, format, end);
+        let target = if (end - start).length() < DRAG_START {
+            let half = f64::from(150.0 * tandem_core::adapt::unit(size));
+            PathRect::new(a.x - half, a.y - half, a.x + half, a.y + half)
+        } else {
+            drag_rect(a, b, modifiers.shift, modifiers.alt)
+        };
+        if target.width() < 1.0 || target.height() < 1.0 {
+            return None;
+        }
+        let settings = editor.shape;
+        let shape = if editor.tool == Tool::Star {
+            Shape::Star {
+                center: Point::ZERO,
+                outer: 100.0,
+                inner: 100.0 * f64::from(settings.inner),
+                points: settings.points,
+                rotation_deg: 0.0,
+                corner_radius: 0.0,
+            }
+        } else {
+            Shape::Polygon {
+                center: Point::ZERO,
+                radius: 100.0,
+                sides: settings.sides,
+                rotation_deg: 0.0,
+                corner_radius: 0.0,
+            }
+        };
+        Some(shape.to_path().fit_to(target))
+    }
+
+    /// Keys that act on the path in progress or the picked anchors, taken
+    /// before the shortcuts for layers see them.
+    pub fn vector_keys(&mut self, ctx: &egui::Context, editor: &mut Editor) {
+        let key = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
+        if self.vector.drawing.is_some() {
+            let shift = ctx.input(|i| i.modifiers.shift);
+            if key(Modifiers::NONE, Key::Enter) || key(Modifiers::NONE, Key::Escape) {
+                self.finish_pen(editor);
+                editor.commit();
+            } else if key(Modifiers::NONE, Key::Delete)
+                || key(Modifiers::NONE, Key::Backspace)
+                || (!shift && key(Modifiers::COMMAND, Key::Z))
+            {
+                if let Some(drawing) = &mut self.vector.drawing {
+                    drawing.pen.undo_last();
+                    if !drawing.pen.is_active() {
+                        self.vector.drawing = None;
+                    }
+                }
+                self.drag = Drag::None;
+                self.vector.gesture = Gesture::Idle;
+            }
+            return;
+        }
+        if editor.tool != Tool::Node || self.vector.anchors.is_empty() || self.is_dragging() {
+            return;
+        }
+        if key(Modifiers::NONE, Key::Escape) {
+            self.vector.anchors.clear();
+        }
+        if key(Modifiers::NONE, Key::Delete) || key(Modifiers::NONE, Key::Backspace) {
+            self.delete_anchors(editor);
+        }
+        let step = if ctx.input(|i| i.modifiers.shift) {
+            10.0
+        } else {
+            1.0
+        };
+        for (k, dx, dy) in [
+            (Key::ArrowLeft, -1.0, 0.0),
+            (Key::ArrowRight, 1.0, 0.0),
+            (Key::ArrowUp, 0.0, -1.0),
+            (Key::ArrowDown, 0.0, 1.0),
+        ] {
+            if key(Modifiers::NONE, k) {
+                self.nudge_anchors(editor, dx * step, dy * step);
+            }
+        }
+    }
+
+    pub(super) fn paint_vector(&self, painter: &egui::Painter, editor: &Editor, accent: Color32) {
+        self.paint_nodes(painter, editor, accent);
+
+        let pointer = painter.ctx().input(|i| i.pointer.interact_pos());
+        let modifiers = painter.ctx().input(|i| i.modifiers);
+        if let Some(drawing) = &self.vector.drawing
+            && let Some(board) = self.board(&editor.doc, drawing.format)
+        {
+            let path = drawing.pen.path();
+            self.paint_path(painter, board, &path, accent);
+            let anchors = drawing.pen.anchors();
+            if let Some(last) = anchors.last() {
+                self.paint_handles(painter, board, last, accent);
+            }
+            // The rubber band to where the next click would go.
+            if !matches!(self.vector.gesture, Gesture::Pen)
+                && let Some(pos) = pointer
+            {
+                let at = self.point_in(&editor.doc, drawing.format, pos);
+                if let Some(segment) = drawing.pen.preview(at, self.pen_modifiers(modifiers)) {
+                    self.paint_segment(painter, board, segment, Stroke::new(1.0, accent));
+                }
+            }
+            for anchor in anchors {
+                self.paint_anchor(painter, board, anchor.pos, false, accent);
+            }
+        }
+
+        let Some(pos) = pointer else { return };
+        match &self.vector.gesture {
+            Gesture::Line { format, start } => {
+                if let Some(board) = self.board(&editor.doc, *format)
+                    && let Some((_, path)) = self.line(&editor.doc, *format, *start, pos, modifiers)
+                {
+                    self.paint_path(painter, board, &path, accent);
+                }
+            }
+            Gesture::Pencil { format, points } => {
+                if let Some(board) = self.board(&editor.doc, *format) {
+                    let line = points
+                        .iter()
+                        .map(|p| self.point_on_screen(board, *p))
+                        .collect();
+                    painter.add(egui::Shape::line(line, Stroke::new(1.5, accent)));
+                }
+            }
+            Gesture::Shape { format, start } => {
+                if let Some(board) = self.board(&editor.doc, *format)
+                    && let Some(path) = self.shape(editor, *format, *start, pos, modifiers)
+                {
+                    self.paint_path(painter, board, &path, accent);
+                }
+            }
+            Gesture::Anchors { start, .. } => {
+                let r = egui::Rect::from_two_pos(*start, pos);
+                painter.rect_stroke(r, 0.0, Stroke::new(1.0, accent), StrokeKind::Middle);
+            }
+            Gesture::Pen | Gesture::Node(_) | Gesture::Idle => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, PointerButton};
+    use tandem_core::{LayerKind, TextEngine};
+
+    /// The canvas driven by synthetic input, without a window.
+    struct Window {
+        ctx: egui::Context,
+        canvas: Canvas,
+        editor: Editor,
+        time: f64,
+    }
+
+    impl Window {
+        fn new(tool: Tool) -> Self {
+            let ctx = egui::Context::default();
+            crate::theme::apply(&ctx);
+            let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+            editor.tool = tool;
+            let mut window = Window {
+                ctx,
+                canvas: Canvas::default(),
+                editor,
+                time: 0.0,
+            };
+            window.canvas.snapping = false;
+            window.frame(Vec::new());
+            window.frame(Vec::new());
+            window
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            self.time += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0))),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            };
+            let (canvas, editor) = (&mut self.canvas, &mut self.editor);
+            let mut output = self.ctx.run_ui(input, |ui| canvas.show(ui, editor));
+            output.textures_delta.clear();
+        }
+
+        /// A screen position from pixels of the first format.
+        fn at(&self, x: f32, y: f32) -> Pos2 {
+            let feed = self.editor.doc.formats[0].id;
+            let board = self.canvas.board(&self.editor.doc, feed).unwrap();
+            self.canvas.to_screen(board.min + vec2(x, y))
+        }
+
+        fn button(pos: Pos2, pressed: bool) -> Event {
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }
+        }
+
+        fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+            let (a, b) = (self.at(from.0, from.1), self.at(to.0, to.1));
+            self.frame(vec![Event::PointerMoved(a)]);
+            self.frame(vec![Self::button(a, true)]);
+            self.frame(vec![Event::PointerMoved(b)]);
+            self.frame(vec![Self::button(b, false)]);
+        }
+
+        fn click(&mut self, x: f32, y: f32) {
+            // Far enough apart in time not to count as a double click.
+            self.time += 1.0;
+            self.drag((x, y), (x, y));
+        }
+
+        fn double_click(&mut self, x: f32, y: f32) {
+            self.click(x, y);
+            self.drag((x, y), (x, y));
+        }
+
+        fn key(&mut self, key: Key) {
+            let pressed = vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }];
+            self.time += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0))),
+                time: Some(self.time),
+                events: pressed,
+                ..Default::default()
+            };
+            let (canvas, editor) = (&mut self.canvas, &mut self.editor);
+            let mut output = self.ctx.run_ui(input, |ui| {
+                canvas.vector_keys(ui.ctx(), editor);
+                canvas.show(ui, editor);
+            });
+            output.textures_delta.clear();
+        }
+
+        fn path(&self) -> Path {
+            let layer = self.editor.doc.layers.last().expect("a layer");
+            assert_eq!(layer.kind, LayerKind::Path);
+            let feed = self.editor.doc.formats[0].id;
+            self.editor.placed_path(layer.id, feed).unwrap()
+        }
+    }
+
+    fn near(p: Point, x: f64, y: f64) -> bool {
+        p.distance(Point::new(x, y)) < 6.0
+    }
+
+    #[test]
+    fn the_pen_closes_a_path_on_its_first_point() {
+        let mut w = Window::new(Tool::Pen);
+        w.click(200.0, 200.0);
+        w.click(600.0, 200.0);
+        w.click(400.0, 600.0);
+        assert!(w.editor.doc.layers.is_empty());
+        w.click(200.0, 200.0);
+        let path = w.path();
+        assert!(path.subpaths[0].closed);
+        assert_eq!(path.anchor_count(), 3);
+        assert!(near(path.subpaths[0].anchors[1].pos, 600.0, 200.0));
+        assert_eq!(w.editor.tool, Tool::Pen);
+    }
+
+    #[test]
+    fn enter_ends_an_open_path_and_dragging_makes_curves() {
+        let mut w = Window::new(Tool::Pen);
+        w.click(200.0, 400.0);
+        w.drag((500.0, 400.0), (600.0, 500.0));
+        w.click(800.0, 400.0);
+        w.key(Key::Backspace);
+        w.key(Key::Enter);
+        let path = w.path();
+        assert!(!path.subpaths[0].closed);
+        assert_eq!(path.anchor_count(), 2);
+        assert!(path.subpaths[0].anchors[1].handle_in.is_some());
+    }
+
+    #[test]
+    fn points_move_are_added_and_deleted_with_the_node_tool() {
+        let mut w = Window::new(Tool::Rect);
+        w.drag((200.0, 200.0), (600.0, 600.0));
+        w.editor.tool = Tool::Node;
+        w.double_click(400.0, 400.0);
+        assert_eq!(w.path().anchor_count(), 4);
+
+        w.drag((200.0, 200.0), (100.0, 100.0));
+        assert!(near(w.path().subpaths[0].anchors[0].pos, 100.0, 100.0));
+        w.editor.undo();
+        assert!(near(w.path().subpaths[0].anchors[0].pos, 200.0, 200.0));
+
+        // On the bottom edge.
+        w.double_click(400.0, 600.0);
+        assert_eq!(w.path().anchor_count(), 5);
+        w.key(Key::Delete);
+        assert_eq!(w.path().anchor_count(), 4);
+        assert_eq!(w.editor.doc.layers.len(), 1);
+    }
+
+    #[test]
+    fn line_pencil_polygon_and_star_add_paths() {
+        let mut w = Window::new(Tool::Line);
+        w.drag((100.0, 100.0), (500.0, 100.0));
+        assert_eq!(w.path().anchor_count(), 2);
+        assert_eq!(w.editor.tool, Tool::Move);
+
+        w.editor.tool = Tool::Polygon;
+        w.drag((100.0, 200.0), (500.0, 600.0));
+        assert_eq!(w.path().anchor_count(), 6);
+
+        w.editor.tool = Tool::Star;
+        w.drag((100.0, 700.0), (500.0, 1100.0));
+        assert_eq!(w.path().anchor_count(), 10);
+
+        w.editor.tool = Tool::Pencil;
+        let points = [
+            (600.0, 200.0),
+            (700.0, 320.0),
+            (800.0, 200.0),
+            (900.0, 320.0),
+        ];
+        let first = w.at(points[0].0, points[0].1);
+        w.time += 1.0;
+        w.frame(vec![Event::PointerMoved(first)]);
+        w.frame(vec![Window::button(first, true)]);
+        for (x, y) in points {
+            let p = w.at(x, y);
+            w.frame(vec![Event::PointerMoved(p)]);
+        }
+        let last = w.at(900.0, 320.0);
+        w.frame(vec![Window::button(last, false)]);
+        assert_eq!(w.editor.doc.layers.len(), 4);
+        let bounds = w.path().bounds().unwrap();
+        assert!(near(Point::new(bounds.x0, bounds.y0), 600.0, 200.0));
+    }
+}

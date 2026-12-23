@@ -1,0 +1,36 @@
+[package]
+name = "ai-bridge"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.95"
+description = "AI access to a Tandem design: MCP server and in-app prompt"
+publish = false
+
+[features]
+# An in-memory stand-in document, for tests and the demo.
+stub = ["dep:tiny-skia"]
+
+[dependencies]
+anthropic = { version = "0.5", default-features = false, features = ["rustls"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+base64.workspace = true
+getrandom = "0.3"
+keyring = "4.2"
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+rmcp = { version = "3.17", default-features = false, features = ["server", "transport-io", "transport-streamable-http-server"] }
+schemars = "1.2"
+serde.workspace = true
+serde_json.workspace = true
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+tokio-util = "0.7"
+tiny-skia = { workspace = true, optional = true }
+
+[dev-dependencies]
+ai-bridge = { path = ".", features = ["stub"] }
+anthropic = { version = "0.5", default-features = false, features = ["rustls", "test-util"] }
+rmcp = { version = "3.17", default-features = false, features = ["client", "transport-streamable-http-client-reqwest", "transport-child-process"] }
+
+[[example]]
+name = "demo"
+required-features = ["stub"]

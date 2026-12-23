@@ -11,3 +11,4 @@ tiny-skia.workspace = true
 cosmic-text.workspace = true
 image.workspace = true
 layout-adapt = { path = "../layout-adapt", default-features = false }
+vector-tools = { path = "../vector-tools" }

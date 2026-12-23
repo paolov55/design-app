@@ -37,7 +37,7 @@ let bez = unit.fit_to(placement_rect).to_bez(); // feed to tiny-skia
 - `boolean` and `offset` return `Result`; on error the input is untouched.
 
 `cargo test --release` runs unit and random stress tests;
-`cargo run --release --example preview -- out.png` draws a picture of the tools.
+`cargo run --release --example vector_preview -- out.png` draws a picture of the tools.
 
 ## Limits
 

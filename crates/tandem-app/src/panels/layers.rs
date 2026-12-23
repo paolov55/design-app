@@ -14,6 +14,7 @@ fn kind_icon(kind: LayerKind) -> Icon {
         LayerKind::Rect => Icon::Rectangle,
         LayerKind::Ellipse => Icon::Ellipse,
         LayerKind::Text => Icon::Text,
+        LayerKind::Path => Icon::Pen,
         LayerKind::Image => Icon::Image,
     }
 }

@@ -186,6 +186,10 @@ impl Canvas {
                     continue;
                 };
                 let r = self.screen_rect(board, r);
+                // The node tool shows the path itself instead of its box.
+                if active && editor.tool == Tool::Node && editor.placed_path(id, format).is_some() {
+                    continue;
+                }
                 if active {
                     painter.rect_stroke(r, 0.0, Stroke::new(1.5, accent), StrokeKind::Middle);
                 } else {
@@ -216,6 +220,8 @@ impl Canvas {
                 painter.rect_stroke(square, 1.0, Stroke::new(1.0, accent), StrokeKind::Middle);
             }
         }
+
+        self.paint_vector(painter, editor, accent);
 
         for guide in &self.guides {
             let Some(board) = self.board(&editor.doc, guide.format) else {
@@ -307,7 +313,7 @@ impl Canvas {
             painter.text(
                 pos2(self.area.center().x, self.area.bottom() - 24.0),
                 Align2::CENTER_CENTER,
-                "Press R, O or T to draw, or drop an image on a format. File > Open sample shows an example.",
+                "Press R, O or T to draw, drop an image on a format, or try File > New from template.",
                 FontId::proportional(12.0),
                 theme::DIM,
             );

@@ -105,6 +105,14 @@ mod tests {
             let doc = library.document(slug).unwrap();
             let doc = io::from_json(&io::to_json(&doc).unwrap()).unwrap();
             assert_eq!(doc.formats.len(), 5, "{slug}");
+            // An override would stop an edit in "All formats" from reaching a format.
+            for l in &doc.layers {
+                assert!(
+                    l.placements.values().all(|p| p.overrides.is_empty()),
+                    "{slug}: {} differs in some format",
+                    l.name
+                );
+            }
             for f in &doc.formats {
                 for l in doc.layers.iter().filter(|l| l.kind == LayerKind::Text) {
                     let r = layer_rect(&mut library.shaper.engine(), l, f.id).unwrap();
