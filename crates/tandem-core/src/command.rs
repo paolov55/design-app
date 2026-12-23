@@ -86,6 +86,13 @@ pub enum Command {
         to: LayerId,
         steps: u32,
     },
+    /// Makes or releases clipping masks. Clipping one layer clips it to the
+    /// layer below; clipping several makes the top one the mask of the rest.
+    /// Applies to every format.
+    SetClipped {
+        ids: Vec<LayerId>,
+        clipped: bool,
+    },
     /// Turns a rectangle or ellipse into an editable path.
     ConvertToPath {
         id: LayerId,
@@ -308,6 +315,13 @@ impl Command {
                 need(doc, *from)?;
                 need(doc, *to)?;
                 doc.blend(*from, *to, *steps, format, scope)?
+            }
+            Command::SetClipped { ids, clipped } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                doc.set_clipped(ids, *clipped)?;
+                Vec::new()
             }
             Command::ConvertToPath { id } => {
                 need(doc, *id)?;

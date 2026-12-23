@@ -83,6 +83,10 @@ pub struct Layer {
     pub kind: LayerKind,
     #[serde(default)]
     pub locked: bool,
+    /// Shows only where the first unclipped layer below it has pixels. Shared
+    /// by all formats, like the stacking order.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clipped: bool,
     pub shared: Props,
     /// The format that new formats adapt this layer from.
     pub home: FormatId,
@@ -426,6 +430,7 @@ impl Document {
             name: format!("{} {number}", kind.label()),
             kind,
             locked: false,
+            clipped: false,
             shared: props,
             home,
             placements,
@@ -611,6 +616,8 @@ impl Document {
     }
 
     pub fn remove_layers(&mut self, ids: &[LayerId]) {
+        // Content left without its mask shows again rather than take a new one.
+        self.release_masked_by(ids);
         self.layers.retain(|l| !ids.contains(&l.id));
     }
 

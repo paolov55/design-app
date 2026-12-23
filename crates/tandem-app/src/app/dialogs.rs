@@ -110,6 +110,7 @@ impl TandemApp {
                             "A, P, Shift+P, L, K",
                             "Edit points, Pen, Pencil, Line, Knife",
                         ),
+                        ("Ctrl+7, Ctrl+Alt+7", "Make or release a clipping mask"),
                         ("H or Space, Z", "Pan, Zoom"),
                         ("Ctrl+Z, Ctrl+Shift+Z", "Undo, redo"),
                         ("Ctrl+C, X, V, D", "Copy, cut, paste, duplicate"),

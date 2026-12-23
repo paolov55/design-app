@@ -92,6 +92,20 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                 ui.separator();
                 act(ui, "Hide or show", "Ctrl+Shift+H", selected, Action::Hide);
                 act(ui, "Lock or unlock", "Ctrl+Shift+L", selected, Action::Lock);
+                act(
+                    ui,
+                    "Make clipping mask",
+                    "Ctrl+7",
+                    selected,
+                    Action::ClipMask,
+                );
+                act(
+                    ui,
+                    "Release clipping mask",
+                    "Ctrl+Alt+7",
+                    selected,
+                    Action::ReleaseMask,
+                );
                 act(ui, "Convert to path", "", selected, Action::ConvertToPath);
                 let combine = editor.can_combine();
                 ui.menu_button("Pathfinder", |ui| {
