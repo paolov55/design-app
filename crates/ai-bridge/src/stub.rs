@@ -26,6 +26,7 @@ fn adapt(from: &PlacementInfo, a: &FormatInfo, b: &FormatInfo) -> PlacementInfo 
     let cx = (from.x + from.width / 2.0) / a.width as f32 * b.width as f32;
     let cy = (from.y + from.height / 2.0) / a.height as f32 * b.height as f32;
     PlacementInfo {
+        rotation: from.rotation,
         format: b.id,
         x: cx - width / 2.0,
         y: cy - height / 2.0,
@@ -227,6 +228,7 @@ impl StubDocument {
             } => {
                 let reference = self.state.format(*format).ok_or_else(gone)?.clone();
                 let base = PlacementInfo {
+                    rotation: 0.0,
                     format: *format,
                     x: *x,
                     y: *y,

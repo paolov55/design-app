@@ -660,6 +660,7 @@ impl DesignHost for EditorHost<'_> {
                         width: rect.w,
                         height: rect.h,
                         scale: p.scale,
+                        rotation: p.rotation,
                         visible: layer.props(f.id).visible,
                         custom_geometry: p.custom,
                         style_overrides: StylePatch {
@@ -838,6 +839,7 @@ impl DesignHost for EditorHost<'_> {
                     "format": format,
                     "rect": p.rect,
                     "scale": p.scale,
+                    "rotation": p.rotation,
                     "custom_position": p.custom,
                     "overrides": overrides,
                 });
@@ -1217,6 +1219,12 @@ mod tests {
         let listed = &details["formats"][0]["outline_in_pixels"]["subpaths"][0]["anchors"];
         assert_eq!(listed.as_array().unwrap().len(), 3);
         assert!(host.render(feed, 200).is_ok());
+
+        // Rotation arrived after the AI code; its command needed no work here.
+        let turn = json!({"command": "set_rotation", "id": path, "degrees": 30});
+        host.apply(&[app(feed, turn)], "AI: c").unwrap();
+        let turned = host.snapshot();
+        assert_eq!(turned.layer(path).unwrap().placements[0].rotation, 30.0);
     }
 
     #[test]

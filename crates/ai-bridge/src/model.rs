@@ -259,6 +259,10 @@ pub enum LayerKind {
 /// Where and how a layer appears in one format.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PlacementInfo {
+    /// Degrees clockwise about the centre of the box; change it with the app
+    /// command `set_rotation`.
+    #[serde(default)]
+    pub rotation: f32,
     pub format: FormatId,
     pub x: f32,
     pub y: f32,
