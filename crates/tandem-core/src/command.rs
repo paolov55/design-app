@@ -41,6 +41,16 @@ pub enum Command {
         dx: f32,
         dy: f32,
     },
+    /// Replaces the shape of a path layer; `path` is in pixels of the target
+    /// format.
+    SetOutline {
+        id: LayerId,
+        path: Box<vector_tools::Path>,
+    },
+    /// Turns a rectangle or ellipse into an editable path.
+    ConvertToPath {
+        id: LayerId,
+    },
     /// Multiplies font size, stroke width and corner radius.
     ScaleLengths {
         id: LayerId,
@@ -186,6 +196,22 @@ impl Command {
                     finite(&rect)?;
                     doc.set_rect(*id, format, scope, rect);
                 }
+                Vec::new()
+            }
+            Command::SetOutline { id, path } => {
+                need(doc, *id)?;
+                if doc.layer(*id).is_some_and(|l| l.kind != LayerKind::Path) {
+                    return Err("Only paths have a shape to edit.".into());
+                }
+                if !path.is_finite() || path.bounds().is_none() {
+                    return Err("The path is empty or not a valid shape.".into());
+                }
+                doc.set_outline(*id, format, scope, path);
+                Vec::new()
+            }
+            Command::ConvertToPath { id } => {
+                need(doc, *id)?;
+                doc.convert_to_path(*id)?;
                 Vec::new()
             }
             Command::ScaleLengths { id, factor } => {

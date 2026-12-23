@@ -1,6 +1,7 @@
 //! Layer properties that are shared by every format unless a format overrides them.
 
 use serde::{Deserialize, Serialize};
+use vector_tools::Path;
 
 /// sRGB color with straight alpha.
 pub type Rgba = [u8; 4];
@@ -142,6 +143,7 @@ properties! {
     Italic => italic: bool,
     Align => align: TextAlign,
     LineHeight => line_height: f32,
+    Outline => outline: Option<Path>,
 }
 
 impl Default for Props {
@@ -162,6 +164,7 @@ impl Default for Props {
             italic: false,
             align: TextAlign::Left,
             line_height: 1.2,
+            outline: None,
         }
     }
 }

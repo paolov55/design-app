@@ -56,6 +56,7 @@ pub enum Action {
     Back,
     Hide,
     Lock,
+    ConvertToPath,
     ResetToShared,
     ApplyToAll,
     ToggleScope,

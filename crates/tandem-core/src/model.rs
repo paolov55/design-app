@@ -48,6 +48,8 @@ pub enum LayerKind {
     Ellipse,
     Text,
     Image,
+    /// A vector path; its geometry is in `Props::outline`.
+    Path,
 }
 
 impl LayerKind {
@@ -57,6 +59,7 @@ impl LayerKind {
             LayerKind::Ellipse => "Ellipse",
             LayerKind::Text => "Text",
             LayerKind::Image => "Image",
+            LayerKind::Path => "Path",
         }
     }
 }
@@ -218,13 +221,16 @@ impl Document {
     fn source_of(&self, index: usize, skip: Option<FormatId>) -> Option<FormatId> {
         let layer = &self.layers[index];
         let usable = |id: &FormatId| Some(*id) != skip && layer.placements.contains_key(id);
+        // A format with its own shape is not a good source for the others.
+        let plain =
+            |id: &FormatId| usable(id) && !layer.placements[id].overrides.has(Prop::Outline);
         Some(layer.home)
-            .filter(|id| usable(id))
+            .filter(|id| plain(id))
             .or_else(|| {
                 layer
                     .placements
                     .iter()
-                    .find(|(id, p)| usable(id) && !p.custom)
+                    .find(|(id, p)| plain(id) && !p.custom)
                     .map(|(id, _)| *id)
             })
             .or_else(|| layer.placements.keys().copied().find(|id| usable(id)))
@@ -654,16 +660,84 @@ impl Document {
 
     /// Drops the override of one property in one format.
     pub fn reset_prop(&mut self, id: LayerId, format: FormatId, prop: Prop) {
+        let mut changed = false;
         if let Some(p) = self
             .layer_mut(id)
             .and_then(|l| l.placements.get_mut(&format))
         {
+            changed = p.overrides.has(prop);
             p.overrides.clear(prop);
+        }
+        // The box belonged to the dropped outline, so lay the shared one out.
+        if prop == Prop::Outline
+            && changed
+            && let Some(index) = self.layer_index(id)
+            && let Some(size) = self.format(format).map(Format::size)
+            && let Some(mut fresh) = self.adapted(index, size, Some(format))
+            && let Some(p) = self.layers[index].placements.get_mut(&format)
+        {
+            if p.custom {
+                fresh.rect = with_aspect(p.rect, fresh.rect);
+                p.rect = fresh.rect;
+            } else {
+                p.rect = fresh.rect;
+                p.scale = fresh.scale;
+            }
+        }
+    }
+
+    /// Replaces the geometry of a path layer with `path`, given in the pixels
+    /// of `format`. The box follows the new shape; other formats showing the
+    /// same outline change by the same proportions, keeping their own layout.
+    pub fn set_outline(
+        &mut self,
+        id: LayerId,
+        format: FormatId,
+        scope: Scope,
+        path: &vector_tools::Path,
+    ) {
+        let Some((unit_path, new)) = crate::outline::split(path) else {
+            return;
+        };
+        let Some(old) = self
+            .layer(id)
+            .and_then(|l| l.placements.get(&format))
+            .map(|p| p.rect)
+        else {
+            return;
+        };
+        self.set_prop(id, format, scope, Value::Outline(Some(unit_path)));
+        let Some(layer) = self.layer_mut(id) else {
+            return;
+        };
+        for (other, p) in layer.placements.iter_mut() {
+            if *other == format {
+                p.rect = new;
+            } else if scope == Scope::All && !p.overrides.has(Prop::Outline) {
+                let sx = if old.w > 0.0 { p.rect.w / old.w } else { 1.0 };
+                let sy = if old.h > 0.0 { p.rect.h / old.h } else { 1.0 };
+                p.rect = Rect::new(
+                    p.rect.x + (new.x - old.x) * sx,
+                    p.rect.y + (new.y - old.y) * sy,
+                    new.w * sx,
+                    new.h * sy,
+                );
+            }
         }
     }
 
     /// Makes one format's value the shared one, everywhere.
     pub fn apply_prop_to_all(&mut self, id: LayerId, format: FormatId, prop: Prop) {
+        if prop == Prop::Outline
+            && let Some(layer) = self.layer_mut(id)
+            && let Some(shape) = layer.placements.get(&format).map(|p| p.rect)
+        {
+            for (other, p) in layer.placements.iter_mut() {
+                if *other != format {
+                    p.rect = with_aspect(p.rect, shape);
+                }
+            }
+        }
         if let Some(layer) = self.layer_mut(id) {
             let value = layer.props(format).get(prop);
             layer.shared.set(value);
@@ -732,6 +806,15 @@ impl Document {
             p.overrides = Overrides::default();
         }
     }
+}
+
+/// `r` with the height that gives it the proportions of `like`, same centre.
+fn with_aspect(r: Rect, like: Rect) -> Rect {
+    if like.w <= 0.0 {
+        return r;
+    }
+    let h = r.w * like.h / like.w;
+    Rect::new(r.x, r.y + (r.h - h) / 2.0, r.w, h)
 }
 
 #[cfg(test)]
