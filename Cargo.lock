@@ -4855,6 +4855,7 @@ dependencies = [
  "base64 0.23.1",
  "cosmic-text",
  "image",
+ "layout-adapt",
  "serde",
  "serde_json",
  "tiny-skia 0.12.0",
