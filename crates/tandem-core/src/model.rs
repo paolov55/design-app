@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::adapt::{Laid, adapt, layout, unit};
 use crate::asset::{Asset, AssetRef};
-use crate::geom::Rect;
+use crate::geom::{Rect, wrap_degrees};
 use crate::props::{FillStyle, Overrides, Prop, Props, Rgba, Value};
 
 pub type FormatId = u64;
@@ -64,11 +64,18 @@ impl LayerKind {
     }
 }
 
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Placement {
     pub rect: Rect,
     /// Pixels per design unit, for font size, stroke and corner radius.
     pub scale: f32,
+    /// Degrees clockwise about the centre of the layer's box.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rotation: f32,
     /// True once this format was laid out by hand. `Scope::All` leaves it alone.
     #[serde(default)]
     pub custom: bool,
@@ -247,6 +254,7 @@ impl Document {
         Some(Placement {
             rect,
             scale: p.scale * ratio,
+            rotation: p.rotation,
             custom: false,
             overrides: Overrides::default(),
         })
@@ -375,6 +383,7 @@ impl Document {
                 r.h * k,
             ),
             scale: own.scale * k,
+            rotation: own.rotation,
         })
     }
 
@@ -403,6 +412,7 @@ impl Document {
             Placement {
                 rect,
                 scale,
+                rotation: 0.0,
                 custom: false,
                 overrides: Overrides::default(),
             },
@@ -415,6 +425,7 @@ impl Document {
                     Placement {
                         rect: r,
                         scale: scale * ratio,
+                        rotation: 0.0,
                         custom: false,
                         overrides: Overrides::default(),
                     },
@@ -721,6 +732,7 @@ impl Document {
             return;
         };
         for (other, p) in layer.placements.iter_mut() {
+            let before = p.rect;
             if *other == format {
                 p.rect = new;
             } else if scope == Scope::All && !p.overrides.has(Prop::Outline) {
@@ -733,6 +745,7 @@ impl Document {
                     new.h * sy,
                 );
             }
+            p.rect = p.rect.pinned(&before, p.rotation);
         }
     }
 
@@ -790,6 +803,29 @@ impl Document {
                     p.rect.w * rw,
                     p.rect.h * rh,
                 );
+            }
+        }
+    }
+
+    /// Turns a layer to `degrees` as seen in `format`. Formats that follow it
+    /// turn by the same amount, keeping any difference they already had.
+    pub fn set_rotation(&mut self, id: LayerId, format: FormatId, scope: Scope, degrees: f32) {
+        let Some(layer) = self.layer_mut(id) else {
+            return;
+        };
+        let Some(old) = layer.placements.get(&format).map(|p| p.rotation) else {
+            return;
+        };
+        let degrees = wrap_degrees(degrees);
+        if old == degrees {
+            return;
+        }
+        for (other, p) in layer.placements.iter_mut() {
+            if *other == format {
+                p.rotation = degrees;
+                p.custom |= scope == Scope::Format;
+            } else if scope == Scope::All && !p.custom {
+                p.rotation = wrap_degrees(p.rotation + degrees - old);
             }
         }
     }

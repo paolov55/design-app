@@ -16,7 +16,7 @@ pub mod text;
 
 pub use asset::Asset;
 pub use command::{Command, Target};
-pub use geom::Rect;
+pub use geom::{Rect, turn, wrap_degrees};
 pub use history::History;
 pub use model::{Clip, Document, Format, FormatId, Layer, LayerId, LayerKind, Placement, Scope};
 pub use outline::PathOp;
