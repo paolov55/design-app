@@ -14,6 +14,7 @@
 
 mod error;
 mod fonts;
+mod pdf;
 mod psd;
 mod raster;
 mod report;
@@ -57,13 +58,14 @@ impl Default for ImportOptions {
 
 /// File extensions worth offering in an "open" or "import" dialog.
 pub const EXTENSIONS: &[&str] = &[
-    "svg", "svgz", "psd", "psb", "png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "bmp",
+    "svg", "svgz", "psd", "psb", "pdf", "ai", "png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "bmp",
 ];
 
 /// Recognises the format from the file's contents.
 pub fn detect_format(data: &[u8]) -> Option<SourceFormat> {
     match data {
         [b'8', b'B', b'P', b'S', ..] => Some(SourceFormat::Psd),
+        [b'%', b'P', b'D', b'F', b'-', ..] => Some(SourceFormat::Pdf),
         [0x89, b'P', b'N', b'G', ..] => Some(SourceFormat::Png),
         [0xFF, 0xD8, 0xFF, ..] => Some(SourceFormat::Jpeg),
         [b'G', b'I', b'F', b'8', ..] => Some(SourceFormat::Gif),
@@ -117,9 +119,17 @@ pub fn import_bytes(
     if data.len() as u64 > options.max_file_bytes {
         return Err(ImportError::TooLarge(format!("{} bytes", data.len())));
     }
+    if data.starts_with(b"%!PS") {
+        return Err(ImportError::Unsupported(
+            "this is a PostScript file, such as EPS or a very old Illustrator file. Save it \
+             as a current Illustrator file or as PDF and open that"
+                .into(),
+        ));
+    }
     match detect_format(data).ok_or(ImportError::UnsupportedFormat)? {
         SourceFormat::Svg => svg::import(data, options),
         SourceFormat::Psd => psd::import(data, options),
+        SourceFormat::Pdf | SourceFormat::Ai => pdf::import(data, options),
         format => raster::import(data, format, name, options),
     }
 }

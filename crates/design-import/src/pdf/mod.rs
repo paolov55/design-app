@@ -1,0 +1,221 @@
+//! PDF, and Illustrator files saved with PDF content.
+//!
+//! Each page (an Illustrator artboard) becomes an artboard. Illustrator and
+//! other layers (PDF "optional content") become named groups. One PDF unit is
+//! one pixel, as in Illustrator.
+
+mod device;
+mod layers;
+mod paint;
+mod text;
+
+use hayro_interpret::hayro_syntax::object::Dict;
+use hayro_interpret::hayro_syntax::page::Page;
+use hayro_interpret::hayro_syntax::{LoadPdfError, Pdf};
+use hayro_interpret::kurbo::{Affine, Rect as KRect};
+use hayro_interpret::util::TransformExt;
+use hayro_interpret::{
+    Context, InterpreterCache, InterpreterSettings, InterpreterWarning, RenderContent,
+    interpret_page,
+};
+
+use std::sync::{Arc, Mutex};
+
+use crate::error::{ImportError, Result};
+use crate::report::Report;
+use crate::types::{
+    Artboard, BlendMode, Group, ImportedDocument, Layer, LayerKind, Rect, SourceFormat, Transform,
+};
+use crate::{ImportOptions, types};
+
+/// Space between pages placed side by side.
+const PAGE_GAP: f64 = 100.0;
+const MAX_PAGES: usize = 100;
+/// Deeply nested forms recurse, so the work runs on a thread with room.
+const STACK: usize = 32 << 20;
+
+pub(crate) fn import(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument> {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(STACK)
+            .spawn_scoped(scope, || read(data, options))?
+            .join()
+            // A damaged file must not take the program down with it.
+            .unwrap_or_else(|_| Err(ImportError::Malformed("the PDF could not be read".into())))
+    })
+}
+
+fn load(data: Vec<u8>) -> Result<Pdf> {
+    Pdf::new(data).map_err(|error| match error {
+        LoadPdfError::Decryption(_) => {
+            ImportError::Unsupported("the file is protected by a password".into())
+        }
+        LoadPdfError::Invalid => ImportError::Malformed("this is not a readable PDF".into()),
+    })
+}
+
+fn read(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument> {
+    let mut pdf = load(data.to_vec())?;
+    let mut report = Report::default();
+
+    // Hidden layers are not drawn at all, so turn them on to read them and mark
+    // them as hidden afterwards.
+    let hidden = layers::hidden(&pdf);
+    if !hidden.is_empty() {
+        match layers::reveal(data, &pdf) {
+            Some(shown) => pdf = shown,
+            None => report.dropped(
+                "pdf.hidden-layers",
+                None,
+                format!("Hidden layers were not imported: {}.", hidden.join(", ")),
+            ),
+        }
+    }
+
+    let pages: Vec<&Page<'_>> = pdf.pages().iter().take(MAX_PAGES).collect();
+    if pages.is_empty() {
+        return Err(ImportError::Malformed("the file has no pages".into()));
+    }
+    if pdf.pages().len() > MAX_PAGES {
+        report.dropped(
+            "pdf.pages",
+            None,
+            format!("Only the first {MAX_PAGES} pages were imported."),
+        );
+    }
+    let format = if is_illustrator(&pdf) {
+        SourceFormat::Ai
+    } else {
+        SourceFormat::Pdf
+    };
+
+    let font_problems = Arc::new(Mutex::new((false, false)));
+    let seen = font_problems.clone();
+    let settings = InterpreterSettings {
+        warning_sink: Arc::new(move |warning| {
+            if let Ok(mut seen) = seen.lock() {
+                match warning {
+                    InterpreterWarning::UnsupportedFont => seen.0 = true,
+                    InterpreterWarning::ImageDecodeFailure => seen.1 = true,
+                    _ => {}
+                }
+            }
+        }),
+        // Comments and form fields are not part of the artwork.
+        render_content: RenderContent::PAGE,
+        ..InterpreterSettings::default()
+    };
+
+    let mut shared = device::Shared::new(options, &hidden);
+    let mut boards = Vec::new();
+    let (mut x, mut height) = (0.0, 0.0f64);
+    for (number, page) in pages.iter().enumerate() {
+        let (w, h) = page.render_dimensions();
+        let (w, h) = (f64::from(w), f64::from(h));
+        if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
+            return Err(ImportError::Malformed("a page has no size".into()));
+        }
+        let place = Affine::translate((x, 0.0)) * page.initial_transform(true).to_kurbo();
+        let area = KRect::new(x, 0.0, x + w, h);
+        let cache = InterpreterCache::new();
+        let mut context = Context::new(place, area, &cache, page.xref(), settings.clone());
+        let mut builder = device::Builder::new(&mut shared, &mut report, area);
+        interpret_page(page, &mut context, &mut builder);
+        let layers = builder.finish();
+        boards.push((format!("Page {}", number + 1), Rect::new(x, 0.0, w, h), layers));
+        x += w + PAGE_GAP;
+        height = height.max(h);
+        if has_comments(page) {
+            report.dropped(
+                "pdf.annotations",
+                None,
+                "Comments and form fields were not imported.",
+            );
+        }
+    }
+
+    if shared.placeholder {
+        return Err(ImportError::Unsupported(
+            "this Illustrator file was saved without PDF content. Save it again in \
+             Illustrator with \"Create PDF Compatible File\" turned on"
+                .into(),
+        ));
+    }
+    if let Ok(problems) = font_problems.lock() {
+        if problems.0 {
+            report.dropped(
+                "pdf.font",
+                None,
+                "Some text uses a font that could not be read and is missing.",
+            );
+        }
+        if problems.1 {
+            report.dropped("pdf.image-data", None, "Some images could not be read.");
+        }
+    }
+
+    let width = x - PAGE_GAP;
+    let layers = if boards.len() == 1 {
+        boards.pop().map(|b| b.2).unwrap_or_default()
+    } else {
+        boards
+            .into_iter()
+            .map(|(name, rect, children)| Layer {
+                id: shared.next_id(),
+                name,
+                visible: true,
+                opacity: 1.0,
+                blend_mode: BlendMode::Normal,
+                locked: false,
+                clipped: false,
+                transform: Transform::IDENTITY,
+                bounds: Some(rect),
+                mask: None,
+                clip: None,
+                preview: None,
+                kind: LayerKind::Group(Group {
+                    children,
+                    artboard: Some(Artboard {
+                        rect,
+                        background: None,
+                    }),
+                    pass_through: false,
+                }),
+            })
+            .collect()
+    };
+
+    Ok(types::ImportedDocument {
+        format,
+        width,
+        height,
+        dpi: Some(72.0),
+        layers,
+        composite: None,
+        warnings: report.finish(),
+    })
+}
+
+fn is_illustrator(pdf: &Pdf) -> bool {
+    let creator = pdf.metadata().creator.as_deref().unwrap_or_default();
+    let text = layers::text_string(creator);
+    text.contains("Adobe Illustrator")
+        || pdf.pages().iter().take(1).any(|page| {
+            page.raw()
+                .get::<Dict<'_>>(&b"PieceInfo"[..])
+                .is_some_and(|info| info.contains_key(&b"Illustrator"[..]))
+        })
+}
+
+fn has_comments(page: &Page<'_>) -> bool {
+    use hayro_interpret::hayro_syntax::object::{Array, Name};
+    page.raw()
+        .get::<Array<'_>>(&b"Annots"[..])
+        .is_some_and(|list| {
+            list.iter::<Dict<'_>>().any(|annotation| {
+                annotation
+                    .get::<Name<'_>>(&b"Subtype"[..])
+                    .is_some_and(|kind| kind.as_ref() != b"Link")
+            })
+        })
+}
