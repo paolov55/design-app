@@ -19,6 +19,8 @@ jobs:
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Install Rust
         run: |
           rustup toolchain install ${{ env.RUST_VERSION }} --profile minimal
@@ -35,11 +37,15 @@ jobs:
           $version = ((cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages |
             Where-Object name -EQ 'tandem-app').version
           if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME, app version $version" }
-      - name: Build installer
+      # Build before the signing secret is handed out, so that the build scripts
+      # of dependencies never see it.
+      - name: Build
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc -p tandem-app
+      - name: Sign and package
         shell: pwsh
         env:
           WINDOWS_SIGN_COMMAND: ${{ secrets.WINDOWS_SIGN_COMMAND }}
-        run: ./packaging/windows/package.ps1
+        run: ./packaging/windows/package.ps1 -SkipBuild
       - uses: actions/upload-artifact@v7
         with:
           name: windows
@@ -52,17 +58,26 @@ jobs:
   macos:
     runs-on: macos-26
     env:
-      MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+      HAS_CERT: ${{ secrets.MACOS_CERT_P12_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Install Rust
         run: |
           rustup toolchain install ${{ env.RUST_VERSION }} --profile minimal
           rustup default ${{ env.RUST_VERSION }}
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      # Build before the certificate is on the machine, so that the build scripts
+      # of dependencies cannot use it.
+      - name: Build
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin -p tandem-app
+          cargo build --release --locked --target x86_64-apple-darwin -p tandem-app
       - name: Import signing certificate
-        if: env.MACOS_CERT_P12_BASE64 != ''
+        if: env.HAS_CERT == 'true'
         env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
         run: |
           keychain="$RUNNER_TEMP/signing.keychain-db"
@@ -76,8 +91,9 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
           security list-keychains -d user -s "$keychain"
           rm "$RUNNER_TEMP/cert.p12"
-      - name: Build universal app and dmg
+      - name: Sign and package
         env:
+          SKIP_BUILD: "1"
           MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
