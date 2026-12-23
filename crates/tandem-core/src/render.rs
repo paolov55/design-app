@@ -1,0 +1,196 @@
+//! Draws one format with the CPU. The canvas and the exporter share this code,
+//! so what is on screen is what gets exported.
+
+use tiny_skia::{
+    Color, FillRule, FilterQuality, Paint, Path, PathBuilder, Pattern, Pixmap, PixmapMut,
+    Rect as SkRect, SpreadMode, Stroke, Transform,
+};
+
+use crate::geom::Rect;
+use crate::model::{Document, FormatId, Layer, LayerKind};
+use crate::props::{Props, Rgba};
+use crate::text::TextEngine;
+
+/// The box a layer occupies in a format. Text boxes grow with their content.
+pub fn layer_rect(
+    text: &mut TextEngine,
+    layer: &Layer,
+    format: FormatId,
+) -> Option<Rect> {
+    let placement = layer.placements.get(&format)?;
+    let mut rect = placement.rect;
+    if layer.kind == LayerKind::Text {
+        let props = layer.props(format);
+        rect.h = text.height(&props, props.font_size * placement.scale, rect.w);
+    }
+    Some(rect)
+}
+
+fn color(c: Rgba, opacity: f32) -> Color {
+    let a = (c[3] as f32 * opacity.clamp(0.0, 1.0)).round() as u8;
+    Color::from_rgba8(c[0], c[1], c[2], a)
+}
+
+fn solid(c: Rgba, opacity: f32) -> Paint<'static> {
+    let mut paint = Paint::default();
+    paint.set_color(color(c, opacity));
+    paint.anti_alias = true;
+    paint
+}
+
+fn rounded_rect(r: Rect, radius: f32) -> Option<Path> {
+    let radius = radius.min(r.w / 2.0).min(r.h / 2.0).max(0.0);
+    if radius <= 0.0 {
+        return Some(PathBuilder::from_rect(SkRect::from_xywh(r.x, r.y, r.w, r.h)?));
+    }
+    // Cubic approximation of a quarter circle.
+    let k = radius * 0.552_284_8;
+    let (l, t, right, b) = (r.x, r.y, r.right(), r.bottom());
+    let mut p = PathBuilder::new();
+    p.move_to(l + radius, t);
+    p.line_to(right - radius, t);
+    p.cubic_to(right - radius + k, t, right, t + radius - k, right, t + radius);
+    p.line_to(right, b - radius);
+    p.cubic_to(right, b - radius + k, right - radius + k, b, right - radius, b);
+    p.line_to(l + radius, b);
+    p.cubic_to(l + radius - k, b, l, b - radius + k, l, b - radius);
+    p.line_to(l, t + radius);
+    p.cubic_to(l, t + radius - k, l + radius - k, t, l + radius, t);
+    p.close();
+    p.finish()
+}
+
+fn shape(kind: LayerKind, r: Rect, radius: f32) -> Option<Path> {
+    if r.w <= 0.0 || r.h <= 0.0 {
+        return None;
+    }
+    match kind {
+        LayerKind::Ellipse => PathBuilder::from_oval(SkRect::from_xywh(r.x, r.y, r.w, r.h)?),
+        _ => rounded_rect(r, radius),
+    }
+}
+
+/// Renders `format` into `target`. `view` maps format pixels to target pixels.
+pub fn render(
+    doc: &Document,
+    format: FormatId,
+    text: &mut TextEngine,
+    target: &mut PixmapMut<'_>,
+    view: Transform,
+) {
+    let Some(f) = doc.format(format) else { return };
+    let (w, h) = f.size();
+    if let Some(board) = SkRect::from_xywh(0.0, 0.0, w, h) {
+        target.fill_rect(board, &solid(doc.background_of(format), 1.0), view, None);
+    }
+    for layer in &doc.layers {
+        let Some(placement) = layer.placements.get(&format) else {
+            continue;
+        };
+        let props = layer.props(format);
+        if !props.visible || props.opacity <= 0.0 {
+            continue;
+        }
+        draw_layer(doc, layer.kind, &props, placement.rect, placement.scale, text, target, view);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_layer(
+    doc: &Document,
+    kind: LayerKind,
+    props: &Props,
+    rect: Rect,
+    scale: f32,
+    text: &mut TextEngine,
+    target: &mut PixmapMut<'_>,
+    view: Transform,
+) {
+    let stroke = Stroke {
+        width: props.stroke_width * scale,
+        ..Stroke::default()
+    };
+    let stroked = stroke.width > 0.0 && props.stroke[3] > 0;
+
+    if kind == LayerKind::Text {
+        let Some(path) = text.path(props, props.font_size * scale, rect.w) else {
+            return;
+        };
+        let at = view.pre_translate(rect.x, rect.y);
+        // Outline behind the fill, so it does not eat into the letters.
+        if stroked {
+            let outline = Stroke {
+                width: stroke.width * 2.0,
+                line_join: tiny_skia::LineJoin::Round,
+                ..stroke
+            };
+            target.stroke_path(&path, &solid(props.stroke, props.opacity), &outline, at, None);
+        }
+        target.fill_path(&path, &solid(props.fill, props.opacity), FillRule::Winding, at, None);
+        return;
+    }
+
+    let Some(path) = shape(kind, rect, props.corner_radius * scale) else {
+        return;
+    };
+    let asset = props.asset.and_then(|id| doc.asset(id));
+    if let (LayerKind::Image, Some(asset)) = (kind, asset) {
+        // Cover the box, cropping what does not fit.
+        let (iw, ih) = (asset.width() as f32, asset.height() as f32);
+        let cover = (rect.w / iw).max(rect.h / ih);
+        let on_target = cover * (view.sx * view.sx + view.ky * view.ky).sqrt();
+        let mut level = 0;
+        while level + 1 < asset.mips.len() && on_target * (1 << (level + 1)) as f32 <= 1.0 {
+            level += 1;
+        }
+        let mip: &Pixmap = &asset.mips[level];
+        let sx = iw * cover / mip.width() as f32;
+        let sy = ih * cover / mip.height() as f32;
+        let place = Transform::from_row(
+            sx,
+            0.0,
+            0.0,
+            sy,
+            rect.x + (rect.w - iw * cover) / 2.0,
+            rect.y + (rect.h - ih * cover) / 2.0,
+        );
+        let paint = Paint {
+            shader: Pattern::new(
+                mip.as_ref(),
+                SpreadMode::Pad,
+                FilterQuality::Bilinear,
+                props.opacity,
+                place,
+            ),
+            anti_alias: true,
+            ..Paint::default()
+        };
+        target.fill_path(&path, &paint, FillRule::Winding, view, None);
+    } else if props.fill[3] > 0 {
+        target.fill_path(&path, &solid(props.fill, props.opacity), FillRule::Winding, view, None);
+    }
+    if stroked {
+        target.stroke_path(&path, &solid(props.stroke, props.opacity), &stroke, view, None);
+    }
+}
+
+/// Renders a format at its own size times `factor`.
+pub fn render_format(
+    doc: &Document,
+    format: FormatId,
+    text: &mut TextEngine,
+    factor: f32,
+) -> Option<Pixmap> {
+    let f = doc.format(format)?;
+    let w = (f.width as f32 * factor).round().max(1.0) as u32;
+    let h = (f.height as f32 * factor).round().max(1.0) as u32;
+    let mut pixmap = Pixmap::new(w, h)?;
+    render(
+        doc,
+        format,
+        text,
+        &mut pixmap.as_mut(),
+        Transform::from_scale(factor, factor),
+    );
+    Some(pixmap)
+}

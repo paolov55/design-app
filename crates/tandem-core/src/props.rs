@@ -1,0 +1,126 @@
+//! Layer properties that are shared by every format unless a format overrides them.
+
+use serde::{Deserialize, Serialize};
+
+/// sRGB color with straight alpha.
+pub type Rgba = [u8; 4];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TextAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+/// Declares the shared properties once and derives the matching override set.
+macro_rules! properties {
+    ($( $variant:ident => $field:ident : $ty:ty ),+ $(,)?) => {
+        #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+        #[serde(default)]
+        pub struct Props {
+            $( pub $field: $ty, )+
+        }
+
+        #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+        #[serde(default)]
+        pub struct Overrides {
+            $( #[serde(skip_serializing_if = "Option::is_none")] pub $field: Option<$ty>, )+
+        }
+
+        /// Names one property.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum Prop {
+            $( $variant, )+
+        }
+
+        impl Prop {
+            pub const ALL: &'static [Prop] = &[ $( Prop::$variant, )+ ];
+        }
+
+        /// A new value for one property.
+        #[derive(Clone, Debug, PartialEq)]
+        pub enum Value {
+            $( $variant($ty), )+
+        }
+
+        impl Value {
+            pub fn prop(&self) -> Prop {
+                match self { $( Value::$variant(_) => Prop::$variant, )+ }
+            }
+        }
+
+        impl Props {
+            pub fn set(&mut self, value: Value) {
+                match value { $( Value::$variant(v) => self.$field = v, )+ }
+            }
+
+            pub fn get(&self, prop: Prop) -> Value {
+                match prop { $( Prop::$variant => Value::$variant(self.$field.clone()), )+ }
+            }
+
+            /// The properties as one format sees them.
+            pub fn with(&self, o: &Overrides) -> Props {
+                Props { $( $field: o.$field.clone().unwrap_or_else(|| self.$field.clone()), )+ }
+            }
+        }
+
+        impl Overrides {
+            pub fn set(&mut self, value: Value) {
+                match value { $( Value::$variant(v) => self.$field = Some(v), )+ }
+            }
+
+            pub fn has(&self, prop: Prop) -> bool {
+                match prop { $( Prop::$variant => self.$field.is_some(), )+ }
+            }
+
+            pub fn clear(&mut self, prop: Prop) {
+                match prop { $( Prop::$variant => self.$field = None, )+ }
+            }
+
+            pub fn is_empty(&self) -> bool {
+                Prop::ALL.iter().all(|p| !self.has(*p))
+            }
+        }
+    };
+}
+
+// Lengths (stroke width, corner radius, font size) are design units. A format
+// multiplies them by its placement scale to get pixels.
+properties! {
+    Visible => visible: bool,
+    Text => text: String,
+    Asset => asset: Option<u64>,
+    Fill => fill: Rgba,
+    Stroke => stroke: Rgba,
+    StrokeWidth => stroke_width: f32,
+    CornerRadius => corner_radius: f32,
+    Opacity => opacity: f32,
+    FontFamily => font_family: String,
+    FontSize => font_size: f32,
+    Bold => bold: bool,
+    Italic => italic: bool,
+    Align => align: TextAlign,
+    LineHeight => line_height: f32,
+}
+
+impl Default for Props {
+    fn default() -> Self {
+        Props {
+            visible: true,
+            text: String::new(),
+            asset: None,
+            fill: [217, 217, 217, 255],
+            stroke: [20, 20, 20, 255],
+            stroke_width: 0.0,
+            corner_radius: 0.0,
+            opacity: 1.0,
+            font_family: crate::text::DEFAULT_FAMILY.to_string(),
+            font_size: 64.0,
+            bold: false,
+            italic: false,
+            align: TextAlign::Left,
+            line_height: 1.2,
+        }
+    }
+}

@@ -1,0 +1,13 @@
+[package]
+name = "tandem-app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "tandem"
+path = "src/main.rs"
+
+[dependencies]
+tandem-core = { path = "../tandem-core" }
+eframe.workspace = true
+rfd.workspace = true
