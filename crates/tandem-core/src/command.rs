@@ -47,6 +47,12 @@ pub enum Command {
         id: LayerId,
         path: Box<vector_tools::Path>,
     },
+    /// Replaces several shapes or paths with one. Applies to every format,
+    /// whatever the scope, since it changes which layers exist.
+    Combine {
+        ids: Vec<LayerId>,
+        op: vector_tools::boolean::BooleanOp,
+    },
     /// Turns a rectangle or ellipse into an editable path.
     ConvertToPath {
         id: LayerId,
@@ -208,6 +214,12 @@ impl Command {
                 }
                 doc.set_outline(*id, format, scope, path);
                 Vec::new()
+            }
+            Command::Combine { ids, op } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                vec![doc.combine(ids, *op)?]
             }
             Command::ConvertToPath { id } => {
                 need(doc, *id)?;

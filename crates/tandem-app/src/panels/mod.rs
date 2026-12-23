@@ -1,6 +1,8 @@
 //! Menu bar, context bar, tool rail, formats and layers, inspector, status bar.
 
 use eframe::egui::{self, Color32};
+use tandem_core::vector_tools::arrange::Axis;
+use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::{FormatId, LayerId, Scope};
 
 use crate::canvas::Canvas;
@@ -58,6 +60,9 @@ pub enum Action {
     Hide,
     Lock,
     ConvertToPath,
+    Combine(BooleanOp),
+    Flip { horizontal: bool },
+    Distribute(Axis),
     ResetToShared,
     ApplyToAll,
     ToggleScope,
