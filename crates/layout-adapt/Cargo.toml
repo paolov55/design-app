@@ -1,0 +1,16 @@
+[package]
+name = "layout-adapt"
+description = "Adapts a design's elements from one format to another (feed, story, banner, ...)."
+version.workspace = true
+edition.workspace = true
+license = "MIT OR Apache-2.0"
+
+[features]
+default = ["serde"]
+serde = ["dep:serde"]
+
+[dependencies]
+serde = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

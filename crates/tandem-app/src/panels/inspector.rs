@@ -105,7 +105,7 @@ fn color_row(ui: &mut egui::Ui, label: &str, color: Rgba, overridden: bool) -> O
             let response = ui.add(
                 egui::TextEdit::singleline(&mut text)
                     .id(id)
-                    .desired_width(64.0),
+                    .desired_width(76.0),
             );
             if response.has_focus() {
                 ui.data_mut(|d| d.insert_temp(id, text.clone()));

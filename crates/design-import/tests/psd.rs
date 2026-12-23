@@ -1,0 +1,379 @@
+//! Builds small PSD files by hand, so each feature is tested on known input.
+
+use design_import::*;
+
+#[derive(Default)]
+struct Out(Vec<u8>);
+
+impl Out {
+    fn u8(&mut self, v: u8) -> &mut Self {
+        self.0.push(v);
+        self
+    }
+    fn u16(&mut self, v: u16) -> &mut Self {
+        self.bytes(&v.to_be_bytes())
+    }
+    fn u32(&mut self, v: u32) -> &mut Self {
+        self.bytes(&v.to_be_bytes())
+    }
+    fn f64(&mut self, v: f64) -> &mut Self {
+        self.bytes(&v.to_be_bytes())
+    }
+    fn bytes(&mut self, v: &[u8]) -> &mut Self {
+        self.0.extend_from_slice(v);
+        self
+    }
+    fn sized(&mut self, v: &[u8]) -> &mut Self {
+        self.u32(v.len() as u32).bytes(v)
+    }
+    fn unicode(&mut self, s: &str) -> &mut Self {
+        let units: Vec<u16> = s.encode_utf16().collect();
+        self.u32(units.len() as u32);
+        for u in units {
+            self.u16(u);
+        }
+        self
+    }
+    /// A descriptor key or class id.
+    fn id(&mut self, s: &str) -> &mut Self {
+        if s.len() == 4 {
+            self.u32(0).bytes(s.as_bytes())
+        } else {
+            self.sized(s.as_bytes())
+        }
+    }
+    fn descriptor(&mut self, items: u32) -> &mut Self {
+        self.unicode("").id("null").u32(items)
+    }
+}
+
+struct TestLayer {
+    name: &'static str,
+    rect: (i32, i32, i32, i32),
+    color: Option<[u8; 4]>,
+    blend: &'static [u8; 4],
+    opacity: u8,
+    hidden: bool,
+    clipped: bool,
+    blocks: Vec<(&'static [u8; 4], Vec<u8>)>,
+}
+
+fn layer(name: &'static str) -> TestLayer {
+    TestLayer {
+        name,
+        rect: (0, 0, 0, 0),
+        color: None,
+        blend: b"norm",
+        opacity: 255,
+        hidden: false,
+        clipped: false,
+        blocks: Vec::new(),
+    }
+}
+
+fn pixels(name: &'static str, x: i32, y: i32, w: i32, h: i32, color: [u8; 4]) -> TestLayer {
+    TestLayer {
+        rect: (y, x, y + h, x + w),
+        color: Some(color),
+        ..layer(name)
+    }
+}
+
+fn section(name: &'static str, kind: u32, blend: &[u8; 4]) -> TestLayer {
+    let mut data = Out::default();
+    data.u32(kind).bytes(b"8BIM").bytes(blend);
+    TestLayer {
+        blocks: vec![(b"lsct", data.0)],
+        ..layer(name)
+    }
+}
+
+/// An RGB document with the given layers, listed bottom to top.
+fn psd(width: u32, height: u32, layers: &[TestLayer]) -> Vec<u8> {
+    let mut records = Out::default();
+    let mut channel_data = Out::default();
+    for l in layers {
+        let (top, left, bottom, right) = l.rect;
+        let pixels = ((bottom - top) * (right - left)) as usize;
+        for v in [top, left, bottom, right] {
+            records.u32(v as u32);
+        }
+        records.u16(4);
+        for (i, id) in [-1i16, 0, 1, 2].into_iter().enumerate() {
+            let value = l.color.map_or(0, |c| c[[3, 0, 1, 2][i]]);
+            // Alternate raw and RLE so that both are exercised.
+            let mut data = Out::default();
+            if i % 2 == 0 || pixels == 0 {
+                data.u16(0).bytes(&vec![value; pixels]);
+            } else {
+                data.u16(1);
+                let (w, h) = ((right - left) as usize, (bottom - top) as usize);
+                let row: Vec<u8> = std::iter::repeat_n([0, value], w).flatten().collect();
+                for _ in 0..h {
+                    data.u16(row.len() as u16);
+                }
+                for _ in 0..h {
+                    data.bytes(&row);
+                }
+            }
+            records.u16(id as u16).u32(data.0.len() as u32);
+            channel_data.bytes(&data.0);
+        }
+        records
+            .bytes(b"8BIM")
+            .bytes(l.blend)
+            .u8(l.opacity)
+            .u8(l.clipped as u8)
+            .u8(if l.hidden { 2 } else { 0 })
+            .u8(0);
+        let mut extra = Out::default();
+        extra.u32(0).u32(0); // No mask, no blending ranges.
+        extra.u8(l.name.len() as u8).bytes(l.name.as_bytes());
+        while (extra.0.len() - 8) % 4 != 0 {
+            extra.u8(0);
+        }
+        for (key, data) in &l.blocks {
+            extra.bytes(b"8BIM").bytes(*key).sized(data);
+            if data.len() % 2 == 1 {
+                extra.u8(0);
+            }
+        }
+        records.sized(&extra.0);
+    }
+    let mut info = Out::default();
+    info.u16(layers.len() as u16)
+        .bytes(&records.0)
+        .bytes(&channel_data.0);
+    let mut layer_section = Out::default();
+    layer_section.sized(&info.0).u32(0);
+
+    let mut resolution = Out::default();
+    resolution
+        .u32(300 << 16)
+        .u16(1)
+        .u16(1)
+        .u32(300 << 16)
+        .u16(1)
+        .u16(1);
+    let mut resources = Out::default();
+    resources
+        .bytes(b"8BIM")
+        .u16(1005)
+        .u16(0)
+        .sized(&resolution.0);
+
+    let mut file = Out::default();
+    file.bytes(b"8BPS")
+        .u16(1)
+        .bytes(&[0; 6])
+        .u16(3)
+        .u32(height)
+        .u32(width)
+        .u16(8)
+        .u16(3);
+    file.u32(0).sized(&resources.0).sized(&layer_section.0);
+    file.u16(0).bytes(&vec![255; (width * height * 3) as usize]);
+    file.0
+}
+
+fn import(data: &[u8]) -> ImportedDocument {
+    import_bytes(data, None, &ImportOptions::default()).unwrap()
+}
+
+#[test]
+fn layers_groups_and_their_settings() {
+    let mut top = pixels("top", 2, 3, 4, 5, [10, 20, 30, 40]);
+    (top.opacity, top.hidden, top.clipped, top.blend) = (128, true, true, b"mul ");
+    let file = psd(
+        20,
+        10,
+        &[
+            pixels("bottom", 0, 0, 20, 10, [1, 2, 3, 255]),
+            section("</Layer group>", 3, b"norm"),
+            top,
+            section("Story", 1, b"pass"),
+        ],
+    );
+    let doc = import(&file);
+    assert_eq!((doc.width, doc.height, doc.dpi), (20.0, 10.0, Some(300.0)));
+    assert_eq!(doc.layers.len(), 2);
+    let LayerKind::Group(group) = &doc.layers[1].kind else {
+        panic!()
+    };
+    assert_eq!(doc.layers[1].name, "Story");
+    assert!(group.pass_through);
+    let top = &group.children[0];
+    assert!(!top.visible && top.clipped);
+    assert_eq!(top.blend_mode, BlendMode::Multiply);
+    assert!((top.opacity - 128.0 / 255.0).abs() < 1e-6);
+    assert_eq!(top.transform, Transform::translate(2.0, 3.0));
+    let LayerKind::Image(image) = &top.kind else {
+        panic!()
+    };
+    assert_eq!((image.width, image.height), (4, 5));
+    assert_eq!(&image.rgba[..4], [10, 20, 30, 40]);
+    assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+}
+
+#[test]
+fn artboards_become_separate_frames() {
+    let mut board = Out::default();
+    board
+        .u32(16)
+        .descriptor(2)
+        .id("artboardRect")
+        .bytes(b"Objc")
+        .descriptor(4);
+    for (key, value) in [
+        ("Top ", 0.0),
+        ("Left", 30.0),
+        ("Btom", 20.0),
+        ("Rght", 50.0),
+    ] {
+        board.id(key).bytes(b"doub").f64(value);
+    }
+    board.id("artboardBackgroundType").bytes(b"long").u32(2);
+    let mut folder = section("Feed", 1, b"norm");
+    folder.blocks.push((b"artb", board.0));
+    let doc = import(&psd(60, 20, &[section("end", 3, b"norm"), folder]));
+    let LayerKind::Group(group) = &doc.layers[0].kind else {
+        panic!()
+    };
+    let artboard = group.artboard.as_ref().unwrap();
+    assert_eq!(artboard.rect, Rect::new(30.0, 0.0, 20.0, 20.0));
+    assert_eq!(artboard.background, Some(Color::BLACK));
+}
+
+fn type_block(text: &str, engine: &str) -> Vec<u8> {
+    let mut b = Out::default();
+    b.u16(1);
+    for v in [2.0, 0.0, 0.0, 2.0, 15.0, 40.0] {
+        b.f64(v);
+    }
+    b.u16(50).u32(16).descriptor(2);
+    b.id("Txt ").bytes(b"TEXT").unicode(text);
+    b.id("EngineData").bytes(b"tdta").sized(engine.as_bytes());
+    b.u16(1).u32(16).descriptor(0).bytes(&[0; 16]);
+    b.0
+}
+
+#[test]
+fn text_stays_editable() {
+    let engine = r#"<< /EngineDict <<
+        /Editor << /Text (Hi there\r) >>
+        /ParagraphRun << /RunArray [ << /ParagraphSheet << /Properties << /Justification 2 >> >> >> ] >>
+        /StyleRun << /RunArray [
+            << /StyleSheet << /StyleSheetData << /Font 0 /FontSize 12 /Tracking 100
+                /AutoLeading false /Leading 18 /FillColor << /Type 1 /Values [ 1 1 0 0 ] >> >> >> >>
+            << /StyleSheet << /StyleSheetData << /Font 1 /FontSize 12 >> >> >>
+        ] /RunLengthArray [ 3 6 ] >> >>
+        /ResourceDict << /FontSet [ << /Name (Inter-Bold) >> << /Name (Inter-Regular) >> ] >> >>"#
+        .replace("\\r", "\r");
+    let mut t = layer("Headline");
+    t.blocks.push((b"TySh", type_block("Hi there", &engine)));
+    let doc = import(&psd(100, 100, &[t]));
+    let LayerKind::Text(text) = &doc.layers[0].kind else {
+        panic!("{:?}", doc.warnings)
+    };
+    assert_eq!(text.content, "Hi there");
+    assert_eq!(text.align, TextAlign::Center);
+    // The layer's 200% scale is folded into the sizes.
+    assert_eq!(doc.layers[0].transform, Transform::translate(15.0, 40.0));
+    assert_eq!(text.line_height, Some(36.0));
+    assert_eq!(text.runs.len(), 2);
+    let first = &text.runs[0];
+    assert_eq!((first.start, first.end), (0, 3));
+    assert_eq!((first.style.size, first.style.weight), (24.0, 700));
+    assert!((first.style.letter_spacing - 2.4).abs() < 1e-9);
+    assert_eq!(first.style.color, Some(Color::rgb(255, 0, 0)));
+    assert_eq!(text.runs[1].style.weight, 400);
+}
+
+#[test]
+fn shape_layers_stay_editable() {
+    let mut mask = Out::default();
+    mask.u32(3).u32(0);
+    let mut record = |kind: u16, count: u16| {
+        mask.u16(kind).u16(count).u16(1).bytes(&[0; 20]);
+    };
+    record(0, 3);
+    // A triangle, as fractions of the canvas in 8.24 fixed point, y first.
+    for (y, x) in [(0.1, 0.5), (0.9, 0.9), (0.9, 0.1)] {
+        mask.u16(1);
+        for _ in 0..3 {
+            mask.u32((y * f64::from(1 << 24)) as u32)
+                .u32((x * f64::from(1 << 24)) as u32);
+        }
+    }
+    let mut fill = Out::default();
+    fill.u32(16)
+        .descriptor(1)
+        .id("Clr ")
+        .bytes(b"Objc")
+        .descriptor(3);
+    for (key, value) in [("Rd  ", 255.0), ("Grn ", 128.0), ("Bl  ", 0.0)] {
+        fill.id(key).bytes(b"doub").f64(value);
+    }
+    let mut shape = layer("Triangle");
+    shape.blocks = vec![(b"vmsk", mask.0), (b"SoCo", fill.0)];
+    let doc = import(&psd(100, 100, &[shape]));
+    let LayerKind::Shape(shape) = &doc.layers[0].kind else {
+        panic!("{:?}", doc.warnings)
+    };
+    assert_eq!(shape.fill, Some(Paint::Solid(Color::rgb(255, 128, 0))));
+    let Geometry::Path(path) = &shape.geometry else {
+        panic!()
+    };
+    assert_eq!(path.len(), 5);
+    let bounds = doc.layers[0].bounds.unwrap();
+    assert!(
+        (bounds.x - 10.0).abs() < 0.01 && (bounds.height - 80.0).abs() < 0.01,
+        "{bounds:?}"
+    );
+}
+
+#[test]
+fn what_cannot_be_kept_is_reported() {
+    let mut curves = layer("Curves 1");
+    curves.blocks.push((b"curv", vec![0; 4]));
+    let mut smart = pixels("Logo", 0, 0, 2, 2, [9, 9, 9, 255]);
+    smart.blocks.push((b"SoLd", vec![0; 4]));
+    let doc = import(&psd(10, 10, &[smart, curves]));
+    assert_eq!(doc.layers.len(), 1);
+    let found: Vec<_> = doc
+        .warnings
+        .iter()
+        .map(|w| (w.code.as_str(), w.severity))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("psd.smart-object", Severity::Rasterized),
+            ("psd.adjustment-layer", Severity::Dropped)
+        ]
+    );
+    assert_eq!(doc.warnings[1].layer_path.as_deref(), Some("Curves 1"));
+}
+
+#[test]
+fn damaged_and_oversized_files_are_rejected() {
+    let good = psd(10, 10, &[pixels("a", 0, 0, 10, 10, [1, 2, 3, 4])]);
+    for cut in [5, 30, good.len() / 2] {
+        assert!(
+            import_bytes(&good[..cut], None, &ImportOptions::default()).is_err(),
+            "cut at {cut}"
+        );
+    }
+    let small = ImportOptions {
+        max_pixels: 50,
+        ..Default::default()
+    };
+    assert!(matches!(
+        import_bytes(&good, None, &small),
+        Err(ImportError::TooLarge(_))
+    ));
+    // One oversized layer is skipped; the rest of the file still opens.
+    let mixed = psd(5, 5, &[pixels("big", 0, 0, 10, 10, [0; 4])]);
+    let doc = import_bytes(&mixed, None, &small).unwrap();
+    assert_eq!(doc.warnings[0].code, "psd.layer-too-large");
+}

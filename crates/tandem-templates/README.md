@@ -1,0 +1,32 @@
+# Starter templates
+
+Eight ready-made designs, each in Feed (1080 x 1350), Story (1080 x 1920),
+Square (1080 x 1080), Link preview (1200 x 628) and Pin (1000 x 1500).
+
+```rust
+let library = tandem_templates::Library::new();
+for info in library.list() {
+    println!("{}: {}", info.title, info.about);
+}
+let document = library.document("otter-weekend").unwrap();
+```
+
+A template is code (`src/templates.rs`), not a saved file. It is authored once in
+Feed; `layout-adapt` lays it out in the other formats when it is opened, and the
+template's hand corrections (`Tweak`) are applied on top. Nothing goes stale when
+the file format changes, and an engine improvement reaches the templates at once.
+After changing the engine or a template, look at the result:
+
+```
+cargo run --release -p tandem-templates --example export -- out
+cargo run --release -p tandem-templates --example export -- out --engine-only
+```
+
+No layer is marked custom, so edits made in "All formats" reach every format.
+
+Two limits of the document model shape the designs: layers cannot rotate, and
+images are always center-cropped, so photos are cropped around their subject
+before they are embedded.
+
+All brands, people, places and offers in the copy are invented. Photo licenses
+are in `LICENSES.md`.

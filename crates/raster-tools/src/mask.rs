@@ -1,0 +1,263 @@
+//! [`MaskSpec`]: a mask stored as the operations that made it, in full-resolution source pixels.
+//! It stays editable, is small in the document, and renders correctly at any preview size.
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use serde::{Deserialize, Serialize};
+
+use crate::geom::{Point, Rect};
+use crate::image::{Image, Mask};
+use crate::paint::Stroke;
+use crate::select::{self, Combine};
+
+fn one() -> f32 {
+    1.0
+}
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum MaskShape {
+    All,
+    Rect {
+        rect: Rect,
+    },
+    Ellipse {
+        rect: Rect,
+    },
+    Polygon {
+        points: Vec<Point>,
+    },
+    MagicWand {
+        x: f32,
+        y: f32,
+        #[serde(default)]
+        tolerance: u8,
+        #[serde(default = "yes")]
+        contiguous: bool,
+    },
+    ColorRange {
+        color: [u8; 3],
+        fuzziness: f32,
+    },
+    Luminosity {
+        low: f32,
+        high: f32,
+        #[serde(default)]
+        softness: f32,
+    },
+    LinearGradient {
+        from: Point,
+        to: Point,
+    },
+    RadialGradient {
+        center: Point,
+        radius: f32,
+        #[serde(default)]
+        hardness: f32,
+    },
+    /// Painted with the brush.
+    Brush {
+        stroke: Stroke,
+    },
+    /// Any mask, run-length encoded; see [`MaskShape::bitmap`].
+    Bitmap {
+        width: u32,
+        height: u32,
+        data: String,
+    },
+}
+
+impl MaskShape {
+    /// Stores an arbitrary mask (for example one produced by an AI segmentation model).
+    pub fn bitmap(mask: &Mask) -> Self {
+        let mut rle = Vec::new();
+        let mut i = 0;
+        while i < mask.data.len() {
+            let value = mask.data[i];
+            let run = mask.data[i..]
+                .iter()
+                .take(65535)
+                .take_while(|&&v| v == value)
+                .count();
+            rle.extend_from_slice(&(run as u16).to_le_bytes());
+            rle.push(value);
+            i += run;
+        }
+        MaskShape::Bitmap {
+            width: mask.width,
+            height: mask.height,
+            data: BASE64.encode(rle),
+        }
+    }
+
+    fn decode_bitmap(width: u32, height: u32, data: &str) -> Option<Mask> {
+        let len = (width as usize).checked_mul(height as usize)?;
+        if len > 1 << 28 {
+            return None;
+        }
+        let rle = BASE64.decode(data).ok()?;
+        let mut out = Vec::with_capacity(len.min(rle.len() / 3 * 65535));
+        for chunk in rle.chunks_exact(3) {
+            let run = u16::from_le_bytes([chunk[0], chunk[1]]) as usize;
+            if out.len() + run > len {
+                return None;
+            }
+            out.resize(out.len() + run, chunk[2]);
+        }
+        (out.len() == len).then_some(Mask {
+            width,
+            height,
+            data: out,
+        })
+    }
+
+    /// Renders at the size of `reference`, which is the source image scaled by `scale`.
+    pub fn render(&self, reference: &Image, scale: f32) -> Mask {
+        let (w, h) = (reference.width, reference.height);
+        let p = |q: Point| Point::new(q.x * scale, q.y * scale);
+        match self {
+            MaskShape::All => Mask::filled(w, h, 255),
+            MaskShape::Rect { rect } => select::rect(w, h, rect.scaled(scale)),
+            MaskShape::Ellipse { rect } => select::ellipse(w, h, rect.scaled(scale)),
+            MaskShape::Polygon { points } => {
+                let points: Vec<Point> = points.iter().map(|&q| p(q)).collect();
+                select::polygon(w, h, &points)
+            }
+            MaskShape::MagicWand {
+                x,
+                y,
+                tolerance,
+                contiguous,
+            } => {
+                let px = (x * scale).clamp(0.0, w.saturating_sub(1) as f32) as u32;
+                let py = (y * scale).clamp(0.0, h.saturating_sub(1) as f32) as u32;
+                select::magic_wand(reference, px, py, *tolerance, *contiguous)
+            }
+            MaskShape::ColorRange { color, fuzziness } => {
+                select::color_range(reference, *color, *fuzziness)
+            }
+            MaskShape::Luminosity {
+                low,
+                high,
+                softness,
+            } => select::luminosity(reference, *low, *high, *softness),
+            MaskShape::LinearGradient { from, to } => {
+                select::linear_gradient(w, h, p(*from), p(*to))
+            }
+            MaskShape::RadialGradient {
+                center,
+                radius,
+                hardness,
+            } => select::radial_gradient(w, h, p(*center), radius * scale, *hardness),
+            MaskShape::Brush { stroke } => stroke.coverage(w, h, scale),
+            MaskShape::Bitmap {
+                width,
+                height,
+                data,
+            } => {
+                let Some(bitmap) = Self::decode_bitmap(*width, *height, data) else {
+                    return Mask::new(w, h);
+                };
+                if (bitmap.width, bitmap.height) == (w, h) {
+                    return bitmap;
+                }
+                let mut out = Mask::new(w, h);
+                if bitmap.data.is_empty() {
+                    return out;
+                }
+                out.for_each(|x, y, v| {
+                    let sx = (x as u64 * bitmap.width as u64 / w as u64) as u32;
+                    let sy = (y as u64 * bitmap.height as u64 / h as u64) as u32;
+                    *v = bitmap.get(sx, sy);
+                });
+                out
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MaskPart {
+    #[serde(default)]
+    pub combine: Combine,
+    #[serde(flatten)]
+    pub shape: MaskShape,
+}
+
+/// Shapes combined in order, then expanded/contracted, feathered and possibly inverted.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MaskSpec {
+    pub parts: Vec<MaskPart>,
+    /// Expand (positive) or contract (negative), in source pixels.
+    pub grow: f32,
+    /// Feather radius in source pixels.
+    pub feather: f32,
+    pub invert: bool,
+    /// Layer-mask density, 0..1: below 1 the hidden areas show through partly.
+    #[serde(default = "one")]
+    pub density: f32,
+}
+
+impl Default for MaskSpec {
+    fn default() -> Self {
+        Self {
+            parts: Vec::new(),
+            grow: 0.0,
+            feather: 0.0,
+            invert: false,
+            density: 1.0,
+        }
+    }
+}
+
+impl MaskSpec {
+    pub fn new(shape: MaskShape) -> Self {
+        Self::default().with(Combine::Add, shape)
+    }
+
+    pub fn with(mut self, combine: Combine, shape: MaskShape) -> Self {
+        self.parts.push(MaskPart { combine, shape });
+        self
+    }
+
+    /// Renders at the size of `reference`, which is the source image scaled by `scale`.
+    pub fn render(&self, reference: &Image, scale: f32) -> Mask {
+        // A mask that starts by removing something starts from "everything".
+        let full = self
+            .parts
+            .first()
+            .is_none_or(|p| matches!(p.combine, Combine::Subtract | Combine::Intersect));
+        let mut mask = Mask::filled(
+            reference.width,
+            reference.height,
+            if full { 255 } else { 0 },
+        );
+        for part in &self.parts {
+            select::combine(
+                &mut mask,
+                &part.shape.render(reference, scale),
+                part.combine,
+            );
+        }
+        if self.grow.is_finite() && self.grow != 0.0 {
+            mask = select::grow(&mask, self.grow * scale);
+        }
+        if self.feather > 0.0 {
+            mask = select::feather(&mask, self.feather * scale);
+        }
+        if self.invert {
+            select::invert(&mut mask);
+        }
+        let density = self.density.clamp(0.0, 1.0);
+        if density < 1.0 {
+            mask.data
+                .iter_mut()
+                .for_each(|v| *v = 255 - ((255 - *v) as f32 * density) as u8);
+        }
+        mask
+    }
+}

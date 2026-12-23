@@ -1,0 +1,345 @@
+//! Selection tools. Every function returns a [`Mask`]; combine them with [`combine`] and use the
+//! result as a layer mask or to limit a tool.
+
+use serde::{Deserialize, Serialize};
+
+use crate::blur;
+use crate::color;
+use crate::geom::{Point, Rect};
+use crate::image::{Image, Mask, luma, to_u8};
+
+/// How a new selection joins the current one (Photoshop's selection option buttons).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Combine {
+    Replace,
+    #[default]
+    Add,
+    Subtract,
+    Intersect,
+}
+
+pub fn combine(base: &mut Mask, other: &Mask, how: Combine) {
+    assert_eq!(
+        (base.width, base.height),
+        (other.width, other.height),
+        "masks differ in size"
+    );
+    for (a, &b) in base.data.iter_mut().zip(&other.data) {
+        *a = match how {
+            Combine::Replace => b,
+            Combine::Add => (*a).max(b),
+            Combine::Subtract => ((*a as u32 * (255 - b as u32) + 127) / 255) as u8,
+            Combine::Intersect => (*a).min(b),
+        };
+    }
+}
+
+pub fn invert(mask: &mut Mask) {
+    mask.data.iter_mut().for_each(|v| *v = 255 - *v);
+}
+
+/// Anti-aliased rectangle (Rectangular Marquee).
+pub fn rect(width: u32, height: u32, r: Rect) -> Mask {
+    let mut m = Mask::new(width, height);
+    if [r.x, r.y, r.w, r.h, r.x + r.w, r.y + r.h]
+        .iter()
+        .any(|v| v.is_nan())
+    {
+        return m;
+    }
+    m.for_each(|x, y, v| {
+        let cx = ((x as f32 + 1.0).min(r.x + r.w) - (x as f32).max(r.x)).clamp(0.0, 1.0);
+        let cy = ((y as f32 + 1.0).min(r.y + r.h) - (y as f32).max(r.y)).clamp(0.0, 1.0);
+        *v = to_u8(cx * cy * 255.0);
+    });
+    m
+}
+
+/// Anti-aliased ellipse inscribed in `r` (Elliptical Marquee).
+pub fn ellipse(width: u32, height: u32, r: Rect) -> Mask {
+    let mut m = Mask::new(width, height);
+    let c = r.center();
+    let (rx, ry) = (r.w / 2.0, r.h / 2.0);
+    if rx <= 0.0 || ry <= 0.0 {
+        return m;
+    }
+    m.for_each(|x, y, v| {
+        let (dx, dy) = (x as f32 + 0.5 - c.x, y as f32 + 0.5 - c.y);
+        let k = ((dx / rx).powi(2) + (dy / ry).powi(2)).sqrt();
+        // Signed distance to the edge, to first order, in pixels.
+        let grad = ((dx / (rx * rx)).powi(2) + (dy / (ry * ry)).powi(2)).sqrt();
+        let dist = if grad > 0.0 {
+            (k - 1.0) * k / grad
+        } else {
+            -rx.min(ry)
+        };
+        *v = to_u8((0.5 - dist).clamp(0.0, 1.0) * 255.0);
+    });
+    m
+}
+
+/// Anti-aliased filled polygon, even-odd rule (Lasso and Polygonal Lasso).
+pub fn polygon(width: u32, height: u32, points: &[Point]) -> Mask {
+    const SUB: usize = 4;
+    let mut m = Mask::new(width, height);
+    if points.len() < 3 || width == 0 {
+        return m;
+    }
+    let mut cover = vec![0.0f32; width as usize];
+    let mut xs = Vec::new();
+    for (y, row) in m.data.chunks_exact_mut(width as usize).enumerate() {
+        cover.iter_mut().for_each(|c| *c = 0.0);
+        for s in 0..SUB {
+            let sy = y as f32 + (s as f32 + 0.5) / SUB as f32;
+            xs.clear();
+            for (i, a) in points.iter().enumerate() {
+                let b = points[(i + 1) % points.len()];
+                if (a.y <= sy) != (b.y <= sy) {
+                    xs.push(a.x + (sy - a.y) / (b.y - a.y) * (b.x - a.x));
+                }
+            }
+            xs.sort_by(f32::total_cmp);
+            for pair in xs.chunks_exact(2) {
+                let (x0, x1) = (pair[0].max(0.0), pair[1].min(width as f32));
+                let mut x = x0.floor() as usize;
+                while (x as f32) < x1 {
+                    cover[x] +=
+                        ((x as f32 + 1.0).min(x1) - (x as f32).max(x0)).max(0.0) / SUB as f32;
+                    x += 1;
+                }
+            }
+        }
+        for (v, &c) in row.iter_mut().zip(&cover) {
+            *v = to_u8(c * 255.0);
+        }
+    }
+    m
+}
+
+fn distance_to(p: [u8; 4], target: [u8; 4]) -> u8 {
+    (0..4).map(|i| p[i].abs_diff(target[i])).max().unwrap_or(0)
+}
+
+/// Magic Wand: pixels whose colour is within `tolerance` (0..255, per channel) of the clicked
+/// one. `contiguous` keeps only the connected area around the click.
+pub fn magic_wand(image: &Image, x: u32, y: u32, tolerance: u8, contiguous: bool) -> Mask {
+    let (w, h) = (image.width as usize, image.height as usize);
+    let mut m = Mask::new(image.width, image.height);
+    if x >= image.width || y >= image.height {
+        return m;
+    }
+    let target = image.pixel(x, y);
+    let matches = |i: usize| {
+        let p = &image.data[i * 4..i * 4 + 4];
+        distance_to([p[0], p[1], p[2], p[3]], target) <= tolerance
+    };
+    if !contiguous {
+        for (i, v) in m.data.iter_mut().enumerate() {
+            if matches(i) {
+                *v = 255;
+            }
+        }
+        return m;
+    }
+    let mut stack = vec![y as usize * w + x as usize];
+    m.data[stack[0]] = 255;
+    while let Some(i) = stack.pop() {
+        let (px, py) = (i % w, i / w);
+        let mut visit = |j: usize| {
+            if m.data[j] == 0 && matches(j) {
+                m.data[j] = 255;
+                stack.push(j);
+            }
+        };
+        if px > 0 {
+            visit(i - 1);
+        }
+        if px + 1 < w {
+            visit(i + 1);
+        }
+        if py > 0 {
+            visit(i - w);
+        }
+        if py + 1 < h {
+            visit(i + w);
+        }
+    }
+    m
+}
+
+/// Select > Color Range: soft selection of everything near `target`. `fuzziness` 1..200.
+pub fn color_range(image: &Image, target: [u8; 3], fuzziness: f32) -> Mask {
+    let t = color::from_u8(target);
+    let range = fuzziness.clamp(1.0, 200.0) / 255.0 * 1.732;
+    let mut m = Mask::new(image.width, image.height);
+    m.for_each(|x, y, v| {
+        let p = image.pixel(x, y);
+        let c = color::from_u8([p[0], p[1], p[2]]);
+        let d = (0..3).map(|i| (c[i] - t[i]).powi(2)).sum::<f32>().sqrt();
+        *v = to_u8((1.0 - d / range).clamp(0.0, 1.0) * 2.0 * p[3] as f32);
+    });
+    m
+}
+
+/// Luminosity mask: pixels with brightness in `low..=high` (0..255), fading over `softness`.
+pub fn luminosity(image: &Image, low: f32, high: f32, softness: f32) -> Mask {
+    let soft = softness.max(0.001);
+    let mut m = Mask::new(image.width, image.height);
+    m.for_each(|x, y, v| {
+        let p = image.pixel(x, y);
+        let l = luma(p[0], p[1], p[2]);
+        let k = (1.0 + (l - low) / soft)
+            .min(1.0 + (high - l) / soft)
+            .clamp(0.0, 1.0);
+        *v = to_u8(k * p[3] as f32);
+    });
+    m
+}
+
+/// Gradient from fully selected at `from` to unselected at `to`.
+pub fn linear_gradient(width: u32, height: u32, from: Point, to: Point) -> Mask {
+    let mut m = Mask::new(width, height);
+    let (dx, dy) = (to.x - from.x, to.y - from.y);
+    let len2 = (dx * dx + dy * dy).max(1e-6);
+    m.for_each(|x, y, v| {
+        let t = ((x as f32 + 0.5 - from.x) * dx + (y as f32 + 0.5 - from.y) * dy) / len2;
+        *v = to_u8((1.0 - t.clamp(0.0, 1.0)) * 255.0);
+    });
+    m
+}
+
+/// Fully selected up to `hardness` (0..1) of `radius`, fading to nothing at `radius`.
+pub fn radial_gradient(width: u32, height: u32, center: Point, radius: f32, hardness: f32) -> Mask {
+    let mut m = Mask::new(width, height);
+    let radius = radius.max(1e-3);
+    let hard = hardness.clamp(0.0, 0.999);
+    m.for_each(|x, y, v| {
+        let d = (x as f32 + 0.5 - center.x).hypot(y as f32 + 0.5 - center.y) / radius;
+        let t = ((d - hard) / (1.0 - hard)).clamp(0.0, 1.0);
+        *v = to_u8((1.0 - t * t * (3.0 - 2.0 * t)) * 255.0);
+    });
+    m
+}
+
+/// One pass of the Felzenszwalb-Huttenlocher squared distance transform.
+fn edt_1d(f: &[f32], d: &mut [f32], v: &mut [usize], z: &mut [f32]) {
+    let n = f.len();
+    let mut k = 0;
+    v[0] = 0;
+    z[0] = f32::NEG_INFINITY;
+    z[1] = f32::INFINITY;
+    let meet = |a: usize, b: usize| {
+        ((f[a] + (a * a) as f32) - (f[b] + (b * b) as f32)) / (2.0 * a as f32 - 2.0 * b as f32)
+    };
+    for q in 1..n {
+        let mut s = meet(q, v[k]);
+        while s <= z[k] {
+            k -= 1;
+            s = meet(q, v[k]);
+        }
+        k += 1;
+        v[k] = q;
+        z[k] = s;
+        z[k + 1] = f32::INFINITY;
+    }
+    k = 0;
+    for (q, out) in d.iter_mut().enumerate() {
+        while z[k + 1] < q as f32 {
+            k += 1;
+        }
+        let p = v[k];
+        *out = (q as f32 - p as f32).powi(2) + f[p];
+    }
+}
+
+/// Euclidean distance in pixels from each pixel to the nearest one with `mask >= 128`
+/// (0 inside). Pixels of an empty mask are all very far.
+pub fn distance_transform(mask: &Mask) -> Vec<f32> {
+    let (w, h) = (mask.width as usize, mask.height as usize);
+    const FAR: f32 = 1e10;
+    let mut grid: Vec<f32> = mask
+        .data
+        .iter()
+        .map(|&v| if v >= 128 { 0.0 } else { FAR })
+        .collect();
+    let n = w.max(h);
+    if w == 0 || h == 0 {
+        return grid;
+    }
+    let (mut f, mut d, mut v, mut z) = (vec![0.0; n], vec![0.0; n], vec![0; n], vec![0.0; n + 1]);
+    for x in 0..w {
+        for y in 0..h {
+            f[y] = grid[y * w + x];
+        }
+        edt_1d(&f[..h], &mut d[..h], &mut v, &mut z);
+        for y in 0..h {
+            grid[y * w + x] = d[y];
+        }
+    }
+    for row in grid.chunks_exact_mut(w) {
+        f[..w].copy_from_slice(row);
+        edt_1d(&f[..w], &mut d[..w], &mut v, &mut z);
+        row.copy_from_slice(&d[..w]);
+    }
+    grid.iter_mut().for_each(|v| *v = v.sqrt());
+    grid
+}
+
+/// Select > Modify > Expand (`pixels` > 0) or Contract (`pixels` < 0), with round corners.
+pub fn grow(mask: &Mask, pixels: f32) -> Mask {
+    if pixels == 0.0 {
+        return mask.clone();
+    }
+    let mut work = mask.clone();
+    if pixels < 0.0 {
+        invert(&mut work);
+    }
+    let amount = pixels.abs();
+    let dist = distance_transform(&work);
+    for (v, d) in work.data.iter_mut().zip(dist) {
+        let edge = to_u8((amount + 1.0 - d).clamp(0.0, 1.0) * 255.0);
+        *v = (*v).max(edge);
+    }
+    if pixels < 0.0 {
+        invert(&mut work);
+    }
+    work
+}
+
+/// Select > Modify > Feather.
+pub fn feather(mask: &Mask, radius: f32) -> Mask {
+    blur::gaussian_mask(mask, radius)
+}
+
+/// Select > Modify > Border: a band `width` pixels wide centred on the selection edge.
+pub fn border(mask: &Mask, width: f32) -> Mask {
+    let mut outer = grow(mask, width / 2.0);
+    combine(&mut outer, &grow(mask, -width / 2.0), Combine::Subtract);
+    outer
+}
+
+/// Unit edges of the selection outline, `(x0, y0, x1, y1)`, for drawing marching ants.
+pub fn outline(mask: &Mask) -> Vec<[u32; 4]> {
+    let inside = |x: i64, y: i64| {
+        x >= 0
+            && y >= 0
+            && x < mask.width as i64
+            && y < mask.height as i64
+            && mask.get(x as u32, y as u32) >= 128
+    };
+    let mut edges = Vec::new();
+    for y in 0..=mask.height as i64 {
+        for x in 0..=mask.width as i64 {
+            let here = inside(x, y);
+            let (ux, uy) = (x as u32, y as u32);
+            if x < mask.width as i64 && here != inside(x, y - 1) {
+                edges.push([ux, uy, ux + 1, uy]);
+            }
+            if y < mask.height as i64 && here != inside(x - 1, y) {
+                edges.push([ux, uy, ux, uy + 1]);
+            }
+        }
+    }
+    edges
+}
