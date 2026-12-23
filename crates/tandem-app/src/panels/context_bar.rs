@@ -1,12 +1,13 @@
 //! The scope switch and quick properties.
 
 use eframe::egui::{self, Rect, RichText, Sense, Stroke, StrokeKind, pos2, vec2};
-use tandem_core::{LayerKind, Scope, Value};
+use tandem_core::{FillStyle, LayerKind, Scope, Value};
 
 use crate::editor::{Editor, Tool};
 use crate::icons::{Icon, Icons};
 use crate::theme;
 
+use super::inspector::shown_again;
 use super::*;
 
 pub fn context_bar(
@@ -61,6 +62,8 @@ pub fn context_bar(
             .on_hover_text("Tap Q to switch, or hold it to switch while held");
         ui.separator();
 
+        shape_settings(ui, editor);
+
         // The most used properties of the selection.
         let format = editor.active;
         let Some(layer) = editor
@@ -74,6 +77,14 @@ pub fn context_bar(
                     "Drag to draw an ellipse. Shift for a circle, Alt from the centre."
                 }
                 Tool::Text => "Click or drag inside a format to add text.",
+                Tool::Node => {
+                    "Click a path to edit its points. Double-click adds or bends a point."
+                }
+                Tool::Pen => "Click for corners, drag for curves. Enter ends an open path.",
+                Tool::Pencil => "Drag to draw freehand.",
+                Tool::Line => "Drag to draw a line. Shift for 45 degree steps.",
+                Tool::Polygon => "Drag to draw a polygon. Shift keeps it even.",
+                Tool::Star => "Drag to draw a star. Shift keeps it even.",
                 Tool::Format => "Drag on the canvas to make a new format.",
                 Tool::Hand => "Drag to move the view.",
                 Tool::Zoom => "Click to zoom in, Alt+click to zoom out, or drag an area.",
@@ -85,11 +96,13 @@ pub fn context_bar(
         let props = layer.props(format);
         let scale = layer.placements.get(&format).map_or(1.0, |p| p.scale);
         let kind = layer.kind;
-        if kind != LayerKind::Image {
+        if kind != LayerKind::Image && props.fill_style != FillStyle::Solid {
+            ui.label(RichText::new("Gradient fill").color(theme::DIM));
+        } else if kind != LayerKind::Image {
             ui.label(RichText::new("Fill").color(theme::DIM));
             let mut fill = props.fill;
             if ui.color_edit_button_srgba_unmultiplied(&mut fill).changed() {
-                editor.set_selected(Value::Fill(fill));
+                editor.set_selected(Value::Fill(shown_again(props.fill, fill)));
             }
         }
         if kind == LayerKind::Text {
@@ -109,6 +122,31 @@ pub fn context_bar(
             editor.set_selected(Value::Opacity(opacity / 100.0));
         }
     });
+}
+
+/// What the polygon and star tools will draw.
+fn shape_settings(ui: &mut egui::Ui, editor: &mut Editor) {
+    let shape = &mut editor.shape;
+    let count = |ui: &mut egui::Ui, label: &str, value: &mut u32| {
+        ui.add(
+            egui::DragValue::new(value)
+                .range(3..=60)
+                .speed(0.1)
+                .prefix(format!("{label}  ")),
+        );
+    };
+    match editor.tool {
+        Tool::Polygon => count(ui, "Sides", &mut shape.sides),
+        Tool::Star => {
+            count(ui, "Points", &mut shape.points);
+            let mut inner = shape.inner * 100.0;
+            if number(ui, "Inner", &mut inner, 5.0..=95.0, 1.0, "%") {
+                shape.inner = inner / 100.0;
+            }
+        }
+        _ => return,
+    }
+    ui.separator();
 }
 
 /// A labelled number that can be typed or dragged.

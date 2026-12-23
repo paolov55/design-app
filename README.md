@@ -10,6 +10,9 @@ cargo run --release -p tandem-app              # empty document
 cargo run --release -p tandem-app -- --sample  # example campaign in three formats
 ```
 
+**File > New from template** (Ctrl+Shift+N, Cmd on macOS) starts from one of the
+designs in `crates/tandem-templates`.
+
 ## How editing works
 
 Every format shows the same layers. The switch at the top left (or **Q**) sets the scope:
@@ -35,6 +38,7 @@ O ellipse, H or Space pan, Z zoom, Ctrl (Cmd on macOS) + Z, C, V, D, Alt+drag to
 | `crates/raster-tools` | Photo editing: framing, adjustments, filters, masks, retouching, layer effects |
 | `crates/design-import` | Reads SVG, PSD and image files made in other software |
 | `crates/tandem-import` | Turns those files into Tandem designs, with artboards as formats |
+| `crates/ai-bridge` | AI access: local MCP server and in-app prompt (see its README) |
 | `assets/fonts` | Bundled fonts (Inter, Poppins, Anton, DM Serif Display; SIL Open Font License) |
 
 ## Tests

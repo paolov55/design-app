@@ -1,11 +1,10 @@
 //! Builds a document from artboards, joining the layers they have in common so
 //! that one edit reaches every format.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use tandem_core::{
-    Asset, Command, Document, FormatId, LayerId, LayerKind, Prop, Props, Scope, Target, Value,
+    Asset, Command, Document, FormatId, LayerId, LayerKind, Prop, Scope, Target, Value,
 };
 
 use crate::convert::{Board, Item};
@@ -72,7 +71,7 @@ fn same_layer(a: &Item, b: &Item) -> bool {
     match a.kind {
         LayerKind::Text => a.props.text.trim() == b.props.text.trim(),
         LayerKind::Image => named || a.image == b.image,
-        LayerKind::Rect | LayerKind::Ellipse => named,
+        LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path => named,
     }
 }
 
@@ -103,7 +102,14 @@ fn merge(boards: &mut [Board]) -> Vec<Shared> {
 struct Builder {
     doc: Document,
     formats: Vec<FormatId>,
-    assets: HashMap<Arc<Vec<u8>>, u64>,
+}
+
+/// The item's picture, ready for the document.
+fn asset(item: &Item) -> Result<Option<Arc<Asset>>, String> {
+    item.image
+        .as_ref()
+        .map(|data| Asset::decode(&item.name, data.to_vec()).map(Arc::new))
+        .transpose()
 }
 
 impl Builder {
@@ -112,51 +118,66 @@ impl Builder {
         Ok(created.first().copied().unwrap_or_default())
     }
 
-    /// The item's properties, with its picture added to the document.
-    fn props(&mut self, item: &Item) -> Result<Props, String> {
-        let mut props = item.props.clone();
-        if let Some(data) = &item.image {
-            let id = match self.assets.get(data) {
-                Some(id) => *id,
-                None => {
-                    // Part of building the new document, before anyone edits it.
-                    let id = self
-                        .doc
-                        .add_asset(Asset::decode(&item.name, data.to_vec())?);
-                    self.assets.insert(data.clone(), id);
-                    id
-                }
-            };
-            props.asset = Some(id);
+    /// Gives one format's version of a layer the look of `item`.
+    fn match_item(
+        &mut self,
+        id: LayerId,
+        format: FormatId,
+        scope: Scope,
+        item: &Item,
+    ) -> Result<(), String> {
+        let Some(layer) = self.doc.layer(id) else {
+            return Ok(());
+        };
+        let Some(scale) = layer.placements.get(&format).map(|p| p.scale) else {
+            return Ok(());
+        };
+        let shown = layer.props(format);
+        let mut wanted = item.props.clone();
+        // Lengths are stored in design units.
+        wanted.font_size /= scale;
+        wanted.stroke_width /= scale;
+        wanted.corner_radius /= scale;
+        for prop in Prop::ALL {
+            // The picture is set when the layer is made; hiding comes last.
+            if matches!(prop, Prop::Asset | Prop::Visible) {
+                continue;
+            }
+            let value = wanted.get(*prop);
+            if !close(&value, &shown.get(*prop)) {
+                self.run(format, scope, Command::Set { id, value })?;
+            }
         }
-        Ok(props)
+        if wanted.visible != shown.visible {
+            let value = Value::Visible(wanted.visible);
+            self.run(format, scope, Command::Set { id, value })?;
+        }
+        Ok(())
     }
 
     fn add(&mut self, shared: &Shared) -> Result<(), String> {
         let single_board = self.formats.len() == 1;
         let (home, item) = shared.first();
         let format = self.formats[home];
-        let props = self.props(item)?;
         // A layer of one artboard is hidden in the other formats.
         let scope = if single_board || shared.count() > 1 {
             Scope::All
         } else {
             Scope::Format
         };
-        let id: LayerId = self.run(
-            format,
-            scope,
-            Command::AddLayer {
+        let rect = item.rect;
+        let name = Some(item.name.clone());
+        let add = match asset(item)? {
+            Some(asset) => Command::AddImage { asset, rect, name },
+            None => Command::AddLayer {
                 kind: item.kind,
-                rect: item.rect,
-                props: Box::new(props.clone()),
-                name: Some(item.name.clone()),
+                rect,
+                props: Box::new(item.props.clone()),
+                name,
             },
-        )?;
-        if scope == Scope::Format && !props.visible {
-            let value = Value::Visible(false);
-            self.run(format, Scope::Format, Command::Set { id, value })?;
-        }
+        };
+        let id: LayerId = self.run(format, scope, add)?;
+        self.match_item(id, format, scope, item)?;
         if item.locked {
             self.run(format, Scope::All, Command::SetLocked { id, locked: true })?;
         }
@@ -175,24 +196,12 @@ impl Builder {
             };
             let rect = other.rect;
             self.run(format, Scope::Format, Command::SetRect { id, rect })?;
-            let mut wanted = self.props(other)?;
-            let Some(layer) = self.doc.layer(id) else {
-                continue;
-            };
-            let Some(scale) = layer.placements.get(&format).map(|p| p.scale) else {
-                continue;
-            };
-            // Lengths are stored in design units.
-            wanted.font_size /= scale;
-            wanted.stroke_width /= scale;
-            wanted.corner_radius /= scale;
-            let shown = layer.props(format);
-            for prop in Prop::ALL {
-                let value = wanted.get(*prop);
-                if !close(&value, &shown.get(*prop)) {
-                    self.run(format, Scope::Format, Command::Set { id, value })?;
-                }
+            if other.image != item.image
+                && let Some(asset) = asset(other)?
+            {
+                self.run(format, Scope::Format, Command::ReplaceImage { id, asset })?;
             }
+            self.match_item(id, format, Scope::Format, other)?;
         }
         Ok(())
     }
@@ -233,11 +242,7 @@ pub(crate) fn document(mut boards: Vec<Board>) -> Result<Document, String> {
     if formats.is_empty() {
         return Err("There is nothing to open in this file.".into());
     }
-    let mut builder = Builder {
-        doc,
-        formats,
-        assets: HashMap::new(),
-    };
+    let mut builder = Builder { doc, formats };
     for shared in merge(&mut boards) {
         builder.add(&shared)?;
     }

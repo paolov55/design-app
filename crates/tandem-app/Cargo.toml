@@ -10,6 +10,7 @@ path = "src/main.rs"
 [dependencies]
 tandem-core = { path = "../tandem-core" }
 tandem-import = { path = "../tandem-import" }
+tandem-templates = { path = "../tandem-templates" }
 eframe.workspace = true
 tiny-skia.workspace = true
 rfd.workspace = true

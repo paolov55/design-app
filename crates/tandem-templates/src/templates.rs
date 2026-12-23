@@ -67,16 +67,16 @@ fn new_arrival() -> Template {
                 .center()
                 .group("label"),
         ],
-        // The card would cover the cub's face on a wide canvas, so the photo
-        // moves left and the card goes to the right.
+        // The card would cover the cub's face on a wide canvas, so there the
+        // photo takes the left side and the card sits beside it.
         tweaks: vec![
-            at("link", "Photo", 0.0, 0.0, 1200.0, 628.0).focal(0.62, 0.4),
-            at("link", "Card", 640.0, 160.0, 520.0, 300.0),
-            at("link", "Label", 668.0, 138.0, 190.0, 44.0),
-            at("link", "Label text", 668.0, 147.0, 190.0, 0.0).size(17.0),
-            at("link", "Title", 668.0, 196.0, 470.0, 0.0).size(42.0),
-            at("link", "Body", 668.0, 262.0, 464.0, 0.0).size(19.0),
-            at("link", "Footer", 668.0, 424.0, 464.0, 0.0).size(15.0),
+            at("link", "Photo", 0.0, 0.0, 720.0, 628.0),
+            at("link", "Card", 680.0, 150.0, 490.0, 330.0),
+            at("link", "Label", 708.0, 128.0, 190.0, 44.0),
+            at("link", "Label text", 708.0, 137.0, 190.0, 0.0).size(17.0),
+            at("link", "Title", 708.0, 196.0, 440.0, 0.0).size(39.0),
+            at("link", "Body", 708.0, 268.0, 436.0, 0.0).size(19.0),
+            at("link", "Footer", 708.0, 438.0, 436.0, 0.0).size(15.0),
         ],
     }
 }

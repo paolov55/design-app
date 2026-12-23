@@ -106,6 +106,7 @@ impl TandemApp {
                     for (keys, what) in [
                         ("Q", "All formats / this format (hold to switch briefly)"),
                         ("V, F, T, R, O", "Move, Format, Text, Rectangle, Ellipse"),
+                        ("A, P, Shift+P, L", "Edit points, Pen, Pencil, Line"),
                         ("H or Space, Z", "Pan, Zoom"),
                         ("Ctrl+Z, Ctrl+Shift+Z", "Undo, redo"),
                         ("Ctrl+C, X, V, D", "Copy, cut, paste, duplicate"),
@@ -116,6 +117,7 @@ impl TandemApp {
                         ("N, Shift+N", "Next, previous format"),
                         ("Ctrl+0, Ctrl+1", "Fit all, actual size"),
                         ("Tab", "Show or hide panels"),
+                        ("Ctrl+Shift+N", "New from template"),
                         ("Ctrl+Shift+E", "Export all formats"),
                     ] {
                         ui.label(keys);

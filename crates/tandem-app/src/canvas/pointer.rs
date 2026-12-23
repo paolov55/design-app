@@ -46,6 +46,9 @@ impl Canvas {
             }
             ui.ctx().request_repaint();
         }
+        if response.double_clicked() {
+            self.double_click_vector(editor, pos);
+        }
         if response.double_clicked()
             && editor.tool == Tool::Move
             && let Some((format, x, y)) = self.format_at(&editor.doc, pos)
@@ -89,6 +92,9 @@ impl Canvas {
                 } else {
                     editor.say("Draw inside a format.");
                 }
+            }
+            Tool::Node | Tool::Pen | Tool::Line | Tool::Pencil | Tool::Polygon | Tool::Star => {
+                self.begin_vector(editor, pos, modifiers)
             }
             Tool::Move | Tool::Image | Tool::Hand => self.begin_move(editor, pos, under, modifiers),
         }
@@ -380,6 +386,7 @@ impl Canvas {
                     editor.selection = selected;
                 }
             }
+            Drag::Vector => self.update_vector(editor, pos, modifiers),
             Drag::Create { .. } | Drag::NewFormat { .. } | Drag::ZoomBox { .. } | Drag::None => {}
         }
         self.drag = drag;
@@ -427,6 +434,7 @@ impl Canvas {
                     self.fit(target);
                 }
             }
+            Drag::Vector => self.end_vector(editor, pos, modifiers),
             _ => {}
         }
         editor.commit();

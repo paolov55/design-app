@@ -36,6 +36,23 @@ struct Size {
     scale: f32,
 }
 
+/// A little shape right next to another shape is part of the same drawing
+/// (steam over a cup, rays around a sun).
+fn small_part(ctx: &Ctx<'_>, i: usize, r: Rect, other: usize, o: Rect) -> bool {
+    let canvas = &ctx.design.format;
+    let short = canvas.width.min(canvas.height);
+    let shape = |i: usize| matches!(ctx.el(i).kind, ElementKind::Shape);
+    let gap = (o.x - r.right())
+        .max(r.x - o.right())
+        .max(o.y - r.bottom())
+        .max(r.y - o.bottom());
+    shape(i)
+        && shape(other)
+        && r.w.max(r.h) <= 0.15 * short
+        && r.area() < 0.015 * canvas.width * canvas.height
+        && gap <= 0.06 * short
+}
+
 /// Groups elements that overlap noticeably or share a group name.
 pub(crate) fn cluster(ctx: &Ctx<'_>, items: &[usize]) -> Vec<Vec<usize>> {
     let mut parent: Vec<usize> = (0..items.len()).collect();
@@ -51,7 +68,12 @@ pub(crate) fn cluster(ctx: &Ctx<'_>, items: &[usize]) -> Vec<Vec<usize>> {
             let (ra, rb) = (ctx.bounds(items[a]), ctx.bounds(items[b]));
             let same_group = ctx.el(items[a]).group.is_some()
                 && ctx.el(items[a]).group == ctx.el(items[b]).group;
-            if same_group || ra.intersection_area(&rb) > 0.2 * ra.area().min(rb.area()) {
+            let part = |i: usize, r: Rect, o: usize, other: Rect| small_part(ctx, i, r, o, other);
+            if same_group
+                || ra.intersection_area(&rb) > 0.2 * ra.area().min(rb.area())
+                || part(items[a], ra, items[b], rb)
+                || part(items[b], rb, items[a], ra)
+            {
                 let (x, y) = (root(&mut parent, a), root(&mut parent, b));
                 parent[x] = y;
             }
@@ -463,7 +485,9 @@ fn solve(ctx: &Ctx<'_>, region: &Region<'_>, slots: &mut [Option<Slot>]) -> bool
         }
         let left = b.x - src.x;
         let right = src.right() - b.right();
-        let x = if (left - right).abs() <= 0.04 * src.w {
+        // Something well clear of both sides is placed from the middle.
+        let afloat = left.min(right) > 0.15 * src.w;
+        let x = if afloat || (left - right).abs() <= 0.04 * src.w {
             dst.cx() - w / 2.0 + (b.cx() - src.cx()) * s
         } else if left < right {
             dst.x + left * s

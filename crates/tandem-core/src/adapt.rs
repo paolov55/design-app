@@ -1,9 +1,20 @@
-//! Places an element of one format into another one.
+//! Automatic layout.
 //!
-//! This is the single entry point for automatic layout, so a smarter engine can
-//! replace it without touching the document model.
+//! [`layout`] adapts a whole format at once with the `layout-adapt` engine and is
+//! used when a format or a layer is added and on "Reset to shared". [`adapt`]
+//! maps one rectangle by its distance to the edges, for edits that carry an
+//! explicit position over (apply to all, paste, resizing a format).
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
+use layout_adapt as engine;
 
 use crate::geom::Rect;
+use crate::model::{Document, Format, FormatId, LayerId, LayerKind};
+use crate::presets::safe_insets;
+use crate::props::{Overrides, Props, TextAlign};
+use crate::text::TextEngine;
 
 /// Size of one design unit: a 1080 px short side is the reference.
 pub fn unit(size: (f32, f32)) -> f32 {
@@ -16,6 +27,182 @@ pub fn adapt(rect: Rect, from: (f32, f32), to: (f32, f32)) -> (Rect, f32) {
     let (x, w) = axis(rect.x, rect.w, from.0, to.0, s);
     let (y, h) = axis(rect.y, rect.h, from.1, to.1, s);
     (Rect::new(x, y, w, h), s)
+}
+
+/// Where the engine puts one layer.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Laid {
+    pub rect: Rect,
+    /// Pixels per design unit, as in `Placement::scale`.
+    pub scale: f32,
+}
+
+thread_local! {
+    // Loading the fonts is slow, so one engine serves every call on a thread.
+    static SHAPER: RefCell<Option<TextEngine>> = const { RefCell::new(None) };
+}
+
+struct Shaper;
+
+fn with_text<T>(f: impl FnOnce(&mut TextEngine) -> T) -> T {
+    SHAPER.with(|s| f(s.borrow_mut().get_or_insert_with(TextEngine::new)))
+}
+
+/// The properties that decide how text wraps, packed into the engine's key.
+fn style_key(p: &Props) -> String {
+    format!("{}\n{}\n{}", p.font_family, p.bold, p.italic)
+}
+
+fn measured(spec: &engine::TextSpec, content: &str) -> Props {
+    let mut parts = spec.style_key.split('\n');
+    Props {
+        text: content.into(),
+        font_family: parts.next().unwrap_or_default().into(),
+        bold: parts.next() == Some("true"),
+        italic: parts.next() == Some("true"),
+        line_height: spec.line_height,
+        ..Props::default()
+    }
+}
+
+impl engine::TextMeasurer for Shaper {
+    fn line_count(&self, spec: &engine::TextSpec, font_size: f32, max_width: f32) -> usize {
+        let props = measured(spec, &spec.content);
+        // Half a pixel of slack keeps rounding from adding a line.
+        let height = with_text(|t| t.height(&props, font_size, max_width + 0.5));
+        (height / (font_size * spec.line_height).max(1.0))
+            .round()
+            .max(1.0) as usize
+    }
+
+    fn longest_word_width(&self, spec: &engine::TextSpec, font_size: f32) -> f32 {
+        spec.content
+            .split_whitespace()
+            .filter_map(|word| {
+                let props = measured(spec, word);
+                with_text(|t| t.path(&props, font_size, 100_000.0)).map(|p| p.bounds().right())
+            })
+            .fold(0.0, f32::max)
+    }
+}
+
+fn engine_format(f: &Format) -> engine::Format {
+    engine::Format::new(
+        f.id.to_string(),
+        f.name.clone(),
+        f.width as f32,
+        f.height as f32,
+    )
+    .with_safe(safe_insets(&f.name, f.width, f.height))
+}
+
+/// A picture with transparency that is small on the canvas is treated as a logo,
+/// which is never cropped.
+fn is_logo(doc: &Document, asset: u64, rect: Rect, canvas: (f32, f32)) -> bool {
+    let small = rect.w * rect.h < 0.08 * canvas.0 * canvas.1;
+    small
+        && doc.asset(asset).is_some_and(|a| {
+            a.mips
+                .last()
+                .is_some_and(|m| m.pixels().iter().any(|p| p.alpha() < 250))
+        })
+}
+
+/// Lays the layers shown in format `source` out in format `target`, leaving out
+/// `without`. Layers that are hidden or missing in `source` are not returned.
+pub(crate) fn layout(
+    doc: &Document,
+    source: FormatId,
+    target: &Format,
+    without: Option<LayerId>,
+) -> BTreeMap<LayerId, Laid> {
+    let Some(from) = doc.format(source) else {
+        return BTreeMap::new();
+    };
+    let mut ids = Vec::new();
+    let mut scales = Vec::new();
+    let mut elements = Vec::new();
+    for layer in &doc.layers {
+        let Some(placement) = layer.placements.get(&source) else {
+            continue;
+        };
+        let props = layer.props(source);
+        if Some(layer.id) == without || !props.visible {
+            continue;
+        }
+        let p = placement.rect;
+        let mut rect = engine::Rect::new(p.x, p.y, p.w, p.h);
+        let kind = match (layer.kind, props.asset) {
+            (LayerKind::Text, _) => {
+                let size = (props.font_size * placement.scale).max(1.0);
+                // A text box is as tall as its lines, whatever was stored.
+                rect.h = with_text(|t| t.height(&props, size, p.w));
+                let mut spec = engine::TextSpec::new(props.text.clone(), size);
+                spec.line_height = props.line_height.clamp(0.5, 4.0);
+                spec.align = match props.align {
+                    TextAlign::Left => engine::TextAlign::Left,
+                    TextAlign::Center => engine::TextAlign::Center,
+                    TextAlign::Right => engine::TextAlign::Right,
+                };
+                spec.style_key = style_key(&props);
+                engine::ElementKind::Text(spec)
+            }
+            (LayerKind::Image, Some(asset)) => {
+                if is_logo(doc, asset, p, from.size()) {
+                    engine::ElementKind::Logo
+                } else {
+                    engine::ElementKind::Image(engine::ImageSpec {
+                        natural_size: doc
+                            .asset(asset)
+                            .map(|a| (a.width() as f32, a.height() as f32)),
+                        ..engine::ImageSpec::default()
+                    })
+                }
+            }
+            _ => engine::ElementKind::Shape,
+        };
+        ids.push(layer.id);
+        scales.push(placement.scale);
+        elements.push(engine::Element::new(layer.id.to_string(), rect, kind));
+    }
+    let design = engine::Design {
+        format: engine_format(from),
+        elements,
+    };
+    let options = engine::Options {
+        measurer: &Shaper,
+        overrides: None,
+    };
+    let adapted = engine::adapt_with(&design, &engine_format(target), options);
+    ids.into_iter()
+        .zip(scales)
+        .zip(adapted.placements)
+        .filter_map(|((id, scale), p)| {
+            let r = p.rect;
+            let ok = [r.x, r.y, r.w, r.h, p.scale].iter().all(|v| v.is_finite());
+            ok.then(|| {
+                let rect = Rect::new(r.x, r.y, r.w, r.h);
+                (
+                    id,
+                    Laid {
+                        rect,
+                        scale: scale * p.scale,
+                    },
+                )
+            })
+        })
+        .collect()
+}
+
+impl Laid {
+    pub(crate) fn placement(self) -> crate::model::Placement {
+        crate::model::Placement {
+            rect: self.rect,
+            scale: self.scale,
+            custom: false,
+            overrides: Overrides::default(),
+        }
+    }
 }
 
 fn axis(pos: f32, len: f32, from: f32, to: f32, s: f32) -> (f32, f32) {
