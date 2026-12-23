@@ -1,0 +1,1131 @@
+//! Retouching tools: clone stamp, healing, spot healing, content-aware fill, smudge and red eye.
+//!
+//! Every tool is deterministic, so cached renders stay valid. Positions and distances are
+//! full-resolution source pixels.
+
+use serde::{Deserialize, Serialize};
+
+use crate::geom::Point;
+use crate::image::{Image, Mask, to_u8};
+use crate::mask::MaskSpec;
+use crate::paint::Stroke;
+use crate::select;
+
+fn ten() -> f32 {
+    10.0
+}
+
+fn half() -> f32 {
+    0.5
+}
+
+/// In JSON: `{"type": "spot_healing", "stroke": {...}}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Retouch {
+    /// Paints a copy of another area. Each painted position samples at `position + offset`.
+    CloneStamp { stroke: Stroke, offset: Point },
+    /// Healing Brush: the texture at `position + offset`, matched to the colour and light around
+    /// the stroke.
+    Healing { stroke: Stroke, offset: Point },
+    /// Spot Healing Brush: like healing, choosing the source patch automatically.
+    SpotHealing { stroke: Stroke },
+    /// Replaces the region with texture synthesised from its surroundings.
+    ContentAwareFill { region: MaskSpec },
+    /// Drags colours along the stroke. `strength` 0..1.
+    Smudge {
+        stroke: Stroke,
+        #[serde(default = "half")]
+        strength: f32,
+    },
+    /// Turns the red of a flash-lit pupil into a dark neutral inside the circle.
+    RedEye {
+        center: Point,
+        #[serde(default = "ten")]
+        radius: f32,
+    },
+}
+
+impl Retouch {
+    /// Applies the tool to `input`; `source` is the untouched picture at the same size, and
+    /// `scale` its size relative to full resolution.
+    pub fn apply(&self, input: &Image, source: &Image, scale: f32) -> Image {
+        let mut out = input.clone();
+        if input.is_empty() {
+            return out;
+        }
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        match self {
+            Retouch::CloneStamp { stroke, offset } => {
+                clone_stamp(input, &mut out, stroke, *offset, scale)
+            }
+            Retouch::Healing { stroke, offset } => healing(input, &mut out, stroke, *offset, scale),
+            Retouch::SpotHealing { stroke } => spot_healing(input, &mut out, stroke, scale),
+            Retouch::ContentAwareFill { region } => {
+                content_aware_fill(input, &mut out, source, region, scale)
+            }
+            Retouch::Smudge { stroke, strength } => {
+                smudge(input, &mut out, stroke, *strength, scale)
+            }
+            Retouch::RedEye { center, radius } => red_eye(input, &mut out, *center, *radius, scale),
+        }
+        out
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shared helpers
+// ---------------------------------------------------------------------------------------------
+
+/// A rectangle of pixels inside the image.
+#[derive(Debug, Clone, Copy)]
+struct Area {
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+}
+
+impl Area {
+    /// The part of `x0..x1` x `y0..y1` that lies on the image.
+    fn clipped(x0: f32, y0: f32, x1: f32, y1: f32, image: &Image) -> Option<Area> {
+        let cx = |v: f32| v.clamp(0.0, image.width as f32);
+        let cy = |v: f32| v.clamp(0.0, image.height as f32);
+        let (x0, y0) = (cx(x0.floor()) as u32, cy(y0.floor()) as u32);
+        let (x1, y1) = (cx(x1.ceil()) as u32, cy(y1.ceil()) as u32);
+        (x1 > x0 && y1 > y0).then(|| Area {
+            x: x0,
+            y: y0,
+            w: x1 - x0,
+            h: y1 - y0,
+        })
+    }
+
+    fn len(&self) -> usize {
+        self.w as usize * self.h as usize
+    }
+
+    /// Image coordinates of the `i`-th pixel of the area.
+    fn at(&self, i: usize) -> (u32, u32) {
+        (
+            self.x + (i % self.w as usize) as u32,
+            self.y + (i / self.w as usize) as u32,
+        )
+    }
+}
+
+/// Removes non-finite and absurd values so no input can hang or crash a tool.
+fn sanitize(stroke: &Stroke, image: &Image, scale: f32) -> Stroke {
+    let finite = |v: f32, or: f32| if v.is_finite() { v } else { or };
+    let mut s = stroke.clone();
+    let b = &mut s.brush;
+    b.size = finite(b.size, 40.0).clamp(0.0, 20_000.0);
+    b.hardness = finite(b.hardness, 0.8).clamp(0.0, 1.0);
+    b.opacity = finite(b.opacity, 1.0).clamp(0.0, 1.0);
+    b.flow = finite(b.flow, 1.0).clamp(0.0, 1.0);
+    b.spacing = finite(b.spacing, 0.1);
+    let (fw, fh) = (
+        image.width as f32 / scale + b.size,
+        image.height as f32 / scale + b.size,
+    );
+    s.points.retain(|p| p.x.is_finite() && p.y.is_finite());
+    for p in &mut s.points {
+        p.x = p.x.clamp(-fw, 2.0 * fw);
+        p.y = p.y.clamp(-fh, 2.0 * fh);
+        p.pressure = finite(p.pressure, 1.0);
+    }
+    s
+}
+
+/// The box around a stroke (grown by `pad` pixels) and the stroke's coverage inside it.
+/// `None` if the stroke touches nothing.
+fn stroke_area(stroke: &Stroke, image: &Image, scale: f32, pad: f32) -> Option<(Area, Mask)> {
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for d in stroke.dabs(scale) {
+        let r = d.radius + 1.0;
+        x0 = x0.min(d.center.x - r);
+        y0 = y0.min(d.center.y - r);
+        x1 = x1.max(d.center.x + r);
+        y1 = y1.max(d.center.y + r);
+    }
+    if x1 < x0 {
+        return None;
+    }
+    let area = Area::clipped(x0 - pad, y0 - pad, x1 + pad, y1 + pad, image)?;
+    let mut local = stroke.clone();
+    for p in &mut local.points {
+        p.x -= area.x as f32 / scale;
+        p.y -= area.y as f32 / scale;
+    }
+    let coverage = local.coverage(area.w, area.h, scale);
+    coverage
+        .data
+        .iter()
+        .any(|&v| v > 0)
+        .then_some((area, coverage))
+}
+
+type Rgba = [f32; 4];
+
+/// Straight 8-bit pixel to premultiplied floats on a 0..255 scale.
+#[inline]
+fn premultiply(p: [u8; 4]) -> Rgba {
+    let a = p[3] as f32 / 255.0;
+    [
+        p[0] as f32 * a,
+        p[1] as f32 * a,
+        p[2] as f32 * a,
+        p[3] as f32,
+    ]
+}
+
+#[inline]
+fn unpremultiply(c: Rgba) -> [u8; 4] {
+    if c[3] < 0.5 {
+        return [0; 4];
+    }
+    let k = 255.0 / c[3];
+    [
+        to_u8(c[0] * k),
+        to_u8(c[1] * k),
+        to_u8(c[2] * k),
+        to_u8(c[3]),
+    ]
+}
+
+#[inline]
+fn lerp(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+/// Writes `value` over the pixel, weighted by `t`.
+fn mix_into(out: &mut Image, x: u32, y: u32, value: Rgba, t: f32) {
+    if t > 0.0 {
+        let mixed = lerp(premultiply(out.pixel(x, y)), value, t.min(1.0));
+        out.set_pixel(x, y, unpremultiply(mixed));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Laplace solver
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Cell {
+    /// To be solved for.
+    Free,
+    /// A boundary value.
+    Fixed,
+    /// Not part of the problem.
+    Outside,
+}
+
+/// Fills the free cells with the smooth surface that meets the fixed ones: solves coarse to fine,
+/// relaxing each level from the one above, so large regions converge quickly.
+fn solve_laplace<const C: usize>(w: usize, h: usize, cells: &[Cell], values: &mut [[f32; C]]) {
+    if !cells.contains(&Cell::Free) {
+        return;
+    }
+    let fixed = cells.iter().filter(|&&c| c == Cell::Fixed).count();
+    if fixed == 0 {
+        for (v, &c) in values.iter_mut().zip(cells) {
+            if c == Cell::Free {
+                *v = [0.0; C];
+            }
+        }
+        return;
+    }
+    if w > 4 || h > 4 {
+        let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+        let mut coarse_cells = vec![Cell::Outside; cw * ch];
+        let mut coarse = vec![[0.0; C]; cw * ch];
+        for cy in 0..ch {
+            for cx in 0..cw {
+                let mut sum = [0.0; C];
+                let mut n = 0.0;
+                let mut free = false;
+                for y in cy * 2..(cy * 2 + 2).min(h) {
+                    for x in cx * 2..(cx * 2 + 2).min(w) {
+                        match cells[y * w + x] {
+                            Cell::Fixed => {
+                                for k in 0..C {
+                                    sum[k] += values[y * w + x][k];
+                                }
+                                n += 1.0;
+                            }
+                            Cell::Free => free = true,
+                            Cell::Outside => {}
+                        }
+                    }
+                }
+                let i = cy * cw + cx;
+                if n > 0.0 {
+                    coarse_cells[i] = Cell::Fixed;
+                    coarse[i] = sum.map(|v| v / n);
+                } else if free {
+                    coarse_cells[i] = Cell::Free;
+                }
+            }
+        }
+        solve_laplace(cw, ch, &coarse_cells, &mut coarse);
+        for y in 0..h {
+            for x in 0..w {
+                if cells[y * w + x] != Cell::Free {
+                    continue;
+                }
+                // Bilinear from the coarse grid, skipping cells that carry no value.
+                let (fx, fy) = ((x as f32 - 0.5) / 2.0, (y as f32 - 0.5) / 2.0);
+                let (x0, y0) = (fx.floor(), fy.floor());
+                let (tx, ty) = (fx - x0, fy - y0);
+                let mut sum = [0.0; C];
+                let mut total = 0.0;
+                let taps = [
+                    (0, 0, (1.0 - tx) * (1.0 - ty)),
+                    (1, 0, tx * (1.0 - ty)),
+                    (0, 1, (1.0 - tx) * ty),
+                    (1, 1, tx * ty),
+                ];
+                for (dx, dy, weight) in taps {
+                    let cx = (x0 as i64 + dx).clamp(0, cw as i64 - 1) as usize;
+                    let cy = (y0 as i64 + dy).clamp(0, ch as i64 - 1) as usize;
+                    let i = cy * cw + cx;
+                    if coarse_cells[i] != Cell::Outside {
+                        for k in 0..C {
+                            sum[k] += coarse[i][k] * weight;
+                        }
+                        total += weight;
+                    }
+                }
+                values[y * w + x] = if total > 0.0 {
+                    sum.map(|v| v / total)
+                } else {
+                    coarse[(y / 2) * cw + x / 2]
+                };
+            }
+        }
+    } else {
+        let mut mean = [0.0; C];
+        for (v, _) in values.iter().zip(cells).filter(|(_, c)| **c == Cell::Fixed) {
+            for k in 0..C {
+                mean[k] += v[k] / fixed as f32;
+            }
+        }
+        for (v, &c) in values.iter_mut().zip(cells) {
+            if c == Cell::Free {
+                *v = mean;
+            }
+        }
+    }
+    const OMEGA: f32 = 1.6;
+    for _ in 0..24 {
+        for y in 0..h {
+            for x in 0..w {
+                let i = y * w + x;
+                if cells[i] != Cell::Free {
+                    continue;
+                }
+                let mut sum = [0.0; C];
+                let mut n = 0.0;
+                let mut add = |j: usize| {
+                    if cells[j] != Cell::Outside {
+                        for k in 0..C {
+                            sum[k] += values[j][k];
+                        }
+                        n += 1.0;
+                    }
+                };
+                if x > 0 {
+                    add(i - 1);
+                }
+                if x + 1 < w {
+                    add(i + 1);
+                }
+                if y > 0 {
+                    add(i - w);
+                }
+                if y + 1 < h {
+                    add(i + w);
+                }
+                if n > 0.0 {
+                    for k in 0..C {
+                        values[i][k] += OMEGA * (sum[k] / n - values[i][k]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Clone and heal
+// ---------------------------------------------------------------------------------------------
+
+/// The source pixel for `(x, y)` shifted by `off`, or `None` if it falls outside the image.
+fn sample_at(image: &Image, x: u32, y: u32, off: Point) -> Option<[u8; 4]> {
+    let (sx, sy) = (x as f32 + 0.5 + off.x, y as f32 + 0.5 + off.y);
+    (sx >= 0.0 && sy >= 0.0 && sx < image.width as f32 && sy < image.height as f32)
+        .then(|| image.sample(sx, sy))
+}
+
+fn scaled_offset(offset: Point, scale: f32) -> Option<Point> {
+    // Far beyond any image, but still safe to do pixel arithmetic with.
+    let limit = (1 << 24) as f32;
+    let scaled = |v: f32| (v * scale).clamp(-limit, limit);
+    (offset.x.is_finite() && offset.y.is_finite())
+        .then(|| Point::new(scaled(offset.x), scaled(offset.y)))
+}
+
+fn clone_stamp(input: &Image, out: &mut Image, stroke: &Stroke, offset: Point, scale: f32) {
+    let Some(off) = scaled_offset(offset, scale) else {
+        return;
+    };
+    let stroke = sanitize(stroke, input, scale);
+    let Some((area, cover)) = stroke_area(&stroke, input, scale, 0.0) else {
+        return;
+    };
+    for (i, &v) in cover.data.iter().enumerate() {
+        let (x, y) = area.at(i);
+        if v > 0
+            && let Some(s) = sample_at(input, x, y, off)
+        {
+            mix_into(out, x, y, premultiply(s), v as f32 / 255.0);
+        }
+    }
+}
+
+/// Blends the texture at `off` into the covered pixels, correcting it with a membrane that equals
+/// the difference between destination and source all around the edge.
+fn heal_area(input: &Image, out: &mut Image, area: Area, cover: &Mask, off: Point) {
+    let (w, h) = (area.w as usize, area.h as usize);
+    let mut cells = vec![Cell::Outside; area.len()];
+    let mut diff = vec![[0.0f32; 3]; area.len()];
+    let source = |x: u32, y: u32| input.sample(x as f32 + 0.5 + off.x, y as f32 + 0.5 + off.y);
+    for i in 0..area.len() {
+        if cover.data[i] > 0 {
+            cells[i] = Cell::Free;
+            continue;
+        }
+        let (lx, ly) = (i % w, i / w);
+        let edge = (lx > 0 && cover.data[i - 1] > 0)
+            || (lx + 1 < w && cover.data[i + 1] > 0)
+            || (ly > 0 && cover.data[i - w] > 0)
+            || (ly + 1 < h && cover.data[i + w] > 0);
+        if !edge {
+            continue;
+        }
+        let (x, y) = area.at(i);
+        let (d, s) = (input.pixel(x, y), source(x, y));
+        if d[3] > 0 && s[3] > 0 {
+            cells[i] = Cell::Fixed;
+            diff[i] = std::array::from_fn(|c| d[c] as f32 - s[c] as f32);
+        }
+    }
+    solve_laplace(w, h, &cells, &mut diff);
+    for i in 0..area.len() {
+        if cover.data[i] == 0 {
+            continue;
+        }
+        let (x, y) = area.at(i);
+        let (mut p, s) = (input.pixel(x, y), source(x, y));
+        if s[3] == 0 {
+            continue;
+        }
+        let t = cover.data[i] as f32 / 255.0;
+        for c in 0..3 {
+            let healed = (s[c] as f32 + diff[i][c]).clamp(0.0, 255.0);
+            p[c] = to_u8(p[c] as f32 + (healed - p[c] as f32) * t);
+        }
+        out.set_pixel(x, y, p);
+    }
+}
+
+fn healing(input: &Image, out: &mut Image, stroke: &Stroke, offset: Point, scale: f32) {
+    let Some(off) = scaled_offset(offset, scale) else {
+        return;
+    };
+    let stroke = sanitize(stroke, input, scale);
+    // Padding so the area holds the boundary ring.
+    let Some((area, cover)) = stroke_area(&stroke, input, scale, 2.0) else {
+        return;
+    };
+    heal_area(input, out, area, &cover, off);
+}
+
+/// Picks the offset whose surroundings look most like those of the covered area, among patches
+/// that do not overlap it. `None` if there is no room for one.
+fn best_patch(
+    input: &Image,
+    area: Area,
+    cover: &Mask,
+    ring_width: f32,
+    brush_px: f32,
+) -> Option<Point> {
+    let data = cover
+        .data
+        .iter()
+        .map(|&v| if v > 0 { 255 } else { 0 })
+        .collect();
+    let inside = Mask {
+        width: area.w,
+        height: area.h,
+        data,
+    };
+    let dist = select::distance_transform(&inside);
+    let mut interior = Vec::new();
+    let mut ring = Vec::new();
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+    for (i, &d) in dist.iter().enumerate() {
+        let (x, y) = area.at(i);
+        if inside.data[i] > 0 {
+            interior.push((x, y));
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x + 1);
+            y1 = y1.max(y + 1);
+        } else if d <= ring_width && input.pixel(x, y)[3] > 0 {
+            ring.push((x, y));
+        }
+    }
+    if interior.is_empty() || ring.is_empty() {
+        return None;
+    }
+    let thin = |v: &[(u32, u32)], n: usize| -> Vec<(u32, u32)> {
+        v.iter().step_by(v.len() / n + 1).copied().collect()
+    };
+    let ring = thin(&ring, 700);
+    let samples = thin(&interior, 300);
+    let covered = |x: i64, y: i64| {
+        let (lx, ly) = (x - area.x as i64, y - area.y as i64);
+        lx >= 0
+            && ly >= 0
+            && lx < area.w as i64
+            && ly < area.h as i64
+            && inside.data[(ly * area.w as i64 + lx) as usize] > 0
+    };
+
+    // Lower is better; `None` if the patch leaves the image or has too little to compare.
+    let score = |ox: i64, oy: i64| -> Option<f32> {
+        let fits = x0 as i64 + ox >= 0
+            && y0 as i64 + oy >= 0
+            && x1 as i64 + ox <= input.width as i64
+            && y1 as i64 + oy <= input.height as i64;
+        if !fits
+            || samples
+                .iter()
+                .any(|&(x, y)| covered(x as i64 + ox, y as i64 + oy))
+        {
+            return None;
+        }
+        // How well the surroundings match, forgiving a constant shift that healing removes.
+        let (mut sum, mut sq, mut src_sum, mut src_sq) = ([0.0f32; 3], 0.0, [0.0f32; 3], 0.0);
+        let mut n = 0.0;
+        for &(x, y) in &ring {
+            let (sx, sy) = (x as i64 + ox, y as i64 + oy);
+            if sx < 0
+                || sy < 0
+                || sx >= input.width as i64
+                || sy >= input.height as i64
+                || covered(sx, sy)
+            {
+                continue;
+            }
+            let (d, s) = (input.pixel(x, y), input.pixel(sx as u32, sy as u32));
+            for c in 0..3 {
+                let e = d[c] as f32 - s[c] as f32;
+                sum[c] += e;
+                sq += e * e;
+                src_sum[c] += s[c] as f32;
+                src_sq += (s[c] as f32).powi(2);
+            }
+            n += 1.0;
+        }
+        if n < ring.len() as f32 * 0.4 {
+            return None;
+        }
+        let shift: f32 = sum.iter().map(|v| (v / n).powi(2)).sum();
+        let mismatch = sq / n - shift;
+        // Penalise patches that hold something their own surroundings do not.
+        let mean = src_sum.map(|v| v / n);
+        let around = src_sq / n - mean.iter().map(|v| v * v).sum::<f32>();
+        let within = samples
+            .iter()
+            .map(|&(x, y)| {
+                let s = input.pixel((x as i64 + ox) as u32, (y as i64 + oy) as u32);
+                (0..3).map(|c| (s[c] as f32 - mean[c]).powi(2)).sum::<f32>()
+            })
+            .sum::<f32>()
+            / samples.len() as f32;
+        let distance = (ox as f32).hypot(oy as f32);
+        Some(mismatch + 0.25 * shift + 0.5 * (within - around).max(0.0) + distance * 0.01)
+    };
+    // The sampled overlap test can miss a corner, so winners are checked pixel by pixel.
+    let clear = |ox: i64, oy: i64| {
+        !interior
+            .iter()
+            .any(|&(x, y)| covered(x as i64 + ox, y as i64 + oy))
+    };
+
+    // A coarse grid of offsets, then every offset around the most promising ones.
+    let long = (x1 - x0).max(y1 - y0) as f32 + ring_width;
+    let reach = (long * 2.5)
+        .max((brush_px + ring_width) * 3.0)
+        .min(input.width.max(input.height) as f32);
+    let step = ((reach / 20.0).ceil() as i64).max(1);
+    let mut found: Vec<(f32, i64, i64)> = Vec::new();
+    for gy in -20..=20 {
+        for gx in -20..=20 {
+            let (ox, oy) = (gx * step, gy * step);
+            if let Some(v) = score(ox, oy) {
+                found.push((v, ox, oy));
+            }
+        }
+    }
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut best: Option<(f32, i64, i64)> = None;
+    let around = (step - 1).clamp(0, 12);
+    for &(value, gx, gy) in found.iter().take(12) {
+        let fine =
+            (-around..=around).flat_map(|dy| (-around..=around).map(move |dx| (gx + dx, gy + dy)));
+        for (ox, oy) in fine {
+            let v = if (ox, oy) == (gx, gy) {
+                Some(value)
+            } else {
+                score(ox, oy)
+            };
+            if let Some(v) = v
+                && best.is_none_or(|b| v < b.0)
+                && clear(ox, oy)
+            {
+                best = Some((v, ox, oy));
+            }
+        }
+    }
+    best.map(|(_, ox, oy)| Point::new(ox as f32, oy as f32))
+}
+
+fn spot_healing(input: &Image, out: &mut Image, stroke: &Stroke, scale: f32) {
+    let stroke = sanitize(stroke, input, scale);
+    let brush_px = (stroke.brush.size * scale).max(1.0);
+    let ring = (brush_px / 6.0).clamp(2.0, 12.0);
+    let Some((area, cover)) = stroke_area(&stroke, input, scale, ring + 2.0) else {
+        return;
+    };
+    match best_patch(input, area, &cover, ring, brush_px) {
+        Some(off) => heal_area(input, out, area, &cover, off),
+        // Nowhere to copy from as a whole: build the fill piece by piece.
+        None => {
+            let mut hole = Mask::new(input.width, input.height);
+            for (i, &v) in cover.data.iter().enumerate() {
+                let (x, y) = area.at(i);
+                hole.set(x, y, v);
+            }
+            fill_hole(input, out, &hole);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Content-aware fill (multiscale PatchMatch)
+// ---------------------------------------------------------------------------------------------
+
+/// Patch radius; patches are 7x7.
+const R: usize = 3;
+const NONE: u32 = u32::MAX;
+
+struct Level {
+    w: usize,
+    h: usize,
+    color: Vec<Rgba>,
+    hole: Vec<bool>,
+}
+
+impl Level {
+    /// Halves the level; a pixel is a hole if any of its four is.
+    fn halved(&self) -> Level {
+        let (w, h) = (self.w.div_ceil(2), self.h.div_ceil(2));
+        let mut color = vec![[0.0; 4]; w * h];
+        let mut hole = vec![false; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let (mut known, mut all, mut n_known, mut n) = ([0.0; 4], [0.0; 4], 0.0, 0.0);
+                for sy in y * 2..(y * 2 + 2).min(self.h) {
+                    for sx in x * 2..(x * 2 + 2).min(self.w) {
+                        let i = sy * self.w + sx;
+                        for c in 0..4 {
+                            all[c] += self.color[i][c];
+                        }
+                        n += 1.0;
+                        if self.hole[i] {
+                            hole[y * w + x] = true;
+                        } else {
+                            for c in 0..4 {
+                                known[c] += self.color[i][c];
+                            }
+                            n_known += 1.0;
+                        }
+                    }
+                }
+                color[y * w + x] = if n_known > 0.0 {
+                    known.map(|v| v / n_known)
+                } else {
+                    all.map(|v| v / n)
+                };
+            }
+        }
+        Level { w, h, color, hole }
+    }
+
+    /// Longest side of the box around the hole.
+    fn hole_extent(&self) -> usize {
+        let (mut x0, mut y0, mut x1, mut y1) = (self.w, self.h, 0, 0);
+        for (i, _) in self.hole.iter().enumerate().filter(|(_, h)| **h) {
+            let (x, y) = (i % self.w, i / self.w);
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x + 1);
+            y1 = y1.max(y + 1);
+        }
+        x1.saturating_sub(x0).max(y1.saturating_sub(y0))
+    }
+
+    /// Smooth fill of the hole from its edges.
+    fn diffuse(&mut self) {
+        let cells: Vec<Cell> = self
+            .hole
+            .iter()
+            .map(|&h| if h { Cell::Free } else { Cell::Fixed })
+            .collect();
+        solve_laplace(self.w, self.h, &cells, &mut self.color);
+    }
+
+    /// Counts hole pixels in the patch-sized window round each pixel, giving `(valid source
+    /// centres, pixels whose patch touches the hole)`.
+    fn patch_sets(&self) -> (Vec<bool>, Vec<u32>) {
+        let (w, h) = (self.w, self.h);
+        let mut sum = vec![0u32; (w + 1) * (h + 1)];
+        for y in 0..h {
+            let mut row = 0;
+            for x in 0..w {
+                row += self.hole[y * w + x] as u32;
+                sum[(y + 1) * (w + 1) + x + 1] = sum[y * (w + 1) + x + 1] + row;
+            }
+        }
+        let count = |x0: usize, y0: usize, x1: usize, y1: usize| {
+            (sum[y1 * (w + 1) + x1] + sum[y0 * (w + 1) + x0])
+                - (sum[y0 * (w + 1) + x1] + sum[y1 * (w + 1) + x0])
+        };
+        let mut valid = vec![false; w * h];
+        let mut targets = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                let touched = count(
+                    x.saturating_sub(R),
+                    y.saturating_sub(R),
+                    (x + R + 1).min(w),
+                    (y + R + 1).min(h),
+                ) > 0;
+                if touched {
+                    targets.push((y * w + x) as u32);
+                } else if x >= R && y >= R && x + R < w && y + R < h {
+                    valid[y * w + x] = true;
+                }
+            }
+        }
+        (valid, targets)
+    }
+
+    /// Squared difference between the patch round `p` and the source patch round `q`, giving up
+    /// once it reaches `limit`.
+    fn distance(&self, p: usize, q: usize, limit: f32) -> f32 {
+        let (px, py) = ((p % self.w) as isize, (p / self.w) as isize);
+        let (qx, qy) = (q % self.w, q / self.w);
+        let mut total = 0.0;
+        for dy in 0..=2 * R {
+            let ty = (py + dy as isize - R as isize).clamp(0, self.h as isize - 1) as usize;
+            let sy = qy + dy - R;
+            for dx in 0..=2 * R {
+                let tx = (px + dx as isize - R as isize).clamp(0, self.w as isize - 1) as usize;
+                let a = &self.color[ty * self.w + tx];
+                let b = &self.color[sy * self.w + qx + dx - R];
+                for c in 0..4 {
+                    let d = a[c] - b[c];
+                    total += d * d;
+                }
+            }
+            if total >= limit {
+                break;
+            }
+        }
+        total
+    }
+
+    /// Rebuilds hole pixels as the weighted average of what every overlapping patch proposes.
+    fn vote(&mut self, targets: &[u32], field: &[u32], dist: Option<&[f32]>) {
+        // Good matches count far more than poor ones, which keeps the texture sharp.
+        let sigma = dist.map_or(1.0, |d| {
+            let mut v: Vec<f32> = targets.iter().map(|&t| d[t as usize]).collect();
+            if v.is_empty() {
+                return 1.0;
+            }
+            let quarter = v.len() / 4;
+            v.select_nth_unstable_by(quarter, f32::total_cmp)
+                .1
+                .max(500.0)
+        });
+        let mut acc = vec![[0.0f32; 5]; self.w * self.h];
+        for &t in targets {
+            let p = t as usize;
+            let q = field[p] as usize;
+            let weight = dist.map_or(1.0, |d| (-d[p] / (0.5 * sigma)).exp().max(1e-12));
+            let (px, py) = ((p % self.w) as isize, (p / self.w) as isize);
+            let (qx, qy) = ((q % self.w) as isize, (q / self.w) as isize);
+            for dy in -(R as isize)..=R as isize {
+                let ty = py + dy;
+                if ty < 0 || ty >= self.h as isize {
+                    continue;
+                }
+                for dx in -(R as isize)..=R as isize {
+                    let tx = px + dx;
+                    if tx < 0 || tx >= self.w as isize {
+                        continue;
+                    }
+                    let i = ty as usize * self.w + tx as usize;
+                    if !self.hole[i] {
+                        continue;
+                    }
+                    let s = self.color[(qy + dy) as usize * self.w + (qx + dx) as usize];
+                    for c in 0..4 {
+                        acc[i][c] += s[c] * weight;
+                    }
+                    acc[i][4] += weight;
+                }
+            }
+        }
+        for (i, a) in acc.iter().enumerate() {
+            if a[4] > 0.0 {
+                self.color[i] = [a[0] / a[4], a[1] / a[4], a[2] / a[4], a[3] / a[4]];
+            }
+        }
+    }
+}
+
+/// Small deterministic generator (xorshift64*).
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        ((self.0.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 32) as usize) % n.max(1)
+    }
+}
+
+/// One PatchMatch sweep: try the neighbours' matches, then random ones ever closer to the best.
+fn sweep(
+    level: &Level,
+    targets: &[u32],
+    valid: &[bool],
+    field: &mut [u32],
+    dist: &mut [f32],
+    rng: &mut Rng,
+    backward: bool,
+) {
+    let (w, h) = (level.w as isize, level.h as isize);
+    for k in 0..targets.len() {
+        let p = targets[if backward { targets.len() - 1 - k } else { k }] as usize;
+        let (px, py) = ((p % level.w) as isize, (p / level.w) as isize);
+        let mut best = field[p] as usize;
+        let mut best_d = dist[p];
+        let consider = |qx: isize, qy: isize, best: &mut usize, best_d: &mut f32| {
+            if qx < 0 || qy < 0 || qx >= w || qy >= h {
+                return;
+            }
+            let q = (qy * w + qx) as usize;
+            if q != *best && valid[q] {
+                let d = level.distance(p, q, *best_d);
+                if d < *best_d {
+                    *best = q;
+                    *best_d = d;
+                }
+            }
+        };
+        let step = if backward { 1 } else { -1 };
+        for (nx, ny) in [(px + step, py), (px, py + step)] {
+            if nx >= 0 && ny >= 0 && nx < w && ny < h {
+                let n = field[(ny * w + nx) as usize];
+                if n != NONE {
+                    let n = n as isize;
+                    consider(n % w - (nx - px), n / w - (ny - py), &mut best, &mut best_d);
+                }
+            }
+        }
+        let mut radius = w.max(h);
+        while radius >= 1 {
+            let (bx, by) = ((best as isize) % w, (best as isize) / w);
+            let span = 2 * radius as usize + 1;
+            let qx = bx + rng.below(span) as isize - radius;
+            let qy = by + rng.below(span) as isize - radius;
+            consider(
+                qx.clamp(0, w - 1),
+                qy.clamp(0, h - 1),
+                &mut best,
+                &mut best_d,
+            );
+            radius /= 2;
+        }
+        field[p] = best as u32;
+        dist[p] = best_d;
+    }
+}
+
+/// Synthesises the hole of `finest`, coarse to fine, and returns its colours.
+fn synthesize(finest: Level) -> Vec<Rgba> {
+    let mut levels = vec![finest];
+    loop {
+        let last = &levels[levels.len() - 1];
+        if last.hole_extent() <= 2 * R || last.w.min(last.h) < 8 * R {
+            break;
+        }
+        let next = last.halved();
+        if !next.patch_sets().0.contains(&true) {
+            break;
+        }
+        levels.push(next);
+    }
+
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    // The coarser level's match field and width.
+    let mut previous: Option<(Vec<u32>, usize)> = None;
+    loop {
+        let mut level = levels.pop().expect("the loop returns at the finest level");
+        let (valid, targets) = level.patch_sets();
+        let sources: Vec<u32> = (0..valid.len() as u32)
+            .filter(|&i| valid[i as usize])
+            .collect();
+        if sources.is_empty() {
+            // Nothing to copy from: a smooth fill is all that can be done. Coarser levels were
+            // only built when they had sources, so this is the finest or the only level.
+            level.diffuse();
+            if levels.is_empty() {
+                return level.color;
+            }
+            continue;
+        }
+        let mut field = vec![NONE; level.w * level.h];
+        for &t in &targets {
+            let p = t as usize;
+            let (x, y) = (p % level.w, p / level.w);
+            let inherited = previous.as_ref().and_then(|(coarse, cw)| {
+                let q = coarse[(y / 2) * cw + x / 2];
+                (q != NONE).then(|| {
+                    let qx = ((q as usize % cw) * 2 + x % 2).min(level.w - 1);
+                    let qy = ((q as usize / cw) * 2 + y % 2).min(level.h - 1);
+                    qy * level.w + qx
+                })
+            });
+            field[p] = match inherited {
+                Some(q) if valid[q] => q as u32,
+                _ => sources[rng.below(sources.len())],
+            };
+        }
+        if previous.is_none() {
+            level.diffuse();
+        } else {
+            level.vote(&targets, &field, None);
+        }
+        // Coarse levels are cheap and decide the structure; large fine levels only refine.
+        let rounds = match targets.len() {
+            0..=5_000 => 10,
+            5_001..=40_000 => 5,
+            40_001..=150_000 => 2,
+            150_001..=600_000 => 1,
+            _ => 0,
+        };
+        let mut dist = vec![f32::MAX; level.w * level.h];
+        for _ in 0..rounds {
+            // The colours changed, so the distances have to be measured again.
+            for &t in &targets {
+                dist[t as usize] = level.distance(t as usize, field[t as usize] as usize, f32::MAX);
+            }
+            sweep(
+                &level, &targets, &valid, &mut field, &mut dist, &mut rng, false,
+            );
+            sweep(
+                &level, &targets, &valid, &mut field, &mut dist, &mut rng, true,
+            );
+            level.vote(&targets, &field, Some(&dist));
+        }
+        if levels.is_empty() {
+            return level.color;
+        }
+        previous = Some((field, level.w));
+    }
+}
+
+/// Fills the non-zero part of `hole` (the size of the image), blending by its value.
+fn fill_hole(input: &Image, out: &mut Image, hole: &Mask) {
+    let Some((hx, hy, hw, hh)) = hole.bounds() else {
+        return;
+    };
+    // Look for texture up to about one hole-size away.
+    let margin = hw.max(hh).clamp(64, 512) as f32;
+    let (x0, y0) = (hx as f32 - margin, hy as f32 - margin);
+    let (x1, y1) = ((hx + hw) as f32 + margin, (hy + hh) as f32 + margin);
+    let Some(area) = Area::clipped(x0, y0, x1, y1, input) else {
+        return;
+    };
+    let pixels = (0..area.len()).map(|i| area.at(i));
+    let level = Level {
+        w: area.w as usize,
+        h: area.h as usize,
+        color: pixels
+            .clone()
+            .map(|(x, y)| premultiply(input.pixel(x, y)))
+            .collect(),
+        hole: pixels.map(|(x, y)| hole.get(x, y) > 0).collect(),
+    };
+    if level.hole.iter().all(|&h| h) {
+        return;
+    }
+    let filled = synthesize(level);
+    for (i, &value) in filled.iter().enumerate() {
+        let (x, y) = area.at(i);
+        mix_into(out, x, y, value, hole.get(x, y) as f32 / 255.0);
+    }
+}
+
+fn content_aware_fill(
+    input: &Image,
+    out: &mut Image,
+    source: &Image,
+    region: &MaskSpec,
+    scale: f32,
+) {
+    let limit = |v: f32, lo: f32| {
+        if v.is_finite() {
+            v.clamp(lo, 2000.0)
+        } else {
+            0.0
+        }
+    };
+    let mut region = region.clone();
+    region.grow = limit(region.grow, -2000.0);
+    region.feather = limit(region.feather, 0.0);
+    if !region.density.is_finite() {
+        region.density = 1.0;
+    }
+    let reference = if (source.width, source.height) == (input.width, input.height) {
+        source
+    } else {
+        input
+    };
+    fill_hole(input, out, &region.render(reference, scale));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Smudge and red eye
+// ---------------------------------------------------------------------------------------------
+
+fn smudge(input: &Image, out: &mut Image, stroke: &Stroke, strength: f32, scale: f32) {
+    if !strength.is_finite() || strength <= 0.0 {
+        return;
+    }
+    let mut stroke = sanitize(stroke, input, scale);
+    // Smearing needs closely spaced dabs.
+    stroke.brush.spacing = stroke.brush.spacing.min(0.05);
+    let dabs = stroke.dabs(scale);
+    let Some((area, _)) = stroke_area(&stroke, input, scale, 1.0) else {
+        return;
+    };
+    let (w, h) = (area.w as usize, area.h as usize);
+    let mut canvas: Vec<Rgba> = (0..area.len())
+        .map(|i| area.at(i))
+        .map(|(x, y)| premultiply(input.pixel(x, y)))
+        .collect();
+    let mut touched = vec![false; area.len()];
+    let hardness = stroke.brush.hardness;
+    let strength = strength.min(1.0) * stroke.brush.opacity;
+    let mut picked = Vec::new();
+    for pair in dabs.windows(2) {
+        let (from, d) = (pair[0], pair[1]);
+        let (mx, my) = (d.center.x - from.center.x, d.center.y - from.center.y);
+        let r = d.radius;
+        let lx = d.center.x - area.x as f32;
+        let ly = d.center.y - area.y as f32;
+        let x0 = (lx - r - 1.0).clamp(0.0, w as f32) as usize;
+        let y0 = (ly - r - 1.0).clamp(0.0, h as f32) as usize;
+        let x1 = (lx + r + 2.0).clamp(0.0, w as f32) as usize;
+        let y1 = (ly + r + 2.0).clamp(0.0, h as f32) as usize;
+        let soft = (r * (1.0 - hardness)).max(1.0);
+        // Read everything before writing, so a dab never reads its own output.
+        picked.clear();
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let dist = (x as f32 + 0.5 - lx).hypot(y as f32 + 0.5 - ly);
+                let t = ((r + 0.5 - dist) / soft).clamp(0.0, 1.0);
+                if t <= 0.0 {
+                    continue;
+                }
+                let sx = (x as f32 - mx).clamp(0.0, (w - 1) as f32);
+                let sy = (y as f32 - my).clamp(0.0, (h - 1) as f32);
+                let (ix, iy) = (sx as usize, sy as usize);
+                let (jx, jy) = ((ix + 1).min(w - 1), (iy + 1).min(h - 1));
+                let (tx, ty) = (sx - ix as f32, sy - iy as f32);
+                let top = lerp(canvas[iy * w + ix], canvas[iy * w + jx], tx);
+                let bottom = lerp(canvas[jy * w + ix], canvas[jy * w + jx], tx);
+                let k = t * t * (3.0 - 2.0 * t) * strength * d.alpha;
+                picked.push((y * w + x, lerp(top, bottom, ty), k));
+            }
+        }
+        for &(i, value, k) in &picked {
+            canvas[i] = lerp(canvas[i], value, k);
+            touched[i] = true;
+        }
+    }
+    for (i, _) in touched.iter().enumerate().filter(|(_, t)| **t) {
+        let (x, y) = area.at(i);
+        out.set_pixel(x, y, unpremultiply(canvas[i]));
+    }
+}
+
+fn red_eye(input: &Image, out: &mut Image, center: Point, radius: f32, scale: f32) {
+    let (cx, cy, r) = (center.x * scale, center.y * scale, radius * scale);
+    if !(cx.is_finite() && cy.is_finite() && r.is_finite()) || r <= 0.0 {
+        return;
+    }
+    let Some(area) = Area::clipped(
+        cx - r - 1.0,
+        cy - r - 1.0,
+        cx + r + 1.0,
+        cy + r + 1.0,
+        input,
+    ) else {
+        return;
+    };
+    let soft = (r * 0.25).max(1.0);
+    for i in 0..area.len() {
+        let (x, y) = area.at(i);
+        let edge =
+            ((r - (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy)) / soft + 0.5).clamp(0.0, 1.0);
+        let mut p = input.pixel(x, y);
+        let [red, green, blue] = [p[0] as f32, p[1] as f32, p[2] as f32];
+        let others = (green + blue) / 2.0;
+        // Only clearly red pixels change, so catchlights, skin and iris stay.
+        let redness = red / others.max(1.0);
+        let k =
+            ((redness - 1.5) / 0.6).clamp(0.0, 1.0) * ((red - 40.0) / 30.0).clamp(0.0, 1.0) * edge;
+        if k <= 0.0 {
+            continue;
+        }
+        let dark = others * 0.85;
+        for c in 0..3 {
+            p[c] = to_u8(p[c] as f32 + (dark - p[c] as f32) * k);
+        }
+        out.set_pixel(x, y, p);
+    }
+}
