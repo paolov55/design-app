@@ -21,6 +21,6 @@ pub mod stub;
 pub mod tools;
 
 pub use commands::{EditCommand, Scope};
-pub use host::{ApplyReport, DesignHost, HostError, HostHandle, HostPump, Rendered};
+pub use host::{ApplyReport, DesignHost, HostError, HostHandle, HostPump, Rendered, TemplateInfo};
 pub use model::{Color, FormatId, FormatInfo, LayerId, LayerInfo, Paint, Snapshot};
 pub use service::{AiService, Connection, ServiceEvent};

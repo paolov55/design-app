@@ -35,6 +35,9 @@ impl Ai {
             self.key_entry(ui);
         }
         ui.separator();
+        egui::CollapsingHeader::new("Pictures and export").show(ui, |ui| {
+            self.sharing(ui);
+        });
         egui::CollapsingHeader::new("Connect an assistant (MCP)").show(ui, |ui| {
             self.connections(ui);
         });
@@ -148,6 +151,54 @@ impl Ai {
                 }
             }
         });
+    }
+
+    fn sharing(&mut self, ui: &mut egui::Ui) {
+        ui.label(
+            RichText::new(
+                "The AI can use the pictures already in the design and the ones you add here. \
+                 It cannot open other files.",
+            )
+            .small()
+            .color(theme::DIM),
+        );
+        let mut removed = None;
+        for (id, asset) in self.shares.pictures() {
+            ui.horizontal(|ui| {
+                if ui.small_button("✖").on_hover_text("Stop sharing").clicked() {
+                    removed = Some(*id);
+                }
+                ui.add(egui::Label::new(&asset.name).truncate());
+            });
+        }
+        if let Some(id) = removed {
+            self.shares.remove_picture(id);
+        }
+        if ui.button("Add pictures…").clicked() {
+            self.share_pictures();
+        }
+        if let Some(problem) = &self.share_problem {
+            ui.colored_label(theme::LOCAL, problem);
+        }
+        ui.add_space(6.0);
+        match &self.shares.export_folder {
+            Some(folder) => {
+                ui.add(egui::Label::new(format!("Exports go to {}", folder.display())).wrap());
+                ui.horizontal(|ui| {
+                    if ui.button("Change…").clicked() {
+                        self.choose_export_folder();
+                    }
+                    if ui.button("Stop exporting").clicked() {
+                        self.shares.export_folder = None;
+                    }
+                });
+            }
+            None => {
+                if ui.button("Let the AI export to a folder…").clicked() {
+                    self.choose_export_folder();
+                }
+            }
+        }
     }
 
     fn connections(&mut self, ui: &mut egui::Ui) {

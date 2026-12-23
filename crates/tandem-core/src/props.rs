@@ -9,6 +9,7 @@ pub use vector_tools::stroke::{Align as StrokeAlign, ArrowKind, Cap, Join};
 pub type Rgba = [u8; 4];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum TextAlign {
     #[default]
     Left,
@@ -17,6 +18,7 @@ pub enum TextAlign {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Blend {
     #[default]
     Normal,
@@ -58,6 +60,7 @@ impl Blend {
 /// How the line of a shape or path is drawn. Lengths are design units.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct LineStyle {
     pub cap: Cap,
     pub join: Join,
@@ -82,6 +85,7 @@ impl LineStyle {
 
 /// What paints the inside of a shape, path or text.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum FillStyle {
     /// The colour in `fill`.
     #[default]
@@ -94,6 +98,7 @@ pub enum FillStyle {
 macro_rules! properties {
     ($( $variant:ident => $field:ident : $ty:ty ),+ $(,)?) => {
         #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         #[serde(default)]
         pub struct Props {
             $( pub $field: $ty, )+
@@ -106,7 +111,9 @@ macro_rules! properties {
         }
 
         /// Names one property.
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+        #[serde(rename_all = "snake_case")]
         pub enum Prop {
             $( $variant, )+
         }
@@ -115,8 +122,11 @@ macro_rules! properties {
             pub const ALL: &'static [Prop] = &[ $( Prop::$variant, )+ ];
         }
 
-        /// A new value for one property.
-        #[derive(Clone, Debug, PartialEq)]
+        /// A new value for one property, such as `{"fill": [255, 0, 0, 255]}`.
+        /// Lengths are design units.
+        #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+        #[serde(rename_all = "snake_case")]
         pub enum Value {
             $( $variant($ty), )+
         }

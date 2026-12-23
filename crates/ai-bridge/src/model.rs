@@ -285,6 +285,28 @@ pub struct LayerInfo {
     pub style: Style,
     /// One entry per format the layer exists in.
     pub placements: Vec<PlacementInfo>,
+    /// The picture shown by an image layer: an id from `pictures`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PictureSource {
+    /// Already stored in the design.
+    Design,
+    /// A file the person chose to share with the AI.
+    SharedByPerson,
+}
+
+/// A picture the AI may place. It never names files itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PictureInfo {
+    pub id: u64,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub source: PictureSource,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -309,6 +331,8 @@ pub struct Snapshot {
     /// Label of the step that undo would revert.
     pub undo_label: Option<String>,
     pub redo_label: Option<String>,
+    #[serde(default)]
+    pub pictures: Vec<PictureInfo>,
 }
 
 impl Snapshot {

@@ -271,6 +271,7 @@ impl StubDocument {
                     locked: false,
                     style: shared,
                     placements,
+                    picture: None,
                 });
                 report.created_layers.push(id);
             }
@@ -412,6 +413,12 @@ impl StubDocument {
                         .ok_or_else(gone)?;
                     *placement = adapt(&source, from, to);
                 }
+            }
+            // The stand-in holds no pictures and none of the app's own commands.
+            EditCommand::AddImage { .. }
+            | EditCommand::ReplaceImage { .. }
+            | EditCommand::App { .. } => {
+                return Err(HostError::Rejected("the demo app cannot do that".into()));
             }
         }
         Ok(())

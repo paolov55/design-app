@@ -195,3 +195,28 @@ fn every_tool_has_an_object_schema() {
         assert!(!schema.contains("$ref"), "{} has references", tool.name);
     }
 }
+
+#[tokio::test]
+async fn app_commands_and_pictures_are_checked_before_the_app_sees_them() {
+    let app = support::app();
+    for bad in [
+        json!({ "op": "app", "format": 1, "command": "delete" }),
+        json!({ "op": "app", "format": 1,
+                "command": { "command": "scale_lengths", "id": 3, "factor": 1e30 } }),
+        json!({ "op": "app", "format": 99, "command": { "command": "rename" } }),
+        json!({ "op": "add_image", "picture": 1, "format": 1 }),
+    ] {
+        let out = edit(&app, json!([bad])).await;
+        assert!(out.is_error, "{}", text(&out));
+        assert!(text(&out).starts_with("Nothing was changed. command 0"));
+    }
+    // A host that offers none of the optional abilities says so.
+    for (tool, arguments) in [
+        ("list_app_commands", json!({})),
+        ("list_templates", json!({})),
+        ("export_design", json!({})),
+        ("view_picture", json!({ "picture": 1 })),
+    ] {
+        assert!(app.run(tool, arguments).await.is_error, "{tool}");
+    }
+}

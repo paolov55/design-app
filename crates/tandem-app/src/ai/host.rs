@@ -1,21 +1,32 @@
 //! Lets the AI bridge read and edit the open document, through the same commands
 //! as the rest of the app.
 
+use std::sync::Arc;
+
 use ai_bridge::model::{
-    BlendMode, FormatInfo, LayerInfo, LayerKind as AiKind, Paint, PlacementInfo, Snapshot, Style,
-    StylePatch, TextAlign as AiAlign,
+    BlendMode, FormatInfo, LayerInfo, LayerKind as AiKind, Paint, PictureInfo, PictureSource,
+    PlacementInfo, Snapshot, Style, StylePatch, TextAlign as AiAlign,
 };
 use ai_bridge::{
     ApplyReport, Color, DesignHost, EditCommand, HostError, Rendered, Scope as AiScope,
+    TemplateInfo,
 };
+use serde_json::json;
 use tandem_core::adapt::unit;
 use tandem_core::render::{layer_rect, render_format};
 use tandem_core::{
-    Blend, Command, Document, FormatId, LayerId, LayerKind, Prop, Props, Rect, Rgba, Scope, Target,
-    TextAlign, Value,
+    Asset, Blend, Command, Document, FormatId, LayerId, LayerKind, Prop, Props, Rect, Rgba, Scope,
+    Target, TextAlign, Value, io,
 };
+use tandem_templates::Library;
 
 use crate::editor::Editor;
+
+use super::guard::{self, Size};
+use super::shares::{Shares, new_folder};
+
+/// Paths with more points than this are summarised instead of listed.
+const MAX_LISTED_POINTS: usize = 2000;
 
 /// Names of the steps the AI made that are still on top of the undo history.
 /// Any change by the person forgets them, so the AI never undoes their work.
@@ -40,6 +51,11 @@ impl AiHistory {
 pub struct EditorHost<'a> {
     pub editor: &'a mut Editor,
     pub history: &'a mut AiHistory,
+    pub shares: &'a Shares,
+    /// Built on first use, as laying the templates out takes a moment.
+    pub templates: &'a mut Option<Library>,
+    /// Set when the canvas should show the whole design again.
+    pub fit: &'a mut bool,
 }
 
 const PERSONS_STEP: &str = "a change by the person";
@@ -125,14 +141,16 @@ fn values(patch: &StylePatch) -> Vec<Value> {
 
 /// Commands collected for one undo step. Each is tried on a copy of the document
 /// first, so a later command can refer to what an earlier one made.
-struct Batch {
+struct Batch<'a> {
+    shares: &'a Shares,
+    size: Size,
     doc: Document,
     active: FormatId,
     commands: Vec<(Target, Command)>,
     report: ApplyReport,
 }
 
-impl Batch {
+impl Batch<'_> {
     fn push(
         &mut self,
         format: FormatId,
@@ -141,6 +159,7 @@ impl Batch {
     ) -> Result<Vec<u64>, String> {
         let target = Target { format, scope };
         let created = command.apply(&mut self.doc, target)?;
+        self.size.check_growth(&self.doc)?;
         self.commands.push((target, command));
         Ok(created)
     }
@@ -170,6 +189,18 @@ impl Batch {
         format: Option<FormatId>,
     ) -> Result<(), String> {
         let prop = value.prop();
+        self.change(id, prop, Command::Set { id, value }, scope, format)
+    }
+
+    /// Runs a command that changes `prop` of a layer.
+    fn change(
+        &mut self,
+        id: LayerId,
+        prop: Prop,
+        command: Command,
+        scope: AiScope,
+        format: Option<FormatId>,
+    ) -> Result<(), String> {
         let own: Vec<FormatId> = self
             .doc
             .layer(id)
@@ -179,7 +210,6 @@ impl Batch {
             .filter(|(_, p)| p.overrides.has(prop))
             .map(|(f, _)| *f)
             .collect();
-        let command = Command::Set { id, value };
         if scope == AiScope::One {
             let format = format.ok_or("A format is needed.")?;
             self.push(format, Scope::Format, command)?;
@@ -426,9 +456,135 @@ impl Batch {
                 let command = Command::ApplyToAll { id: *layer };
                 self.push(*format, Scope::All, command)?;
             }
+            EditCommand::AddImage {
+                picture,
+                format,
+                scope,
+                x,
+                y,
+                width,
+                height,
+                name,
+            } => {
+                let size = self
+                    .doc
+                    .format(*format)
+                    .ok_or(format!("There is no format {format}."))?
+                    .size();
+                let (asset, stored) = self.picture(*picture)?;
+                let (iw, ih) = (asset.width() as f32, asset.height() as f32);
+                let (w, h) = match (*width, *height) {
+                    (Some(w), Some(h)) => (w, h),
+                    (Some(w), None) => (w, w * ih / iw),
+                    (None, Some(h)) => (h * iw / ih, h),
+                    (None, None) => {
+                        let fit = (size.0 * 0.8 / iw).min(size.1 * 0.8 / ih).min(1.0);
+                        ((iw * fit).round(), (ih * fit).round())
+                    }
+                };
+                let rect = Rect::new(
+                    x.unwrap_or(((size.0 - w) / 2.0).round()),
+                    y.unwrap_or(((size.1 - h) / 2.0).round()),
+                    w,
+                    h,
+                );
+                let name = name.clone().or_else(|| {
+                    std::path::Path::new(&asset.name)
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                });
+                let command = match stored {
+                    Some(id) => Command::AddLayer {
+                        kind: LayerKind::Image,
+                        rect,
+                        props: Box::new(Props {
+                            asset: Some(id),
+                            ..Props::default()
+                        }),
+                        name,
+                    },
+                    None => Command::AddImage { asset, rect, name },
+                };
+                let created = self.push(*format, to_core(*scope), command)?;
+                self.report.created_layers.extend(created);
+            }
+            EditCommand::ReplaceImage {
+                layer,
+                picture,
+                scope,
+                format,
+            } => {
+                let (asset, stored) = self.picture(*picture)?;
+                let command = match stored {
+                    Some(id) => Command::Set {
+                        id: *layer,
+                        value: Value::Asset(Some(id)),
+                    },
+                    None => Command::ReplaceImage { id: *layer, asset },
+                };
+                self.change(*layer, Prop::Asset, command, *scope, *format)?;
+            }
+            EditCommand::App {
+                format,
+                scope,
+                command,
+            } => {
+                self.check_unlocked(command)?;
+                let command: Command = serde_json::from_value(command.clone())
+                    .map_err(|e| format!("That is not one of the app's commands: {e}."))?;
+                let adds_formats = matches!(
+                    command,
+                    Command::AddFormat { .. } | Command::DuplicateFormat { .. }
+                );
+                let created = self.push(*format, to_core(*scope), command)?;
+                if adds_formats {
+                    self.report.created_formats.extend(created);
+                } else {
+                    self.report.created_layers.extend(created);
+                }
+            }
         }
         Ok(())
     }
+
+    /// A picture the AI may use, with its id in the design if it is stored there.
+    fn picture(&self, id: u64) -> Result<(Arc<Asset>, Option<u64>), String> {
+        if let Some(asset) = self.doc.asset(id) {
+            return Ok((asset.clone(), Some(id)));
+        }
+        let shared = self
+            .shares
+            .picture(id)
+            .ok_or(format!("There is no picture {id}."))?;
+        // Placed before: use the copy the design already has.
+        let stored = self.doc.assets.iter().find(|a| a.0.data == shared.data);
+        Ok((shared.clone(), stored.map(|a| a.0.id)))
+    }
+
+    fn check_unlocked(&self, command: &serde_json::Value) -> Result<(), String> {
+        let ids = command.get("ids").and_then(|ids| ids.as_array());
+        let named = ids.into_iter().flatten().chain(command.get("id"));
+        for id in named.filter_map(|id| id.as_u64()) {
+            if let Some(layer) = self.doc.layer(id).filter(|l| l.locked) {
+                return Err(format!(
+                    "Layer {:?} is locked; the person has to unlock it.",
+                    layer.name
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn encode(pixmap: &tiny_skia::Pixmap) -> Result<Rendered, HostError> {
+    let png = pixmap
+        .encode_png()
+        .map_err(|e| HostError::Rejected(e.to_string()))?;
+    Ok(Rendered {
+        png,
+        width: pixmap.width(),
+        height: pixmap.height(),
+    })
 }
 
 fn to_core(scope: AiScope) -> Scope {
@@ -531,8 +687,31 @@ impl DesignHost for EditorHost<'_> {
                 locked: layer.locked,
                 style,
                 placements,
+                picture: layer
+                    .shared
+                    .asset
+                    .filter(|_| layer.kind == LayerKind::Image),
             });
         }
+        let picture = |id: u64, asset: &Asset, source| PictureInfo {
+            id,
+            name: asset.name.clone(),
+            width: asset.width(),
+            height: asset.height(),
+            source,
+        };
+        let pictures = editor
+            .doc
+            .assets
+            .iter()
+            .map(|a| picture(a.0.id, &a.0, PictureSource::Design))
+            .chain(
+                self.shares
+                    .pictures()
+                    .iter()
+                    .map(|(id, a)| picture(*id, a, PictureSource::SharedByPerson)),
+            )
+            .collect();
         let undo_label = self.history.undo.last().cloned();
         Snapshot {
             revision: editor.revision,
@@ -551,6 +730,7 @@ impl DesignHost for EditorHost<'_> {
                 .last()
                 .cloned()
                 .filter(|_| editor.can_redo()),
+            pictures,
         }
     }
 
@@ -563,27 +743,26 @@ impl DesignHost for EditorHost<'_> {
         let factor = (max_side as f32 / size.width.max(size.height).max(1) as f32).min(1.0);
         let pixmap = render_format(&self.editor.doc, format, &mut self.editor.text, factor)
             .ok_or_else(|| HostError::Rejected("the format is too large to draw".into()))?;
-        let png = pixmap
-            .encode_png()
-            .map_err(|e| HostError::Rejected(e.to_string()))?;
-        Ok(Rendered {
-            png,
-            width: pixmap.width(),
-            height: pixmap.height(),
-        })
+        encode(&pixmap)
     }
 
     fn apply(&mut self, commands: &[EditCommand], label: &str) -> Result<ApplyReport, HostError> {
         self.history.sync(self.editor);
         let mut batch = Batch {
+            shares: self.shares,
+            size: Size::of(&self.editor.doc),
             doc: self.editor.doc.clone(),
             active: self.editor.active,
             commands: Vec::new(),
             report: ApplyReport::default(),
         };
-        for command in commands {
-            batch.add(command).map_err(HostError::Rejected)?;
-        }
+        // Commands run on a copy first, so even a fault in one leaves the design alone.
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            commands.iter().try_for_each(|command| batch.add(command))?;
+            guard::check_result(&self.editor.doc, &batch.doc)
+        }))
+        .unwrap_or_else(|_| Err("Tandem could not carry that out.".into()))
+        .map_err(HostError::Rejected)?;
         self.editor
             .apply_batch(&batch.commands)
             .map_err(HostError::Rejected)?;
@@ -624,6 +803,151 @@ impl DesignHost for EditorHost<'_> {
         self.history.revision = self.editor.revision;
         Ok(())
     }
+
+    fn app_commands(&mut self) -> Option<serde_json::Value> {
+        Some(json!({
+            "how": "Send as edit_design's operation {\"op\": \"app\", \"format\": id, \
+                    \"scope\": \"all\" or \"one\", \"command\": ...}. Colours are [r, g, b, a]. \
+                    add_image, replace_image and paste are not sent this way.",
+            "command": tandem_core::command::schema(),
+        }))
+    }
+
+    fn layer_details(&mut self, layer: LayerId) -> Result<serde_json::Value, HostError> {
+        let doc = &self.editor.doc;
+        let found = doc
+            .layer(layer)
+            .ok_or_else(|| HostError::Rejected(format!("there is no layer {layer}")))?;
+        let shape = |path: &tandem_core::vector_tools::Path| match guard::points(path) {
+            n if n > MAX_LISTED_POINTS => json!(format!("{n} points, too many to list")),
+            _ => json!(path),
+        };
+        let mut shared = json!(found.shared);
+        if let Some(outline) = &found.shared.outline {
+            shared["outline"] = shape(outline);
+        }
+        let formats: Vec<_> = found
+            .placements
+            .iter()
+            .map(|(&format, p)| {
+                let mut overrides = json!(p.overrides);
+                if let Some(outline) = &p.overrides.outline {
+                    overrides["outline"] = json!(outline.as_ref().map(shape));
+                }
+                let mut entry = json!({
+                    "format": format,
+                    "rect": p.rect,
+                    "scale": p.scale,
+                    "custom_position": p.custom,
+                    "overrides": overrides,
+                });
+                if found.kind == LayerKind::Path
+                    && let Some(path) = doc.outline_in(layer, format)
+                {
+                    entry["outline_in_pixels"] = shape(&path);
+                }
+                entry
+            })
+            .collect();
+        Ok(json!({
+            "id": layer,
+            "name": found.name,
+            "kind": found.kind.label(),
+            "locked": found.locked,
+            "note": "shared lengths are design units and shared.outline is relative to the box \
+                     (0 to 1). set_outline takes pixels, as in outline_in_pixels.",
+            "shared": shared,
+            "formats": formats,
+        }))
+    }
+
+    fn picture(&mut self, picture: u64, max_side: u32) -> Result<Rendered, HostError> {
+        let asset = self
+            .editor
+            .doc
+            .asset(picture)
+            .or_else(|| self.shares.picture(picture))
+            .ok_or_else(|| HostError::Rejected(format!("there is no picture {picture}")))?;
+        let source = &asset.mips[0];
+        let side = source.width().max(source.height()).max(1);
+        let factor = (max_side as f32 / side as f32).min(1.0);
+        let size = |v: u32| ((v as f32 * factor).round() as u32).max(1);
+        let mut small = tiny_skia::Pixmap::new(size(source.width()), size(source.height()))
+            .ok_or_else(|| HostError::Rejected("the picture cannot be drawn".into()))?;
+        let paint = tiny_skia::PixmapPaint {
+            quality: tiny_skia::FilterQuality::Bilinear,
+            ..Default::default()
+        };
+        let scale = tiny_skia::Transform::from_scale(factor, factor);
+        small.draw_pixmap(0, 0, source.as_ref(), &paint, scale, None);
+        encode(&small)
+    }
+
+    fn export(&mut self, formats: &[FormatId]) -> Result<Vec<String>, HostError> {
+        let parent = self.shares.export_folder.as_ref().ok_or_else(|| {
+            HostError::Rejected(
+                "the person has not chosen an export folder; ask them to pick one in Tandem's \
+                 AI assistant window"
+                    .into(),
+            )
+        })?;
+        let mut doc = self.editor.doc.clone();
+        if !formats.is_empty() {
+            if let Some(id) = formats.iter().find(|id| doc.format(**id).is_none()) {
+                return Err(HostError::Rejected(format!("there is no format {id}")));
+            }
+            doc.formats.retain(|f| formats.contains(&f.id));
+        }
+        let stem = self.editor.stem();
+        let folder =
+            new_folder(parent, &format!("{stem} AI export")).map_err(HostError::Rejected)?;
+        let files = io::export_png(&doc, &mut self.editor.text, &folder, &stem, 1.0)
+            .map_err(HostError::Rejected)?;
+        self.editor
+            .say(format!("The AI exported to {}", folder.display()));
+        // Names only: the full path is the person's business.
+        let name = |p: &std::path::Path| {
+            p.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        Ok(files
+            .iter()
+            .map(|f| format!("{}/{}", name(&folder), name(f)))
+            .collect())
+    }
+
+    fn templates(&mut self) -> Result<Vec<TemplateInfo>, HostError> {
+        let library = self.templates.get_or_insert_with(Library::new);
+        Ok(library
+            .list()
+            .map(|info| TemplateInfo {
+                name: info.slug.into(),
+                title: info.title.into(),
+                about: info.about.into(),
+            })
+            .collect())
+    }
+
+    fn start_from_template(&mut self, template: &str, label: &str) -> Result<(), HostError> {
+        self.history.sync(self.editor);
+        if !self.editor.doc.layers.is_empty() {
+            return Err(HostError::Rejected(
+                "the design already has layers; ask the person to start a new one first".into(),
+            ));
+        }
+        let library = self.templates.get_or_insert_with(Library::new);
+        let doc = library
+            .document(template)
+            .ok_or_else(|| HostError::Rejected(format!("there is no template {template:?}")))?;
+        self.editor.replace_in_one_step(doc);
+        self.editor.say(label);
+        *self.fit = true;
+        self.history.undo.push(label.to_string());
+        self.history.redo.clear();
+        self.history.revision = self.editor.revision;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -635,6 +959,30 @@ mod tests {
 
     fn editor() -> Editor {
         Editor::new(Document::new_social(), TextEngine::bundled_only())
+    }
+
+    /// The parts of a host that most tests leave empty.
+    #[derive(Default)]
+    struct Rest {
+        shares: Shares,
+        templates: Option<Library>,
+        fit: bool,
+    }
+
+    impl Rest {
+        fn host<'a>(
+            &'a mut self,
+            editor: &'a mut Editor,
+            history: &'a mut AiHistory,
+        ) -> EditorHost<'a> {
+            EditorHost {
+                editor,
+                history,
+                shares: &self.shares,
+                templates: &mut self.templates,
+                fit: &mut self.fit,
+            }
+        }
     }
 
     fn headline(format: FormatId) -> EditCommand {
@@ -672,10 +1020,8 @@ mod tests {
         let mut editor = editor();
         let mut history = AiHistory::default();
         let feed = editor.doc.formats[0].id;
-        let mut host = EditorHost {
-            editor: &mut editor,
-            history: &mut history,
-        };
+        let mut rest = Rest::default();
+        let mut host = rest.host(&mut editor, &mut history);
         let report = host
             .apply(
                 &[
@@ -709,10 +1055,8 @@ mod tests {
         let mut editor = editor();
         let mut history = AiHistory::default();
         let feed = editor.doc.formats[0].id;
-        let mut host = EditorHost {
-            editor: &mut editor,
-            history: &mut history,
-        };
+        let mut rest = Rest::default();
+        let mut host = rest.host(&mut editor, &mut history);
         host.apply(&[headline(feed)], "AI: headline").unwrap();
         host.editor.add_layer(
             LayerKind::Rect,
@@ -729,10 +1073,8 @@ mod tests {
         let mut editor = editor();
         let mut history = AiHistory::default();
         let (feed, story) = (editor.doc.formats[0].id, editor.doc.formats[1].id);
-        let mut host = EditorHost {
-            editor: &mut editor,
-            history: &mut history,
-        };
+        let mut rest = Rest::default();
+        let mut host = rest.host(&mut editor, &mut history);
         let layer = host
             .apply(&[headline(feed)], "AI: a")
             .unwrap()
@@ -784,10 +1126,8 @@ mod tests {
         let mut editor = editor();
         let mut history = AiHistory::default();
         let feed = editor.doc.formats[0].id;
-        let mut host = EditorHost {
-            editor: &mut editor,
-            history: &mut history,
-        };
+        let mut rest = Rest::default();
+        let mut host = rest.host(&mut editor, &mut history);
         let bad = EditCommand::RenameLayer {
             layer: 999,
             name: "x".into(),
@@ -797,5 +1137,210 @@ mod tests {
         let picture = host.render(feed, 540).unwrap();
         assert_eq!((picture.width, picture.height), (432, 540));
         assert!(picture.png.starts_with(b"\x89PNG"));
+    }
+
+    fn png(width: u32, height: u32) -> Vec<u8> {
+        let mut pixmap = tiny_skia::Pixmap::new(width, height).unwrap();
+        pixmap.fill(tiny_skia::Color::from_rgba8(200, 40, 40, 255));
+        pixmap.encode_png().unwrap()
+    }
+
+    fn app(format: FormatId, command: serde_json::Value) -> EditCommand {
+        EditCommand::App {
+            format,
+            scope: S::All,
+            command,
+        }
+    }
+
+    #[test]
+    fn gradients_and_path_shapes_go_through_the_apps_own_commands() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let mut rest = Rest::default();
+        let feed = editor.doc.formats[0].id;
+        let mut host = rest.host(&mut editor, &mut history);
+        let commands = host.app_commands().unwrap().to_string();
+        for name in ["set_outline", "combine", "reshape", "fill_style"] {
+            assert!(commands.contains(name), "{name}");
+        }
+        assert!(!commands.contains("add_image\""));
+
+        let anchor = |x: f32, y: f32| json!({"pos": {"x": x, "y": y}, "kind": "Corner"});
+        let triangle = |top: f32| {
+            json!({"fill_rule": "NonZero", "subpaths": [{
+                "closed": true,
+                "anchors": [anchor(100.0, 400.0), anchor(300.0, top), anchor(500.0, 400.0)],
+            }]})
+        };
+        let rect = json!({"x": 100, "y": 100, "w": 400, "h": 300});
+        let path = host
+            .apply(
+                &[app(
+                    feed,
+                    json!({"command": "add_layer", "kind": "Rect", "rect": rect}),
+                )],
+                "AI: a",
+            )
+            .unwrap()
+            .created_layers[0];
+        let gradient = json!({"Gradient": {
+            "kind": {"Linear": {"from": {"x": 0, "y": 0}, "to": {"x": 0, "y": 1}}},
+            "spread": "Pad",
+            "stops": [{"offset": 0, "color": [0, 0, 0, 255]},
+                      {"offset": 1, "color": [255, 255, 255, 255]}],
+        }});
+        host.apply(
+            &[
+                app(feed, json!({"command": "convert_to_path", "id": path})),
+                app(
+                    feed,
+                    json!({"command": "set_outline", "id": path, "path": triangle(100.0)}),
+                ),
+                app(
+                    feed,
+                    json!({"command": "set", "id": path, "value": {"fill_style": gradient}}),
+                ),
+            ],
+            "AI: b",
+        )
+        .unwrap();
+        let details = host.layer_details(path).unwrap();
+        assert_eq!(details["kind"], "Path");
+        assert_eq!(
+            details["shared"]["fill_style"]["Gradient"]["stops"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        let listed = &details["formats"][0]["outline_in_pixels"]["subpaths"][0]["anchors"];
+        assert_eq!(listed.as_array().unwrap().len(), 3);
+        assert!(host.render(feed, 200).is_ok());
+    }
+
+    #[test]
+    fn app_commands_cannot_touch_locked_layers_or_grow_without_end() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let mut rest = Rest::default();
+        let feed = editor.doc.formats[0].id;
+        let mut host = rest.host(&mut editor, &mut history);
+        let layer = host
+            .apply(&[headline(feed)], "AI: a")
+            .unwrap()
+            .created_layers[0];
+        host.editor.run_step([Command::SetLocked {
+            id: layer,
+            locked: true,
+        }]);
+        let before = host.editor.doc.layers.clone();
+        for command in [
+            json!({"command": "set_locked", "id": layer, "locked": false}),
+            json!({"command": "delete", "ids": [layer]}),
+            json!({"command": "set", "id": layer, "value": {"text": "x"}}),
+        ] {
+            assert!(host.apply(&[app(feed, command)], "AI: b").is_err());
+        }
+        assert_eq!(host.editor.doc.layers, before);
+
+        let rect = json!({"x": 0, "y": 0, "w": 100, "h": 100});
+        let add = json!({"command": "add_layer", "kind": "Ellipse", "rect": rect});
+        let shape = host
+            .apply(&[app(feed, add)], "AI: c")
+            .unwrap()
+            .created_layers[0];
+        let double = json!({"command": "reshape", "id": shape, "op": "AddPoints"});
+        let many: Vec<_> = (0..40).map(|_| app(feed, double.clone())).collect();
+        let error = host.apply(&many, "AI: d").unwrap_err().to_string();
+        assert!(error.contains("too many points"), "{error}");
+
+        let huge = json!({"command": "set", "id": shape, "value": {"opacity": 7}});
+        assert!(host.apply(&[app(feed, huge)], "AI: e").is_err());
+        let no_picture = json!({"command": "set", "id": shape, "value": {"asset": 999}});
+        assert!(host.apply(&[app(feed, no_picture)], "AI: f").is_err());
+    }
+
+    #[test]
+    fn pictures_come_only_from_the_design_and_what_the_person_shared() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let mut rest = Rest::default();
+        let red = rest.shares.add_picture("logo.png", png(400, 200)).unwrap();
+        let wide = rest.shares.add_picture("wide.png", png(900, 100)).unwrap();
+        let feed = editor.doc.formats[0].id;
+        let mut host = rest.host(&mut editor, &mut history);
+        let add = |picture| EditCommand::AddImage {
+            picture,
+            format: feed,
+            scope: S::All,
+            x: None,
+            y: None,
+            width: Some(200.0),
+            height: None,
+            name: None,
+        };
+        assert!(host.apply(&[add(12345)], "AI: a").is_err());
+        let report = host.apply(&[add(red), add(red)], "AI: b").unwrap();
+        // Placed twice, stored once.
+        assert_eq!(host.editor.doc.assets.len(), 1);
+        let snapshot = host.snapshot();
+        let layer = snapshot.layer(report.created_layers[0]).unwrap();
+        assert_eq!(layer.name, "logo");
+        assert_eq!(layer.placements[0].height, 100.0);
+        let stored = layer.picture.unwrap();
+        assert_eq!(snapshot.pictures.len(), 3);
+        assert_eq!(snapshot.pictures[0].id, stored);
+        assert_eq!(host.picture(wide, 450).unwrap().width, 450);
+
+        host.apply(
+            &[EditCommand::ReplaceImage {
+                layer: layer.id,
+                picture: wide,
+                scope: S::All,
+                format: None,
+            }],
+            "AI: c",
+        )
+        .unwrap();
+        assert_ne!(
+            host.snapshot().layer(layer.id).unwrap().picture,
+            Some(stored)
+        );
+    }
+
+    #[test]
+    fn exports_go_to_the_chosen_folder_without_overwriting() {
+        let folder = std::env::temp_dir().join(format!("tandem-ai-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let mut rest = Rest::default();
+        let feed = editor.doc.formats[0].id;
+        assert!(rest.host(&mut editor, &mut history).export(&[]).is_err());
+        rest.shares.export_folder = Some(folder.clone());
+        let mut host = rest.host(&mut editor, &mut history);
+        let first = host.export(&[feed]).unwrap();
+        let second = host.export(&[]).unwrap();
+        assert_eq!((first.len(), second.len()), (1, 2));
+        assert_ne!(first[0], second[0]);
+        assert!(folder.join(&first[0]).is_file());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_template_fills_an_empty_design_as_one_step() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let mut rest = Rest::default();
+        let mut host = rest.host(&mut editor, &mut history);
+        let name = host.templates().unwrap()[0].name.clone();
+        host.start_from_template(&name, "AI: new from template")
+            .unwrap();
+        assert!(!host.editor.doc.layers.is_empty());
+        assert!(host.start_from_template(&name, "AI: again").is_err());
+        host.undo().unwrap();
+        assert!(host.editor.doc.layers.is_empty());
+        assert!(rest.fit);
     }
 }

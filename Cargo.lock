@@ -4844,6 +4844,7 @@ dependencies = [
  "ai-bridge",
  "eframe",
  "rfd",
+ "serde_json",
  "tandem-core",
  "tandem-icons",
  "tandem-templates",
@@ -4858,6 +4859,7 @@ dependencies = [
  "cosmic-text",
  "image",
  "layout-adapt",
+ "schemars",
  "serde",
  "serde_json",
  "tiny-skia 0.12.0",
@@ -5386,6 +5388,7 @@ version = "0.1.0"
 dependencies = [
  "kurbo",
  "linesweeper",
+ "schemars",
  "serde",
  "serde_json",
  "tiny-skia 0.12.0",
