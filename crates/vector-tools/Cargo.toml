@@ -1,0 +1,19 @@
+[package]
+name = "vector-tools"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.88"
+description = "UI-free vector editing: shapes, pen and node editing, boolean ops, strokes, gradients, arrange, offset, clipping, text on a path."
+
+[features]
+default = ["serde"]
+serde = ["dep:serde", "kurbo/serde"]
+
+[dependencies]
+kurbo = "0.13"
+linesweeper = "0.5"
+serde = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true
+tiny-skia.workspace = true

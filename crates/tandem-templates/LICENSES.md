@@ -1,0 +1,30 @@
+# Licenses of what the templates contain
+
+Checked on 2026-12-23.
+
+The template designs and copy were written for this project. Wildwood Sanctuary,
+Rosa & Fern, Harbour Kitchen and Priya N. are invented.
+
+The fonts (Anton, DM Serif Display, Poppins) are the app's bundled ones, under
+the SIL Open Font License; their license texts are in `assets/fonts`.
+
+## Photos: CC0, public domain dedication
+
+All from the Smithsonian's National Zoo, released through Smithsonian Open
+Access. Each record used here has `usage.access = "CC0"` in the Smithsonian's
+metadata. CC0 needs no credit. The Smithsonian asks that its name is not used to
+imply endorsement, and the templates do not mention it.
+
+Files are at
+`https://smithsonian-open-access.s3-us-west-2.amazonaws.com/media/nzp/<id>.jpg`,
+resized to at most 2000 px (`tools/fetch_photos.py` recreates them).
+
+| File in `assets/photos` | Smithsonian media id | Title in the record |
+|---|---|---|
+| `cheetah-cub.jpg` | NZP-20140817-6940RG | Cheetah |
+| `otter.jpg` | NZP-20070723-148MM | Asian Small-clawed Otter |
+| `barred-owl.jpg` | NZP-20160416-1109PAJ | Barred Owl |
+| `flamingos-snow.jpg` | NZP-20090127-0422MM-000002 | American Flamingo |
+| `red-panda.jpg` | NZP-20191021_047SB | Red Panda |
+| `sloth.jpg` | NZP-20200110_005RP | Athena, Southern Two-toed Sloth |
+| `leopard-cub.jpg` | NZP-20190909_0627SP | Clouded Leopard Cub |

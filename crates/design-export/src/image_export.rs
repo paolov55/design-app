@@ -1,0 +1,389 @@
+//! PNG, JPG and WebP from finished pixels, with a file size target.
+
+use crate::color::{ColorProfile, Model, Target};
+use crate::encode::{self, JpegOptions, JpegPixels, PngMeta};
+use crate::error::ExportError;
+use crate::raster::Raster;
+use crate::report::{Note, NoteKind, Notes};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum ImageFormat {
+    #[default]
+    Png,
+    Jpeg,
+    WebP,
+}
+
+impl ImageFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+            Self::WebP => "webp",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(default)
+)]
+pub struct ImageSettings {
+    pub format: ImageFormat,
+    /// 1 to 100. JPG and lossy WebP.
+    pub quality: u8,
+    /// WebP only: keep every pixel exactly.
+    pub lossless: bool,
+    pub color: ColorProfile,
+    /// Color behind transparent areas in JPG.
+    pub matte: [u8; 3],
+    /// Keep the file at or under this many bytes.
+    pub max_bytes: Option<u64>,
+    /// Lowest quality the size target may go down to.
+    pub min_quality: u8,
+    /// PNG: allow fewer colors to meet the size target.
+    pub allow_fewer_colors: bool,
+    /// Allow smaller pixel dimensions to meet the size target.
+    pub allow_downscale: bool,
+    pub progressive_jpeg: bool,
+    /// Print resolution written into PNG and JPG.
+    pub dpi: Option<f32>,
+}
+
+impl Default for ImageSettings {
+    fn default() -> Self {
+        Self {
+            format: ImageFormat::Png,
+            quality: 90,
+            lossless: false,
+            color: ColorProfile::Srgb,
+            matte: [255, 255, 255],
+            max_bytes: None,
+            min_quality: 40,
+            allow_fewer_colors: true,
+            allow_downscale: false,
+            progressive_jpeg: false,
+            dpi: None,
+        }
+    }
+}
+
+impl ImageSettings {
+    pub fn png() -> Self {
+        Self::default()
+    }
+
+    pub fn jpeg(quality: u8) -> Self {
+        Self {
+            format: ImageFormat::Jpeg,
+            quality,
+            ..Self::default()
+        }
+    }
+
+    pub fn webp(quality: u8) -> Self {
+        Self {
+            format: ImageFormat::WebP,
+            quality,
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct EncodedImage {
+    pub bytes: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    /// Quality actually used, for lossy files.
+    pub quality: Option<u8>,
+    /// Number of colors, when a PNG was reduced to fit the size target.
+    pub reduced_colors: Option<u16>,
+    /// False when a size target was set and could not be reached.
+    pub met_target: bool,
+    pub notes: Vec<Note>,
+}
+
+struct Attempt {
+    bytes: Vec<u8>,
+    quality: Option<u8>,
+    reduced_colors: Option<u16>,
+}
+
+/// Encode finished sRGB pixels. Used by batch export and by size previews.
+pub fn encode_image(
+    raster: &Raster,
+    settings: &ImageSettings,
+) -> Result<EncodedImage, ExportError> {
+    let mut notes = Notes::default();
+    let target = settings.color.target()?;
+    if matches!(target.model, Model::Cmyk) && settings.format != ImageFormat::Jpeg {
+        return Err(ExportError::Invalid(format!(
+            "{} can't store CMYK; use JPG or PDF",
+            settings.format.extension().to_uppercase()
+        )));
+    }
+
+    let flattened;
+    let mut source = raster;
+    if settings.format == ImageFormat::Jpeg && raster.has_transparency() {
+        let [r, g, b] = settings.matte;
+        notes.lost(
+            NoteKind::Transparency,
+            None,
+            format!(
+                "JPG has no transparency; see-through areas were filled with #{r:02X}{g:02X}{b:02X}"
+            ),
+        );
+        flattened = raster.flattened(settings.matte);
+        source = &flattened;
+    }
+
+    let mut current = source.clone();
+    let mut attempt = fit(&current, settings, &target)?;
+    let limit = settings.max_bytes.unwrap_or(u64::MAX);
+    let too_big = |a: &Attempt| a.bytes.len() as u64 > limit;
+
+    if too_big(&attempt) && settings.allow_downscale {
+        let mut factor = 1.0f64;
+        for _ in 0..8 {
+            let ratio = limit as f64 / attempt.bytes.len() as f64;
+            factor *= (ratio.sqrt() * 0.97).clamp(0.5, 0.95);
+            let w = ((f64::from(source.width()) * factor).round() as u32).max(1);
+            let h = ((f64::from(source.height()) * factor).round() as u32).max(1);
+            current = source.resized(w, h)?;
+            attempt = fit(&current, settings, &target)?;
+            if !too_big(&attempt) || factor < 0.1 {
+                break;
+            }
+        }
+        if (current.width(), current.height()) != (source.width(), source.height()) {
+            notes.changed(
+                NoteKind::Resolution,
+                None,
+                format!(
+                    "made {} x {} px (from {} x {}) to meet the size limit",
+                    current.width(),
+                    current.height(),
+                    source.width(),
+                    source.height()
+                ),
+            );
+        }
+    }
+
+    let met_target = !too_big(&attempt);
+    if !met_target {
+        notes.lost(
+            NoteKind::SizeTarget,
+            None,
+            format!(
+                "the file is {}, over the {} limit",
+                human_size(attempt.bytes.len() as u64),
+                human_size(limit)
+            ),
+        );
+    }
+    if let Some(n) = attempt.reduced_colors {
+        notes.changed(
+            NoteKind::Color,
+            None,
+            format!(
+                "reduced to {n} colors to meet the size limit; gradients and photos may show bands"
+            ),
+        );
+    }
+    if let Some(q) = attempt.quality
+        && q < settings.quality
+    {
+        notes.info(
+            NoteKind::SizeTarget,
+            None,
+            format!(
+                "quality lowered from {} to {q} to meet the size limit",
+                settings.quality
+            ),
+        );
+    }
+    if settings.format == ImageFormat::WebP && settings.dpi.is_some() {
+        notes.lost(
+            NoteKind::Dpi,
+            None,
+            "WebP files don't carry a print resolution (DPI)",
+        );
+    }
+    if settings.format == ImageFormat::Jpeg && matches!(target.model, Model::Cmyk) {
+        notes.info(
+            NoteKind::Color,
+            None,
+            format!("converted to CMYK with \"{}\"", target.name),
+        );
+    }
+
+    Ok(EncodedImage {
+        bytes: attempt.bytes,
+        width: current.width(),
+        height: current.height(),
+        quality: attempt.quality,
+        reduced_colors: attempt.reduced_colors,
+        met_target,
+        notes: notes.0,
+    })
+}
+
+/// The best file at these pixel dimensions: the requested settings if they fit,
+/// otherwise the least lossy variant that does, otherwise the smallest one.
+fn fit(raster: &Raster, settings: &ImageSettings, target: &Target) -> Result<Attempt, ExportError> {
+    let limit = settings.max_bytes.unwrap_or(u64::MAX);
+    let fits = |bytes: &[u8]| bytes.len() as u64 <= limit;
+    let quality = settings.quality.clamp(1, 100);
+    let icc = target.icc.as_deref();
+
+    match settings.format {
+        ImageFormat::Png => {
+            let converted = target.convert_rgba(raster.clone())?;
+            let meta = PngMeta {
+                icc,
+                srgb_chunk: settings.color == ColorProfile::Srgb,
+                dpi: settings.dpi,
+            };
+            let mut bytes = encode::png_truecolor(&converted, &meta)?;
+            // Flat designs often fit a palette with no loss at all.
+            if let Some(indexed) = encode::exact_palette(&converted) {
+                let small =
+                    encode::png_indexed(converted.width(), converted.height(), &indexed, &meta)?;
+                if small.len() < bytes.len() {
+                    bytes = small;
+                }
+            }
+            let mut best = Attempt {
+                bytes,
+                quality: None,
+                reduced_colors: None,
+            };
+            if !fits(&best.bytes) && settings.allow_fewer_colors {
+                for colors in [256, 128, 64] {
+                    let indexed = encode::quantized(&converted, colors);
+                    let bytes = encode::png_indexed(
+                        converted.width(),
+                        converted.height(),
+                        &indexed,
+                        &meta,
+                    )?;
+                    if bytes.len() < best.bytes.len() {
+                        best = Attempt {
+                            bytes,
+                            quality: None,
+                            reduced_colors: Some(colors as u16),
+                        };
+                    }
+                    if fits(&best.bytes) {
+                        break;
+                    }
+                }
+            }
+            Ok(best)
+        }
+        ImageFormat::Jpeg => {
+            let (pixels, cmyk) = match target.model {
+                Model::Cmyk => (target.cmyk_converter()?.convert(&raster.rgb())?, true),
+                Model::Rgb => (target.convert_rgba(raster.clone())?.rgb(), false),
+            };
+            search_quality(quality, settings.min_quality, fits, |q| {
+                let data = if cmyk {
+                    JpegPixels::Cmyk(&pixels)
+                } else {
+                    JpegPixels::Rgb(&pixels)
+                };
+                encode::jpeg(
+                    raster.width(),
+                    raster.height(),
+                    data,
+                    &JpegOptions {
+                        quality: q,
+                        full_chroma: cmyk || q >= 90,
+                        progressive: settings.progressive_jpeg,
+                        icc,
+                        dpi: settings.dpi,
+                    },
+                )
+            })
+        }
+        ImageFormat::WebP => {
+            let converted = target.convert_rgba(raster.clone())?;
+            if settings.lossless {
+                let bytes = encode::webp(&converted, quality, true, icc)?;
+                if fits(&bytes) {
+                    return Ok(Attempt {
+                        bytes,
+                        quality: None,
+                        reduced_colors: None,
+                    });
+                }
+                // Lossless can't be made smaller; a size limit means going lossy.
+                let lossy = search_quality(quality, settings.min_quality, fits, |q| {
+                    encode::webp(&converted, q, false, icc)
+                })?;
+                return Ok(if lossy.bytes.len() < bytes.len() {
+                    lossy
+                } else {
+                    Attempt {
+                        bytes,
+                        quality: None,
+                        reduced_colors: None,
+                    }
+                });
+            }
+            search_quality(quality, settings.min_quality, fits, |q| {
+                encode::webp(&converted, q, false, icc)
+            })
+        }
+    }
+}
+
+/// Highest quality in `min..=wanted` whose file fits, or the file at `min`.
+fn search_quality(
+    wanted: u8,
+    min: u8,
+    fits: impl Fn(&[u8]) -> bool,
+    encode: impl Fn(u8) -> Result<Vec<u8>, ExportError>,
+) -> Result<Attempt, ExportError> {
+    let made = |bytes, q| Attempt {
+        bytes,
+        quality: Some(q),
+        reduced_colors: None,
+    };
+    let first = encode(wanted)?;
+    let min = min.clamp(1, wanted);
+    if fits(&first) || min == wanted {
+        return Ok(made(first, wanted));
+    }
+    let smallest = encode(min)?;
+    if !fits(&smallest) {
+        return Ok(made(smallest, min));
+    }
+    let mut best = (smallest, min);
+    let (mut low, mut high) = (min + 1, wanted - 1);
+    while low <= high {
+        let mid = low + (high - low) / 2;
+        let bytes = encode(mid)?;
+        if fits(&bytes) {
+            best = (bytes, mid);
+            low = mid + 1;
+        } else {
+            high = mid - 1;
+        }
+    }
+    Ok(made(best.0, best.1))
+}
+
+pub(crate) fn human_size(bytes: u64) -> String {
+    match bytes {
+        0..=999 => format!("{bytes} B"),
+        1000..=999_999 => format!("{:.0} KB", bytes as f64 / 1000.0),
+        _ => format!("{:.1} MB", bytes as f64 / 1_000_000.0),
+    }
+}
