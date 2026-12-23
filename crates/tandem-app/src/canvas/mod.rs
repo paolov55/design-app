@@ -9,9 +9,12 @@ use crate::editor::{Editor, Tool};
 use crate::theme;
 
 mod geometry;
+mod nodes;
 mod paint;
+mod pen;
 mod pointer;
 mod text_edit;
+mod vector;
 
 use geometry::*;
 use pointer::handle_cursor;
@@ -73,6 +76,8 @@ pub(super) enum Drag {
     ZoomBox {
         start: Pos2,
     },
+    /// Drawing or editing a path; the details are in `VectorState`.
+    Vector,
 }
 
 pub(super) struct TextEditing {
@@ -109,6 +114,7 @@ pub struct Canvas {
     textures: HashMap<FormatId, Cached>,
     guides: Vec<Guide>,
     area: Rect,
+    vector: vector::VectorState,
 }
 
 impl Default for Canvas {
@@ -128,6 +134,7 @@ impl Default for Canvas {
             textures: HashMap::new(),
             guides: Vec::new(),
             area: Rect::ZERO,
+            vector: vector::VectorState::default(),
         }
     }
 }
@@ -151,6 +158,7 @@ impl Canvas {
     pub fn reset(&mut self) {
         self.drag = Drag::None;
         self.editing = None;
+        self.vector = vector::VectorState::default();
         self.textures.clear();
         self.fit_requested = true;
     }
@@ -272,6 +280,8 @@ impl Canvas {
         }
 
         self.navigate(ui, &response);
+        editor.reach = HANDLE_REACH / self.zoom;
+        self.settle_vector(editor);
         self.pointer(ui, &response, editor);
         self.set_cursor(ui, &response, editor);
 

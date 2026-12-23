@@ -41,6 +41,8 @@ impl TandemApp {
         }
 
         if !typing {
+            // A path being drawn or edited takes Delete, Enter and the like.
+            self.canvas.vector_keys(ctx, &mut self.editor);
             self.scope_key(ctx);
             for (modifiers, k, action) in [
                 (command_shift, Key::Z, Action::Redo),
@@ -185,8 +187,14 @@ impl TandemApp {
             return;
         }
         let pressed = |k: Key| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k));
+        let shift = ctx.input(|i| i.modifiers.shift);
+        if pressed(Key::P) {
+            self.editor.tool = if shift { Tool::Pencil } else { Tool::Pen };
+        }
         for (k, tool) in [
             (Key::V, Tool::Move),
+            (Key::A, Tool::Node),
+            (Key::L, Tool::Line),
             (Key::F, Tool::Format),
             (Key::T, Tool::Text),
             (Key::R, Tool::Rect),
@@ -199,7 +207,6 @@ impl TandemApp {
                 self.editor.tool = tool;
             }
         }
-        let shift = ctx.input(|i| i.modifiers.shift);
         if pressed(Key::N) {
             self.next_format(if shift { -1 } else { 1 });
         }

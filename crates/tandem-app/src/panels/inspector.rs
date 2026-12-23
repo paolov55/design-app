@@ -71,6 +71,14 @@ pub fn parse_hex(text: &str) -> Option<[u8; 3]> {
     Some([byte(0)?, byte(2)?, byte(4)?])
 }
 
+/// Choosing a colour while there is none makes it opaque, so that it shows.
+pub(super) fn shown_again(before: Rgba, mut picked: Rgba) -> Rgba {
+    if before[3] == 0 && picked[3] == 0 && picked[..3] != before[..3] {
+        picked[3] = 255;
+    }
+    picked
+}
+
 /// Swatch and hex code for one color.
 fn color_row(ui: &mut egui::Ui, label: &str, color: Rgba, overridden: bool) -> Option<Rgba> {
     let mut out = None;
@@ -80,7 +88,7 @@ fn color_row(ui: &mut egui::Ui, label: &str, color: Rgba, overridden: bool) -> O
             .color_edit_button_srgba_unmultiplied(&mut picked)
             .changed()
         {
-            out = Some(picked);
+            out = Some(shown_again(color, picked));
         }
         let name = ui.label(label);
         dot(ui, &name, overridden);
@@ -203,6 +211,7 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::Bold => "Bold",
         Prop::Italic => "Italic",
         Prop::Align => "Alignment",
+        Prop::Outline => "Shape",
         Prop::LineHeight => "Line height",
     }
 }

@@ -53,6 +53,7 @@ impl TandemApp {
             Action::Back => self.editor.reorder(false, true),
             Action::Hide => self.editor.toggle_hidden(),
             Action::Lock => self.editor.toggle_locked(),
+            Action::ConvertToPath => self.editor.convert_selected_to_path(),
             Action::ResetToShared => self.editor.reset_selected(),
             Action::ApplyToAll => self.editor.apply_selected_to_all(),
             Action::ToggleScope => self.toggle_scope(),

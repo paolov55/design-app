@@ -95,6 +95,23 @@ fn shape(kind: LayerKind, r: Rect, radius: f32) -> Option<Path> {
     }
 }
 
+/// A vector path in format pixels as a tiny-skia path.
+fn skia_path(path: &vector_tools::Path) -> Option<Path> {
+    use vector_tools::PathEl;
+    let mut b = PathBuilder::new();
+    let f = |p: vector_tools::Point| (p.x as f32, p.y as f32);
+    for el in path.to_bez().elements() {
+        match *el {
+            PathEl::MoveTo(p) => b.move_to(f(p).0, f(p).1),
+            PathEl::LineTo(p) => b.line_to(f(p).0, f(p).1),
+            PathEl::QuadTo(c, p) => b.quad_to(f(c).0, f(c).1, f(p).0, f(p).1),
+            PathEl::CurveTo(c, d, p) => b.cubic_to(f(c).0, f(c).1, f(d).0, f(d).1, f(p).0, f(p).1),
+            PathEl::ClosePath => b.close(),
+        }
+    }
+    b.finish()
+}
+
 /// Renders `format` into `target`. `view` maps format pixels to target pixels.
 pub fn render(
     doc: &Document,
@@ -151,6 +168,33 @@ fn draw_layer(
         ..solid(c, props.opacity)
     };
     let (fill_paint, stroke_paint) = (painted(props.fill), painted(props.stroke));
+
+    if kind == LayerKind::Path {
+        let Some(outline) = &props.outline else {
+            return;
+        };
+        let placed = crate::outline::place(outline, rect);
+        let Some(path) = skia_path(&placed) else {
+            return;
+        };
+        let rule = if crate::outline::even_odd(&placed) {
+            FillRule::EvenOdd
+        } else {
+            FillRule::Winding
+        };
+        if props.fill[3] > 0 {
+            target.fill_path(&path, &fill_paint, rule, view, None);
+        }
+        if stroked {
+            let round = Stroke {
+                line_join: tiny_skia::LineJoin::Round,
+                line_cap: tiny_skia::LineCap::Round,
+                ..stroke
+            };
+            target.stroke_path(&path, &stroke_paint, &round, view, None);
+        }
+        return;
+    }
 
     if kind == LayerKind::Text {
         let Some(path) = text.path(props, props.font_size * scale, rect.w) else {

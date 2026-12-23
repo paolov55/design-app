@@ -3,7 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use tandem_core::outline;
 use tandem_core::render::layer_rect;
+use tandem_core::vector_tools::{self, Point};
 use tandem_core::{
     Asset, Clip, Command, Document, FormatId, History, LayerId, LayerKind, Props, Rect, Scope,
     Target, TextEngine, Value, command, io,
@@ -17,6 +19,13 @@ pub enum Tool {
     Rect,
     Ellipse,
     Image,
+    /// Edits the anchors and handles of a path.
+    Node,
+    Pen,
+    Line,
+    Pencil,
+    Polygon,
+    Star,
     Hand,
     Zoom,
 }
@@ -31,6 +40,25 @@ pub enum Align {
     Bottom,
 }
 
+/// What the polygon and star tools draw next.
+#[derive(Clone, Copy, Debug)]
+pub struct ShapeSettings {
+    pub sides: u32,
+    pub points: u32,
+    /// Inner radius of a star as a fraction of the outer one.
+    pub inner: f32,
+}
+
+impl Default for ShapeSettings {
+    fn default() -> Self {
+        ShapeSettings {
+            sides: 6,
+            points: 5,
+            inner: 0.5,
+        }
+    }
+}
+
 /// Offset of pasted and duplicated layers, in design units.
 const PASTE_OFFSET: f32 = 24.0;
 
@@ -42,6 +70,9 @@ pub struct Editor {
     pub active: FormatId,
     pub scope: Scope,
     pub tool: Tool,
+    pub shape: ShapeSettings,
+    /// How close to a thin path a click has to be, in format pixels.
+    pub reach: f32,
     pub path: Option<PathBuf>,
     pub dirty: bool,
     /// Changes whenever the document does, to know when to draw again.
@@ -63,6 +94,8 @@ impl Editor {
             active,
             scope: Scope::All,
             tool: Tool::Move,
+            shape: ShapeSettings::default(),
+            reach: 6.0,
             path: None,
             dirty: false,
             revision: 1,
@@ -205,6 +238,19 @@ impl Editor {
             let Some(r) = layer_rect(&mut self.text, layer, format) else {
                 continue;
             };
+            if layer.kind == LayerKind::Path {
+                let reach = self.reach;
+                let near = Rect::new(
+                    r.x - reach,
+                    r.y - reach,
+                    r.w + reach * 2.0,
+                    r.h + reach * 2.0,
+                );
+                if near.contains(x, y) && path_hit(layer, format, r, x, y, reach) {
+                    return Some(layer.id);
+                }
+                continue;
+            }
             if !r.contains(x, y) {
                 continue;
             }
@@ -252,6 +298,47 @@ impl Editor {
             .copied()?;
         self.selection = vec![id];
         Some(id)
+    }
+
+    /// The geometry of a path layer as placed in a format, in its pixels.
+    pub fn placed_path(&self, id: LayerId, format: FormatId) -> Option<vector_tools::Path> {
+        let layer = self.doc.layer(id)?;
+        if layer.kind != LayerKind::Path {
+            return None;
+        }
+        let rect = layer.placements.get(&format)?.rect;
+        let unit = layer.props(format).outline?;
+        Some(outline::place(&unit, rect))
+    }
+
+    /// Adds a path drawn in the pixels of the active format.
+    pub fn add_path(&mut self, path: &vector_tools::Path, props: Props) -> Option<LayerId> {
+        let (unit, rect) = outline::split(path)?;
+        let props = Props {
+            outline: Some(unit),
+            ..props
+        };
+        self.add_layer(LayerKind::Path, rect, props)
+    }
+
+    /// Turns the selected rectangles and ellipses into editable paths.
+    pub fn convert_selected_to_path(&mut self) {
+        let shapes: Vec<_> = self
+            .selection
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.doc.layer(*id).is_some_and(|l| {
+                    !l.locked && matches!(l.kind, LayerKind::Rect | LayerKind::Ellipse)
+                })
+            })
+            .map(|id| Command::ConvertToPath { id })
+            .collect();
+        if shapes.is_empty() {
+            self.say("Only rectangles and ellipses can become paths.");
+        } else {
+            self.run_step(shapes);
+        }
     }
 
     /// Places an image in the active format, centred on `center` if given.
@@ -517,6 +604,29 @@ impl Editor {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "design".into())
     }
+}
+
+/// Whether a point is on the fill or the line of a path layer.
+fn path_hit(
+    layer: &tandem_core::Layer,
+    format: FormatId,
+    rect: Rect,
+    x: f32,
+    y: f32,
+    reach: f32,
+) -> bool {
+    let props = layer.props(format);
+    let Some(unit) = &props.outline else {
+        return false;
+    };
+    let path = outline::place(unit, rect);
+    let at = Point::new(f64::from(x), f64::from(y));
+    if props.fill[3] > 0 && path.contains(at) {
+        return true;
+    }
+    let scale = layer.placements.get(&format).map_or(1.0, |p| p.scale);
+    let grab = f64::from(reach.max(props.stroke_width * scale / 2.0));
+    path.nearest(at).is_some_and(|n| n.distance <= grab)
 }
 
 #[cfg(test)]

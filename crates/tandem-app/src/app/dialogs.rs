@@ -106,6 +106,7 @@ impl TandemApp {
                     for (keys, what) in [
                         ("Q", "All formats / this format (hold to switch briefly)"),
                         ("V, F, T, R, O", "Move, Format, Text, Rectangle, Ellipse"),
+                        ("A, P, Shift+P, L", "Edit points, Pen, Pencil, Line"),
                         ("H or Space, Z", "Pan, Zoom"),
                         ("Ctrl+Z, Ctrl+Shift+Z", "Undo, redo"),
                         ("Ctrl+C, X, V, D", "Copy, cut, paste, duplicate"),
