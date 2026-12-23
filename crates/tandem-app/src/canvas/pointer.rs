@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, CursorIcon, Modifiers, PointerButton, Pos2, Rect};
 use tandem_core::presets::story_safe_area;
-use tandem_core::{Command, FormatId, LayerId, LayerKind, Props, Rect as DocRect};
+use tandem_core::{Command, FormatId, LayerId, LayerKind, Props, Rect as DocRect, turn};
 
 use crate::editor::{Editor, Tool};
 
@@ -130,6 +130,16 @@ impl Canvas {
                 return;
             }
         }
+        if let Some((id, center)) = self.rotate_zone(editor, pos) {
+            self.drag = Drag::Rotate {
+                base: Box::new(editor.doc.clone()),
+                id,
+                center,
+                from: angle_from(center, pos),
+                initial: editor.rotation(id, editor.active),
+            };
+            return;
+        }
         let additive = modifiers.shift;
         let Some((format, x, y)) = under else {
             if let Some(format) = self.label_at(&editor.doc, pos) {
@@ -197,7 +207,7 @@ impl Canvas {
                     return None;
                 }
                 let placed = layer.placements.get(&format)?.rect;
-                let shown = editor.rect(id, format)?;
+                let shown = editor.bounds(id, format)?;
                 Some((id, placed, shown))
             })
             .collect()
@@ -295,13 +305,17 @@ impl Canvas {
                     return;
                 }
                 editor.replace((**base).clone());
-                let delta = ((pos - *start) / zoom).round();
+                let degrees = editor.rotation(*id, *format);
+                // The pointer movement as the upright box sees it.
+                let delta = (pos - *start) / zoom;
+                let (dx, dy) = turn((delta.x, delta.y), (0.0, 0.0), -degrees);
+                let delta = vec2(dx, dy).round();
                 let kind = editor.doc.layer(*id).map(|l| l.kind);
                 let text = kind == Some(LayerKind::Text);
                 let keeps = text || kind == Some(LayerKind::Image);
                 let keep_ratio = keeps != modifiers.shift;
                 let mut new = resized(*shown, *handle, delta, keep_ratio, modifiers.alt);
-                if snap && !keep_ratio && !modifiers.alt {
+                if snap && !keep_ratio && !modifiers.alt && degrees == 0.0 {
                     let (xs, ys) = self.snap_lines(editor, *format, &[*id]);
                     let reach = SNAP_REACH / zoom;
                     if handle.0 != 0 {
@@ -357,6 +371,36 @@ impl Canvas {
                 } else {
                     editor.run(Command::SetRect { id: *id, rect: new });
                 }
+                // The box turns about its centre, which just moved: put the
+                // untouched side back where it was.
+                if degrees != 0.0
+                    && let Some(now) = editor.rect(*id, *format)
+                    && let Some(stored) = editor
+                        .doc
+                        .layer(*id)
+                        .and_then(|l| l.placements.get(format))
+                        .map(|p| p.rect)
+                {
+                    let fixed = now.pinned(shown, degrees);
+                    editor.run(Command::SetRect {
+                        id: *id,
+                        rect: stored.translated(fixed.x - now.x, fixed.y - now.y),
+                    });
+                }
+            }
+            Drag::Rotate {
+                base,
+                id,
+                center,
+                from,
+                initial,
+            } => {
+                editor.replace((**base).clone());
+                let mut degrees = (*initial + angle_from(*center, pos) - *from).round();
+                if modifiers.shift {
+                    degrees = (degrees / 15.0).round() * 15.0;
+                }
+                editor.run(Command::SetRotation { id: *id, degrees });
             }
             Drag::Marquee { start, keep } => {
                 let format = self
@@ -372,7 +416,7 @@ impl Canvas {
                             .doc
                             .layer(id)
                             .is_some_and(|l| !l.locked && l.props(format).visible);
-                        let Some(r) = usable.then(|| editor.rect(id, format)).flatten() else {
+                        let Some(r) = usable.then(|| editor.bounds(id, format)).flatten() else {
                             continue;
                         };
                         let r = self.screen_rect(board, r);
@@ -530,7 +574,7 @@ impl Canvas {
             {
                 continue;
             }
-            if let Some(r) = editor.rect(id, format) {
+            if let Some(r) = editor.bounds(id, format) {
                 xs.extend([r.x, r.center().0, r.right()]);
                 ys.extend([r.y, r.center().1, r.bottom()]);
             }
@@ -539,11 +583,13 @@ impl Canvas {
     }
 }
 
-pub(super) fn handle_cursor((hx, hy): (i8, i8)) -> CursorIcon {
-    match (hx, hy) {
-        (0, _) => CursorIcon::ResizeVertical,
-        (_, 0) => CursorIcon::ResizeHorizontal,
-        _ if hx == hy => CursorIcon::ResizeNwSe,
+pub(super) fn handle_cursor((hx, hy): (i8, i8), degrees: f32) -> CursorIcon {
+    // Which way the handle faces on screen, to the nearest eighth of a turn.
+    let facing = f32::from(hy).atan2(f32::from(hx)).to_degrees() + degrees;
+    match (facing / 45.0).round().rem_euclid(4.0) as u8 {
+        0 => CursorIcon::ResizeHorizontal,
+        1 => CursorIcon::ResizeNwSe,
+        2 => CursorIcon::ResizeVertical,
         _ => CursorIcon::ResizeNeSw,
     }
 }

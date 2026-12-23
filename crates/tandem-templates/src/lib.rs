@@ -98,6 +98,28 @@ mod tests {
     use tandem_core::{LayerKind, io, render::layer_rect};
 
     #[test]
+    fn documents_keep_the_positions_the_template_was_laid_out_at() {
+        let library = Library::new();
+        for t in &library.templates {
+            let design = adapt::design(t, &library.photos);
+            let doc = library.document(t.slug).unwrap();
+            for (f, format) in adapt::formats().iter().zip(&doc.formats) {
+                let laid = adapt::lay_out(t, &design, f, &library.shaper, true);
+                for (l, p) in doc.layers.iter().zip(&laid.placed) {
+                    let r = l.placements[&format.id].rect;
+                    assert!(
+                        (r.x - p.x).abs() < 0.1 && (r.h - p.h).abs() < 0.1,
+                        "{} {} {}: {r:?}",
+                        t.slug,
+                        format.name,
+                        l.name
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn templates_survive_saving_and_keep_text_on_canvas() {
         let library = Library::new();
         let slugs: Vec<_> = library.list().map(|i| i.slug).collect();

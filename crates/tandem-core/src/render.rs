@@ -253,6 +253,13 @@ pub fn render(
         if !props.visible || props.opacity <= 0.0 {
             continue;
         }
+        let view = match layer_rect(text, layer, format) {
+            Some(r) if placement.rotation != 0.0 => {
+                let (cx, cy) = r.center();
+                view.pre_concat(Transform::from_rotate_at(placement.rotation, cx, cy))
+            }
+            _ => view,
+        };
         draw_layer(
             doc,
             layer.kind,

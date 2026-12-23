@@ -534,6 +534,14 @@ fn layer_inspector(
                 moved |= field(b, "H", &mut h, 1.0..=20000.0, false, "");
             }
         });
+        let mut degrees = placement.rotation;
+        let mut rotated = false;
+        pair(ui, |a, _| {
+            rotated = field(a, "R", &mut degrees, -180.0..=180.0, placement.custom, "°");
+        });
+        if rotated {
+            editor.run(Command::SetRotation { id, degrees });
+        }
         if moved {
             let height = if layer.kind == LayerKind::Text {
                 placed.h
