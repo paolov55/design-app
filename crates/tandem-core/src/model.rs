@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::adapt::{Laid, adapt, layout, unit};
 use crate::asset::{Asset, AssetRef};
 use crate::geom::{Rect, wrap_degrees};
+use crate::guides::{Grid, Guide};
 use crate::props::{FillStyle, Overrides, Prop, Props, Rgba, Value};
 
 pub type FormatId = u64;
@@ -129,6 +130,10 @@ pub struct Document {
     pub layers: Vec<Layer>,
     #[serde(default)]
     pub assets: Vec<AssetRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guides: Vec<Guide>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<Grid>,
     next_id: u64,
 }
 
@@ -139,6 +144,8 @@ impl Default for Document {
             background: [255, 255, 255, 255],
             layers: Vec::new(),
             assets: Vec::new(),
+            guides: Vec::new(),
+            grid: None,
             next_id: 1,
         }
     }
@@ -265,6 +272,7 @@ impl Document {
             return;
         }
         self.formats.retain(|f| f.id != id);
+        self.guides.retain(|g| g.format != Some(id));
         let fallback = self.formats[0].id;
         for layer in &mut self.layers {
             layer.placements.remove(&id);
@@ -569,6 +577,7 @@ impl Document {
                 layer.placements.insert(new, p);
             }
         }
+        self.copy_guides(id, new);
         Some(new)
     }
 

@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use crate::asset::Asset;
 use crate::geom::Rect;
+use crate::guides::{Grid, GuideId};
 use crate::model::{Clip, Document, FormatId, LayerId, LayerKind, Scope};
 use crate::props::{Prop, Props, Rgba, Value};
 
@@ -148,6 +149,24 @@ pub enum Command {
     /// Background of all formats, or of the target format only.
     SetBackground {
         color: Rgba,
+    },
+    /// A ruler guide at `at` pixels of the target format. In `Scope::All`
+    /// every format shows it.
+    AddGuide {
+        vertical: bool,
+        at: f32,
+    },
+    MoveGuide {
+        id: GuideId,
+        at: f32,
+    },
+    RemoveGuide {
+        id: GuideId,
+    },
+    ClearGuides,
+    /// The layout grid of the document, or none.
+    SetGrid {
+        grid: Option<Grid>,
     },
 }
 
@@ -399,6 +418,44 @@ impl Command {
                         }
                     }
                 }
+                Vec::new()
+            }
+            Command::AddGuide { vertical, at } => {
+                if !at.is_finite() {
+                    return Err("The position is not a valid number.".into());
+                }
+                doc.add_guide(format, scope, *vertical, *at)
+                    .into_iter()
+                    .collect()
+            }
+            Command::MoveGuide { id, at } => {
+                if !at.is_finite() {
+                    return Err("The position is not a valid number.".into());
+                }
+                if !doc.guides_in(format).any(|g| g.id == *id) {
+                    return Err(format!("There is no guide {id} in this format."));
+                }
+                doc.move_guide(*id, format, *at);
+                Vec::new()
+            }
+            Command::RemoveGuide { id } => {
+                if doc.guide(*id).is_none() {
+                    return Err(format!("There is no guide {id}."));
+                }
+                doc.remove_guide(*id);
+                Vec::new()
+            }
+            Command::ClearGuides => {
+                doc.guides.clear();
+                Vec::new()
+            }
+            Command::SetGrid { grid } => {
+                if let Some(g) = grid
+                    && !(g.gutter.is_finite() && g.margin.is_finite())
+                {
+                    return Err("The grid has a value that is not a number.".into());
+                }
+                doc.grid = *grid;
                 Vec::new()
             }
         };
