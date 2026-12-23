@@ -48,7 +48,7 @@ impl Canvas {
         if layer.locked || !layer.props(format).visible {
             return None;
         }
-        Some((id, editor.placed_path(id, format)?))
+        Some((id, editor.shown_path(id, format)?))
     }
 
     fn reach(&self) -> f64 {
@@ -213,6 +213,7 @@ impl Canvas {
         };
         if result.is_ok() {
             editor.replace(drag.base.clone());
+            let path = editor.upright_path(drag.layer, drag.format, path);
             editor.run(Command::SetOutline {
                 id: drag.layer,
                 path: Box::new(path),
@@ -222,6 +223,7 @@ impl Canvas {
 
     /// Stores a changed path as one undo step.
     fn store(editor: &mut Editor, id: LayerId, path: Path) {
+        let path = editor.upright_path(id, editor.active, path);
         editor.run_step([Command::SetOutline {
             id,
             path: Box::new(path),
