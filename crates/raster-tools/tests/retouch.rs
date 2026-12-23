@@ -1,0 +1,308 @@
+use raster_tools::*;
+
+/// Brick-like periodic texture under a brightness ramp.
+fn textured(w: u32, h: u32) -> Image {
+    let mut img = Image::new(w, h);
+    img.for_each_pixel(|x, y, p| {
+        let row = y / 12;
+        let bx = (x + (row % 2) * 12) % 24;
+        let mortar = y % 12 < 2 || bx < 2;
+        let ramp = x as f32 * 60.0 / w as f32;
+        let c = if mortar {
+            [190.0, 185.0, 170.0]
+        } else {
+            [140.0, 80.0, 60.0]
+        };
+        p.copy_from_slice(&[
+            (c[0] + ramp) as u8,
+            (c[1] + ramp) as u8,
+            (c[2] + ramp) as u8,
+            255,
+        ]);
+    });
+    img
+}
+
+fn blemish(img: &mut Image, cx: f32, cy: f32, r: f32) {
+    img.for_each_pixel(|x, y, p| {
+        if (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy) < r {
+            p.copy_from_slice(&[20, 230, 40, 255]);
+        }
+    });
+}
+
+fn error_inside(a: &Image, b: &Image, cx: f32, cy: f32, r: f32) -> f32 {
+    let (mut sum, mut n) = (0.0, 0.0);
+    for y in 0..a.height {
+        for x in 0..a.width {
+            if (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy) < r {
+                for c in 0..3 {
+                    sum += a.pixel(x, y)[c].abs_diff(b.pixel(x, y)[c]) as f32;
+                    n += 1.0;
+                }
+            }
+        }
+    }
+    sum / n
+}
+
+fn dot(x: f32, y: f32, size: f32) -> Stroke {
+    Stroke::new(
+        Brush {
+            size,
+            hardness: 1.0,
+            ..Default::default()
+        },
+        [(x, y)],
+    )
+}
+
+fn run(r: &Retouch, img: &Image, scale: f32) -> Image {
+    r.apply(img, img, scale)
+}
+
+fn tools(stroke: Stroke, offset: Point) -> Vec<Retouch> {
+    vec![
+        Retouch::CloneStamp {
+            stroke: stroke.clone(),
+            offset,
+        },
+        Retouch::Healing {
+            stroke: stroke.clone(),
+            offset,
+        },
+        Retouch::SpotHealing {
+            stroke: stroke.clone(),
+        },
+        Retouch::Smudge {
+            stroke,
+            strength: 0.7,
+        },
+    ]
+}
+
+#[test]
+fn clone_copies_exactly_and_only_under_the_brush() {
+    let img = textured(200, 160);
+    let tool = Retouch::CloneStamp {
+        stroke: dot(60.0, 60.0, 30.0),
+        offset: Point::new(80.0, 40.0),
+    };
+    let out = run(&tool, &img, 1.0);
+    assert_eq!(out.pixel(60, 60), img.pixel(140, 100));
+    assert_eq!(out.pixel(100, 60), img.pixel(100, 60));
+    // Half size uses the same full-resolution numbers.
+    let half = transform::resize(&img, 100, 80);
+    assert_eq!(run(&tool, &half, 0.5).pixel(30, 30), half.pixel(70, 50));
+}
+
+#[test]
+fn healing_matches_the_surrounding_tone() {
+    let clean = textured(240, 180);
+    let mut dirty = clean.clone();
+    blemish(&mut dirty, 60.0, 60.0, 9.0);
+    // Source 96 px to the right: same bricks, noticeably brighter.
+    let offset = Point::new(96.0, 0.0);
+    let healed = run(
+        &Retouch::Healing {
+            stroke: dot(60.0, 60.0, 26.0),
+            offset,
+        },
+        &dirty,
+        1.0,
+    );
+    let cloned = run(
+        &Retouch::CloneStamp {
+            stroke: dot(60.0, 60.0, 26.0),
+            offset,
+        },
+        &dirty,
+        1.0,
+    );
+    let (h, c) = (
+        error_inside(&healed, &clean, 60.0, 60.0, 13.0),
+        error_inside(&cloned, &clean, 60.0, 60.0, 13.0),
+    );
+    assert!(h < 3.0 && c > 15.0, "healed {h}, cloned {c}");
+}
+
+#[test]
+fn spot_healing_and_content_aware_fill_rebuild_texture() {
+    let clean = textured(320, 240);
+    let mut dirty = clean.clone();
+    blemish(&mut dirty, 150.0, 120.0, 14.0);
+    let spot = run(
+        &Retouch::SpotHealing {
+            stroke: dot(150.0, 120.0, 34.0),
+        },
+        &dirty,
+        1.0,
+    );
+    let e = error_inside(&spot, &clean, 150.0, 120.0, 17.0);
+    assert!(e < 8.0, "spot healing error {e}");
+    let region = MaskSpec::new(MaskShape::Ellipse {
+        rect: Rect::new(132.0, 102.0, 36.0, 36.0),
+    });
+    let tool = Retouch::ContentAwareFill { region };
+    let filled = run(&tool, &dirty, 1.0);
+    let e = error_inside(&filled, &clean, 150.0, 120.0, 18.0);
+    assert!(e < 14.0, "fill error {e}");
+    assert!(
+        filled == run(&tool, &dirty, 1.0),
+        "fill must be deterministic"
+    );
+    assert_eq!(filled.pixel(10, 10), dirty.pixel(10, 10));
+}
+
+#[test]
+fn smudge_drags_colour_and_red_eye_darkens_only_red() {
+    let mut img = Image::filled(100, 60, [255, 255, 255, 255]);
+    img.for_each_pixel(|x, _, p| {
+        if x < 40 {
+            p.copy_from_slice(&[0, 0, 0, 255]);
+        }
+    });
+    let stroke = Stroke::new(
+        Brush {
+            size: 20.0,
+            ..Default::default()
+        },
+        [(30.0, 30.0), (70.0, 30.0)],
+    );
+    let out = run(
+        &Retouch::Smudge {
+            stroke,
+            strength: 0.9,
+        },
+        &img,
+        1.0,
+    );
+    assert!(out.pixel(45, 30)[0] < 200, "{:?}", out.pixel(45, 30));
+    assert_eq!(out.pixel(45, 5), [255; 4]);
+
+    let mut eye = Image::filled(40, 40, [200, 150, 130, 255]);
+    blemish(&mut eye, 20.0, 20.0, 8.0);
+    eye.for_each_pixel(|_, _, p| {
+        if p[1] == 230 {
+            p.copy_from_slice(&[210, 30, 40, 255]);
+        }
+    });
+    eye.set_pixel(22, 18, [255, 250, 250, 255]);
+    let out = run(
+        &Retouch::RedEye {
+            center: Point::new(20.0, 20.0),
+            radius: 14.0,
+        },
+        &eye,
+        1.0,
+    );
+    assert!(out.pixel(20, 20)[0] < 60);
+    assert_eq!(out.pixel(22, 18), [255, 250, 250, 255]);
+    assert_eq!(out.pixel(8, 20), eye.pixel(8, 20));
+}
+
+#[test]
+fn hostile_input_is_harmless() {
+    let img = textured(64, 48);
+    let strokes = [
+        Stroke::default(),
+        dot(-500.0, -500.0, 20.0),
+        dot(f32::NAN, 3.0, 20.0),
+        dot(1e30, 1e30, 20.0),
+        dot(10.0, 10.0, f32::INFINITY),
+        dot(10.0, 10.0, f32::NAN),
+        dot(10.0, 10.0, 1e9),
+        dot(0.0, 0.0, 0.0),
+        Stroke::new(
+            Brush {
+                size: 1.0,
+                ..Default::default()
+            },
+            [(-1e38, 5.0), (1e38, 5.0)],
+        ),
+    ];
+    let offsets = [
+        Point::new(5.0, 5.0),
+        Point::new(f32::NAN, 0.0),
+        Point::new(1e30, -1e30),
+    ];
+    for stroke in &strokes {
+        for offset in offsets {
+            for tool in tools(stroke.clone(), offset) {
+                for scale in [1.0, 0.25, f32::NAN, 0.0] {
+                    let out = run(&tool, &img, scale);
+                    assert_eq!((out.width, out.height), (64, 48));
+                }
+            }
+        }
+    }
+    for (x, y, r) in [
+        (f32::NAN, 0.0, 5.0),
+        (0.0, 0.0, -1.0),
+        (1e30, 0.0, 5.0),
+        (10.0, 10.0, 1e30),
+    ] {
+        run(
+            &Retouch::RedEye {
+                center: Point::new(x, y),
+                radius: r,
+            },
+            &img,
+            1.0,
+        );
+    }
+    for tool in [
+        Retouch::ContentAwareFill {
+            region: MaskSpec::default(),
+        },
+        Retouch::ContentAwareFill {
+            region: MaskSpec::new(MaskShape::All),
+        },
+        Retouch::ContentAwareFill {
+            region: MaskSpec {
+                feather: f32::INFINITY,
+                grow: f32::NAN,
+                ..MaskSpec::new(MaskShape::Rect {
+                    rect: Rect::new(-10.0, -10.0, 70.0, 50.0),
+                })
+            },
+        },
+    ] {
+        run(&tool, &img, 1.0);
+    }
+    for tiny in [
+        Image::new(0, 0),
+        Image::filled(1, 1, [9; 4]),
+        Image::filled(3, 9, [9; 4]),
+    ] {
+        for tool in tools(dot(0.0, 0.0, 5.0), Point::new(1.0, 1.0)) {
+            run(&tool, &tiny, 1.0);
+        }
+        run(
+            &Retouch::ContentAwareFill {
+                region: MaskSpec::new(MaskShape::Rect {
+                    rect: Rect::new(0.0, 0.0, 1.0, 1.0),
+                }),
+            },
+            &tiny,
+            1.0,
+        );
+    }
+}
+
+#[test]
+fn steps_serialize() {
+    let step: Step = serde_json::from_str(
+        r#"{"op":"retouch","type":"smudge","stroke":{"points":[{"x":1,"y":2}]},"opacity":0.5}"#,
+    )
+    .unwrap();
+    let back: Step = serde_json::from_str(&serde_json::to_string(&step).unwrap()).unwrap();
+    assert_eq!(step, back);
+    for tool in tools(dot(1.0, 1.0, 4.0), Point::new(2.0, 3.0)) {
+        let step = Step::from(tool);
+        assert_eq!(
+            step,
+            serde_json::from_str(&serde_json::to_string(&step).unwrap()).unwrap()
+        );
+    }
+}
