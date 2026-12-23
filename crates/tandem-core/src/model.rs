@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::adapt::{adapt, unit};
 use crate::asset::{Asset, AssetRef};
 use crate::geom::Rect;
-use crate::props::{Overrides, Prop, Props, Rgba, Value};
+use crate::props::{FillStyle, Overrides, Prop, Props, Rgba, Value};
 
 pub type FormatId = u64;
 pub type LayerId = u64;
@@ -146,7 +146,7 @@ impl Document {
         doc
     }
 
-    fn take_id(&mut self) -> u64 {
+    pub(crate) fn take_id(&mut self) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
         id
@@ -524,6 +524,14 @@ impl Document {
     }
 
     pub fn set_prop(&mut self, id: LayerId, format: FormatId, scope: Scope, value: Value) {
+        // Choosing a plain colour replaces a gradient.
+        if matches!(value, Value::Fill(_))
+            && self
+                .layer(id)
+                .is_some_and(|l| l.props(format).fill_style != FillStyle::Solid)
+        {
+            self.set_prop(id, format, scope, Value::FillStyle(FillStyle::Solid));
+        }
         let Some(layer) = self.layer_mut(id) else {
             return;
         };

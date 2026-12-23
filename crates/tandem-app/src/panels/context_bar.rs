@@ -1,7 +1,7 @@
 //! The scope switch and quick properties.
 
 use eframe::egui::{self, Rect, RichText, Sense, Stroke, StrokeKind, pos2, vec2};
-use tandem_core::{LayerKind, Scope, Value};
+use tandem_core::{FillStyle, LayerKind, Scope, Value};
 
 use crate::editor::{Editor, Tool};
 use crate::icons::{Icon, Icons};
@@ -96,7 +96,9 @@ pub fn context_bar(
         let props = layer.props(format);
         let scale = layer.placements.get(&format).map_or(1.0, |p| p.scale);
         let kind = layer.kind;
-        if kind != LayerKind::Image {
+        if kind != LayerKind::Image && props.fill_style != FillStyle::Solid {
+            ui.label(RichText::new("Gradient fill").color(theme::DIM));
+        } else if kind != LayerKind::Image {
             ui.label(RichText::new("Fill").color(theme::DIM));
             let mut fill = props.fill;
             if ui.color_edit_button_srgba_unmultiplied(&mut fill).changed() {

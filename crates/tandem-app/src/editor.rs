@@ -9,8 +9,8 @@ use tandem_core::vector_tools::arrange::{Axis, distribute_spacing};
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::vector_tools::{self, Affine, Point, Rect as PathRect};
 use tandem_core::{
-    Asset, Clip, Command, Document, FormatId, History, LayerId, LayerKind, Props, Rect, Scope,
-    Target, TextEngine, Value, command, io,
+    Asset, Clip, Command, Document, FormatId, History, LayerId, LayerKind, PathOp, Props, Rect,
+    Scope, Target, TextEngine, Value, command, io,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +73,8 @@ pub struct Editor {
     pub scope: Scope,
     pub tool: Tool,
     pub shape: ShapeSettings,
+    /// Distance for "offset path", in design units.
+    pub offset: f32,
     /// How close to a thin path a click has to be, in format pixels.
     pub reach: f32,
     pub path: Option<PathBuf>,
@@ -97,6 +99,7 @@ impl Editor {
             scope: Scope::All,
             tool: Tool::Move,
             shape: ShapeSettings::default(),
+            offset: 20.0,
             reach: 6.0,
             path: None,
             dirty: false,
@@ -359,6 +362,29 @@ impl Editor {
         if !made.is_empty() {
             self.selection = made;
             self.note_shared_only("Combining shapes");
+        }
+    }
+
+    /// Offsets, outlines, simplifies or distorts the selected shapes, as one
+    /// undo step. The results become the selection.
+    pub fn reshape_selected(&mut self, op: PathOp) {
+        let commands: Vec<Command> = self
+            .unlocked_selection()
+            .into_iter()
+            .filter(|id| {
+                self.doc
+                    .layer(*id)
+                    .is_some_and(|l| !matches!(l.kind, LayerKind::Text | LayerKind::Image))
+            })
+            .map(|id| Command::Reshape { id, op })
+            .collect();
+        if commands.is_empty() {
+            self.say("Select a shape or path first.");
+            return;
+        }
+        let made = self.run_step(commands);
+        if !made.is_empty() {
+            self.selection = made;
         }
     }
 
@@ -706,7 +732,7 @@ fn path_hit(
     };
     let path = outline::place(unit, rect);
     let at = Point::new(f64::from(x), f64::from(y));
-    if props.fill[3] > 0 && path.contains(at) {
+    if props.has_fill() && path.contains(at) {
         return true;
     }
     let scale = layer.placements.get(&format).map_or(1.0, |p| p.scale);
@@ -778,6 +804,17 @@ mod tests {
         assert_eq!(e.doc.layers.len(), 2);
         e.undo();
         assert_eq!(e.doc.layers.len(), 4);
+    }
+
+    #[test]
+    fn path_operations_select_their_results() {
+        let mut e = editor();
+        let id = rect(&mut e);
+        e.reshape_selected(PathOp::Offset { distance: 10.0 });
+        assert_eq!(e.doc.layers.len(), 2);
+        assert_ne!(e.selection, vec![id]);
+        e.undo();
+        assert_eq!(e.doc.layers.len(), 1);
     }
 
     #[test]

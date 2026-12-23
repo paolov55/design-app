@@ -55,6 +55,7 @@ impl TandemApp {
             Action::Lock => self.editor.toggle_locked(),
             Action::ConvertToPath => self.editor.convert_selected_to_path(),
             Action::Combine(op) => self.editor.combine_selected(op),
+            Action::Reshape(op) => self.editor.reshape_selected(op),
             Action::Flip { horizontal } => self.editor.flip(horizontal),
             Action::Distribute(axis) => self.editor.distribute(axis),
             Action::ResetToShared => self.editor.reset_selected(),

@@ -2,13 +2,14 @@
 //! so what is on screen is what gets exported.
 
 use tiny_skia::{
-    BlendMode, Color, FillRule, FilterQuality, Paint, Path, PathBuilder, Pattern, Pixmap,
-    PixmapMut, Rect as SkRect, SpreadMode, Stroke, Transform,
+    BlendMode, Color, FillRule, FilterQuality, GradientStop, LinearGradient, Paint, Path,
+    PathBuilder, Pattern, Pixmap, PixmapMut, RadialGradient, Rect as SkRect, SpreadMode, Stroke,
+    Transform,
 };
 
 use crate::geom::Rect;
 use crate::model::{Document, FormatId, Layer, LayerKind};
-use crate::props::{Blend, Cap, Join, LineStyle, Props, Rgba};
+use crate::props::{Blend, Cap, FillStyle, Gradient, GradientKind, Join, LineStyle, Props, Rgba};
 use crate::text::TextEngine;
 use vector_tools::stroke::{Arrowhead, StrokeStyle, render_outline};
 
@@ -111,6 +112,51 @@ fn skia_path(path: &vector_tools::Path) -> Option<Path> {
         }
     }
     b.finish()
+}
+
+/// The paint for a gradient over `area`, whose box the gradient is relative to.
+fn gradient_paint(
+    gradient: &Gradient,
+    area: Rect,
+    opacity: f32,
+    blend: BlendMode,
+) -> Option<Paint<'static>> {
+    let stops = gradient
+        .stops
+        .iter()
+        .map(|s| GradientStop::new(s.offset as f32, color(s.color.0, opacity)))
+        .collect();
+    let over = Transform::from_row(
+        area.w.max(0.001),
+        0.0,
+        0.0,
+        area.h.max(0.001),
+        area.x,
+        area.y,
+    );
+    let at = |p: vector_tools::Point| tiny_skia::Point::from_xy(p.x as f32, p.y as f32);
+    let shader = match gradient.kind {
+        GradientKind::Linear { from, to } => {
+            LinearGradient::new(at(from), at(to), stops, SpreadMode::Pad, over)
+        }
+        GradientKind::Radial { center, radius } => RadialGradient::new(
+            at(center),
+            0.0,
+            at(center),
+            radius as f32,
+            stops,
+            SpreadMode::Pad,
+            over,
+        ),
+        // tiny-skia has no sweep shader; the plain colour shows instead.
+        GradientKind::Conic { .. } => None,
+    }?;
+    Some(Paint {
+        shader,
+        blend_mode: blend,
+        anti_alias: true,
+        ..Paint::default()
+    })
 }
 
 /// Draws the line of `outline` (format pixels) the way the layer asks.
@@ -224,7 +270,19 @@ fn draw_layer(
         blend_mode: mode,
         ..solid(c, props.opacity)
     };
-    let (fill_paint, stroke_paint) = (painted(props.fill), painted(props.stroke));
+    // A gradient is laid over the layer's box; text is drawn from its corner.
+    let area = if kind == LayerKind::Text {
+        Rect::new(0.0, 0.0, rect.w, rect.h)
+    } else {
+        rect
+    };
+    let gradient = match &props.fill_style {
+        FillStyle::Gradient(g) => gradient_paint(g, area, props.opacity, mode),
+        FillStyle::Solid => None,
+    };
+    let filled = gradient.is_some() || props.fill[3] > 0;
+    let fill_paint = gradient.unwrap_or_else(|| painted(props.fill));
+    let stroke_paint = painted(props.stroke);
 
     if kind == LayerKind::Path {
         let Some(outline) = &props.outline else {
@@ -239,7 +297,7 @@ fn draw_layer(
         } else {
             FillRule::Winding
         };
-        if props.fill[3] > 0 {
+        if filled {
             target.fill_path(&path, &fill_paint, rule, view, None);
         }
         if stroked {
@@ -303,7 +361,7 @@ fn draw_layer(
             ..Paint::default()
         };
         target.fill_path(&path, &paint, FillRule::Winding, view, None);
-    } else if props.fill[3] > 0 {
+    } else if filled {
         target.fill_path(&path, &fill_paint, FillRule::Winding, view, None);
     }
     if stroked {

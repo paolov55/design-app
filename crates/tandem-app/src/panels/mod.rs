@@ -3,7 +3,7 @@
 use eframe::egui::{self, Color32};
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
-use tandem_core::{FormatId, LayerId, Scope};
+use tandem_core::{FormatId, LayerId, PathOp, Scope};
 
 use crate::canvas::Canvas;
 use crate::editor::Editor;
@@ -60,6 +60,7 @@ pub enum Action {
     Lock,
     ConvertToPath,
     Combine(BooleanOp),
+    Reshape(PathOp),
     Flip { horizontal: bool },
     Distribute(Axis),
     ResetToShared,
