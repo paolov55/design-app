@@ -59,4 +59,66 @@ impl Rect {
     pub fn translated(&self, dx: f32, dy: f32) -> Rect {
         Rect::new(self.x + dx, self.y + dy, self.w, self.h)
     }
+
+    /// The upright box around this one turned `degrees` about its centre.
+    pub fn turned_bounds(&self, degrees: f32) -> Rect {
+        if degrees == 0.0 {
+            return *self;
+        }
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let (w, h) = (
+            self.w * cos.abs() + self.h * sin.abs(),
+            self.w * sin.abs() + self.h * cos.abs(),
+        );
+        let (cx, cy) = self.center();
+        Rect::new(cx - w / 2.0, cy - h / 2.0, w, h)
+    }
+
+    /// For a turned layer whose box changed from `old` to `self`, both given
+    /// as if it were upright: where the new box has to be so that whatever did
+    /// not change stays put on screen, now that it turns about a new centre.
+    pub fn pinned(&self, old: &Rect, degrees: f32) -> Rect {
+        if degrees == 0.0 {
+            return *self;
+        }
+        let ((x, y), (ox, oy)) = (self.center(), old.center());
+        let turned = turn((x, y), (ox, oy), degrees);
+        self.translated(turned.0 - x, turned.1 - y)
+    }
+}
+
+/// `point` turned clockwise (y points down) by `degrees` about `center`.
+pub fn turn(point: (f32, f32), center: (f32, f32), degrees: f32) -> (f32, f32) {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let (x, y) = (point.0 - center.0, point.1 - center.1);
+    (center.0 + x * cos - y * sin, center.1 + x * sin + y * cos)
+}
+
+/// The same angle written between -180 (excluded) and 180 degrees.
+pub fn wrap_degrees(degrees: f32) -> f32 {
+    let d = degrees.rem_euclid(360.0);
+    let d = if d > 180.0 { d - 360.0 } else { d };
+    if d.abs() < 0.005 { 0.0 } else { d }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turning_and_pinning() {
+        let r = Rect::new(0.0, 0.0, 100.0, 20.0);
+        let b = r.turned_bounds(90.0);
+        assert!(
+            (b.x - 40.0).abs() < 0.01 && (b.w - 20.0).abs() < 0.01,
+            "{b:?}"
+        );
+        // Widening to the right keeps the left end where it was on screen.
+        let wider = Rect::new(0.0, 0.0, 200.0, 20.0).pinned(&r, 90.0);
+        let before = turn((0.0, 10.0), r.center(), 90.0);
+        let after = turn((wider.x, wider.y + 10.0), wider.center(), 90.0);
+        assert!((before.0 - after.0).abs() < 0.01 && (before.1 - after.1).abs() < 0.01);
+        assert_eq!(wrap_degrees(270.0), -90.0);
+        assert_eq!(wrap_degrees(-180.0), 180.0);
+    }
 }
