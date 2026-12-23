@@ -604,6 +604,9 @@ impl TandemApp {
                     let mut count = 0;
                     let mut problem = None;
                     ui.horizontal_top(|ui| {
+                        // Without this the line between the columns takes the
+                        // whole screen and pushes the buttons out of sight.
+                        ui.set_max_height(height);
                         ui.vertical(|ui| {
                             ui.set_width(380.0);
                             egui::ScrollArea::vertical()
