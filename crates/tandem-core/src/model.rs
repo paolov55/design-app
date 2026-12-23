@@ -127,7 +127,7 @@ pub struct Document {
     pub background: Rgba,
     /// Bottom to top, shared by every format.
     pub layers: Vec<Layer>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::asset::decode_all")]
     pub assets: Vec<AssetRef>,
     next_id: u64,
 }
