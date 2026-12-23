@@ -38,8 +38,18 @@ pub(super) fn name_field(
     if let Some((target, text, first)) = &mut state.renaming
         && *target == what
     {
-        let response = ui.put(rect, egui::TextEdit::singleline(text));
+        let id = egui::Id::unique("rename-field");
+        let response = ui.put(rect, egui::TextEdit::singleline(text).id(id));
         if std::mem::take(first) {
+            // The whole name is selected, so typing replaces it.
+            let mut field = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            field
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::two(
+                    egui::text::CCursor::default(),
+                    egui::text::CCursor::new(text.chars().count()),
+                )));
+            field.store(ui.ctx(), id);
             response.request_focus();
             return None;
         }
@@ -59,4 +69,42 @@ pub(super) fn name_field(
         color,
     );
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typing_in_a_rename_replaces_the_name() {
+        let ctx = egui::Context::default();
+        let mut state = PanelState {
+            renaming: Some((Renamed::Format(1), "Square".into(), true)),
+            ..PanelState::default()
+        };
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut new = None;
+            let mut output = ctx.run_ui(input, |ui| {
+                let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(200.0, 24.0));
+                let format = Renamed::Format(1);
+                new = name_field(ui, &mut state, format, rect, "Square", Color32::WHITE);
+            });
+            output.textures_delta.clear();
+            new
+        };
+        frame(Vec::new());
+        frame(vec![egui::Event::Text("Card".into())]);
+        let enter = egui::Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        assert_eq!(frame(vec![enter]), Some("Card".into()));
+    }
 }
