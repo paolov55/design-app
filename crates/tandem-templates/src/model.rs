@@ -223,17 +223,11 @@ pub struct Tweak {
     pub rect: (f32, f32, f32, f32),
     /// In pixels of that format.
     pub font_size: Option<f32>,
-    /// Shows the same photo cropped around another point, in this format only.
-    pub focal: Option<(f32, f32)>,
 }
 
 impl Tweak {
     pub fn size(mut self, font_size: f32) -> Self {
         self.font_size = Some(font_size);
-        self
-    }
-    pub fn focal(mut self, x: f32, y: f32) -> Self {
-        self.focal = Some((x, y));
         self
     }
 }
@@ -244,7 +238,6 @@ pub fn at(format: &'static str, layer: &str, x: f32, y: f32, w: f32, h: f32) -> 
         layer: layer.into(),
         rect: (x, y, w, h),
         font_size: None,
-        focal: None,
     }
 }
 
