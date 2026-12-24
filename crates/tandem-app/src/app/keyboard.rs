@@ -70,8 +70,13 @@ impl TandemApp {
                     self.editor.step_font_size(step);
                 }
             }
+            // Bold for text, and otherwise Illustrator's Paste in Back.
             if key(command, Key::B) {
-                self.toggle_style(true);
+                if self.canvas.is_editing_text() || self.text_is_selected() {
+                    self.toggle_style(true);
+                } else {
+                    actions.push(Action::PasteBack);
+                }
             }
             if key(command, Key::I) {
                 self.toggle_style(false);
@@ -87,8 +92,16 @@ impl TandemApp {
                 Tool::Brush | Tool::Eraser | Tool::BlobBrush | Tool::Clone | Tool::Heal
             ) && !ctx.input(|i| i.modifiers.command || i.modifiers.alt)
             {
-                for (bracket, factor) in [(Key::OpenBracket, 0.8), (Key::CloseBracket, 1.25)] {
-                    if key(none, bracket) {
+                for (bracket, curly, factor, hardness) in [
+                    (Key::OpenBracket, Key::OpenCurlyBracket, 0.8, -0.25),
+                    (Key::CloseBracket, Key::CloseCurlyBracket, 1.25, 0.25),
+                ] {
+                    // Shift changes the hardness, as in Photoshop. Some
+                    // keyboards then report a curly bracket.
+                    if key(shift, bracket) || key(none, curly) {
+                        let brush = &mut self.editor.brush;
+                        brush.hardness = (brush.hardness + hardness).clamp(0.0, 1.0);
+                    } else if key(none, bracket) {
                         let size = &mut self.editor.brush.size;
                         *size = (*size * factor).round().clamp(1.0, 2000.0);
                     }
@@ -103,7 +116,7 @@ impl TandemApp {
                 (command_shift, Key::A, Action::Deselect),
                 (command, Key::A, Action::SelectAll),
                 (command, Key::D, Action::Duplicate),
-                (command, Key::J, Action::Duplicate),
+                (command, Key::J, Action::LayerViaCopy),
                 // "Copy merged" elsewhere. Plain Ctrl+C arrives as a copy event.
                 (command_shift, Key::C, Action::CopyPicture),
                 // With Alt first, because matching ignores an extra Alt.
@@ -122,6 +135,7 @@ impl TandemApp {
                 (command, Key::Num3, Action::Hide),
                 (command_shift, Key::L, Action::Lock),
                 (command, Key::Num2, Action::Lock),
+                (command, Key::F, Action::PasteFront),
                 (command, Key::L, Action::Filter("levels")),
                 (command, Key::M, Action::Filter("curves")),
                 (command_shift, Key::CloseBracket, Action::Front),
@@ -284,6 +298,13 @@ impl TandemApp {
         self.editor.commit();
     }
 
+    fn text_is_selected(&self) -> bool {
+        self.editor.selection.iter().any(|id| {
+            let layer = self.editor.doc.layer(*id);
+            layer.is_some_and(|l| l.kind == LayerKind::Text)
+        })
+    }
+
     pub(super) fn single_keys(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.modifiers.command || i.modifiers.alt) {
             return;
@@ -296,6 +317,10 @@ impl TandemApp {
         // Before B, which ignores an extra Shift.
         if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::B)) {
             self.editor.tool = Tool::BlobBrush;
+        }
+        // Before I, which ignores an extra Shift.
+        if shift && pressed(Key::I) {
+            self.editor.tool = Tool::Measure;
         }
         if shift && pressed(Key::M) {
             self.editor.tool = Tool::ShapeBuilder;
@@ -331,6 +356,9 @@ impl TandemApp {
             if pressed(k) {
                 self.editor.tool = tool;
             }
+        }
+        if !shift && pressed(Key::D) {
+            self.editor.default_colors();
         }
         // X in Photoshop, Shift+X in Illustrator.
         if pressed(Key::X) {

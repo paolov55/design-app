@@ -81,6 +81,7 @@ icons! {
     Knife => "knife",
     ShapeBuilder => "shape-builder",
     Line => "line",
+    Measure => "measure",
     LineHeight => "line-height",
     Lock => "lock",
     Minus => "minus",

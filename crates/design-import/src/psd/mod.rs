@@ -489,6 +489,7 @@ fn blank_layer(id: u32, name: String) -> Layer {
         transform: Transform::IDENTITY,
         bounds: None,
         mask: None,
+        soft_mask: None,
         clip: None,
         preview: None,
         style: None,

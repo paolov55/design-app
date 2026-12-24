@@ -258,6 +258,7 @@ pub(super) fn blank_layer(id: u32, name: String) -> Layer {
         transform: Transform::IDENTITY,
         bounds: None,
         mask: None,
+        soft_mask: None,
         clip: None,
         preview: None,
         style: None,
@@ -696,11 +697,14 @@ impl<'a> Importer<'a> {
                 Some(Masking::Clip(clip)) if layer.clip.is_none() => layer.clip = clip,
                 // Outlines of a clip and a mask cannot be intersected.
                 Some(Masking::Clip(None)) => {}
-                _ => self.report.approximated(
-                    "svg.mask",
-                    Some(at),
-                    "A mask was not imported, so hidden parts are visible.",
-                ),
+                _ => match self.soft_mask(value, node, &ctx)? {
+                    Some(mask) => layer.soft_mask = Some(Box::new(mask)),
+                    None => self.report.approximated(
+                        "svg.mask",
+                        Some(at),
+                        "A mask was not imported, so hidden parts are visible.",
+                    ),
+                },
             }
         }
 
@@ -721,6 +725,7 @@ impl<'a> Importer<'a> {
                     && layer.opacity >= 1.0
                     && layer.blend_mode == BlendMode::Normal
                     && layer.clip.is_none()
+                    && layer.soft_mask.is_none()
                     && !layer.locked;
                 let mut children = children;
                 if plain && (children.len() <= 1 || matches!(tag, "use" | "a" | "switch")) {
@@ -1121,13 +1126,7 @@ impl<'a> Importer<'a> {
     /// to clip to, or how design tools draw inside and outside strokes. `None`
     /// for any other mask.
     fn mask(&mut self, value: &str, node: Node<'a, 'a>, ctx: &Ctx, at: At<'_>) -> Option<Masking> {
-        let target = value
-            .strip_prefix("url(")
-            .and_then(|v| v.strip_suffix(')'))
-            .map(|v| v.trim().trim_matches(['"', '\'']))
-            .and_then(|v| v.strip_prefix('#'))
-            .and_then(|id| self.ids.get(id).copied())
-            .filter(|n| n.tag_name().name() == "mask")?;
+        let target = self.mask_element(value)?;
         if target.attribute("maskContentUnits") == Some("objectBoundingBox") {
             return None;
         }
@@ -1201,6 +1200,90 @@ impl<'a> Importer<'a> {
             .collect();
         let whole = self.covers_canvas(&shapes);
         Some(Masking::Clip((!whole).then_some(Clip { shapes })))
+    }
+
+    /// Any other mask, as the layers that draw it. `None` when they cannot be
+    /// read.
+    fn soft_mask(
+        &mut self,
+        value: &str,
+        node: Node<'a, 'a>,
+        ctx: &Ctx,
+    ) -> Result<Option<SoftMask>> {
+        let Some(target) = self.mask_element(value) else {
+            return Ok(None);
+        };
+        // A mask that uses itself would never end.
+        if self.use_stack.contains(&target.id()) || self.use_stack.len() >= 4 {
+            return Ok(None);
+        }
+        if target.attribute("maskContentUnits") == Some("objectBoundingBox") {
+            return Ok(None);
+        }
+        // In the element's own units, or as shares of its box.
+        let shares = target.attribute("maskUnits") != Some("userSpaceOnUse");
+        let side = |name: &str, default: f64, axis| match target.attribute(name) {
+            Some(v) if shares => match v.strip_suffix('%') {
+                Some(p) => p.trim().parse::<f64>().ok().map(|p| p / 100.0),
+                None => v.trim().parse().ok(),
+            },
+            Some(v) => units::length(v, axis, ctx.viewport, ctx.style.font_size),
+            None => Some(default),
+        };
+        let given = |name: &str| target.attribute(name).is_some();
+        let area = if shares || ["x", "y", "width", "height"].iter().all(|n| given(n)) {
+            let (Some(x), Some(y), Some(width), Some(height)) = (
+                side("x", -0.1, Axis::X),
+                side("y", -0.1, Axis::Y),
+                side("width", 1.2, Axis::X),
+                side("height", 1.2, Axis::Y),
+            ) else {
+                return Ok(None);
+            };
+            if shares {
+                let Some(b) = self.element_bounds(node) else {
+                    return Ok(None);
+                };
+                Rect::new(
+                    b.x + x * b.width,
+                    b.y + y * b.height,
+                    width * b.width,
+                    height * b.height,
+                )
+                .transformed(&ctx.transform)
+            } else {
+                Rect::new(x, y, width, height).transformed(&ctx.transform)
+            }
+        } else {
+            self.canvas
+        };
+
+        let own = style::props(target, &self.sheet);
+        let mut inside = ctx.clone();
+        inside.style = Style::default().inherit(&own, ctx.viewport);
+        inside.depth += 1;
+        let losses = self.report.losses();
+        self.use_stack.push(target.id());
+        let layers = self.children(target, &inside);
+        self.use_stack.pop();
+        let layers = layers?;
+        // A mask missing some of its parts could hide what it should not.
+        let whole = !layers.is_empty() && self.report.losses() == losses;
+        Ok(whole.then(|| SoftMask {
+            layers,
+            alpha: own.get("mask-type") == Some(&"alpha"),
+            region: area,
+        }))
+    }
+
+    fn mask_element(&self, value: &str) -> Option<Node<'a, 'a>> {
+        value
+            .strip_prefix("url(")
+            .and_then(|v| v.strip_suffix(')'))
+            .map(|v| v.trim().trim_matches(['"', '\'']))
+            .and_then(|v| v.strip_prefix('#'))
+            .and_then(|id| self.ids.get(id).copied())
+            .filter(|n| n.tag_name().name() == "mask")
     }
 
     /// Whether clipping to these would change nothing on the page.
@@ -1392,6 +1475,7 @@ impl<'a> Importer<'a> {
             picture.visible = layer.visible;
             picture.blend_mode = layer.blend_mode;
             picture.opacity = style.fill_opacity * layer.opacity;
+            picture.soft_mask = layer.soft_mask.clone();
             picture.clip = Some(Clip {
                 shapes: vec![ClipShape {
                     geometry: geometry.clone(),

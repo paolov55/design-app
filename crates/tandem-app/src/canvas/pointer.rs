@@ -166,6 +166,7 @@ impl Canvas {
                 Some((format, x, y)) => editor.eyedrop(format, x, y, modifiers.alt),
                 None => editor.say("Click a colour inside a format."),
             },
+            Tool::Measure => self.begin_measure(editor, pos, under),
             Tool::Move | Tool::Image | Tool::Hand => self.begin_move(editor, pos, under, modifiers),
         }
     }
@@ -526,6 +527,7 @@ impl Canvas {
                 editor.run(Command::SetRotation { id: *id, degrees });
             }
             Drag::Corner(corner) => self.update_corner(editor, corner, pos),
+            Drag::Measure => self.update_measure(&editor.doc, pos, modifiers),
             Drag::Marquee { start, keep } => {
                 let format = self
                     .format_at(&editor.doc, *start)

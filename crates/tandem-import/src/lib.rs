@@ -9,6 +9,7 @@ mod build;
 mod convert;
 mod paint;
 mod shapes;
+mod soft;
 mod styles;
 mod text;
 
@@ -128,10 +129,14 @@ pub fn convert_documents(
     files: &[(&ImportedDocument, &str)],
     text: &mut TextEngine,
 ) -> Result<Opened, String> {
+    let files: Vec<_> = files
+        .iter()
+        .map(|(doc, name)| (soft::resolve(doc, text), *name))
+        .collect();
     let mut read = |keep_clips| {
         let mut notes = Notes::default();
         let mut boards: Vec<convert::Board> = Vec::new();
-        for (doc, name) in files {
+        for (doc, name) in &files {
             notes.add_warnings(doc);
             let mut converter = convert::Converter {
                 background: Vec::new(),
@@ -189,6 +194,7 @@ pub fn flatten_document(
     const MAX_SIDE: f64 = 8192.0;
     /// Small ones are painted a whole number of times larger, up to this side.
     const SHARP_SIDE: f64 = 2048.0;
+    let doc = &*soft::resolve(doc, text);
     // A flattened copy saved by the source program is exact, so nothing is lost.
     if let Some(composite) = &doc.composite
         && let Some(pixmap) = paint::pixmap_of(composite)

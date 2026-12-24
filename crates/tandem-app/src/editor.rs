@@ -55,6 +55,8 @@ pub enum Tool {
     ShapeBuilder,
     /// Picks up colours and styles from the design.
     Eyedropper,
+    /// Reads distances and angles.
+    Measure,
     /// Lays a gradient over the selected layers along a drag.
     Gradient,
     Hand,
@@ -689,6 +691,42 @@ impl Editor {
             for value in [
                 Value::Fill(fill),
                 Value::Stroke(props.fill),
+                Value::StrokeWidth(width),
+            ] {
+                commands.push(Command::Set { id, value });
+            }
+        }
+        if !commands.is_empty() {
+            self.run_step(commands);
+        }
+    }
+
+    /// D: white shapes with a black line and black text, as Illustrator resets
+    /// them; with a brush in hand, black paint, as in Photoshop.
+    pub fn default_colors(&mut self) {
+        const BLACK: Rgba = [0, 0, 0, 255];
+        match self.tool {
+            Tool::Brush => return self.brush.color = [0; 3],
+            Tool::BlobBrush => return self.brush.blob = [0; 3],
+            _ => {}
+        }
+        let mut commands = Vec::new();
+        for &id in &self.selection {
+            let Some(layer) = self.doc.layer(id) else {
+                continue;
+            };
+            let (fill, width) = match layer.kind {
+                LayerKind::Image | LayerKind::Adjustment => continue,
+                LayerKind::Text => (BLACK, 0.0),
+                _ => ([255; 4], 4.0),
+            };
+            if layer.locked {
+                continue;
+            }
+            for value in [
+                Value::FillStyle(FillStyle::Solid),
+                Value::Fill(fill),
+                Value::Stroke(BLACK),
                 Value::StrokeWidth(width),
             ] {
                 commands.push(Command::Set { id, value });
@@ -1453,6 +1491,48 @@ impl Editor {
         }]);
     }
 
+    /// Illustrator's Paste in Front and Paste in Back: pastes where the copy
+    /// was, just above the topmost selected layer or just below the bottommost.
+    /// A group or a clipped run is not split. With nothing selected the copy
+    /// goes to the front or the back of everything.
+    pub fn paste_beside(&mut self, front: bool) {
+        let Some(clip) = self.clipboard.clone() else {
+            return;
+        };
+        let mut beside = Vec::new();
+        for &id in &self.selection {
+            match self.doc.group_path(id).first() {
+                Some(&group) => beside.extend(self.doc.group_members(group)),
+                None => beside.push(id),
+            }
+        }
+        let layers = &self.doc.layers;
+        let mut indexes = (0..layers.len()).filter(|&i| beside.contains(&layers[i].id));
+        let at = if front {
+            let mut at = indexes.next_back().map_or(layers.len(), |top| top + 1);
+            while layers.get(at).is_some_and(|l| l.clipped) {
+                at += 1;
+            }
+            at
+        } else {
+            let mut at = indexes.next().unwrap_or(0);
+            while at > 0 && layers.get(at).is_some_and(|l| l.clipped) {
+                at -= 1;
+            }
+            at
+        };
+        self.commit();
+        let made = self.run(Command::Paste {
+            clip: Box::new(clip),
+            offset: 0.0,
+        });
+        for (i, &id) in made.iter().enumerate() {
+            self.run(Command::MoveLayer { id, to: at + i });
+        }
+        self.commit();
+        self.selection = made;
+    }
+
     /// Adds the layers of another design to the active format, centred, at
     /// their own size where that fits. Other formats get their own layout.
     pub fn paste_design(&mut self, design: &Document) {
@@ -1974,6 +2054,30 @@ fn path_hit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paste_in_front_and_back_sit_beside_the_selection_as_one_step() {
+        let mut e = editor();
+        let [a, b, c] = [(); 3].map(|()| rect(&mut e));
+        let order = |e: &Editor| e.doc.layers.iter().map(|l| l.id).collect::<Vec<_>>();
+        e.selection = vec![a];
+        assert!(e.copy());
+        e.selection = vec![b];
+        e.paste_beside(true);
+        let [front] = e.selection[..] else {
+            panic!("one layer pasted");
+        };
+        assert_eq!(order(&e), vec![a, b, front, c]);
+        // Where the original is, not moved over.
+        let placed = |id| e.doc.layer(id).unwrap().placements[&e.active].rect;
+        assert_eq!(placed(front), placed(a));
+        e.undo();
+        assert_eq!(order(&e), vec![a, b, c]);
+        e.selection = vec![b];
+        e.paste_beside(false);
+        let back = e.selection[0];
+        assert_eq!(order(&e), vec![a, back, b, c]);
+    }
 
     #[test]
     fn a_blob_stroke_lets_go_of_a_selection_it_did_not_join() {

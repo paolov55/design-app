@@ -74,6 +74,8 @@ data! {
         /// known without laying out text.
         pub bounds: Option<Rect>,
         pub mask: Option<Mask>,
+        /// A mask that has to be painted before it can be used.
+        pub soft_mask: Option<Box<SoftMask>>,
         /// Vector clip: the layer (a group with all its children) only shows
         /// inside these outlines.
         pub clip: Option<Clip>,
@@ -85,6 +87,17 @@ data! {
         /// along with the layer. Without them it is `None`.
         pub style: Option<LayerStyle>,
         pub kind: LayerKind,
+    }
+}
+
+data! {
+    /// A mask drawn by layers of its own, such as a gradient fade in SVG.
+    pub struct SoftMask {
+        pub layers: Vec<Layer>,
+        /// Only how opaque they are counts; otherwise their brightness too.
+        pub alpha: bool,
+        /// Where the mask reaches, in document coordinates. Hidden outside.
+        pub region: Rect,
     }
 }
 

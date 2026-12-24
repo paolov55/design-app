@@ -46,6 +46,8 @@ pub fn context_menu(ui: &mut egui::Ui, editor: &Editor, actions: &mut Vec<Action
     act(ui, "Paste", "Ctrl+V", true, Action::PasteClipboard);
     let keys = "Ctrl+Shift+V";
     act(ui, "Paste in place", keys, true, Action::PasteInPlace);
+    act(ui, "Paste in front", "Ctrl+F", true, Action::PasteFront);
+    act(ui, "Paste in back", "Ctrl+B", true, Action::PasteBack);
     act(ui, "Duplicate", "Ctrl+D", true, Action::Duplicate);
     act(ui, "Delete", "Del", true, Action::Delete);
     ui.separator();

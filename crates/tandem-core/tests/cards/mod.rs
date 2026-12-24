@@ -855,6 +855,18 @@ pub fn problems(
         {
             out.push(format!("squashed: {name} {:.0} by {:.0}", r.w, r.h));
         }
+        // Margins that lined up still do, or are clearly apart.
+        for (j, other) in layers.iter().enumerate().skip(i + 1) {
+            if words
+                && other.kind == LayerKind::Text
+                && l.props(feed).align == Left
+                && other.props(feed).align == Left
+                && (was[i].x - was[j].x).abs() < 0.01 * W
+                && (0.015 * w..0.25 * w).contains(&(r.x - now[j].x).abs())
+            {
+                out.push(format!("out of line: {name} and {}", other.name));
+            }
+        }
         // A row of a price list stays a row: what it is, then what it costs.
         for (j, other) in layers.iter().enumerate() {
             if words
@@ -901,6 +913,13 @@ pub fn problems(
                 if !level(r, now[j]) || gap(r, now[j]) > gap(was[i], was[j]) + 0.6 {
                     out.push(format!("pulled apart: {name} and {}", figure.name));
                 }
+            }
+        }
+        // The lines of a paragraph stay short enough to read.
+        if words && was[i].h > 3.0 * l.props(feed).font_size {
+            let size = l.props(format).font_size * l.placements[&format].scale;
+            if r.w / size > 1.4 * was[i].w / l.props(feed).font_size {
+                out.push(format!("long lines: {name}"));
             }
         }
         // A one-line headline does not break.

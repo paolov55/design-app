@@ -104,6 +104,7 @@ pub fn context_bar(
                 Tool::Knife => "Drag across a shape to cut it. Shift for a straight cut.",
                 Tool::ShapeBuilder => "Drag across shapes to merge them. Alt erases.",
                 Tool::BlobBrush => "Drag to paint a filled shape.",
+                Tool::Measure => "Drag to measure. Shift keeps to 45 degree steps.",
                 Tool::Gradient => {
                     "Select layers, then drag across them. Shift for 45 degree steps."
                 }
@@ -204,7 +205,7 @@ fn area_settings(ui: &mut egui::Ui, editor: &mut Editor) {
     }
     if editor.area_shape == AreaShape::Wand {
         ui.add(
-            egui::DragValue::new(&mut editor.tolerance)
+            crate::sums::drag(&mut editor.tolerance)
                 .range(0..=255)
                 .prefix("Tolerance  "),
         );
@@ -283,7 +284,7 @@ fn shape_settings(ui: &mut egui::Ui, editor: &mut Editor) {
     let shape = &mut editor.shape;
     let count = |ui: &mut egui::Ui, label: &str, value: &mut u32| {
         ui.add(
-            egui::DragValue::new(value)
+            crate::sums::drag(value)
                 .range(3..=60)
                 .speed(0.1)
                 .prefix(format!("{label}  ")),
@@ -313,7 +314,7 @@ fn number(
     suffix: &str,
 ) -> bool {
     ui.add(
-        egui::DragValue::new(value)
+        crate::sums::drag(value)
             .range(range)
             .speed(speed)
             .max_decimals(1)
