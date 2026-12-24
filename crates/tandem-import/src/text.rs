@@ -3,7 +3,7 @@
 use design_import as di;
 use tandem_core::props::{TextAlign, WarpStyle};
 use tandem_core::vector_tools::effects::Warp;
-use tandem_core::{Props, TextEngine};
+use tandem_core::{Props, StyleRun, TextEngine};
 
 /// The text box that shows one piece of imported text, in the layer's local
 /// coordinates.
@@ -18,12 +18,16 @@ pub(crate) struct Block {
 
 impl Block {
     pub fn new(engine: &mut TextEngine, text: &di::Text) -> Option<Block> {
-        // The app has one style per text layer: take the most used one.
-        let run = text
-            .runs
-            .iter()
-            .max_by_key(|r| r.end.saturating_sub(r.start))?;
-        let style = &run.style;
+        // The layer takes the style of most of the letters; other words get
+        // runs of their own.
+        let letters = |style: &di::TextStyle| -> usize {
+            text.runs
+                .iter()
+                .filter(|r| looks_like(&r.style, style))
+                .map(|r| r.end.saturating_sub(r.start))
+                .sum()
+        };
+        let style = &text.runs.iter().max_by_key(|r| letters(&r.style))?.style;
         let size = style.size as f32;
         if size <= 0.0 || !size.is_finite() || text.content.trim().is_empty() {
             return None;
@@ -55,6 +59,7 @@ impl Block {
             // The app draws outlines outside the letters only.
             props.stroke_width = stroke.width as f32 / 2.0;
         }
+        props.runs = word_styles(text, style);
         let mut block = match text.frame {
             di::TextFrame::Area { width, height: _ } => Block {
                 props,
@@ -105,8 +110,8 @@ fn warp_shape(shape: di::WarpShape) -> Warp {
     }
 }
 
-/// Splits point text that mixes styles, which one layer cannot hold, into
-/// pieces of one style each, placed as they were. Each piece comes with its
+/// Splits point text that mixes sizes, fonts, outlines or spacing, which one
+/// layer cannot hold, into pieces placed as they were. Each piece comes with its
 /// offset from the text's origin. `None` when there is nothing to split.
 pub(crate) fn split_styles(
     engine: &mut TextEngine,
@@ -118,16 +123,22 @@ pub(crate) fn split_styles(
         return None;
     }
     let first = &text.runs.first()?.style;
-    if text.runs.iter().all(|r| looks_like(&r.style, first)) {
+    if text.runs.iter().all(|r| shares_layer(&r.style, first)) {
         return None;
     }
-    let piece = |content: &str, style: &di::TextStyle, align, line_height| di::Text {
-        content: content.to_string(),
-        runs: vec![di::TextRun {
-            start: 0,
-            end: content.len(),
-            style: style.clone(),
-        }],
+    // The stretch of the text from `from` to `to`, with its styles.
+    let piece = |from: usize, to: usize, align, line_height| di::Text {
+        content: text.content[from..to].to_string(),
+        runs: text
+            .runs
+            .iter()
+            .filter(|r| r.start.max(from) < r.end.min(to))
+            .map(|r| di::TextRun {
+                start: r.start.max(from) - from,
+                end: r.end.min(to) - from,
+                style: r.style.clone(),
+            })
+            .collect(),
         align,
         frame: di::TextFrame::Point,
         line_height,
@@ -140,7 +151,7 @@ pub(crate) fn split_styles(
     let (mut start, mut baseline, mut size) = (0, 0.0, first.size);
     for (number, line) in text.content.split('\n').enumerate() {
         let end = start + line.len();
-        // The line's stretches of one look.
+        // The line's stretches that one layer each can hold.
         let mut parts: Vec<(usize, usize, &di::TextStyle)> = Vec::new();
         for run in &text.runs {
             let (from, to) = (run.start.max(start), run.end.min(end));
@@ -148,7 +159,7 @@ pub(crate) fn split_styles(
                 continue;
             }
             match parts.last_mut() {
-                Some(last) if looks_like(last.2, &run.style) => last.1 = to,
+                Some(last) if shares_layer(last.2, &run.style) => last.1 = to,
                 _ => parts.push((from, to, &run.style)),
             }
         }
@@ -169,15 +180,20 @@ pub(crate) fn split_styles(
                 match pieces.last_mut() {
                     Some((last, _, _))
                         if open
-                            && looks_like(&last.runs[0].style, style)
+                            && shares_layer(&last.runs[0].style, style)
                             && last.line_height == Some(leading) =>
                     {
                         last.content.push('\n');
-                        last.content.push_str(words);
-                        last.runs[0].end = last.content.len();
+                        let at = last.content.len();
+                        let line = piece(from, to, text.align, None);
+                        last.content.push_str(&line.content);
+                        last.runs.extend(line.runs.into_iter().map(|mut r| {
+                            (r.start, r.end) = (r.start + at, r.end + at);
+                            r
+                        }));
                     }
                     _ if !words.trim().is_empty() => {
-                        let own = piece(words, style, text.align, Some(leading));
+                        let own = piece(from, to, text.align, Some(leading));
                         pieces.push((own, 0.0, baseline));
                         open = true;
                     }
@@ -188,12 +204,7 @@ pub(crate) fn split_styles(
                 open = false;
                 let widths: Vec<f64> = parts
                     .iter()
-                    .map(|&(from, to, style)| {
-                        advance(
-                            engine,
-                            &piece(&text.content[from..to], style, text.align, None),
-                        )
-                    })
+                    .map(|&(from, to, _)| advance(engine, &piece(from, to, text.align, None)))
                     .collect();
                 let total: f64 = widths.iter().sum();
                 let mut x = match text.align {
@@ -201,18 +212,15 @@ pub(crate) fn split_styles(
                     di::TextAlign::Right => -total,
                     _ => 0.0,
                 };
-                for (&(from, to, style), width) in parts.iter().zip(widths) {
+                for (&(from, to, _), width) in parts.iter().zip(widths) {
                     let words = &text.content[from..to];
                     let trimmed = words.trim_start();
                     if !trimmed.is_empty() {
                         let spaces = &words[..words.len() - trimmed.len()];
-                        let lead = advance(engine, &piece(spaces, style, text.align, None));
-                        let own = piece(
-                            trimmed.trim_end(),
-                            style,
-                            di::TextAlign::Left,
-                            Some(leading),
-                        );
+                        let at = from + spaces.len();
+                        let lead = advance(engine, &piece(from, at, text.align, None));
+                        let end = at + trimmed.trim_end().len();
+                        let own = piece(at, end, di::TextAlign::Left, Some(leading));
                         pieces.push((own, x + lead, baseline));
                     }
                     x += width;
@@ -221,6 +229,65 @@ pub(crate) fn split_styles(
         }
     }
     Some(pieces)
+}
+
+/// Whether one layer shows every style the text has.
+pub(crate) fn holds_all_styles(text: &di::Text) -> bool {
+    let first = text.runs.first();
+    first.is_none_or(|first| {
+        text.runs
+            .iter()
+            .all(|r| shares_layer(&r.style, &first.style))
+    })
+}
+
+/// What the runs of `text` have that the layer's own `style` does not, as the
+/// app's word styles.
+fn word_styles(text: &di::Text, style: &di::TextStyle) -> Vec<StyleRun> {
+    let mut runs: Vec<StyleRun> = Vec::new();
+    // Positions count characters of the text as the layer holds it.
+    let count = |upto: usize| {
+        text.content.get(..upto).map(|before| {
+            let before = before.replace("\r\n", "\n");
+            before.chars().count() as u32
+        })
+    };
+    let rgba = |c: Option<di::Color>| c.map_or([0, 0, 0, 0], |c| [c.r, c.g, c.b, c.a]);
+    for run in &text.runs {
+        let own = &run.style;
+        let bold = own.weight >= 600;
+        let changed = StyleRun {
+            bold: (bold != (style.weight >= 600)).then_some(bold),
+            italic: (own.italic != style.italic).then_some(own.italic),
+            underline: (own.underline != style.underline).then_some(own.underline),
+            strikethrough: (own.strikethrough != style.strikethrough).then_some(own.strikethrough),
+            fill: (own.color != style.color).then_some(rgba(own.color)),
+            ..StyleRun::default()
+        };
+        if changed == StyleRun::default() {
+            continue;
+        }
+        let (Some(start), Some(end)) = (count(run.start), count(run.end)) else {
+            continue;
+        };
+        if start < end {
+            runs.push(StyleRun {
+                start,
+                end,
+                ..changed
+            });
+        }
+    }
+    runs
+}
+
+/// Whether one layer can hold both styles, its words differing only in what the
+/// app's word styles say.
+fn shares_layer(a: &di::TextStyle, b: &di::TextStyle) -> bool {
+    a.size == b.size
+        && a.font_family == b.font_family
+        && a.stroke == b.stroke
+        && a.letter_spacing == b.letter_spacing
 }
 
 /// Whether two styles look the same in the app.
