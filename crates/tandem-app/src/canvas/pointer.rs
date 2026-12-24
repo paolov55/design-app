@@ -658,20 +658,20 @@ impl Canvas {
             rect.w.round().max(1.0),
             rect.h.round().max(1.0),
         );
+        editor.active = format;
         let (kind, props) = match tool {
             Tool::Ellipse => (LayerKind::Ellipse, Props::default()),
             Tool::Text => (
                 LayerKind::Text,
                 Props {
                     text: "Your text".into(),
-                    fill: [20, 20, 20, 255],
+                    fill: editor.ink_for(rect),
                     font_size: (64.0 * unit).round(),
                     ..Props::default()
                 },
             ),
             _ => (LayerKind::Rect, Props::default()),
         };
-        editor.active = format;
         if let Some(id) = editor.add_layer(kind, rect, props)
             && kind == LayerKind::Text
         {
