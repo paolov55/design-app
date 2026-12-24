@@ -198,6 +198,8 @@ impl TandemApp {
                     Action::TransformEach,
                 ),
                 (command, Key::D, Action::Duplicate),
+                // With Shift first, because matching ignores an extra Shift.
+                (command_shift, Key::J, Action::LayerViaCut),
                 (command, Key::J, Action::LayerViaCopy),
                 // "Copy merged" elsewhere. Plain Ctrl+C arrives as a copy event.
                 (command_shift, Key::C, Action::CopyPicture),

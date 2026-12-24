@@ -447,6 +447,13 @@ fn selection_section(
             {
                 editor.copy_selection_to_layer();
             }
+            if ui
+                .button("Cut to new layer")
+                .on_hover_text("Ctrl+Shift+J")
+                .clicked()
+            {
+                editor.cut_selection_to_layer();
+            }
             ui.color_edit_button_srgb(&mut editor.brush.color)
                 .on_hover_text("The brush's colour");
             if ui.button("Fill").on_hover_text("Alt+Delete").clicked() {

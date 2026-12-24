@@ -178,6 +178,7 @@ fn read(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument> {
                 bounds: Some(rect),
                 mask: None,
                 soft_mask: None,
+                blur: 0.0,
                 clip: None,
                 preview: None,
                 style: None,

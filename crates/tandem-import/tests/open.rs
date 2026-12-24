@@ -1,4 +1,5 @@
 use design_import::{ImportOptions, import_bytes};
+use tandem_core::raster_tools::{Filter, Step};
 use tandem_core::render::render_format;
 use tandem_core::vector_tools::effects::Warp as AppWarp;
 use tandem_core::vector_tools::paint::{Gradient, GradientKind};
@@ -881,4 +882,29 @@ fn text_on_a_line_stays_on_its_line() {
     assert!((got[1].1 - 0.25).abs() < 0.001, "{got:?}");
     let notes: Vec<_> = opened.notes.iter().map(|n| &n.message).collect();
     assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
+fn a_blurred_shape_keeps_its_blur() {
+    let source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">
+            <g filter="url(#soft)"><circle cx="500" cy="500" r="100" fill="#f00"/></g>
+            <filter id="soft"><feFlood flood-opacity="0" result="bg"/>
+                <feBlend in="SourceGraphic" in2="bg" result="shape"/>
+                <feGaussianBlur stdDeviation="20"/></filter>
+        </svg>"##,
+    );
+    assert!(source.warnings.is_empty(), "{:?}", source.warnings);
+    let opened = convert_document(&source, "x", &mut TextEngine::bundled_only()).unwrap();
+    let doc = opened.document;
+    let layer = &doc.layers[0];
+    assert_eq!(layer.kind, LayerKind::Image);
+    // The picture has room for the blur around the circle, which is a filter.
+    let rect = layer.placements[&doc.formats[0].id].rect;
+    assert!(rect.x < 350.0 && rect.w > 300.0, "{rect:?}");
+    let props = layer.props(doc.formats[0].id);
+    assert_eq!(
+        props.edits.steps[0].op,
+        Step::from(Filter::GaussianBlur { radius: 20.0 }).op
+    );
 }

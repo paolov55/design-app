@@ -168,6 +168,7 @@ impl<'b, 'o> Builder<'b, 'o> {
             bounds: Some(bounds),
             mask: None,
             soft_mask: None,
+            blur: 0.0,
             clip: None,
             preview: None,
             style: None,
