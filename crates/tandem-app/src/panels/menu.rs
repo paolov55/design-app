@@ -1,5 +1,7 @@
 //! The menu bar.
 
+use std::path::PathBuf;
+
 use eframe::egui::{self, Align, Layout, RichText, vec2};
 use tandem_core::PathOp;
 use tandem_core::raster_tools::catalog;
@@ -35,6 +37,7 @@ pub fn menu_bar(
     editor: &Editor,
     canvas: &Canvas,
     presets: &[&str],
+    recent: &[PathBuf],
     actions: &mut Vec<Action>,
 ) {
     let selected = !editor.selection.is_empty();
@@ -57,6 +60,24 @@ pub fn menu_bar(
                     Action::NewFromTemplate,
                 );
                 act(ui, "Open…", "Ctrl+O", true, Action::Open);
+                ui.add_enabled_ui(!recent.is_empty(), |ui| {
+                    ui.menu_button("Open recent", |ui| {
+                        for (at, path) in recent.iter().enumerate() {
+                            let name = path.file_name().unwrap_or(path.as_os_str());
+                            // The folder tells two files of one name apart.
+                            let folder = path.parent().and_then(|p| p.file_name());
+                            act(
+                                ui,
+                                &name.to_string_lossy(),
+                                &folder.unwrap_or_default().to_string_lossy(),
+                                true,
+                                Action::OpenRecent(at),
+                            );
+                        }
+                        ui.separator();
+                        act(ui, "Clear list", "", true, Action::ClearRecent);
+                    });
+                });
                 act(ui, "Open sample", "", true, Action::OpenSample);
                 ui.separator();
                 act(ui, "Save", "Ctrl+S", true, Action::Save);

@@ -19,6 +19,8 @@ impl TandemApp {
             }
             Action::Open => self.request_leave(ctx, Leaving::Open),
             Action::OpenSample => self.request_leave(ctx, Leaving::Sample),
+            Action::OpenRecent(at) => self.open_recent(ctx, at),
+            Action::ClearRecent => self.recent.clear(),
             Action::Quit => self.request_leave(ctx, Leaving::Quit),
             Action::Save => {
                 self.save(false);
