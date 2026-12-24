@@ -183,8 +183,9 @@ impl eframe::App for TandemApp {
                 panels::status_bar(ui, &self.editor, &mut self.canvas, &mut actions);
             });
         if self.show_panels {
+            let width = panels::tool_rail_width(root.available_height());
             egui::Panel::left("tools")
-                .exact_size(44.0)
+                .exact_size(width)
                 .resizable(false)
                 .frame(egui::Frame::new().fill(theme::PANEL))
                 .show(root, |ui| {

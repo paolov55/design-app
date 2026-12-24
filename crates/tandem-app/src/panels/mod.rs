@@ -30,7 +30,7 @@ pub use context_bar::context_bar;
 pub use inspector::inspector;
 pub use menu::menu_bar;
 pub use status::status_bar;
-pub use tool_rail::tool_rail;
+pub use tool_rail::{tool_rail, tool_rail_width};
 
 /// Something a menu or button asks the app to do.
 #[derive(Clone, Copy, Debug, PartialEq)]
