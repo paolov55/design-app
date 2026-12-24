@@ -347,7 +347,9 @@ pub fn inspector(
         .show(ui, |ui| {
             if editor.selection.is_empty() {
                 format_inspector(ui, editor, canvas);
+                recolour_section(ui, editor, state);
             } else {
+                state.recolour = None;
                 layer_inspector(ui, editor, icons, state, actions);
             }
         });
@@ -406,6 +408,56 @@ fn format_inspector(ui: &mut egui::Ui, editor: &mut Editor, canvas: &mut Canvas)
         Scope::Format => "Background changes apply to this format only.",
     };
     ui.label(RichText::new(note).small().color(theme::DIM));
+}
+
+/// Every colour of the design; changing one changes it wherever it is used.
+fn recolour_section(ui: &mut egui::Ui, editor: &mut Editor, state: &mut PanelState) {
+    if !egui::Popup::is_any_open(ui.ctx()) {
+        state.recolour = None;
+    }
+    let shown = match &state.recolour {
+        Some(r) => r.shown.clone(),
+        None => editor.design_colors(),
+    };
+    ui.separator();
+    heading(ui, "Recolour");
+    let note = "Change a colour here to change it everywhere it is used.";
+    ui.label(RichText::new(note).small().color(theme::DIM));
+    let mut picked = None;
+    ui.horizontal_wrapped(|ui| {
+        for (index, &[r, g, b, _]) in shown.iter().enumerate() {
+            let mut rgb = [r, g, b];
+            ui.push_id(("recolour", index), |ui| {
+                if ui.color_edit_button_srgb(&mut rgb).changed() {
+                    picked = Some((index, [rgb[0], rgb[1], rgb[2], 255]));
+                }
+            });
+        }
+    });
+    if !ui.input(|i| i.pointer.any_down())
+        && let Some(r) = &mut state.recolour
+    {
+        r.drag = None;
+    }
+    if let Some((index, to)) = picked {
+        // Every step of a drag starts over from where the drag began, so
+        // passing over another colour does not merge the two.
+        let drag = state
+            .recolour
+            .take()
+            .filter(|r| r.index == index)
+            .and_then(|r| r.drag);
+        let (from, base) = drag.unwrap_or_else(|| (shown[index], Box::new(editor.doc.clone())));
+        editor.replace((*base).clone());
+        editor.run(Command::ReplaceColor { from, to });
+        let mut shown = shown;
+        shown[index] = to;
+        state.recolour = Some(Recolour {
+            shown,
+            index,
+            drag: Some((from, base)),
+        });
+    }
 }
 
 fn prop_name(prop: Prop) -> &'static str {
