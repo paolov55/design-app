@@ -121,6 +121,15 @@ fn pick(editor: &mut Editor, actions: &mut Vec<Action>, tool: Tool) {
     }
 }
 
+/// What Photoshop does on a double click of this tool's button.
+fn double_click(tool: Tool) -> Option<(&'static str, Action)> {
+    match tool {
+        Tool::Hand => Some(("fit all", Action::FitAll)),
+        Tool::Zoom => Some(("actual size", Action::Zoom100)),
+        _ => None,
+    }
+}
+
 /// A line of the list that opens beside a button with several tools.
 fn choice(ui: &mut egui::Ui, icons: &mut Icons, entry: &Entry, on: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(210.0, 28.0), egui::Sense::click());
@@ -182,8 +191,17 @@ pub fn tool_rail(
                     if more {
                         tip.push_str("\nHold or right-click for more");
                     }
+                    let view = double_click(entry.tool);
+                    if let Some((what, _)) = &view {
+                        tip = format!("{tip}\nDouble-click: {what}");
+                    }
                     let response = icons.button(ui, entry.icon, size, selected, &tip);
                     if !more {
+                        if let Some((_, action)) = view
+                            && response.double_clicked()
+                        {
+                            actions.push(action);
+                        }
                         if response.clicked() {
                             pick(editor, actions, entry.tool);
                         }
