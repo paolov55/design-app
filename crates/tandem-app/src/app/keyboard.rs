@@ -53,6 +53,7 @@ impl TandemApp {
             (command_shift, Key::N, Action::NewFromTemplate),
             (command, Key::N, Action::New),
             (command, Key::O, Action::Open),
+            (command, Key::K, Action::SearchCommands),
             (command_shift, Key::E, Action::ExportAll),
             (command_shift, Key::K, Action::PlaceImage),
             // Illustrator's Place.
