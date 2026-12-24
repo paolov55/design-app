@@ -915,6 +915,13 @@ pub fn problems(
                 }
             }
         }
+        // The lines of a paragraph stay short enough to read.
+        if words && was[i].h > 3.0 * l.props(feed).font_size {
+            let size = l.props(format).font_size * l.placements[&format].scale;
+            if r.w / size > 1.4 * was[i].w / l.props(feed).font_size {
+                out.push(format!("long lines: {name}"));
+            }
+        }
         // A one-line headline does not break.
         let heading = l.props(feed).font_size >= 0.08 * W;
         if words

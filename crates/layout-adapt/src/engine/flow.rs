@@ -32,6 +32,9 @@ const FIGURE_MAX: f32 = 0.12;
 /// Smaller pictures than this are never a column of their own.
 const VISUAL_MIN: f32 = 0.05;
 
+/// How much longer than in the source the lines of a paragraph may get.
+const LONGEST_LINE: f32 = 1.3;
+
 struct Block {
     members: Vec<usize>,
     bounds: Rect,
@@ -317,7 +320,13 @@ fn measure(ctx: &Ctx<'_>, region: &Region<'_>, b: &Block, s: f32) -> Size {
             let ElementKind::Text(t) = &ctx.el(b.members[0]).kind else {
                 unreachable!("text block holds a text element")
             };
-            fit_text(ctx, t, r, text_width(region, r.w, r.w, dst.w, s), s)
+            let mut width = text_width(region, r.w, r.w, dst.w, s);
+            // A paragraph spread across a wide canvas is hard to read.
+            let landscape = ctx.target.width > 1.15 * ctx.target.height;
+            if landscape && source_lines(t, r.h) >= 3 {
+                width = width.min(r.w * s * LONGEST_LINE);
+            }
+            fit_text(ctx, t, r, width, s)
         }
         Kind::Ruled { text } => {
             let ElementKind::Text(t) = &ctx.el(text).kind else {
