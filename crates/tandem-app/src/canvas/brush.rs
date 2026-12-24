@@ -20,8 +20,15 @@ fn paints(tool: Tool) -> bool {
 
 /// Whether the stroke shows on the picture while it is drawn. Healing and
 /// smudging work on the whole stroke at once, and are too slow for that.
-fn live(tool: Tool) -> bool {
-    matches!(tool, Tool::Brush | Tool::Eraser | Tool::Clone)
+fn live(editor: &Editor) -> bool {
+    match editor.tool {
+        Tool::Brush | Tool::Eraser | Tool::Clone => true,
+        Tool::Heal => matches!(
+            editor.brush.heal,
+            HealKind::Dodge | HealKind::Burn | HealKind::Sponge
+        ),
+        _ => false,
+    }
 }
 
 impl Canvas {
@@ -85,7 +92,7 @@ impl Canvas {
             }
         }
         let mut points = vec![pos];
-        let step = if live(editor.tool) {
+        let step = if live(editor) {
             self.put_paint(editor, format, id, &points, None)
         } else {
             None
@@ -117,7 +124,7 @@ impl Canvas {
             return;
         }
         points.push(pos);
-        if live(editor.tool) {
+        if live(editor) {
             *step = self.put_paint(editor, format, id, points, *step);
         }
     }
@@ -133,7 +140,7 @@ impl Canvas {
     ) {
         if points.last() != Some(&end) {
             points.push(end);
-        } else if live(editor.tool) {
+        } else if live(editor) {
             return;
         }
         self.put_paint(editor, format, id, &points, step);
@@ -175,7 +182,7 @@ impl Canvas {
         }
         let radius = editor.brush.size * self.zoom / 2.0;
         if let Drag::Paint { points, .. } = &self.drag
-            && !live(editor.tool)
+            && !live(editor)
         {
             let tint = Color32::from_white_alpha(70);
             for &end in [points.first(), points.last()].into_iter().flatten() {

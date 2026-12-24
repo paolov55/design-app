@@ -38,6 +38,16 @@ pub enum Retouch {
         #[serde(default = "half")]
         strength: f32,
     },
+    /// Lightens the midtones under the stroke, leaving black and white as they are.
+    Dodge { stroke: Stroke },
+    /// Darkens the midtones under the stroke, leaving black and white as they are.
+    Burn { stroke: Stroke },
+    /// Takes colour out under the stroke, or with `saturate` makes it stronger.
+    Sponge {
+        stroke: Stroke,
+        #[serde(default)]
+        saturate: bool,
+    },
     /// Turns the red of a flash-lit pupil into a dark neutral inside the circle.
     RedEye {
         center: Point,
@@ -70,6 +80,19 @@ impl Retouch {
             }
             Retouch::Smudge { stroke, strength } => {
                 smudge(input, &mut out, stroke, *strength, scale)
+            }
+            Retouch::Dodge { stroke } => tone(&mut out, stroke, scale, |c, k| {
+                c.map(|v| v + v * (1.0 - v) * k)
+            }),
+            Retouch::Burn { stroke } => tone(&mut out, stroke, scale, |c, k| {
+                c.map(|v| v - v * (1.0 - v) * k)
+            }),
+            Retouch::Sponge { stroke, saturate } => {
+                let turn = if *saturate { 1.0 } else { -1.0 };
+                tone(&mut out, stroke, scale, |c, k| {
+                    let grey = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+                    c.map(|v| grey + (v - grey) * (1.0 + turn * k))
+                })
             }
             Retouch::RedEye { center, radius } => red_eye(input, &mut out, *center, *radius, scale),
         }
@@ -1091,6 +1114,28 @@ fn smudge(input: &Image, out: &mut Image, stroke: &Stroke, strength: f32, scale:
         let (x, y) = area.at(i);
         out.set_pixel(x, y, unpremultiply(canvas[i]));
     }
+}
+
+/// Changes the colours under a stroke. `change` gets a colour in 0..1 and how much of the
+/// stroke covers it.
+fn tone(
+    out: &mut Image,
+    stroke: &Stroke,
+    scale: f32,
+    change: impl Fn([f32; 3], f32) -> [f32; 3] + Sync,
+) {
+    let cover = stroke.coverage(out.width, out.height, scale);
+    out.for_each_pixel(|x, y, p| {
+        let k = cover.get(x, y);
+        if k == 0 || p[3] == 0 {
+            return;
+        }
+        let colour = [p[0], p[1], p[2]].map(|v| f32::from(v) / 255.0);
+        let changed = change(colour, f32::from(k) / 255.0);
+        for (to, v) in p.iter_mut().zip(changed) {
+            *to = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        }
+    });
 }
 
 fn red_eye(input: &Image, out: &mut Image, center: Point, radius: f32, scale: f32) {

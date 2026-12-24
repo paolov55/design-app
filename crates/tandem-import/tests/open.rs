@@ -1,7 +1,7 @@
 use design_import::{ImportOptions, import_bytes};
 use tandem_core::render::render_format;
 use tandem_core::{Command, LayerKind, Scope, Target, TextEngine, Value};
-use tandem_import::{Opened, convert_document, flatten_document};
+use tandem_import::{Opened, convert_document, convert_documents, flatten_document};
 
 fn import(svg: &str) -> design_import::ImportedDocument {
     import_bytes(svg.as_bytes(), Some("test"), &ImportOptions::default()).expect("reads")
@@ -519,6 +519,27 @@ fn a_cards_shadow_goes_to_its_backdrop() {
         })
         .collect();
     assert_eq!(effects, [("Backdrop", 1), ("Dot", 0)]);
+}
+
+#[test]
+fn files_opened_together_share_their_layers() {
+    let card = |height: u32, headline_y: u32| {
+        import(&format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="{height}">
+                <text x="100" y="{headline_y}" font-size="90">SALE</text>
+            </svg>"##
+        ))
+    };
+    let (feed, story, other) = (card(1350, 300), card(1920, 600), card(1920, 600));
+    let files = [(&feed, "a"), (&story, "b"), (&other, "c")];
+    let doc = convert_documents(&files, &mut TextEngine::bundled_only())
+        .unwrap()
+        .document;
+    let names: Vec<_> = doc.formats.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["Feed", "Story", "c"]);
+    assert_eq!(doc.layers.len(), 1);
+    let at = |i: usize| doc.layers[0].placements[&doc.formats[i].id].rect.y;
+    assert!(at(1) - at(0) > 250.0);
 }
 
 #[test]
