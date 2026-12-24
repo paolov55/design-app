@@ -460,6 +460,13 @@ impl Canvas {
             }
             Drag::Rotate { .. } | Drag::Corner(_) => CursorIcon::Grabbing,
             Drag::Move { moved: true, .. } => CursorIcon::Move,
+            _ if self.space_held && ui.input(|i| i.modifiers.command) => {
+                if ui.input(|i| i.modifiers.alt) {
+                    CursorIcon::ZoomOut
+                } else {
+                    CursorIcon::ZoomIn
+                }
+            }
             _ if self.space_held || editor.tool == Tool::Hand => CursorIcon::Grab,
             _ if hover.is_some_and(|p| self.on_corner_dot(editor, p)) => CursorIcon::Grab,
             _ if ui.input(|i| i.modifiers.command) && pointer::borrows_move(editor.tool) => {
