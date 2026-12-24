@@ -433,6 +433,9 @@ fn layout(
             .filter(|&i| classes[i] == Class::PanelChild(p))
             .collect();
         place_in_panel(ctx, panel.source, panel.placed, &children, slots);
+        if crowded(ctx, panel, &children, slots) {
+            restack_in_panel(ctx, panel, &children, slots, warnings);
+        }
     }
 
     for (i, c) in classes.iter().enumerate() {
@@ -755,6 +758,100 @@ fn place_in_panel(
             ));
         }
     }
+}
+
+/// Whether keeping their relative spots left the things on a large panel on top
+/// of each other, or a text against the side of the panel.
+fn crowded(ctx: &Ctx<'_>, panel: &Panel, children: &[usize], slots: &[Option<Slot>]) -> bool {
+    let source = &ctx.design.format;
+    let r = panel.source;
+    // Thin bars keep their layout: there is no other way to fill them.
+    if r.w < 0.3 * source.width || r.h < 0.3 * source.height {
+        return false;
+    }
+    let clusters = classify::cluster(ctx.design, children);
+    let spans: Vec<(Rect, Rect)> = clusters
+        .iter()
+        .filter_map(|c| {
+            let was = c
+                .iter()
+                .map(|&i| ctx.bounds(i))
+                .reduce(|a, b| a.union(&b))?;
+            let now = c
+                .iter()
+                .filter_map(|&i| slots[i].map(|s| s.rect))
+                .reduce(|a, b| a.union(&b))?;
+            Some((was, now))
+        })
+        .collect();
+    let collide = spans.iter().enumerate().any(|(n, &(was, now))| {
+        spans[n + 1..]
+            .iter()
+            .any(|&(w, x)| was.intersection_area(&w) <= 0.0 && now.intersection_area(&x) > 1.0)
+    });
+    let edge = 0.02 * source.width.min(source.height);
+    let flush = children.iter().any(|&i| {
+        let was = ctx.bounds(i);
+        matches!(ctx.el(i).kind, ElementKind::Text(_))
+            && (was.x - r.x).min(r.right() - was.right()) >= edge
+            && slots[i].is_some_and(|s| {
+                (s.rect.x - panel.placed.x).min(panel.placed.right() - s.rect.right())
+                    < 0.5 * edge * ctx.base
+            })
+    });
+    collide || flush
+}
+
+/// Lays the things on a panel out again as a column of their own, with the
+/// margins they had on it.
+fn restack_in_panel(
+    ctx: &Ctx<'_>,
+    panel: &Panel,
+    children: &[usize],
+    slots: &mut [Option<Slot>],
+    warnings: &mut Vec<Warning>,
+) {
+    let from = overlap_rect(panel.source, ctx.design.format.safe_rect());
+    let to = overlap_rect(panel.placed, ctx.target.safe_rect());
+    let Some(used) = children
+        .iter()
+        .map(|&i| ctx.bounds(i))
+        .reduce(|a, b| a.union(&b))
+    else {
+        return;
+    };
+    let side = (used.x - from.x).min(from.right() - used.right()).max(0.0);
+    let end = (used.y - from.y)
+        .min(from.bottom() - used.bottom())
+        .max(0.0);
+    // The same margin above and below centers the column.
+    let src = Rect::new(
+        from.x + side,
+        used.y - end,
+        (from.w - 2.0 * side).max(1.0),
+        used.h + 2.0 * end,
+    );
+    let dst = Rect::new(
+        to.x + side * ctx.base,
+        to.y + end * ctx.base,
+        (to.w - 2.0 * side * ctx.base).max(1.0),
+        (to.h - 2.0 * end * ctx.base).max(1.0),
+    );
+    flow::run(
+        ctx,
+        flow::Input {
+            items: children,
+            src,
+            dst,
+            open: dst,
+            obstacles: &[],
+            hidden: &[],
+            region: panel.placed,
+            backdrop: None,
+        },
+        slots,
+        warnings,
+    );
 }
 
 /// Anchor along one axis: 0 = start, 1 = middle, 2 = end.
