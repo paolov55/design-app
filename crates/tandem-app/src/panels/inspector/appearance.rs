@@ -6,19 +6,22 @@ use tandem_core::{ExtraPaint, PaintKind, Value};
 
 use super::*;
 
-/// The line or fill that a button adds to what is there.
-fn added(kind: PaintKind, extras: &[ExtraPaint]) -> ExtraPaint {
+/// The line or fill that a button adds to what is there, on a layer filled with
+/// `fill`.
+fn added(kind: PaintKind, extras: &[ExtraPaint], fill: [u8; 4]) -> ExtraPaint {
     let under = extras.iter().filter(|e| e.behind && e.kind == kind);
     match kind {
-        // Wide enough to show round the lines already under the layer, and
-        // not their colour.
+        // Wide enough to show round the lines already under the layer, and in a
+        // colour that stands apart from what is next to it.
         PaintKind::Line => {
             let widest = under.max_by(|a, b| a.width.total_cmp(&b.width));
-            let black = [0, 0, 0, 255];
+            let [r, g, b, _] = widest.map_or(fill, |w| w.color);
+            let dark = u32::from(r) * 3 + u32::from(g) * 6 + u32::from(b) < 1280;
             ExtraPaint {
-                color: match widest {
-                    Some(w) if w.color == black => [255, 255, 255, 255],
-                    _ => black,
+                color: if dark {
+                    [255, 255, 255, 255]
+                } else {
+                    [0, 0, 0, 255]
                 },
                 width: widest.map_or(12.0, |w| w.width + 12.0),
                 ..ExtraPaint::default()
@@ -88,7 +91,7 @@ pub(super) fn section(
                 {
                     if ui.button(label).clicked() {
                         // Under the others, where a wider one still shows.
-                        extras.insert(0, added(kind, &extras));
+                        extras.insert(0, added(kind, &extras, props.fill));
                     }
                 }
             });
@@ -105,11 +108,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_extra_line_can_be_picked_and_its_colour_is_listed() {
+        let mut editor = Editor::new(
+            Document::new_social(),
+            tandem_core::TextEngine::bundled_only(),
+        );
+        let rect = tandem_core::Rect::new(100.0, 100.0, 200.0, 200.0);
+        let id = editor
+            .add_layer(tandem_core::LayerKind::Rect, rect, Props::default())
+            .unwrap();
+        let format = editor.active;
+        let outside = editor.rect(id, format).unwrap();
+        let (x, y) = (outside.x - 5.0, outside.y + outside.h / 2.0);
+        assert_eq!(editor.hit(format, x, y), None);
+        editor.selection = vec![id];
+        editor.set_selected(Value::Appearance(vec![ExtraPaint {
+            color: [1, 2, 3, 255],
+            width: 40.0,
+            ..ExtraPaint::default()
+        }]));
+        assert_eq!(editor.hit(format, x, y), Some(id));
+        assert!(editor.design_colors().contains(&[1, 2, 3, 255]));
+    }
+
+    #[test]
     fn each_added_line_is_wider_and_stands_apart_from_the_last() {
-        let first = added(PaintKind::Line, &[]);
-        let second = added(PaintKind::Line, &[first]);
+        let black = [0, 0, 0, 255];
+        let first = added(PaintKind::Line, &[], black);
+        assert_eq!(first.color, [255; 4]);
+        let second = added(PaintKind::Line, &[first], black);
         assert!(second.width > first.width);
         assert_ne!(second.color, first.color);
-        assert!(added(PaintKind::Fill, &[second, first]).offset[0] > 0.0);
+        assert!(added(PaintKind::Fill, &[second, first], black).offset[0] > 0.0);
     }
 }

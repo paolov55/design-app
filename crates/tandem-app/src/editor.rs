@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use tandem_core::align::{AlignTo, AlignX, AlignY, Spread};
+use tandem_core::appearance;
 use tandem_core::outline;
 use tandem_core::photo;
 use tandem_core::render::layer_rect;
@@ -706,6 +707,7 @@ impl Editor {
                 if props.stroke_width > 0.0 {
                     add(props.stroke);
                 }
+                props.appearance.iter().for_each(|e| add(e.color));
             }
         }
         used.sort_by_key(|u| std::cmp::Reverse(u.1));
@@ -2251,6 +2253,14 @@ fn covers(
     // Test a turned layer in its own upright frame.
     let degrees = layer.placements.get(&format).map_or(0.0, |p| p.rotation);
     let (x, y) = turn((x, y), r.center(), -degrees);
+    // Extra lines and fills can be picked where they stand out of the shape.
+    if let Some(p) = layer.placements.get(&format) {
+        let at = tandem_core::vector_tools::Point::new(f64::from(x), f64::from(y));
+        let extras = appearance::extras(layer.kind, &layer.props(format), p.rect, p.scale, text);
+        if extras.iter().any(|e| e.path.contains(at)) {
+            return true;
+        }
+    }
     if layer.kind == LayerKind::Path {
         let near = Rect::new(
             r.x - reach,
