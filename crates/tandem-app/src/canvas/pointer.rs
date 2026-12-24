@@ -179,6 +179,7 @@ impl Canvas {
                 None => editor.say("Click a colour inside a format."),
             },
             Tool::Measure => self.begin_measure(editor, pos, under),
+            Tool::Rotate => self.begin_turn(editor, pos, under),
             Tool::Scissors => {
                 let format = under.map_or(editor.active, |u| u.0);
                 self.scissors(editor, format, pos);
@@ -548,6 +549,7 @@ impl Canvas {
             Drag::Corner(corner) => self.update_corner(editor, corner, pos),
             Drag::Distort(distort) => self.update_distort(editor, distort, pos),
             Drag::Measure => self.update_measure(&editor.doc, pos, modifiers),
+            Drag::Turn(turning) => self.update_turn(editor, turning, pos, modifiers),
             Drag::Marquee { start, keep } => {
                 let format = self
                     .format_at(&editor.doc, *start)
@@ -656,6 +658,7 @@ impl Canvas {
                     self.fit_screen(&editor.doc, area);
                 }
             }
+            Drag::Turn(turning) => self.end_turn(editor, *turning),
             Drag::Vector => self.end_vector(editor, pos, modifiers),
             Drag::Guide(guide) => self.end_guide(editor, &guide),
             Drag::Crop { format, id, start } => self.end_crop(editor, format, id, start, pos),

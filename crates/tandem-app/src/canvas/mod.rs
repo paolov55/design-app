@@ -22,6 +22,7 @@ mod outline_view;
 mod paint;
 mod pen;
 mod pointer;
+mod rotate_tool;
 mod rulers;
 mod scissors;
 mod smart;
@@ -99,6 +100,8 @@ pub(super) enum Drag {
         from: f32,
         initial: f32,
     },
+    /// Turning the selection with the Rotate tool.
+    Turn(Box<rotate_tool::Turning>),
     /// Drawing or editing a path; the details are in `VectorState`.
     Vector,
     /// Placing a ruler guide.
@@ -175,6 +178,8 @@ pub struct Canvas {
     measures: Vec<smart::Measure>,
     /// The Measure tool's line.
     tape: Option<measure::Tape>,
+    /// The Rotate tool's centre, once one was clicked or used.
+    pivot: Option<rotate_tool::Pivot>,
     /// Where the shape being drawn starts and ends, once snapped.
     drawing: Option<(Pos2, Pos2)>,
     area: Rect,
@@ -207,6 +212,7 @@ impl Default for Canvas {
             guides: Vec::new(),
             measures: Vec::new(),
             tape: None,
+            pivot: None,
             drawing: None,
             area: Rect::ZERO,
             vector: vector::VectorState::default(),
@@ -469,7 +475,7 @@ impl Canvas {
             Drag::Resize { handle, id, .. } => {
                 handle_cursor(*handle, editor.rotation(*id, editor.active))
             }
-            Drag::Rotate { .. } | Drag::Corner(_) => CursorIcon::Grabbing,
+            Drag::Rotate { .. } | Drag::Turn(_) | Drag::Corner(_) => CursorIcon::Grabbing,
             Drag::Move { moved: true, .. } => CursorIcon::Move,
             _ if self.space_held && ui.input(|i| i.modifiers.command) => {
                 if ui.input(|i| i.modifiers.alt) {

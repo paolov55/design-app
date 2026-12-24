@@ -64,6 +64,11 @@ pub fn context_bar(
             .on_hover_text("Tap Q to switch, or hold it to switch while held");
         ui.separator();
 
+        if editor.tool == Tool::Rotate && !editor.selection.is_empty() {
+            let hint = "Drag to rotate, Alt for a copy. Click to move the centre.";
+            ui.label(RichText::new(hint).color(theme::DIM));
+            return;
+        }
         shape_settings(ui, editor);
         area_settings(ui, editor);
         brush_settings(ui, editor);
@@ -83,6 +88,7 @@ pub fn context_bar(
             .and_then(|id| editor.doc.layer(*id))
         else {
             let hint = match editor.tool {
+                Tool::Rotate => "Click a layer to rotate it.",
                 Tool::Rect => "Drag to draw a rectangle. Shift for a square, Alt from the centre.",
                 Tool::Ellipse => {
                     "Drag to draw an ellipse. Shift for a circle, Alt from the centre."
