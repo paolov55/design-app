@@ -12,7 +12,9 @@ use vector_tools::effects::warp;
 
 use crate::props::{Props, TextAlign, WarpStyle};
 
+mod caret;
 mod pieces;
+pub use caret::{CaretLine, line_of, offset_at};
 pub use pieces::{FAKE_ITALIC_DEGREES, FontFile, FontId, TextPiece};
 
 /// Bundled with the app, so designs look the same on Windows and macOS.
