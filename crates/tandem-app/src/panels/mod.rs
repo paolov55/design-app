@@ -43,6 +43,8 @@ pub enum Action {
     PlaceImage,
     ReplaceImage,
     Image(ImageOp),
+    /// Add this filter of the catalog to the selected pictures.
+    Filter(&'static str),
     ExportAll,
     ExportFormat(FormatId),
     Quit,
@@ -71,7 +73,9 @@ pub enum Action {
     ClipMask,
     ReleaseMask,
     ToggleMask,
-    Flip { horizontal: bool },
+    Flip {
+        horizontal: bool,
+    },
     Distribute(Axis),
     ResetToShared,
     ApplyToAll,
