@@ -110,6 +110,7 @@ impl TandemApp {
                             "A, P, Shift+P, L, K",
                             "Edit points, Pen, Pencil, Line, Knife",
                         ),
+                        ("Shift+X", "Swap fill and line colours"),
                         ("Ctrl+Shift+O", "Create outlines from text or shapes"),
                         ("I, Alt+click", "Eyedropper, copy the whole style"),
                         ("Ctrl+7, Ctrl+Alt+7", "Make or release a clipping mask"),

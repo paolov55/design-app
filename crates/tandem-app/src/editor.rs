@@ -405,6 +405,102 @@ impl Editor {
         self.run_step(commands);
     }
 
+    /// The colours the design already uses, most used first.
+    pub fn design_colors(&self) -> Vec<Rgba> {
+        let mut used: Vec<(Rgba, usize)> = Vec::new();
+        let mut add = |c: Rgba| {
+            if c[3] == 0 {
+                return;
+            }
+            let solid = [c[0], c[1], c[2], 255];
+            match used.iter_mut().find(|u| u.0 == solid) {
+                Some(u) => u.1 += 1,
+                None => used.push((solid, 1)),
+            }
+        };
+        for format in &self.doc.formats {
+            add(self.doc.background_of(format.id));
+        }
+        for layer in &self.doc.layers {
+            for &format in layer.placements.keys() {
+                let props = layer.props(format);
+                if layer.kind != LayerKind::Image {
+                    match &props.fill_style {
+                        FillStyle::Solid => add(props.fill),
+                        FillStyle::Gradient(g) => g.stops.iter().for_each(|s| add(s.color.0)),
+                    }
+                }
+                if props.stroke_width > 0.0 {
+                    add(props.stroke);
+                }
+            }
+        }
+        used.sort_by_key(|u| std::cmp::Reverse(u.1));
+        used.into_iter().take(16).map(|u| u.0).collect()
+    }
+
+    /// Gives the line of each selected layer this colour, adding a line to
+    /// layers that have none.
+    pub fn set_line_color(&mut self, color: Rgba) {
+        let format = self.active;
+        for id in self.selection.clone() {
+            let Some(width) = self.doc.layer(id).map(|l| l.props(format).stroke_width) else {
+                continue;
+            };
+            self.run(Command::Set {
+                id,
+                value: Value::Stroke(color),
+            });
+            if width <= 0.0 {
+                self.run(Command::Set {
+                    id,
+                    value: Value::StrokeWidth(4.0),
+                });
+            }
+        }
+    }
+
+    /// Swaps the fill and line colours of the selection. Photos and gradient
+    /// fills are left alone.
+    pub fn swap_fill_and_line(&mut self) {
+        let format = self.active;
+        let mut commands = Vec::new();
+        for &id in &self.selection {
+            let Some(layer) = self.doc.layer(id) else {
+                continue;
+            };
+            let props = layer.props(format);
+            if layer.locked
+                || layer.kind == LayerKind::Image
+                || props.fill_style != FillStyle::Solid
+            {
+                continue;
+            }
+            let [r, g, b, _] = props.stroke;
+            // A line of no width is no line: it swaps in as "no fill".
+            let fill = if props.stroke_width > 0.0 {
+                props.stroke
+            } else {
+                [r, g, b, 0]
+            };
+            let width = match (props.fill[3] > 0, props.stroke_width > 0.0) {
+                (false, _) => 0.0,
+                (true, true) => props.stroke_width,
+                (true, false) => 4.0,
+            };
+            for value in [
+                Value::Fill(fill),
+                Value::Stroke(props.fill),
+                Value::StrokeWidth(width),
+            ] {
+                commands.push(Command::Set { id, value });
+            }
+        }
+        if !commands.is_empty() {
+            self.run_step(commands);
+        }
+    }
+
     /// Clips the selection (see `Command::SetClipped`) or releases it.
     pub fn set_clipped(&mut self, clipped: bool) {
         let ids = self.selection.clone();
@@ -1291,6 +1387,30 @@ mod tests {
         assert_eq!(look(&e).stroke_width, source.stroke_width);
         e.undo();
         assert_eq!(look(&e).fill, [255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn colours_in_use_are_listed_and_swapped() {
+        let mut e = editor();
+        let props = Props {
+            fill: [10, 20, 30, 255],
+            ..Props::default()
+        };
+        let id = e
+            .add_layer(LayerKind::Rect, Rect::new(0.0, 0.0, 50.0, 50.0), props)
+            .unwrap();
+        let colors = e.design_colors();
+        assert!(colors.contains(&[10, 20, 30, 255]));
+        assert!(colors.contains(&[255, 255, 255, 255]));
+
+        e.selection = vec![id];
+        e.swap_fill_and_line();
+        let now = e.doc.layer(id).unwrap().props(e.active);
+        assert_eq!((now.fill[3], now.stroke), (0, [10, 20, 30, 255]));
+        assert_eq!(now.stroke_width, 4.0);
+        e.swap_fill_and_line();
+        let back = e.doc.layer(id).unwrap().props(e.active);
+        assert_eq!((back.fill, back.stroke_width), ([10, 20, 30, 255], 0.0));
     }
 
     #[test]
