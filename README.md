@@ -25,6 +25,9 @@ Every format shows the same layers. The switch at the top left (or **Q**) sets t
 Tools and shortcuts follow common design software: V move, T text, R rectangle,
 O ellipse, H or Space pan, Z zoom, Ctrl (Cmd on macOS) + Z, C, V, D, Alt+drag to copy.
 
+Unsaved work is copied aside every few seconds. If the app stops without closing,
+it offers that copy at the next start. Your own file is only written when you save.
+
 ## AI assistant
 
 **Ask AI** (top right) opens the assistant.
