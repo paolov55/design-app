@@ -649,3 +649,39 @@ fn text_of_mixed_styles_becomes_a_layer_for_each() {
     // Lines keep their own spacing: 1.2 times the size of each.
     assert!((rect(3).y - rect(2).y - 60.0).abs() < 1.0);
 }
+
+#[test]
+fn unnamed_shapes_that_look_alike_are_one_layer() {
+    // A feed and a story as most programs export them: nothing has a name.
+    let file = |height: u32, y: u32, extra: &str| {
+        import(&format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="{height}">
+                <rect x="100" y="{y}" width="300" height="200" rx="40" fill="#ff0000"/>
+                <circle cx="700" cy="{y}" r="90" fill="#0000ff"/>
+                {extra}
+            </svg>"##
+        ))
+    };
+    let feed = file(
+        1350,
+        400,
+        r##"<rect width="50" height="50" fill="#00ff00"/>"##,
+    );
+    let story = file(
+        1920,
+        900,
+        r##"<rect width="60" height="60" fill="#00ff00"/>"##,
+    );
+    let mut engine = TextEngine::bundled_only();
+    let files = [(&feed, "feed"), (&story, "story")];
+    let doc = convert_documents(&files, &mut engine).unwrap().document;
+    let formats: Vec<_> = doc.formats.iter().map(|f| f.id).collect();
+    let on: Vec<usize> = doc
+        .layers
+        .iter()
+        .map(|l| formats.iter().filter(|f| l.props(**f).visible).count())
+        .collect();
+    // The rectangle and circle are shared; squares of two sizes are not.
+    assert_eq!(on.iter().filter(|n| **n == 2).count(), 2, "{on:?}");
+    assert_eq!(on.len(), 4, "{on:?}");
+}
