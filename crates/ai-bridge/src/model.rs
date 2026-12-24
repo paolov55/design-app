@@ -278,6 +278,10 @@ pub struct PlacementInfo {
     pub style_overrides: StylePatch,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_override: Option<String>,
+    /// What is wrong with the text here, such as running outside the format or
+    /// overlapping other text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
