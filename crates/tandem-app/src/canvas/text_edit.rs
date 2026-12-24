@@ -40,6 +40,8 @@ pub(super) struct TextEditing {
     selecting: bool,
     /// When the caret last moved, so that it does not blink while typing.
     moved: f64,
+    /// A field styling the selected words had the keyboard last frame.
+    waiting: bool,
 }
 
 /// The layer being typed into, as its format shows it.
@@ -103,6 +105,7 @@ impl Canvas {
             tool: None,
             selecting: false,
             moved: 0.0,
+            waiting: false,
         });
         editor.say(FINISH);
     }
@@ -219,6 +222,7 @@ impl Canvas {
         };
         let (id, format) = (editing.layer, editing.format);
         let tool = *editing.tool.get_or_insert(editor.tool);
+        let selected = !editing.typing.selected().is_empty();
         // Choosing something else, anywhere in the window, finishes.
         let left = editor.active != format || editor.tool != tool || editor.selection != [id];
         let Some(shown) = self.shown_text(editor, id, format).filter(|_| !left) else {
@@ -230,8 +234,14 @@ impl Canvas {
         }
         let focus = typing_id();
         if ui.memory(|m| m.focused()).is_some_and(|f| f != focus) {
-            // A field in a panel has the keyboard now.
-            self.finish_text_editing(editor);
+            // A field in a panel has the keyboard now. With words selected it
+            // is styling them, such as the font search, so typing waits.
+            if let Some(editing) = &mut self.editing {
+                editing.waiting = true;
+            }
+            if !selected {
+                self.finish_text_editing(editor);
+            }
             return;
         }
         ui.interact(
@@ -262,7 +272,9 @@ impl Canvas {
             return;
         };
         editing.typing.fit(&text);
-        for event in events {
+        // The Return or Esc that closed a field is not meant for the text.
+        let waited = std::mem::take(&mut editing.waiting);
+        for event in events.into_iter().filter(|_| !waited) {
             let typing = &mut editing.typing;
             let was = text.clone();
             match event {
@@ -666,5 +678,21 @@ mod tests {
         window.editor.tool = Tool::Hand;
         window.frame(Vec::new());
         assert!(!window.canvas.is_editing_text());
+    }
+
+    #[test]
+    fn the_return_that_closes_a_field_leaves_the_selected_words_alone() {
+        let (mut window, id) = Window::new();
+        window.canvas.edit_text(&mut window.editor, id);
+        window.frame(Vec::new());
+        let field = egui::Id::unique("size-field");
+        window.ctx.memory_mut(|m| m.request_focus(field));
+        window.frame(Vec::new());
+        window.ctx.memory_mut(|m| m.surrender_focus(field));
+        window.frame(vec![key(Key::Enter, Modifiers::NONE)]);
+        assert!(window.canvas.is_editing_text());
+        assert_eq!(window.text(id, 0), "Your text");
+        window.frame(vec![Event::Text("Hi".into())]);
+        assert_eq!(window.text(id, 0), "Hi");
     }
 }

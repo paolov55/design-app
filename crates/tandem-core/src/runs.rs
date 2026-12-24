@@ -1,4 +1,5 @@
-//! Bold, italic, lines or colour on part of a text, such as one word in a headline.
+//! Bold, italic, lines, colour, size or font on part of a text, such as one
+//! word in a headline.
 //! Positions count characters, so that they mean the same to every client.
 
 use serde::{Deserialize, Serialize};
@@ -25,16 +26,24 @@ pub struct StyleRun {
     pub strikethrough: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<Rgba>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    /// The size as a multiple of the layer's font size, so that it keeps its
+    /// proportion in every format: 2 is twice as large.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f32>,
 }
 
 /// The style of one character, or of a stretch of them.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct CharStyle {
     pub bold: Option<bool>,
     pub italic: Option<bool>,
     pub underline: Option<bool>,
     pub strikethrough: Option<bool>,
     pub fill: Option<Rgba>,
+    pub font: Option<String>,
+    pub scale: Option<f32>,
 }
 
 /// The style of each of the `len` characters.
@@ -49,6 +58,8 @@ pub fn per_char(runs: &[StyleRun], len: usize) -> Vec<CharStyle> {
             style.underline = run.underline.or(style.underline);
             style.strikethrough = run.strikethrough.or(style.strikethrough);
             style.fill = run.fill.or(style.fill);
+            style.font = run.font.clone().or_else(|| style.font.take());
+            style.scale = run.scale.or(style.scale);
         }
     }
     styles
@@ -60,14 +71,16 @@ pub fn from_chars(styles: &[CharStyle]) -> Vec<StyleRun> {
     let mut start = 0;
     for same in styles.chunk_by(|a, b| a == b) {
         let end = start + same.len() as u32;
-        let CharStyle {
-            bold,
-            italic,
-            underline,
-            strikethrough,
-            fill,
-        } = same[0];
         if same[0] != CharStyle::default() {
+            let CharStyle {
+                bold,
+                italic,
+                underline,
+                strikethrough,
+                fill,
+                font,
+                scale,
+            } = same[0].clone();
             runs.push(StyleRun {
                 start,
                 end,
@@ -76,6 +89,8 @@ pub fn from_chars(styles: &[CharStyle]) -> Vec<StyleRun> {
                 underline,
                 strikethrough,
                 fill,
+                font,
+                scale,
             });
         }
         start = end;
@@ -128,7 +143,7 @@ pub fn shifted(runs: &[StyleRun], old: &str, new: &str) -> Vec<StyleRun> {
     } else {
         before
     };
-    let style = styles.get(source).copied().unwrap_or_default();
+    let style = styles.get(source).cloned().unwrap_or_default();
     let mut out = styles[..before].to_vec();
     out.extend(std::iter::repeat_n(style, typed));
     out.extend_from_slice(&styles[replaced.end..]);
@@ -145,7 +160,7 @@ pub fn segments<'a>(runs: &[StyleRun], text: &'a str) -> Vec<(&'a str, CharStyle
         let next = chars.peek();
         if next.is_none_or(|(_, s)| *s != style) {
             let to = next.map_or(text.len(), |((at, _), _)| *at);
-            segments.push((&text[from..to], *style));
+            segments.push((&text[from..to], style.clone()));
             from = to;
         }
     }
