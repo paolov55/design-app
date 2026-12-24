@@ -16,6 +16,7 @@ use crate::{sample, theme};
 mod actions;
 mod dialogs;
 mod distort;
+mod export_checks;
 mod export_layers;
 mod export_presets;
 mod export_scene;
