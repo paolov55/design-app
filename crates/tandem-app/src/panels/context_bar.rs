@@ -122,7 +122,9 @@ pub fn context_bar(
         let kind = layer.kind;
         // Pictures and adjustments have no fill of their own.
         let filled = !matches!(kind, LayerKind::Image | LayerKind::Adjustment);
-        if filled && props.fill_style != FillStyle::Solid {
+        if filled && props.fill_style.asset().is_some() {
+            ui.label(RichText::new("Pattern fill").color(theme::DIM));
+        } else if filled && props.fill_style != FillStyle::Solid {
             ui.label(RichText::new("Gradient fill").color(theme::DIM));
         } else if filled {
             ui.label(RichText::new("Fill").color(theme::DIM));
