@@ -274,6 +274,8 @@ pub fn menu_bar(
                     let ring = Pattern::Radial { count, radius };
                     act(ui, "Radial", "", selected, Action::Repeat(ring));
                 });
+                let keys = "Ctrl+Alt+Shift+D";
+                act(ui, "Transform each…", keys, selected, Action::TransformEach);
                 ui.menu_button("Path", |ui| {
                     act(ui, "Join ends", "", selected, Action::Join);
                     let points = editor.tool == crate::editor::Tool::Node;
