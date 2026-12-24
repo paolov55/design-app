@@ -23,6 +23,7 @@ use super::*;
 
 use super::image;
 
+mod appearance;
 mod layer_styles;
 mod saved;
 
@@ -560,6 +561,7 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::Strikethrough => "Strikethrough",
         Prop::Align => "Alignment",
         Prop::Outline => "Shape",
+        Prop::Appearance => "Extra fills and lines",
         Prop::Edits => "Adjustments",
         Prop::Framing => "Crop",
         Prop::Focus => "Picture position",
@@ -919,6 +921,8 @@ fn layer_inspector(
             }
         });
     }
+
+    appearance::section(ui, editor, &props, scale, over(Prop::Appearance));
 
     effects_section(ui, editor, &props, over(Prop::Effects));
 

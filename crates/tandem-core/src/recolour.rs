@@ -31,11 +31,17 @@ fn changes(props: &Props, from: Rgba, to: Rgba) -> impl Iterator<Item = Value> +
     }
     // Setting the fill clears the colours of single words, so they follow it.
     let runs = (runs != props.runs || fill.is_some() && !runs.is_empty()).then_some(runs);
+    let mut appearance = props.appearance.clone();
+    for extra in &mut appearance {
+        extra.color = swapped(extra.color, from, to).unwrap_or(extra.color);
+    }
+    let appearance = (appearance != props.appearance).then_some(appearance);
     [
         fill.map(Value::Fill),
         swapped(props.stroke, from, to).map(Value::Stroke),
         swapped_fill(&props.fill_style, from, to).map(Value::FillStyle),
         runs.map(Value::Runs),
+        appearance.map(Value::Appearance),
     ]
     .into_iter()
     .flatten()
