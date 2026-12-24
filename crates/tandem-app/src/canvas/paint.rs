@@ -1,5 +1,7 @@
 //! Drawing the formats and everything on top of them.
 
+use std::time::Instant;
+
 use eframe::egui::{
     self, Align2, Color32, FontId, Rect, Shape, Stroke, StrokeKind, TextureOptions, pos2, vec2,
 };
@@ -13,7 +15,78 @@ use crate::theme;
 
 use super::*;
 
+/// A format in view, and what its picture has to be drawn as.
+struct Shown {
+    format: FormatId,
+    /// Where on screen the picture goes.
+    at: Rect,
+    key: (u64, u32, u32, u32, u32, u32),
+    /// The board's corner from the picture's, in pixels.
+    shift: (f32, f32),
+}
+
 impl Canvas {
+    /// Draws the pictures that are out of date. The active format comes first,
+    /// then the ones waiting longest; once `spare` has gone by, a format whose
+    /// old picture still fits its place keeps it until a later frame.
+    fn redraw(&mut self, ctx: &egui::Context, editor: &mut Editor, scale: f32, shown: &[Shown]) {
+        let age = |s: &Shown| self.textures.get(&s.format).map(|c| c.key.0);
+        let mut stale: Vec<_> = shown
+            .iter()
+            .filter(|s| self.textures.get(&s.format).is_none_or(|c| c.key != s.key))
+            .collect();
+        stale.sort_by_key(|s| (s.format != editor.active, age(s)));
+        let start = Instant::now();
+        // At least one besides the active format, so that each gets its turn.
+        let mut others = false;
+        for Shown {
+            format, key, shift, ..
+        } in stale
+        {
+            let fits = self.textures.get(format).is_some_and(|c| {
+                (c.key.1, c.key.2, c.key.3, c.key.4, c.key.5) == (key.1, key.2, key.3, key.4, key.5)
+            });
+            let active = *format == editor.active;
+            if fits && !active && others && start.elapsed() >= self.spare {
+                ctx.request_repaint();
+                continue;
+            }
+            others |= !active;
+            let (w, h) = (key.1, key.2);
+            let Some(mut pixmap) = tiny_skia::Pixmap::new(w, h) else {
+                continue;
+            };
+            let view = tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, shift.0, shift.1);
+            // A slow filter must not hold up the window.
+            photo::deferred(|| {
+                render(
+                    &editor.doc,
+                    *format,
+                    &mut editor.text,
+                    &mut pixmap.as_mut(),
+                    view,
+                )
+            });
+            let image =
+                egui::ColorImage::from_rgba_premultiplied([w as usize, h as usize], pixmap.data());
+            match self.textures.get_mut(format) {
+                Some(cached) => {
+                    cached.texture.set(image, TextureOptions::NEAREST);
+                    cached.key = *key;
+                }
+                None => {
+                    let texture = ctx.load_texture(
+                        format!("format-{format}"),
+                        image,
+                        TextureOptions::NEAREST,
+                    );
+                    let key = *key;
+                    self.textures.insert(*format, Cached { key, texture });
+                }
+            }
+        }
+    }
+
     pub(super) fn paint_formats(
         &mut self,
         ctx: &egui::Context,
@@ -22,6 +95,7 @@ impl Canvas {
     ) {
         let ppp = ctx.pixels_per_point();
         let scale = self.zoom * ppp;
+        let mut shown = Vec::new();
         for (format, board) in self.boards(&editor.doc) {
             let screen = Rect::from_min_max(self.to_screen(board.min), self.to_screen(board.max));
             if !screen.intersects(self.area) {
@@ -54,48 +128,22 @@ impl Canvas {
                 ty.to_bits(),
                 scale.to_bits(),
             );
-            let fresh = self.textures.get(&format).is_some_and(|c| c.key == key);
-            if !fresh {
-                let Some(mut pixmap) = tiny_skia::Pixmap::new(w, h) else {
-                    continue;
-                };
-                let view = tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, tx, ty);
-                // A slow filter must not hold up the window.
-                photo::deferred(|| {
-                    render(
-                        &editor.doc,
-                        format,
-                        &mut editor.text,
-                        &mut pixmap.as_mut(),
-                        view,
-                    )
-                });
-                let image = egui::ColorImage::from_rgba_premultiplied(
-                    [w as usize, h as usize],
-                    pixmap.data(),
-                );
-                match self.textures.get_mut(&format) {
-                    Some(cached) => {
-                        cached.texture.set(image, TextureOptions::NEAREST);
-                        cached.key = key;
-                    }
-                    None => {
-                        let texture = ctx.load_texture(
-                            format!("format-{format}"),
-                            image,
-                            TextureOptions::NEAREST,
-                        );
-                        self.textures.insert(format, Cached { key, texture });
-                    }
-                }
-            }
-            if let Some(cached) = self.textures.get(&format) {
-                let at = Rect::from_min_size(
-                    pos2(x0 / ppp, y0 / ppp),
-                    vec2(w as f32 / ppp, h as f32 / ppp),
-                );
+            let at = Rect::from_min_size(
+                pos2(x0 / ppp, y0 / ppp),
+                vec2(w as f32 / ppp, h as f32 / ppp),
+            );
+            shown.push(Shown {
+                format,
+                at,
+                key,
+                shift: (tx, ty),
+            });
+        }
+        self.redraw(ctx, editor, scale, &shown);
+        for Shown { format, at, .. } in &shown {
+            if let Some(cached) = self.textures.get(format) {
                 let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                painter.image(cached.texture.id(), at, uv, Color32::WHITE);
+                painter.image(cached.texture.id(), *at, uv, Color32::WHITE);
             }
         }
         let alive: Vec<FormatId> = editor.doc.formats.iter().map(|f| f.id).collect();
@@ -415,5 +463,61 @@ mod slide_tests {
         for (w, h) in [(1080, 1350), (1920, 1080), (2160, 3840), (0, 0)] {
             assert!(cuts(w, h).is_empty(), "{w} x {h}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tandem_core::{Document, TextEngine};
+
+    use super::*;
+
+    #[test]
+    fn a_change_redraws_the_active_format_first_and_the_others_in_turn() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        editor.doc.add_format("Wide", 1920, 1080);
+        let formats: Vec<FormatId> = editor.doc.formats.iter().map(|f| f.id).collect();
+        assert!(formats.len() >= 3);
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let mut canvas = Canvas {
+            spare: Duration::ZERO,
+            ..Canvas::default()
+        };
+        let frame = |canvas: &mut Canvas, editor: &mut Editor| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1600.0, 900.0))),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                canvas.show(ui, editor);
+            });
+            output.textures_delta.clear();
+        };
+        frame(&mut canvas, &mut editor);
+        frame(&mut canvas, &mut editor);
+        let up_to_date = |canvas: &Canvas, editor: &Editor| -> Vec<FormatId> {
+            formats
+                .iter()
+                .copied()
+                .filter(|f| canvas.textures[f].key.0 == editor.revision)
+                .collect()
+        };
+        // The first pictures are all drawn at once.
+        assert_eq!(up_to_date(&canvas, &editor), formats);
+
+        editor.active = formats[formats.len() - 1];
+        editor.revision += 1;
+        frame(&mut canvas, &mut editor);
+        let drawn = up_to_date(&canvas, &editor);
+        assert_eq!(drawn.len(), 2, "{drawn:?}");
+        assert!(drawn.contains(&editor.active));
+        // The others follow without anything else changing.
+        for _ in 2..formats.len() {
+            frame(&mut canvas, &mut editor);
+        }
+        assert_eq!(up_to_date(&canvas, &editor), formats);
     }
 }
