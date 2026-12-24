@@ -86,6 +86,16 @@ jobs:
       - name: Install, check, uninstall
         shell: pwsh
         run: ./packaging/windows/test-installer.ps1 (Get-Item dist/*-setup.exe).FullName
+      - name: Start the installed app and take a screenshot
+        shell: pwsh
+        run: ./packaging/windows/screenshot.ps1 (Get-Item dist/*-setup.exe).FullName
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshot-windows
+          path: dist/screenshots
+          if-no-files-found: ignore
+          retention-days: 30
       - uses: actions/upload-artifact@v7
         with:
           name: tandem-windows-unsigned
@@ -122,6 +132,15 @@ jobs:
           lipo dist/Tandem.app/Contents/MacOS/tandem -verify_arch arm64 x86_64
           codesign --verify --strict dist/Tandem.app
           hdiutil verify dist/*.dmg
+      - name: Start the installed app and take a screenshot
+        run: bash packaging/macos/screenshot.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshot-macos
+          path: dist/screenshots
+          if-no-files-found: ignore
+          retention-days: 30
       - uses: actions/upload-artifact@v7
         with:
           name: tandem-macos-unsigned
