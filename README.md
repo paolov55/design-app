@@ -59,6 +59,8 @@ they cover the same things in every format.
 Paint on a picture with the **brush** (**B**) or **eraser** (**E**), copy one part over another
 with the **clone stamp** (**S**, Alt+click what to copy), or repair it with the **healing** tools
 (**J**): spot healing, healing, smudge and red eye. **[** and **]** change the brush size.
+To paint on the design itself, brush where there is no picture, or use **Object > New paint
+layer** (**Ctrl+Alt+Shift+N**): a see-through picture the size of the format.
 **Content-aware fill** removes what is selected. Strokes are edits like any other, so the
 picture stays untouched and they appear in every format.
 

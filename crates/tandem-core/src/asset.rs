@@ -70,6 +70,11 @@ impl Asset {
         self.mips[0].height()
     }
 
+    /// True for a picture with nothing in it, such as a new paint layer.
+    pub fn is_blank(&self) -> bool {
+        self.mips[0].pixels().iter().all(|p| p.alpha() == 0)
+    }
+
     /// True when the original file, placed as it is, looks like the decoded
     /// pixels: a PNG or JPEG with no EXIF rotation and no CMYK ink.
     pub fn original_is_faithful(&self) -> bool {
