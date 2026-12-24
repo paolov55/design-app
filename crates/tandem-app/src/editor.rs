@@ -47,6 +47,8 @@ pub enum Tool {
     Star,
     /// Cuts shapes along a drawn line.
     Knife,
+    /// Merges or erases the areas of overlapping shapes dragged across.
+    ShapeBuilder,
     /// Picks up colours and styles from the design.
     Eyedropper,
     Hand,
@@ -862,6 +864,20 @@ impl Editor {
             ));
             self.selection = made;
         }
+    }
+
+    /// Shape Builder on the selected shapes, along a drag over the active
+    /// format. The shapes stay selected, ready for the next drag.
+    pub fn shape_build(&mut self, points: Vec<(f32, f32)>, erase: bool) {
+        let mut ids = self.reshapable_selection();
+        let made = self.run_step([Command::ShapeBuild {
+            ids: ids.clone(),
+            points,
+            erase,
+        }]);
+        ids.retain(|id| self.doc.layer(*id).is_some());
+        ids.extend(made);
+        self.selection = ids;
     }
 
     /// Cuts the selected shapes along `blade`, or with nothing selected every

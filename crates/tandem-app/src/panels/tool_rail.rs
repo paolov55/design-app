@@ -27,6 +27,11 @@ pub fn tool_rail(
         Some((Tool::Polygon, Icon::Polygon, "Polygon")),
         Some((Tool::Star, Icon::Star, "Star")),
         Some((Tool::Knife, Icon::Knife, "Knife (K)")),
+        Some((
+            Tool::ShapeBuilder,
+            Icon::ShapeBuilder,
+            "Shape builder (Shift+M)",
+        )),
         Some((Tool::Image, Icon::Image, "Place image (Ctrl+Shift+K)")),
         Some((Tool::Crop, Icon::Crop, "Crop image (C)")),
         Some((Tool::Area, Icon::SelectArea, "Select part of a picture (W)")),
