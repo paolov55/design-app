@@ -38,6 +38,11 @@ pub(super) enum Gesture {
     Pen,
     /// Placing a point of a curve.
     Curve,
+    /// The Lasso's loop, in format pixels.
+    Lasso {
+        format: FormatId,
+        points: Vec<Point>,
+    },
     /// A stroke of the Smooth or Path eraser tool, in format pixels.
     PathBrush {
         format: FormatId,
@@ -201,6 +206,13 @@ impl Canvas {
                 self.vector.gesture = Gesture::Gradient { format, start: pos };
                 self.drag = Drag::Vector;
             }
+            Tool::Lasso => {
+                // The loop may start outside the format, to go round its edge.
+                let format = self
+                    .format_at(&editor.doc, pos)
+                    .map_or(editor.active, |(format, ..)| format);
+                self.begin_lasso(editor, format, pos);
+            }
             Tool::Smooth | Tool::PathEraser => {
                 // The stroke may start outside the format, next to what it changes.
                 let format = self
@@ -352,7 +364,8 @@ impl Canvas {
             | Gesture::Knife { format, points }
             | Gesture::Erase { format, points }
             | Gesture::Blob { format, points }
-            | Gesture::PathBrush { format, points, .. } => {
+            | Gesture::PathBrush { format, points, .. }
+            | Gesture::Lasso { format, points } => {
                 let p = self.point_in(&editor.doc, *format, pos);
                 let step = f64::from(1.0 / self.zoom);
                 if points.last().is_none_or(|last| last.distance(p) >= step) {
@@ -408,6 +421,9 @@ impl Canvas {
                 erase,
                 points,
             } => self.end_path_brush(editor, format, &points, erase),
+            Gesture::Lasso { format, points } => {
+                self.end_lasso(editor, format, &points, modifiers);
+            }
             Gesture::Erase { format, points } => {
                 editor.active = format;
                 let points = points.iter().map(|p| (p.x as f32, p.y as f32));
@@ -606,6 +622,7 @@ impl Canvas {
         let modifiers = painter.ctx().input(|i| i.modifiers);
         self.paint_curve(painter, editor, pointer, accent);
         self.paint_path_brush(painter, editor, accent);
+        self.paint_lasso(painter, editor, accent);
         if let Some(drawing) = &self.vector.drawing
             && let Some(board) = self.board(&editor.doc, drawing.format)
         {
@@ -715,6 +732,7 @@ impl Canvas {
             Gesture::Pen
             | Gesture::Curve
             | Gesture::PathBrush { .. }
+            | Gesture::Lasso { .. }
             | Gesture::Node(_)
             | Gesture::Idle => {}
         }
@@ -788,6 +806,11 @@ pub(super) mod tests {
         pub(in crate::canvas) fn press(&mut self, at: Pos2) {
             self.frame(vec![Event::PointerMoved(at)]);
             self.frame(vec![Self::button(at, true)]);
+        }
+
+        pub(in crate::canvas) fn release(&mut self, at: Pos2) {
+            self.frame(vec![Event::PointerMoved(at)]);
+            self.frame(vec![Self::button(at, false)]);
         }
 
         pub(in crate::canvas) fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {

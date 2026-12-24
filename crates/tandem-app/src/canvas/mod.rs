@@ -23,6 +23,7 @@ mod outline_view;
 mod paint;
 mod path_brush;
 mod pen;
+mod pickers;
 mod pivot_tools;
 mod pointer;
 mod rulers;

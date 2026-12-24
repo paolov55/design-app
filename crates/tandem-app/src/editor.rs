@@ -52,6 +52,10 @@ pub enum Tool {
     Heal,
     /// Edits the anchors and handles of a path.
     Node,
+    /// Selects what a loop drawn by hand takes in.
+    Lasso,
+    /// Selects everything of the colour clicked.
+    MagicWand,
     Pen,
     Line,
     Pencil,

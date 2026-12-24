@@ -120,6 +120,8 @@ icons! {
     Arc => "arc",
     Spiral => "spiral",
     Grid => "grid",
+    Lasso => "lasso",
+    MagicWand => "magic-wand",
     Smooth => "smooth",
     PathEraser => "path-eraser",
     PolarGrid => "polar-grid",
