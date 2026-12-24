@@ -214,7 +214,7 @@ pub(crate) fn split_styles(
         return None;
     }
     let first = &text.runs.first()?.style;
-    if text.runs.iter().all(|r| shares_layer(&r.style, first)) {
+    if first.rise == 0.0 && text.runs.iter().all(|r| shares_layer(&r.style, first)) {
         return None;
     }
     // The stretch of the text from `from` to `to`, with its styles.
@@ -227,7 +227,11 @@ pub(crate) fn split_styles(
             .map(|r| di::TextRun {
                 start: r.start.max(from) - from,
                 end: r.end.min(to) - from,
-                style: r.style.clone(),
+                // A piece is placed at its height, so it is not raised again.
+                style: di::TextStyle {
+                    rise: 0.0,
+                    ..r.style.clone()
+                },
             })
             .collect(),
         align,
@@ -274,6 +278,7 @@ pub(crate) fn split_styles(
                 match pieces.last_mut() {
                     Some((last, _, _))
                         if open
+                            && style.rise == 0.0
                             && shares_layer(&last.runs[0].style, style)
                             && last.line_height == Some(leading) =>
                     {
@@ -288,8 +293,8 @@ pub(crate) fn split_styles(
                     }
                     _ if !words.trim().is_empty() => {
                         let own = piece(from, to, text.align, Some(leading));
-                        pieces.push((own, 0.0, baseline));
-                        open = true;
+                        pieces.push((own, 0.0, baseline - style.rise));
+                        open = style.rise == 0.0;
                     }
                     _ => open = false,
                 }
@@ -306,7 +311,7 @@ pub(crate) fn split_styles(
                     di::TextAlign::Right => -total,
                     _ => 0.0,
                 };
-                for (&(from, to, _), width) in parts.iter().zip(widths) {
+                for (&(from, to, style), width) in parts.iter().zip(widths) {
                     let words = &text.content[from..to];
                     let trimmed = words.trim_start();
                     if !trimmed.is_empty() {
@@ -315,7 +320,7 @@ pub(crate) fn split_styles(
                         let lead = advance(engine, &piece(from, at, text.align, None));
                         let end = at + trimmed.trim_end().len();
                         let own = piece(at, end, di::TextAlign::Left, Some(leading));
-                        pieces.push((own, x + lead, baseline));
+                        pieces.push((own, x + lead, baseline - style.rise));
                     }
                     x += width;
                 }
@@ -382,6 +387,7 @@ fn shares_layer(a: &di::TextStyle, b: &di::TextStyle) -> bool {
         && a.font_family == b.font_family
         && a.stroke == b.stroke
         && a.letter_spacing == b.letter_spacing
+        && a.rise == b.rise
 }
 
 /// Whether two styles look the same in the app.
@@ -395,6 +401,7 @@ fn looks_like(a: &di::TextStyle, b: &di::TextStyle) -> bool {
         && a.color == b.color
         && a.stroke == b.stroke
         && a.letter_spacing == b.letter_spacing
+        && a.rise == b.rise
 }
 
 /// How far a line of one style moves the pen.
