@@ -480,6 +480,7 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::Framing => "Crop",
         Prop::Focus => "Picture position",
         Prop::OnPath => "Text path",
+        Prop::Warp => "Warp",
         Prop::Line => "Line style",
         Prop::FillStyle => "Gradient",
         Prop::LineHeight => "Line height",
@@ -826,7 +827,41 @@ fn layer_inspector(
         });
     }
 
-    if layer.kind != LayerKind::Image {
+    if layer.kind == LayerKind::Text && !props.is_on_path() {
+        ui.separator();
+        heading(ui, "Warp");
+        let mut warp = props.warp;
+        let mut percent = warp.bend * 100.0;
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            choice(ui, "warp", &mut warp.shape, &WARPS);
+        });
+        // Picking a shape for straight text bends it, so that it shows.
+        if warp.shape != props.warp.shape && warp.bend == 0.0 {
+            warp.bend = editor.warp.1;
+            changed = true;
+        } else if warp.shape != props.warp.shape {
+            changed = true;
+        }
+        if field(
+            ui,
+            "Bend",
+            &mut percent,
+            -100.0..=100.0,
+            over(Prop::Warp),
+            "%",
+        ) {
+            warp.bend = percent / 100.0;
+            changed = true;
+        }
+        if props.is_warped() && ui.button("Remove warp").clicked() {
+            warp.bend = 0.0;
+            changed = true;
+        }
+        if changed {
+            editor.set_selected(Value::Warp(warp));
+        }
+    } else if !matches!(layer.kind, LayerKind::Image | LayerKind::Text) {
         ui.separator();
         heading(ui, "Warp");
         let (mut shape, bend) = editor.warp;

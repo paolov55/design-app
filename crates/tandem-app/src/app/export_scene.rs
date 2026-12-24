@@ -647,7 +647,12 @@ impl SceneBuilder {
             let mut runs = Vec::new();
             for piece in &pieces {
                 if let Some(path) = &piece.outline {
-                    self.note(name, "its variable font became shapes in PDF and SVG");
+                    let why = if props.is_warped() {
+                        "its warped text became shapes in PDF and SVG"
+                    } else {
+                        "its variable font became shapes in PDF and SVG"
+                    };
+                    self.note(name, why);
                     nodes.push(Node::new(
                         label.clone(),
                         Content::Shape {
