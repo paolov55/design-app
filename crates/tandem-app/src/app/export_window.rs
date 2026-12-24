@@ -20,6 +20,7 @@ use super::export_layers;
 use super::export_presets::{self, Presets};
 use super::export_scene::SceneBuilder;
 use super::export_sizes::{Sizes, Wanted};
+use super::export_zip::zip_files;
 use super::*;
 use crate::theme;
 
@@ -274,6 +275,8 @@ pub(super) struct ExportWindow {
     /// found for.
     checked: Option<(u64, Vec<FormatId>, Option<u32>)>,
     warnings: Vec<String>,
+    /// The ZIP made from the finished export, or why it could not be.
+    zipped: Option<Result<PathBuf, String>>,
 }
 
 /// What the preset row of the window shows.
@@ -303,6 +306,7 @@ impl ExportWindow {
             sizes: Sizes::default(),
             checked: None,
             warnings: Vec::new(),
+            zipped: None,
         }
     }
 }
@@ -900,6 +904,18 @@ fn results(ui: &mut egui::Ui, finished: &Finished) {
         });
 }
 
+/// Packs the files the export wrote into one ZIP beside them.
+fn zip_of(finished: &Finished, stem: &str) -> Result<PathBuf, String> {
+    let written: Vec<(&str, &Path)> = finished
+        .report
+        .files
+        .iter()
+        .filter(|f| matches!(f.outcome, Outcome::Written { .. }))
+        .map(|f| (f.file.path.as_str(), f.location.as_path()))
+        .collect();
+    zip_files(&finished.folder, stem, &written)
+}
+
 /// Opens a folder in Explorer, Finder or the file manager.
 fn show_folder(folder: &Path) {
     let program = if cfg!(target_os = "windows") {
@@ -1125,13 +1141,32 @@ impl TandemApp {
                             ui.label(RichText::new(why).color(DANGER));
                         }
                     }
+                    match &window.zipped {
+                        Some(Ok(path)) => {
+                            let name = path.file_name().unwrap_or_default();
+                            dim(ui, format!("Packed into {}", name.to_string_lossy()));
+                        }
+                        Some(Err(why)) => {
+                            let why = format!("The ZIP could not be made: {why}");
+                            ui.label(RichText::new(why).color(DANGER));
+                        }
+                        None => {}
+                    }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         close = ui.button("Done").clicked();
-                        if let Ok(finished) = finished
-                            && ui.button("Show folder").clicked()
-                        {
-                            show_folder(&finished.folder);
+                        if let Ok(finished) = finished {
+                            if ui.button("Show folder").clicked() {
+                                show_folder(&finished.folder);
+                            }
+                            let made = matches!(window.zipped, Some(Ok(_)));
+                            if finished.report.written() > 1
+                                && ui
+                                    .add_enabled(!made, egui::Button::new("Save as ZIP"))
+                                    .clicked()
+                            {
+                                window.zipped = Some(zip_of(finished, &stem));
+                            }
                         }
                     });
                 }
