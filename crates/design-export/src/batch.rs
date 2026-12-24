@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use crate::error::ExportError;
 use crate::image_export::{ImageSettings, encode_image};
 use crate::naming::{self, NameValues, Taken};
-use crate::pdf::{PdfSettings, to_pdf};
+use crate::pdf::{Page, PdfSettings, pages_to_pdf};
 use crate::psd::{LayeredImage, PsdSettings, to_psd};
 use crate::raster::{Raster, check_size};
 use crate::report::{Note, NoteKind, Notes, Severity};
@@ -200,9 +200,9 @@ pub struct ExportRequest {
     #[cfg_attr(feature = "serde", serde(default))]
     pub date: String,
     /// Cuts formats that are a whole number of these wide (two or more) into
-    /// that many pictures, side by side: the slides of a carousel. In pixels
-    /// of the design, so scales cut in the same places. Pictures only: PDF,
-    /// SVG and PSD files keep the whole format.
+    /// that many slides of a carousel, side by side. In pixels of the design,
+    /// so scales cut in the same places. Pictures become one file a slide and
+    /// PDF files get one page a slide; SVG and PSD keep the whole format.
     #[cfg_attr(feature = "serde", serde(default))]
     pub slide_width: Option<u32>,
 }
@@ -306,14 +306,22 @@ fn plan_in(
             date: &request.date,
             extension,
         };
+        // The width of a format's PDF page.
+        let page_width = |board: &Artboard<'_>| {
+            board.width
+                / request
+                    .slide_width
+                    .map_or(1, |s| slide_count(board.width, s))
+        };
         if let Output::Pdf(PdfSettings { combine: true, .. }) = spec.output {
             let first = &artboards[0];
-            let path = claim(spec, values("all", first.width, first.height, 1.0, 1))?;
+            let width = page_width(first);
+            let path = claim(spec, values("all", width, first.height, 1.0, 1))?;
             files.push(PlannedFile {
                 path,
                 artboards: (0..artboards.len()).collect(),
                 output: o,
-                width: first.width,
+                width,
                 height: first.height,
                 scale: 1.0,
                 slide: None,
@@ -332,7 +340,10 @@ fn plan_in(
             for scale in scales {
                 let size = scale.size_for(board.width, board.height)?;
                 for index in 0..count {
-                    let (left, right) = slide_edges(size.width, index, count);
+                    let (left, mut right) = slide_edges(size.width, index, count);
+                    if let Output::Pdf(_) = spec.output {
+                        right = page_width(board);
+                    }
                     let slide = (count > 1).then_some(Slide {
                         index,
                         count,
@@ -540,8 +551,19 @@ fn make(
                 .iter()
                 .map(|i| scene_of(&artboards[*i]))
                 .collect::<Result<Vec<_>, _>>()?;
-            let scenes: Vec<&Scene> = scenes.iter().map(Arc::as_ref).collect();
-            let pdf = to_pdf(&scenes, &request.document_name, settings)?;
+            let mut pages = Vec::new();
+            for (scene, &i) in scenes.iter().zip(&file.artboards) {
+                let count = request
+                    .slide_width
+                    .map_or(1, |s| slide_count(artboards[i].width, s));
+                let width = scene.width / count as f32;
+                pages.extend((0..count).map(|slide| Page {
+                    scene: scene.as_ref(),
+                    left: slide as f32 * width,
+                    width,
+                }));
+            }
+            let pdf = pages_to_pdf(&pages, &request.document_name, settings)?;
             Ok(Made {
                 bytes: pdf.bytes,
                 quality: None,

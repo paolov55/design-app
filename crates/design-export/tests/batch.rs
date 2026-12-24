@@ -295,3 +295,43 @@ fn a_wide_format_is_cut_into_slides() {
     }
     let _ = std::fs::remove_dir_all(folder);
 }
+
+#[test]
+fn a_carousel_pdf_has_a_page_for_each_slide() {
+    let board = |name: &str, width: u32| {
+        let mut scene = scene();
+        (scene.width, scene.height) = (width as f32, 100.0);
+        Artboard::new(name, width, 100).with_scene(scene)
+    };
+    // The second is not a whole number of slides wide, so it stays whole.
+    let boards = [board("Carousel", 300), board("Banner", 150)];
+    // The pages of each file, and how many of them are one slide wide.
+    for (combine, files) in [
+        (true, vec![("Sale-all.pdf", 4, 3)]),
+        (
+            false,
+            vec![("Sale-Carousel.pdf", 3, 3), ("Sale-Banner.pdf", 1, 0)],
+        ),
+    ] {
+        let settings = PdfSettings {
+            combine,
+            ..PdfSettings::default()
+        };
+        let mut request = ExportRequest::new("Sale", vec![OutputSpec::new(Output::Pdf(settings))]);
+        request.slide_width = Some(100);
+        let planned = plan(&boards, &request).unwrap();
+        assert_eq!(planned[0].width, 100);
+
+        let folder = temp_dir("pdf-slides");
+        let report = export(&boards, &request, &folder, Control::default()).unwrap();
+        assert_eq!(report.failures().count(), 0);
+        for (name, pages, slides) in files {
+            let bytes = std::fs::read(folder.join(name)).unwrap();
+            let count = |what: &[u8]| bytes.windows(what.len()).filter(|w| *w == what).count();
+            assert_eq!(count(b"/MediaBox"), pages, "{name}");
+            // 100 px at the usual 72 pixels per inch is 100 points.
+            assert_eq!(count(b"/MediaBox[0 0 100 100]"), slides, "{name}");
+        }
+        let _ = std::fs::remove_dir_all(folder);
+    }
+}

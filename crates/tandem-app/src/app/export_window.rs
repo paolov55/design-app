@@ -62,8 +62,9 @@ pub(crate) struct ExportOptions {
     pub(super) limit_kb: u32,
     /// Let a picture get smaller in pixels to meet the limit.
     pub(super) allow_smaller: bool,
-    /// Cut pictures of a format that is two or more `slide_width` wide into
-    /// that many files, side by side: the slides of a carousel.
+    /// Cut a format that is two or more `slide_width` wide into that many
+    /// slides of a carousel: a file a slide for pictures, a page a slide in
+    /// PDF.
     pub(super) slides: bool,
     /// Width of one slide in pixels of the design, 16 to 10000.
     pub(super) slide_width: u32,
@@ -218,7 +219,7 @@ impl ExportOptions {
 
     /// The width pictures are cut at, if they are.
     pub(super) fn cut_width(&self) -> Option<u32> {
-        (self.slides && self.images()).then_some(self.slide_width)
+        (self.slides && (self.images() || self.pdf)).then_some(self.slide_width)
     }
 }
 
@@ -572,8 +573,12 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
             if o.limit_size {
                 ui.checkbox(&mut o.allow_smaller, "Make the picture smaller if needed");
             }
-            carousel(ui, doc, o, skipped);
         }
+    }
+
+    if o.images() || o.pdf {
+        section(ui, "CAROUSEL");
+        carousel(ui, doc, o, skipped);
     }
 
     if o.images() || o.pdf || o.psd {
@@ -782,11 +787,11 @@ fn carousel(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &
     } else {
         dim(ui, cuts.join(", "));
     }
-    if o.pdf || o.svg || o.psd {
-        dim(
-            ui,
-            "PDF, SVG and PSD files keep the whole format.".to_string(),
-        );
+    if o.pdf {
+        dim(ui, "In PDF, each slide is a page.".to_string());
+    }
+    if o.svg || o.psd {
+        dim(ui, "SVG and PSD files keep the whole format.".to_string());
     }
 }
 
