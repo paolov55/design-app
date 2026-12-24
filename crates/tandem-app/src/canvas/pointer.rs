@@ -180,6 +180,7 @@ impl Canvas {
             | Tool::PolarGrid
             | Tool::Knife
             | Tool::ShapeBuilder
+            | Tool::Width
             | Tool::BlobBrush
             | Tool::Gradient => self.begin_vector(editor, pos, modifiers),
             Tool::Eyedropper => match under {

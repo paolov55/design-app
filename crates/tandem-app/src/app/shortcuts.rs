@@ -39,6 +39,7 @@ const SECTIONS: &[Section] = &[
             ("Shift+S", "Scale about a centre"),
             ("Arrows while drawing", "Sides, rows, columns, turns"),
             ("Shift+`", "Curvature"),
+            ("Shift+W", "Width"),
             ("H or Space, Z", "Pan, Zoom"),
             ("Space while drawing a box", "Move where it began"),
             ("Hold Ctrl", "Move layers, from most tools"),

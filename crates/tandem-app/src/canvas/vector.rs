@@ -16,6 +16,7 @@ use super::curvature::Curve;
 use super::line_shapes::{is_line_shape, line_shape, step_counts};
 use super::nodes::NodeDrag;
 use super::pen::Drawing;
+use super::width_tool::Widening;
 use super::*;
 
 #[derive(Default)]
@@ -27,6 +28,8 @@ pub(super) struct VectorState {
     /// Anchors picked with the node tool, in the layer `picked_in`.
     pub(super) anchors: Vec<AnchorRef>,
     pub(super) picked_in: Option<LayerId>,
+    /// The width last taken hold of, for Delete: its layer and place.
+    pub(super) width_pick: Option<(LayerId, f64)>,
     /// What the pressed pointer is doing.
     pub(super) gesture: Gesture,
 }
@@ -50,6 +53,8 @@ pub(super) enum Gesture {
         points: Vec<Point>,
     },
     Node(Box<NodeDrag>),
+    /// A width of a line being dragged.
+    Width(Box<Widening>),
     /// A marquee around anchors.
     Anchors {
         start: Pos2,
@@ -147,6 +152,9 @@ impl Canvas {
             [id] => Some(id),
             _ => None,
         };
+        if editor.tool != Tool::Width {
+            self.vector.width_pick = None;
+        }
         if editor.tool != Tool::Node || self.vector.picked_in != selected {
             self.vector.anchors.clear();
             self.vector.picked_in = selected;
@@ -159,6 +167,7 @@ impl Canvas {
             Tool::Curvature => self.curve_press(editor, pos, modifiers),
             Tool::Node => self.node_press(editor, pos, modifiers),
             Tool::ShapeBuilder => self.build_press(editor, pos),
+            Tool::Width => self.width_press(editor, pos),
             Tool::Eraser => {
                 // A stroke may start outside the format, to cut in from there.
                 let format = self
@@ -357,6 +366,7 @@ impl Canvas {
             Gesture::Pen => self.pen_drag(editor, pos, modifiers),
             Gesture::Curve => self.curve_drag(editor, pos),
             Gesture::Node(drag) => self.node_drag(editor, drag, pos, modifiers),
+            Gesture::Width(drag) => self.width_drag(editor, drag, pos),
             Gesture::Anchors { start, keep } => {
                 self.anchor_marquee(editor, *start, keep, pos);
             }
@@ -458,6 +468,10 @@ impl Canvas {
                     editor.active = format;
                     editor.knife(blade);
                 }
+            }
+            Gesture::Width(mut drag) => {
+                self.width_drag(editor, &mut drag, pos);
+                editor.commit();
             }
             Gesture::Curve | Gesture::Node(_) | Gesture::Anchors { .. } | Gesture::Idle => {}
         }
@@ -589,6 +603,16 @@ impl Canvas {
             }
             return;
         }
+        if editor.tool == Tool::Width
+            && !self.is_dragging()
+            && self.vector.width_pick.is_some()
+            && ctx.input(|i| i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace))
+            && self.delete_width(editor)
+        {
+            key(Modifiers::NONE, Key::Delete);
+            key(Modifiers::NONE, Key::Backspace);
+            return;
+        }
         if editor.tool != Tool::Node || self.vector.anchors.is_empty() || self.is_dragging() {
             return;
         }
@@ -623,6 +647,7 @@ impl Canvas {
         self.paint_curve(painter, editor, pointer, accent);
         self.paint_path_brush(painter, editor, accent);
         self.paint_lasso(painter, editor, accent);
+        self.paint_widths(painter, editor, accent);
         if let Some(drawing) = &self.vector.drawing
             && let Some(board) = self.board(&editor.doc, drawing.format)
         {
@@ -732,6 +757,7 @@ impl Canvas {
             Gesture::Pen
             | Gesture::Curve
             | Gesture::PathBrush { .. }
+            | Gesture::Width(_)
             | Gesture::Lasso { .. }
             | Gesture::Node(_)
             | Gesture::Idle => {}

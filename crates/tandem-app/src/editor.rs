@@ -65,6 +65,7 @@ pub enum Tool {
     PathEraser,
     /// Draws a smooth curve through clicked points.
     Curvature,
+    Width,
     Polygon,
     Star,
     /// A quarter of an ellipse.

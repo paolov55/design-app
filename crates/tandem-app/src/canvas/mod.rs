@@ -32,6 +32,7 @@ mod smart;
 mod text_edit;
 mod typing;
 mod vector;
+mod width_tool;
 
 use geometry::*;
 use pointer::handle_cursor;

@@ -44,6 +44,7 @@ const ALSO: &[(&str, &str)] = &[
     ("Clone stamp", "rubber stamp"),
     ("Measure", "ruler tool"),
     ("Hand", "pan"),
+    ("Width", "variable width stroke profile"),
     ("Crop image", "crop tool"),
     ("Text", "type tool"),
     ("Place image", "import place embedded"),

@@ -427,6 +427,10 @@ impl TandemApp {
         if shift && pressed(Key::K) {
             self.editor.tool = Tool::Scissors;
         }
+        // Before W, which ignores an extra Shift.
+        if shift && pressed(Key::W) {
+            self.editor.tool = Tool::Width;
+        }
         if shift && pressed(Key::Backtick) {
             self.editor.tool = Tool::Curvature;
         }
