@@ -47,6 +47,10 @@ The **Filter** menu blurs, sharpens, adds noise and more. Each filter stays in t
 list, where its settings and strength can be changed or switched off later. Layers have all
 of Photoshop's blend modes.
 
+**Levels** (**Ctrl+L**) and **Curves** (**Ctrl+M**) work over the picture's histogram. **More**, or
+Image → Adjustments, has colour balance, photo filter, channel mixer, gradient map, black and
+white, posterize and threshold.
+
 The selection tool (**W**) picks part of a picture with a rectangle, ellipse, lasso or magic
 wand. Adjustments and filters then apply only there, or the rest can be masked away. **Fade
 bottom** and **Fade top** make a picture fade out behind text. Masks stick to the picture, so

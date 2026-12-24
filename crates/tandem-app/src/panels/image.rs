@@ -1,9 +1,11 @@
 //! The inspector's controls for pictures: crop and transform, then adjustments.
 
+use std::sync::Arc;
+
 use eframe::egui::{self, RichText};
 use serde_json::json;
 use tandem_core::raster_tools::{Adjustment, Filter, Framing, Kind, MaskSpec, Op, Step};
-use tandem_core::{Command, LayerId, Prop, Props};
+use tandem_core::{Asset, Command, LayerId, Prop, Props};
 
 use crate::editor::{Editor, Tool};
 use crate::image_edits::{
@@ -11,7 +13,19 @@ use crate::image_edits::{
 };
 use crate::theme;
 
+use super::tone::{adjustment_editor, has_editor};
 use super::*;
+
+/// Adjustments that have no slider of their own in the panel.
+pub(super) const MORE_ADJUSTMENTS: [(&str, &str); 7] = [
+    ("Color Balance", "color_balance"),
+    ("Photo Filter", "photo_filter"),
+    ("Channel Mixer", "channel_mixer"),
+    ("Gradient Map", "gradient_map"),
+    ("Black & White mix", "black_and_white"),
+    ("Posterize", "posterize"),
+    ("Threshold", "threshold"),
+];
 
 pub(super) fn image_section(
     ui: &mut egui::Ui,
@@ -21,7 +35,7 @@ pub(super) fn image_section(
     actions: &mut Vec<Action>,
 ) {
     let images = editor.selected_images();
-    let Some(id) = images.first().map(|i| i.0) else {
+    let Some((id, _, asset)) = images.into_iter().next() else {
         return;
     };
 
@@ -108,6 +122,24 @@ pub(super) fn image_section(
             actions.push(Action::Image(ImageOp::AutoContrast));
         }
     });
+    ui.horizontal(|ui| {
+        for (label, tool, tip) in [
+            ("Levels", "levels", "Ctrl+L"),
+            ("Curves", "curves", "Ctrl+M"),
+        ] {
+            if ui.button(label).on_hover_text(tip).clicked() {
+                actions.push(Action::Filter(tool));
+            }
+        }
+        ui.menu_button("More", |ui| {
+            for (label, tool) in MORE_ADJUSTMENTS {
+                if ui.button(label).clicked() {
+                    actions.push(Action::Filter(tool));
+                    ui.close();
+                }
+            }
+        });
+    });
     sliders(ui, editor, id, props);
     ui.horizontal(|ui| {
         for (label, tool, op) in [
@@ -146,13 +178,20 @@ pub(super) fn image_section(
                     editor.run(Command::RemoveEdit { id, step: step.id });
                 }
             });
-            if matches!(step.op, Op::Filter(_)) {
-                // Open for the filter that was just added.
+            let own = matches!(&step.op, Op::Adjust(a) if has_editor(a));
+            if own || settings(&step.op).is_some() {
+                // Open for what was just added from a menu, not for what a slider above made.
+                let open = newest == Some(step.id) && (own || matches!(step.op, Op::Filter(_)));
+                let reveal = editor.reveal == Some(step.id);
+                if reveal {
+                    editor.reveal = None;
+                }
                 egui::CollapsingHeader::new("Settings")
                     .id_salt(("edit", step.id))
-                    .default_open(newest == Some(step.id))
+                    .default_open(open)
+                    .open(reveal.then_some(true))
                     .show(ui, |ui| {
-                        if let Some(changed) = edit_settings(ui, step) {
+                        if let Some(changed) = edit_settings(ui, &asset, step) {
                             editor.run(Command::UpdateEdit {
                                 id,
                                 step: Box::new(changed),
@@ -247,9 +286,19 @@ fn selection_section(
 }
 
 /// The controls of one edit. Returns the step as changed, if it was.
-fn edit_settings(ui: &mut egui::Ui, step: &Step) -> Option<Step> {
+fn edit_settings(ui: &mut egui::Ui, asset: &Arc<Asset>, step: &Step) -> Option<Step> {
     let mut changed = None;
-    let settings = settings(&step.op).map(|s| s.1).unwrap_or_default();
+    let mut settings = settings(&step.op).map(|s| s.1).unwrap_or_default();
+    if let Op::Adjust(adjustment) = &step.op
+        && has_editor(adjustment)
+    {
+        let id = egui::Id::unique(("adjustment", step.id));
+        changed = adjustment_editor(ui, id, asset, adjustment).map(|a| Step {
+            op: Op::Adjust(a),
+            ..step.clone()
+        });
+        settings.clear();
+    }
     for (param, value) in settings {
         let new = match param.kind {
             Kind::Number { min, max, default } => {
@@ -290,7 +339,7 @@ fn edit_settings(ui: &mut egui::Ui, step: &Step) -> Option<Step> {
     if ui.add(slider).changed() {
         changed = Some(Step {
             opacity: opacity / 100.0,
-            ..step.clone()
+            ..changed.unwrap_or_else(|| step.clone())
         });
     }
     changed
