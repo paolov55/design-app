@@ -199,6 +199,12 @@ pub struct ExportRequest {
     /// Text for `{date}`; the caller chooses the form and time zone.
     #[cfg_attr(feature = "serde", serde(default))]
     pub date: String,
+    /// Cuts formats that are a whole number of these wide (two or more) into
+    /// that many pictures, side by side: the slides of a carousel. In pixels
+    /// of the design, so scales cut in the same places. Pictures only: PDF,
+    /// SVG and PSD files keep the whole format.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub slide_width: Option<u32>,
 }
 
 #[cfg(feature = "serde")]
@@ -214,6 +220,7 @@ impl ExportRequest {
             name_pattern: naming::DEFAULT_PATTERN.into(),
             on_existing: OnExisting::KeepBoth,
             date: String::new(),
+            slide_width: None,
         }
     }
 }
@@ -231,6 +238,32 @@ pub struct PlannedFile {
     pub width: u32,
     pub height: u32,
     pub scale: f32,
+    /// Set when the file is one slide of a wider format.
+    pub slide: Option<Slide>,
+}
+
+/// Which part of a wider picture a file holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Slide {
+    /// Counted from zero, left to right.
+    pub index: u32,
+    pub count: u32,
+    /// Width in pixels of the whole picture this is cut from.
+    pub full_width: u32,
+}
+
+/// How many slides a format `width` pixels wide is cut into.
+pub fn slide_count(width: u32, slide_width: u32) -> u32 {
+    match width.checked_div(slide_width) {
+        Some(count) if count >= 2 && width.is_multiple_of(slide_width) => count,
+        _ => 1,
+    }
+}
+
+/// The first column of a slide and the one after its last.
+fn slide_edges(width: u32, index: u32, count: u32) -> (u32, u32) {
+    let edge = |i: u32| (u64::from(width) * u64::from(i) / u64::from(count)) as u32;
+    (edge(index), edge(index + 1))
 }
 
 /// The files a request would produce, for the export dialog. Names that clash
@@ -283,6 +316,7 @@ fn plan_in(
                 width: first.width,
                 height: first.height,
                 scale: 1.0,
+                slide: None,
             });
             continue;
         }
@@ -291,20 +325,40 @@ fn plan_in(
             _ => &[Scale::Factor(1.0)],
         };
         for (i, board) in artboards.iter().enumerate() {
+            let count = match (&spec.output, request.slide_width) {
+                (Output::Image(_), Some(slide)) => slide_count(board.width, slide),
+                _ => 1,
+            };
             for scale in scales {
                 let size = scale.size_for(board.width, board.height)?;
-                let path = claim(
-                    spec,
-                    values(&board.name, size.width, size.height, size.scale, i + 1),
-                )?;
-                files.push(PlannedFile {
-                    path,
-                    artboards: vec![i],
-                    output: o,
-                    width: size.width,
-                    height: size.height,
-                    scale: size.scale,
-                });
+                for index in 0..count {
+                    let (left, right) = slide_edges(size.width, index, count);
+                    let slide = (count > 1).then_some(Slide {
+                        index,
+                        count,
+                        full_width: size.width,
+                    });
+                    let name = match slide {
+                        Some(_) => format!("{} {}", board.name, index + 1),
+                        None => board.name.clone(),
+                    };
+                    // A slide's name is made here, so it does not live as long
+                    // as the other names.
+                    let named = NameValues {
+                        format: &name,
+                        ..values("", right - left, size.height, size.scale, i + 1)
+                    };
+                    let path = claim(spec, named)?;
+                    files.push(PlannedFile {
+                        path,
+                        artboards: vec![i],
+                        output: o,
+                        width: right - left,
+                        height: size.height,
+                        scale: size.scale,
+                        slide,
+                    });
+                }
             }
         }
     }
@@ -415,6 +469,8 @@ fn make(
     match &request.outputs[file.output].output {
         Output::Image(settings) => {
             let mut notes = Notes::default();
+            // A slide is cut from the whole picture, drawn at this scale.
+            let width = file.slide.map_or(file.width, |s| s.full_width);
             let raster = match &board.pixels {
                 None => {
                     return Err(ExportError::Invalid(format!(
@@ -425,7 +481,7 @@ fn make(
                 Some(PixelSource::Render(render)) => {
                     let size = RenderSize {
                         scale: file.scale,
-                        width: file.width,
+                        width,
                         height: file.height,
                     };
                     let raster = render(size).map_err(ExportError::Render)?;
@@ -444,7 +500,7 @@ fn make(
                     }
                 }
                 Some(PixelSource::Ready(raster)) => {
-                    if file.width > raster.width() + 1 || file.height > raster.height() + 1 {
+                    if width > raster.width() + 1 || file.height > raster.height() + 1 {
                         notes.changed(
                             NoteKind::Resolution,
                             None,
@@ -455,8 +511,15 @@ fn make(
                             ),
                         );
                     }
-                    raster.resized(file.width, file.height)?
+                    raster.resized(width, file.height)?
                 }
+            };
+            let raster = match file.slide {
+                Some(slide) => {
+                    let (left, right) = slide_edges(width, slide.index, slide.count);
+                    raster.columns(left, right - left)?
+                }
+                None => raster,
             };
             let encoded = encode_image(&raster, settings)?;
             notes.0.extend(encoded.notes);

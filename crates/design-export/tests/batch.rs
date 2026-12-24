@@ -236,3 +236,62 @@ fn a_request_can_arrive_as_json() {
     assert_eq!(request.name_pattern, naming::DEFAULT_PATTERN);
     assert_eq!(plan(&boards(), &request).unwrap().len(), 5);
 }
+
+#[test]
+fn a_wide_format_is_cut_into_slides() {
+    assert_eq!(slide_count(3240, 1080), 3);
+    assert_eq!(slide_count(1080, 1080), 1);
+    assert_eq!(slide_count(1920, 1080), 1);
+    assert_eq!(slide_count(1080, 0), 1);
+
+    // Each third of the picture is a different color.
+    let wide = Artboard::new("Carousel", 300, 100).with_renderer(|s| {
+        let data = (0..s.width * s.height)
+            .flat_map(|i| {
+                let third = (i % s.width) * 3 / s.width;
+                [third as u8 * 100, 0, 0, 255]
+            })
+            .collect();
+        Raster::from_rgba8(s.width, s.height, data).map_err(|e| e.to_string())
+    });
+    let boards = [wide.with_scene(scene()), boards().remove(0)];
+    let mut request = ExportRequest::new(
+        "Sale",
+        vec![
+            OutputSpec::image(ImageSettings::png(), &[1.0, 2.0]),
+            OutputSpec::new(Output::Svg(Default::default())),
+        ],
+    );
+    request.slide_width = Some(100);
+
+    let folder = temp_dir("slides");
+    let report = export(&boards, &request, &folder, Control::default()).unwrap();
+    assert_eq!(report.failures().count(), 0);
+    let paths: Vec<_> = report.files.iter().map(|f| f.file.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "Sale-Carousel 1.png",
+            "Sale-Carousel 2.png",
+            "Sale-Carousel 3.png",
+            "Sale-Carousel 1@2x.png",
+            "Sale-Carousel 2@2x.png",
+            "Sale-Carousel 3@2x.png",
+            "Sale-Feed.png",
+            "Sale-Feed@2x.png",
+            // Vector files keep the whole format.
+            "Sale-Carousel.svg",
+            "Sale-Feed.svg",
+        ]
+    );
+    for (name, size, red) in [
+        ("Sale-Carousel 1.png", 100, 0),
+        ("Sale-Carousel 2.png", 100, 100),
+        ("Sale-Carousel 3@2x.png", 200, 200),
+    ] {
+        let picture = image::open(folder.join(name)).unwrap().to_rgba8();
+        assert_eq!(picture.dimensions(), (size, size));
+        assert!(picture.pixels().all(|p| p.0 == [red, 0, 0, 255]), "{name}");
+    }
+    let _ = std::fs::remove_dir_all(folder);
+}
