@@ -457,7 +457,15 @@ impl Document {
         mut props: Props,
     ) -> LayerId {
         let id = self.take_id();
-        let number = self.layers.iter().filter(|l| l.kind == kind).count() + 1;
+        // One past the highest in use, so that no two layers get the same name
+        // after some have been deleted.
+        let prefix = format!("{} ", kind.label());
+        let number = self
+            .layers
+            .iter()
+            .filter_map(|l| l.name.strip_prefix(&prefix)?.parse::<u32>().ok())
+            .max()
+            .map_or(1, |n| n.saturating_add(1));
         let size = self.format(home).map_or((1080.0, 1080.0), Format::size);
         let scale = unit(size);
         // New lengths are given in pixels of the home format.
@@ -1142,6 +1150,23 @@ mod tests {
 
     fn rect(doc: &Document, layer: LayerId, format: FormatId) -> Rect {
         doc.layer(layer).unwrap().placements[&format].rect
+    }
+
+    #[test]
+    fn a_new_layer_never_takes_a_name_that_is_in_use() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let add = |doc: &mut Document| {
+            let rect = Rect::new(10.0, 10.0, 100.0, 100.0);
+            doc.add_layer(LayerKind::Rect, feed, rect, Props::default())
+        };
+        let first = add(&mut doc);
+        let second = add(&mut doc);
+        doc.layers.retain(|l| l.id != first);
+        let third = add(&mut doc);
+        let name = |id| doc.layer(id).unwrap().name.clone();
+        assert_eq!(name(second), "Rectangle 2");
+        assert_eq!(name(third), "Rectangle 3");
     }
 
     #[test]
