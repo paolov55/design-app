@@ -1101,4 +1101,30 @@ pub(super) mod tests {
         assert_eq!(w.editor.doc.layers.len(), layers, "nothing is drawn");
         assert_eq!(w.editor.tool, Tool::Rect);
     }
+
+    #[test]
+    fn space_moves_a_shape_while_it_is_drawn() {
+        let mut w = Window::new(Tool::Rect);
+        w.canvas.snapping = false;
+        let at = [
+            (100.0, 100.0),
+            (200.0, 200.0),
+            (250.0, 260.0),
+            (300.0, 300.0),
+        ];
+        let [from, on, moved, to] = at.map(|(x, y)| w.at(x, y));
+        w.press(from);
+        w.frame(vec![Event::PointerMoved(on)]);
+        w.canvas.space_held = true;
+        w.frame(vec![Event::PointerMoved(moved)]);
+        w.canvas.space_held = false;
+        w.frame(vec![Event::PointerMoved(to)]);
+        w.frame(vec![Window::button(to, false)]);
+        let layer = w.editor.doc.layers.last().unwrap();
+        let rect = w.editor.rect(layer.id, w.editor.active).unwrap();
+        assert_eq!(
+            (rect.x, rect.y, rect.w, rect.h),
+            (150.0, 160.0, 150.0, 140.0)
+        );
+    }
 }
