@@ -468,3 +468,14 @@ fn a_cards_shadow_goes_to_its_backdrop() {
         .collect();
     assert_eq!(effects, [("Backdrop", 1), ("Dot", 0)]);
 }
+
+#[test]
+fn letter_spacing_is_kept() {
+    let opened = open(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350">
+            <text x="100" y="300" font-size="90" letter-spacing="9">SALE</text>
+        </svg>"##,
+    );
+    let doc = &opened.document;
+    assert_eq!(doc.layers[0].props(doc.formats[0].id).tracking, 100.0);
+}

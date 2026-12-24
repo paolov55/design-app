@@ -40,6 +40,8 @@ impl Block {
             bold: style.weight >= 600,
             italic: style.italic,
             align,
+            // Thousandths of the font size, so it follows the text when resized.
+            tracking: (style.letter_spacing / style.size * 1000.0).clamp(-500.0, 2000.0) as f32,
             line_height: text
                 .line_height
                 .map_or(1.2, |h| (h as f32 / size).clamp(0.5, 4.0)),
