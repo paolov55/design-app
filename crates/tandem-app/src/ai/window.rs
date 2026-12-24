@@ -63,7 +63,11 @@ impl Ai {
                     .width(260.0)
                     .show_ui(ui, |ui| {
                         for (id, name) in MODELS {
-                            ui.selectable_value(&mut self.settings.model, id.to_string(), name);
+                            let choice = &mut self.settings.model;
+                            if ui.selectable_value(choice, id.to_string(), name).changed() {
+                                self.prefs.saved.model = Some(id.to_string());
+                                self.prefs.save();
+                            }
                         }
                     });
                 if ui.button("Remove API key").clicked() {
@@ -364,6 +368,11 @@ impl Ai {
         let mut allow = self.connection.is_some();
         if ui.checkbox(&mut allow, "Allow AI connections").changed() {
             self.allow_connections(allow);
+            // Turned off means off, next time as well.
+            if !allow {
+                self.prefs.saved.keep_connections = false;
+                self.prefs.save();
+            }
         }
         if let Some(problem) = &self.connection_problem {
             ui.colored_label(theme::LOCAL, problem);
@@ -372,19 +381,26 @@ impl Ai {
             ui.label(
                 RichText::new(
                     "Lets an assistant on this computer, such as Claude, read and edit the open \
-                     design. Off each time Tandem starts.",
+                     design. Off each time Tandem starts, unless you ask to keep it on.",
                 )
                 .small()
                 .color(theme::DIM),
             );
             return;
         };
+        let keep = &mut self.prefs.saved.keep_connections;
+        if ui
+            .checkbox(keep, "Keep this on when Tandem starts")
+            .changed()
+        {
+            self.prefs.save();
+        }
         let add = ui.button("Add to Claude Desktop").clicked();
         match &self.desktop_note {
             Some(Ok(())) => {
                 ui.label(
                     "Added. Quit Claude Desktop completely, open it again and ask it to change \
-                     your design. Each time you open Tandem, turn on Allow AI connections.",
+                     your design. Tandem has to be open with AI connections allowed.",
                 );
             }
             Some(Err(problem)) => {
