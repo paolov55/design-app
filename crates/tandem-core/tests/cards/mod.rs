@@ -1894,6 +1894,38 @@ pub fn problems(
                 }
             }
         }
+        // A dot that marked a spot on a photo still marks it.
+        if l.kind == LayerKind::Ellipse && was[i].w * was[i].h <= 0.02 * sw * sh {
+            for (j, photo) in layers.iter().enumerate() {
+                let p = was[j];
+                let inner = Rect::new(p.x + 0.05 * p.w, p.y + 0.05 * p.h, 0.9 * p.w, 0.9 * p.h);
+                let Some(asset) = photo.props(feed).asset.and_then(|a| doc.asset(a)) else {
+                    continue;
+                };
+                if photo.name == "Logo" || overlap(inner, was[i]) < 0.99 * was[i].w * was[i].h {
+                    continue;
+                }
+                // Where in the picture a point of its frame is, when the
+                // picture covers the frame and is centred.
+                let spot = |dot: Rect, frame: Rect| {
+                    let picture = asset.width() as f32 / asset.height() as f32;
+                    let shape = frame.w / frame.h;
+                    let (w, h) = if picture > shape {
+                        (shape / picture, 1.0)
+                    } else {
+                        (1.0, picture / shape)
+                    };
+                    (
+                        (1.0 - w) / 2.0 + (dot.x + dot.w / 2.0 - frame.x) / frame.w * w,
+                        (1.0 - h) / 2.0 + (dot.y + dot.h / 2.0 - frame.y) / frame.h * h,
+                    )
+                };
+                let (a, b) = (spot(was[i], was[j]), spot(r, now[j]));
+                if (a.0 - b.0).hypot(a.1 - b.1) > 0.03 {
+                    out.push(format!("lost its spot: {name} on {}", photo.name));
+                }
+            }
+        }
         // Tags and plates set side by side stay that way.
         if l.kind == LayerKind::Rect && was[i].w < 0.45 * sw {
             for (j, other) in layers.iter().enumerate() {

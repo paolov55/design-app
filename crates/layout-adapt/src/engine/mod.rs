@@ -394,6 +394,7 @@ fn layout(
             scale: ctx.base,
         });
         panels.push(Panel {
+            element: i,
             source: r,
             edge,
             placed: placed.0,
@@ -433,6 +434,7 @@ fn layout(
             .filter(|&i| classes[i] == Class::PanelChild(p))
             .collect();
         place_in_panel(ctx, panel.source, panel.placed, &children, slots);
+        place_markers(ctx, panel, &children, slots);
         if crowded(ctx, panel, &children, slots) {
             restack_in_panel(ctx, panel, &children, slots, warnings);
         }
@@ -525,6 +527,7 @@ fn layout(
 
 /// A panel in the source and where it went.
 struct Panel {
+    element: usize,
     source: Rect,
     edge: Edge,
     placed: Rect,
@@ -769,6 +772,55 @@ fn place_in_panel(
                 cx + (e.cx() - b.cx()) * k,
                 cy + (e.cy() - b.cy()) * k,
                 k,
+            ));
+        }
+    }
+}
+
+/// Small wordless shapes inside a photo mark something in it (a pin on a map),
+/// so they follow that part of the picture through the new crop.
+fn place_markers(ctx: &Ctx<'_>, panel: &Panel, children: &[usize], slots: &mut [Option<Slot>]) {
+    let ElementKind::Image(img) = &ctx.el(panel.element).kind else {
+        return;
+    };
+    if img.fit != ImageFit::Cover {
+        return;
+    }
+    let (from, to) = (panel.source, panel.placed);
+    let was = cover_crop(img, from, from);
+    let now = cover_crop(img, from, to);
+    let canvas = ctx.design.format.width * ctx.design.format.height;
+    for cluster in classify::cluster(ctx.design, children) {
+        let Some(b) = cluster
+            .iter()
+            .map(|&i| ctx.bounds(i))
+            .reduce(|a, b| a.union(&b))
+        else {
+            continue;
+        };
+        let inside = b.x >= from.x + 0.05 * from.w
+            && b.right() <= from.right() - 0.05 * from.w
+            && b.y >= from.y + 0.05 * from.h
+            && b.bottom() <= from.bottom() - 0.05 * from.h;
+        let wordless = cluster
+            .iter()
+            .all(|&i| matches!(ctx.el(i).kind, ElementKind::Shape));
+        if !inside || !wordless || b.area() > 0.02 * canvas {
+            continue;
+        }
+        let u = was.x + (b.cx() - from.x) / from.w * was.w;
+        let v = was.y + (b.cy() - from.y) / from.h * was.h;
+        // Where the new crop shows that point, kept on the panel.
+        let cx = (to.x + (u - now.x) / now.w * to.w).clamp(to.x, to.right());
+        let cy = (to.y + (v - now.y) / now.h * to.h).clamp(to.y, to.bottom());
+        for i in cluster {
+            let Some(slot) = slots[i] else { continue };
+            let e = ctx.el(i).rect;
+            slots[i] = Some(ctx.uniform_slot(
+                i,
+                cx + (e.cx() - b.cx()) * slot.scale,
+                cy + (e.cy() - b.cy()) * slot.scale,
+                slot.scale,
             ));
         }
     }
