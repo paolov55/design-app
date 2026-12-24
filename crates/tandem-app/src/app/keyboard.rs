@@ -176,6 +176,9 @@ impl TandemApp {
                 (command, Key::Semicolon, Action::ToggleGuides),
                 (command, Key::Quote, Action::ToggleGrid),
                 (none, Key::Tab, Action::TogglePanels),
+                // Before plain Delete, which would match with Alt held too.
+                (Modifiers::ALT, Key::Delete, Action::FillSelection),
+                (Modifiers::ALT, Key::Backspace, Action::FillSelection),
                 (none, Key::Delete, Action::Clear),
                 (none, Key::Backspace, Action::Clear),
             ] {
