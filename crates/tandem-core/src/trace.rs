@@ -140,6 +140,32 @@ fn palette(colors: &[Rgb], count: usize) -> Vec<Rgb> {
     kept
 }
 
+/// The colours of the pixels that look like their four neighbours, so that the
+/// soft edges between two colours do not become colours of their own. All the
+/// colours when hardly any pixel is like that, as in grain.
+fn flat_colors(pixels: &[Option<Rgb>], width: usize) -> Vec<Rgb> {
+    let flat: Vec<Rgb> = (0..pixels.len())
+        .filter_map(|i| {
+            let c = pixels[i]?;
+            let alike = |j: usize| {
+                pixels
+                    .get(j)
+                    .copied()
+                    .flatten()
+                    .is_some_and(|n| distance(n, c) <= (SAME_COLOR / 2).pow(2))
+            };
+            let inside = i % width > 0 && i % width + 1 < width && i >= width;
+            (inside && alike(i - 1) && alike(i + 1) && alike(i - width) && alike(i + width))
+                .then_some(c)
+        })
+        .collect();
+    if flat.len() * 10 >= pixels.iter().flatten().count() {
+        flat
+    } else {
+        pixels.iter().flatten().copied().collect()
+    }
+}
+
 /// The outline of the `true` pixels of a `width` wide mask, in a 1 by 1 box.
 fn outline(mask: &[bool], width: u32, height: u32) -> Result<Option<Path>, String> {
     if !mask.contains(&true) {
@@ -206,26 +232,26 @@ struct Traced {
 fn traced(picture: &Pixmap, trace: Trace, colors: &[Rgb]) -> Result<Traced, String> {
     let pixels = pixels(picture);
     let (width, height) = (picture.width(), picture.height());
-    if let Trace::BlackAndWhite { threshold } = trace {
-        let dark: Vec<bool> = pixels
-            .iter()
-            .map(|p| {
-                p.is_some_and(|[r, g, b]| {
-                    let light = 299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b);
-                    light < 1000 * u32::from(threshold)
+    let count = match trace {
+        Trace::Colors { count } => count,
+        Trace::BlackAndWhite { threshold } => {
+            let dark: Vec<bool> = pixels
+                .iter()
+                .map(|p| {
+                    p.is_some_and(|[r, g, b]| {
+                        let light = 299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b);
+                        light < 1000 * u32::from(threshold)
+                    })
                 })
-            })
-            .collect();
-        return Ok(Traced {
-            colors: vec![[0, 0, 0]],
-            outlines: vec![outline(&dark, width, height)?],
-        });
-    }
-    let Trace::Colors { count } = trace else {
-        unreachable!("the other kind returned above");
+                .collect();
+            return Ok(Traced {
+                colors: vec![[0, 0, 0]],
+                outlines: vec![outline(&dark, width, height)?],
+            });
+        }
     };
     let colors = if colors.is_empty() {
-        let seen: Vec<Rgb> = pixels.iter().flatten().copied().collect();
+        let seen = flat_colors(&pixels, width as usize);
         palette(&seen, usize::from(count.clamp(2, MAX_COLORS)))
     } else {
         colors.to_vec()
@@ -396,19 +422,23 @@ mod tests {
     use crate::geom::Rect;
     use crate::text::TextEngine;
 
-    /// A see-through picture: a red ring around a blue square.
+    /// A see-through picture with soft edges: a red ring around a blue square.
     fn logo() -> Vec<u8> {
-        let picture = image::RgbaImage::from_fn(200, 200, |x, y| {
-            let (dx, dy) = (x as i32 - 100, y as i32 - 100);
+        let large = image::RgbaImage::from_fn(800, 800, |x, y| {
+            let (dx, dy) = (x as i32 - 400, y as i32 - 400);
             let d = dx * dx + dy * dy;
-            if dx.abs() < 25 && dy.abs() < 25 {
+            if dx.abs() < 101 && dy.abs() < 101 {
                 image::Rgba([20, 40, 200, 255])
-            } else if (60 * 60..90 * 90).contains(&d) {
+            } else if (240 * 240..360 * 360).contains(&d) {
                 image::Rgba([220, 30, 40, 255])
+            } else if d < 240 * 240 {
+                image::Rgba([250, 250, 240, 255])
             } else {
                 image::Rgba([0, 0, 0, 0])
             }
         });
+        let picture =
+            image::imageops::resize(&large, 200, 200, image::imageops::FilterType::Triangle);
         let mut png = std::io::Cursor::new(Vec::new());
         picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
         png.into_inner()
@@ -449,7 +479,7 @@ mod tests {
         let made = doc
             .trace(id, Trace::Colors { count: 6 }, feed, Scope::All)
             .unwrap();
-        assert_eq!(made.len(), 2);
+        assert_eq!(made.len(), 3);
         assert!(!doc.layer(id).unwrap().props(feed).visible);
         assert!(doc.layer(made[0]).unwrap().group.is_some());
         for f in [feed, story] {
@@ -458,8 +488,13 @@ mod tests {
                 |u: f32, v: f32| pixel(&doc, f, (r.x + r.w * u) as u32, (r.y + r.h * v) as u32);
             assert!(near(at(0.5, 0.5), [20, 40, 200]), "{:?}", at(0.5, 0.5));
             assert!(near(at(0.5, 0.12), [220, 30, 40]), "{:?}", at(0.5, 0.12));
-            // Between the square and the ring the board shows through.
-            assert!(near(at(0.5, 0.3), [255, 255, 255]), "{:?}", at(0.5, 0.3));
+            assert!(near(at(0.5, 0.3), [250, 250, 240]), "{:?}", at(0.5, 0.3));
+            // Outside the ring the board shows through.
+            assert!(
+                near(at(0.04, 0.04), [255, 255, 255]),
+                "{:?}",
+                at(0.04, 0.04)
+            );
         }
     }
 

@@ -803,7 +803,7 @@ impl Editor {
         let commands: Vec<Command> = self
             .selected_images()
             .into_iter()
-            .map(|id| Command::TraceImage { id, trace })
+            .map(|(id, ..)| Command::TraceImage { id, trace })
             .collect();
         if commands.is_empty() {
             self.say("Select a picture first.");
