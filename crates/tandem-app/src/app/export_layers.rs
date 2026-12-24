@@ -82,7 +82,7 @@ fn editable_text(
     if pieces.iter().any(|p| p.fake_italic || p.outline.is_some()) {
         return None;
     }
-    let mut named = |font| Some(text.font_file(font)?.postscript_name);
+    let named = |font| Some(text.font_file(font)?.postscript_name);
     let name = named(first.font)?;
     let [r, g, b, _] = props.fill;
 
