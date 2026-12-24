@@ -217,6 +217,57 @@ fn under(ctx: &Ctx<'_>, clusters: Vec<(Vec<usize>, bool)>) -> Vec<(Vec<usize>, b
     out
 }
 
+/// Joins shapes of one height set close together, with whatever is on them
+/// (buttons, tags, a strip of partner logos), so a set keeps its arrangement.
+fn chips(ctx: &Ctx<'_>, clusters: Vec<(Vec<usize>, bool)>) -> Vec<(Vec<usize>, bool)> {
+    let f = &ctx.design.format;
+    // The bounds of a cluster that is one chip.
+    let chip = |(members, joined): &(Vec<usize>, bool)| {
+        let b = union_of(ctx, members.iter().copied())?;
+        // A shape that is most of it: a ruled line under a row is not a chip.
+        let shape = members.iter().any(|&i| {
+            matches!(ctx.el(i).kind, ElementKind::Shape)
+                && !is_band(ctx.design, i)
+                && ctx.bounds(i).area() >= 0.6 * b.area()
+        });
+        (!joined && shape && b.area() <= 0.08 * f.width * f.height).then_some(b)
+    };
+    let found: Vec<Option<Rect>> = clusters.iter().map(chip).collect();
+    let neighbours = |a: Rect, b: Rect| {
+        let across = (b.x - a.right()).max(a.x - b.right());
+        let down = (b.y - a.bottom()).max(a.y - b.bottom());
+        (a.h - b.h).abs() <= 0.15 * a.h.max(b.h)
+            && ((down < 0.0 && (0.0..=0.05 * f.width).contains(&across))
+                || (across < 0.0 && (0.0..=0.03 * f.height).contains(&down)))
+    };
+    // Each cluster's set, named by its first member.
+    let mut set: Vec<usize> = (0..clusters.len()).collect();
+    for a in 0..clusters.len() {
+        for b in a + 1..clusters.len() {
+            let (Some(x), Some(y)) = (found[a], found[b]) else {
+                continue;
+            };
+            if neighbours(x, y) {
+                let (from, to) = (set[a].max(set[b]), set[a].min(set[b]));
+                for n in set.iter_mut().filter(|n| **n == from) {
+                    *n = to;
+                }
+            }
+        }
+    }
+    let mut out: Vec<(Vec<usize>, bool)> = Vec::new();
+    let mut at = vec![0; clusters.len()];
+    for (c, (members, joined)) in clusters.into_iter().enumerate() {
+        if set[c] == c {
+            at[c] = out.len();
+            out.push((members, joined));
+        } else {
+            out[at[set[c]]].0.extend(members);
+        }
+    }
+    out
+}
+
 fn make_block(ctx: &Ctx<'_>, members: Vec<usize>, joined: bool) -> Block {
     let mut bounds = union_of(ctx, members.iter().copied()).unwrap_or_default();
     let single = (members.len() == 1).then(|| ctx.el(members[0]));
@@ -720,22 +771,6 @@ fn anchors(ctx: &Ctx<'_>, region: &Region<'_>) -> Vec<TextAlign> {
         .collect()
 }
 
-/// Whether a row's blocks were set close together, centred as a whole.
-fn huddled(src: Rect, blocks: &[&Block], items: &[usize]) -> bool {
-    let mut row: Vec<Rect> = items.iter().map(|&i| blocks[i].bounds).collect();
-    row.sort_by(|a, b| a.x.total_cmp(&b.x));
-    let Some(whole) = row.iter().copied().reduce(|a, b| a.union(&b)) else {
-        return false;
-    };
-    row.len() > 1
-        // Text boxes are often far wider than their words.
-        && items.iter().all(|&i| blocks[i].kind == Kind::Fixed)
-        && (whole.cx() - src.cx()).abs() <= 0.04 * src.w
-        && row
-            .windows(2)
-            .all(|p| (0.0..=0.06 * src.w).contains(&(p[1].x - p[0].right())))
-}
-
 /// Lays out one region and returns false if it could not be made to fit.
 fn solve(ctx: &Ctx<'_>, region: &Region<'_>, slots: &mut [Option<Slot>]) -> bool {
     let blocks = &region.blocks;
@@ -856,8 +891,6 @@ fn solve(ctx: &Ctx<'_>, region: &Region<'_>, slots: &mut [Option<Slot>]) -> bool
             .iter()
             .map(|&i| blocks[i].bounds.y)
             .fold(f32::MAX, f32::min);
-        // Things set close together about the middle (two buttons) stay so.
-        let together = line.anchor.is_none() && huddled(src, blocks, &line.items);
         let mut xs: Vec<f32> = line
             .items
             .iter()
@@ -875,7 +908,6 @@ fn solve(ctx: &Ctx<'_>, region: &Region<'_>, slots: &mut [Option<Slot>]) -> bool
                         };
                         align(Rect::new(x, b.y, b.w, b.h), anchor, w)
                     }
-                    None if together => align(blocks[i].bounds, TextAlign::Center, w),
                     None => align(blocks[i].bounds, anchors[i], w),
                 }
             })
@@ -1058,9 +1090,12 @@ fn columns<'a>(
     let size = |r: &Row| r.items.iter().map(|&i| font(all[i])).fold(0.0, f32::max);
     let mut head = (0..rows.len()).max_by(|&a, &b| size(&rows[a]).total_cmp(&size(&rows[b])))?;
     let headline = size(&rows[head]);
-    // A line set tight under the headline is its subtitle and stays with it.
-    while head + 1 < rows.len() && rows[head + 1].top - rows[head].bottom <= 0.5 * headline {
+    // A line set close under the headline is its subtitle and stays with it,
+    // as does anything set tight under that.
+    let mut reach = 0.8 * headline;
+    while head + 1 < rows.len() && rows[head + 1].top - rows[head].bottom <= reach {
         head += 1;
+        reach = 0.5 * headline;
     }
     let (top, rest) = rows.split_at(head + 1);
     let take = |rows: &[Row]| -> Vec<&'a Block> {
@@ -1163,7 +1198,8 @@ pub(crate) fn run(
     warnings: &mut Vec<Warning>,
 ) -> Arrangement {
     let dst = input.dst;
-    let mut blocks: Vec<Block> = under(ctx, captioned(ctx, cluster(ctx.design, input.items)))
+    let clusters = captioned(ctx, cluster(ctx.design, input.items));
+    let mut blocks: Vec<Block> = chips(ctx, under(ctx, clusters))
         .into_iter()
         .map(|(m, joined)| make_block(ctx, m, joined))
         .collect();
