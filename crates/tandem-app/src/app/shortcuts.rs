@@ -100,6 +100,7 @@ const SECTIONS: &[Section] = &[
         &[
             ("Ctrl+], Ctrl+[", "Forward, backward"),
             ("], [", "To front, to back"),
+            ("Alt+], Alt+[", "Select the layer above, below"),
             ("Ctrl+G, Ctrl+Shift+G", "Group, ungroup"),
             ("Enter, Shift+Enter", "Go into or out of a group"),
             ("Ctrl+Shift+H or Ctrl+3", "Hide or show"),

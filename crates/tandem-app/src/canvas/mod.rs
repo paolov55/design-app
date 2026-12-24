@@ -175,6 +175,10 @@ pub struct Canvas {
     last_pan: Option<Pos2>,
     editing: Option<TextEditing>,
     textures: HashMap<FormatId, Cached>,
+    /// How long a frame goes on redrawing formats besides the active one. The
+    /// rest wait for the frames that follow, so that a drag does not stutter
+    /// on a design with many formats.
+    spare: std::time::Duration,
     guides: Vec<Guide>,
     /// Gaps shown while dragging.
     measures: Vec<smart::Measure>,
@@ -211,6 +215,7 @@ impl Default for Canvas {
             last_pan: None,
             editing: None,
             textures: HashMap::new(),
+            spare: std::time::Duration::from_millis(12),
             guides: Vec::new(),
             measures: Vec::new(),
             tape: None,
