@@ -6,6 +6,7 @@ use eframe::egui::{self, Event, Key, Modifiers};
 use tandem_core::{LayerKind, TextAlign, Value};
 
 use crate::editor::Tool;
+use crate::image_edits::{AreaShape, ImageOp};
 use crate::panels::Action;
 
 use super::*;
@@ -105,12 +106,25 @@ impl TandemApp {
                     actions.push(Action::PasteBack);
                 }
             }
-            if key(command, Key::I) {
-                self.toggle_style(Value::Italic);
-            }
-            // Photoshop's keys for the two lines.
+            // With only pictures selected these are Photoshop's Invert and
+            // Desaturate; otherwise italic and underline.
+            let picture = !self.canvas.is_editing_text()
+                && !self.text_is_selected()
+                && !self.editor.selected_images().is_empty();
+            // Before plain Ctrl+I, which would match with Shift held too.
             if key(command_shift, Key::U) {
-                self.toggle_style(Value::Underline);
+                if picture {
+                    actions.push(Action::Image(ImageOp::BlackAndWhite));
+                } else {
+                    self.toggle_style(Value::Underline);
+                }
+            }
+            if key(command, Key::I) {
+                if picture {
+                    actions.push(Action::Image(ImageOp::Invert));
+                } else {
+                    self.toggle_style(Value::Italic);
+                }
             }
             // Shift and / reach some keyboards as a question mark.
             if key(command_shift, Key::Slash) || key(command_shift, Key::Questionmark) {
@@ -122,11 +136,12 @@ impl TandemApp {
             // A path being drawn or edited takes Delete, Enter and the like.
             self.canvas.vector_keys(ctx, &mut self.editor);
             self.scope_key(ctx);
-            if matches!(
+            let brushing = matches!(
                 self.editor.tool,
                 Tool::Brush | Tool::Eraser | Tool::BlobBrush | Tool::Clone | Tool::Heal
-            ) && !ctx.input(|i| i.modifiers.command || i.modifiers.alt)
-            {
+            ) || self.editor.tool == Tool::Area
+                && self.editor.area_shape == AreaShape::Brush;
+            if brushing && !ctx.input(|i| i.modifiers.command || i.modifiers.alt) {
                 for (bracket, curly, factor, hardness) in [
                     (Key::OpenBracket, Key::OpenCurlyBracket, 0.8, -0.25),
                     (Key::CloseBracket, Key::CloseCurlyBracket, 1.25, 0.25),
@@ -359,6 +374,10 @@ impl TandemApp {
         }
         let pressed = |k: Key| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k));
         let shift = ctx.input(|i| i.modifiers.shift);
+        // Before R, which ignores an extra Shift.
+        if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::R)) {
+            self.editor.tool = Tool::Rotate;
+        }
         if pressed(Key::P) {
             self.editor.tool = if shift { Tool::Pencil } else { Tool::Pen };
         }

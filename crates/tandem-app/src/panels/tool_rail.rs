@@ -27,7 +27,10 @@ const fn entry(tool: Tool, icon: Icon, name: &'static str, keys: &'static str) -
 
 /// One button each. An empty slot is a dividing line.
 const SLOTS: &[&[Entry]] = &[
-    &[entry(Tool::Move, Icon::Move, "Move", "V")],
+    &[
+        entry(Tool::Move, Icon::Move, "Move", "V"),
+        entry(Tool::Rotate, Icon::Rotate, "Rotate", "Shift+R"),
+    ],
     &[entry(Tool::Node, Icon::DirectSelect, "Edit points", "A")],
     &[entry(Tool::Format, Icon::Format, "Format", "F")],
     &[],
@@ -37,7 +40,13 @@ const SLOTS: &[&[Entry]] = &[
         entry(Tool::Pencil, Icon::Pencil, "Pencil", "Shift+P"),
         entry(Tool::Curvature, Icon::Curvature, "Curvature", "Shift+`"),
     ],
-    &[entry(Tool::Line, Icon::Line, "Line", "L")],
+    &[
+        entry(Tool::Line, Icon::Line, "Line", "L"),
+        entry(Tool::Arc, Icon::Arc, "Arc", ""),
+        entry(Tool::Spiral, Icon::Spiral, "Spiral", ""),
+        entry(Tool::Grid, Icon::Grid, "Rectangular grid", ""),
+        entry(Tool::PolarGrid, Icon::PolarGrid, "Polar grid", ""),
+    ],
     &[
         entry(Tool::Rect, Icon::Rectangle, "Rectangle", "R or M"),
         entry(Tool::Ellipse, Icon::Ellipse, "Ellipse", "O"),
@@ -290,6 +299,6 @@ mod tests {
         for (at, tool) in listed.iter().enumerate() {
             assert!(!listed[at + 1..].contains(tool), "{tool:?}");
         }
-        assert_eq!(listed.len(), 28);
+        assert_eq!(listed.len(), 33);
     }
 }

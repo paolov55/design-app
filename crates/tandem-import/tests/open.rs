@@ -1,7 +1,8 @@
 use design_import::{ImportOptions, import_bytes};
 use tandem_core::render::render_format;
 use tandem_core::vector_tools::effects::Warp as AppWarp;
-use tandem_core::{Command, LayerKind, Scope, Target, TextEngine, Value};
+use tandem_core::vector_tools::paint::{Gradient, GradientKind};
+use tandem_core::{Command, FillStyle, LayerKind, Scope, Target, TextEngine, Value};
 use tandem_import::{Opened, convert_document, convert_documents, flatten_document};
 
 fn import(svg: &str) -> design_import::ImportedDocument {
@@ -806,4 +807,43 @@ fn words_of_another_weight_or_colour_stay_in_one_layer() {
             (20, 22, Some(true), None, true),
         ]
     );
+}
+
+#[test]
+fn gradients_on_text_are_kept() {
+    let source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">
+            <linearGradient id="across">
+                <stop offset="0" stop-color="#f00"/><stop offset="1" stop-color="#00f"/>
+            </linearGradient>
+            <linearGradient id="down" gradientUnits="userSpaceOnUse" x1="0" y1="340" x2="0" y2="400">
+                <stop offset="0" stop-color="#0f0"/><stop offset="1" stop-color="#000"/>
+            </linearGradient>
+            <text x="100" y="200" font-family="Inter" font-size="80" fill="url(#across)">Sale</text>
+            <text x="100" y="400" font-family="Inter" font-size="80" fill="url(#down)">Today</text>
+        </svg>"##,
+    );
+    let opened = convert_document(&source, "x", &mut TextEngine::bundled_only()).unwrap();
+    let doc = opened.document;
+    let lines: Vec<_> = doc
+        .layers
+        .iter()
+        .map(|l| match l.props(doc.formats[0].id).fill_style {
+            FillStyle::Gradient(Gradient {
+                kind: GradientKind::Linear { from, to },
+                ..
+            }) => (from, to),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    // Across the letters' own box, and down to the baseline of the second.
+    let (from, to) = lines[0];
+    assert!(
+        from.x.abs() < 0.01 && (to.x - 1.0).abs() < 0.01,
+        "{from:?} {to:?}"
+    );
+    let (from, to) = lines[1];
+    assert!((from.x - to.x).abs() < 0.01 && from.y > 0.0 && to.y > 0.6 && to.y < 1.0);
+    let notes: Vec<_> = opened.notes.iter().map(|n| &n.message).collect();
+    assert!(notes.is_empty(), "{notes:?}");
 }

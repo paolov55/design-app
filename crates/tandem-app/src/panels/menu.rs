@@ -367,15 +367,15 @@ pub fn menu_bar(
                     act(ui, label, "", on, Action::Image(op));
                 }
                 ui.separator();
-                for (label, op) in [
-                    ("Auto tone", ImageOp::AutoTone),
-                    ("Auto contrast", ImageOp::AutoContrast),
-                    ("Black & White", ImageOp::BlackAndWhite),
-                    ("Invert", ImageOp::Invert),
-                    ("Remove all adjustments", ImageOp::ResetAdjustments),
-                    ("Remove background", ImageOp::RemoveBackground),
+                for (label, keys, op) in [
+                    ("Auto tone", "", ImageOp::AutoTone),
+                    ("Auto contrast", "", ImageOp::AutoContrast),
+                    ("Black & White", "Ctrl+Shift+U", ImageOp::BlackAndWhite),
+                    ("Invert", "Ctrl+I", ImageOp::Invert),
+                    ("Remove all adjustments", "", ImageOp::ResetAdjustments),
+                    ("Remove background", "", ImageOp::RemoveBackground),
                 ] {
-                    act(ui, label, "", on, Action::Image(op));
+                    act(ui, label, keys, on, Action::Image(op));
                 }
                 ui.separator();
                 ui.menu_button("Adjustments", |ui| {

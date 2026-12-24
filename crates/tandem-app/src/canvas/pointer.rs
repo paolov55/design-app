@@ -170,6 +170,10 @@ impl Canvas {
             | Tool::Pencil
             | Tool::Polygon
             | Tool::Star
+            | Tool::Arc
+            | Tool::Spiral
+            | Tool::Grid
+            | Tool::PolarGrid
             | Tool::Knife
             | Tool::ShapeBuilder
             | Tool::BlobBrush
@@ -179,6 +183,7 @@ impl Canvas {
                 None => editor.say("Click a colour inside a format."),
             },
             Tool::Measure => self.begin_measure(editor, pos, under),
+            Tool::Rotate => self.begin_turn(editor, pos, under),
             Tool::Scissors => {
                 let format = under.map_or(editor.active, |u| u.0);
                 self.scissors(editor, format, pos);
@@ -548,6 +553,7 @@ impl Canvas {
             Drag::Corner(corner) => self.update_corner(editor, corner, pos),
             Drag::Distort(distort) => self.update_distort(editor, distort, pos),
             Drag::Measure => self.update_measure(&editor.doc, pos, modifiers),
+            Drag::Turn(turning) => self.update_turn(editor, turning, pos, modifiers),
             Drag::Marquee { start, keep } => {
                 let format = self
                     .format_at(&editor.doc, *start)
@@ -596,8 +602,9 @@ impl Canvas {
                 }
             }
             Drag::Area { points, .. } => {
-                // The lasso keeps the whole path; the other shapes only where it began.
-                if editor.area_shape == AreaShape::Lasso
+                // The lasso and the brush keep the whole path; the other shapes only
+                // where it began.
+                if matches!(editor.area_shape, AreaShape::Lasso | AreaShape::Brush)
                     && points.last().is_none_or(|p| p.distance(pos) >= 3.0)
                 {
                     points.push(pos);
@@ -656,6 +663,7 @@ impl Canvas {
                     self.fit_screen(&editor.doc, area);
                 }
             }
+            Drag::Turn(turning) => self.end_turn(editor, *turning),
             Drag::Vector => self.end_vector(editor, pos, modifiers),
             Drag::Guide(guide) => self.end_guide(editor, &guide),
             Drag::Crop { format, id, start } => self.end_crop(editor, format, id, start, pos),

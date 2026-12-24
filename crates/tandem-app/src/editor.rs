@@ -17,7 +17,7 @@ use tandem_core::vector_tools::{self, Affine, Point};
 use tandem_core::{
     Asset, Clip, Command, Document, FillStyle, FormatId, Gradient, GradientKind, GroupId, History,
     LayerId, LayerKind, PathOp, Pattern, PatternFill, Props, Rect, Rgba, Scope, Target, TextEngine,
-    Trace, Value, Warp, WarpStyle, command, io, turn,
+    Trace, Value, Warp, WarpStyle, command, io, turn, wrap_degrees,
 };
 
 use crate::image_edits::{Area, AreaShape, BrushSettings, CloneSource};
@@ -25,6 +25,8 @@ use crate::image_edits::{Area, AreaShape, BrushSettings, CloneSource};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Move,
+    /// Turns the selection about a chosen centre.
+    Rotate,
     Format,
     Text,
     Rect,
@@ -53,6 +55,13 @@ pub enum Tool {
     Curvature,
     Polygon,
     Star,
+    /// A quarter of an ellipse.
+    Arc,
+    Spiral,
+    /// A rectangle divided into cells.
+    Grid,
+    /// Rings and spokes.
+    PolarGrid,
     /// Cuts shapes along a drawn line.
     Knife,
     /// Cuts a path where its outline is clicked.
@@ -177,6 +186,15 @@ pub struct ShapeSettings {
     pub points: u32,
     /// Inner radius of a star as a fraction of the outer one.
     pub inner: f32,
+    /// Cells of a rectangular grid.
+    pub columns: u32,
+    pub rows: u32,
+    /// Circles and dividing lines of a polar grid.
+    pub rings: u32,
+    pub spokes: u32,
+    pub turns: f32,
+    /// How much closer a spiral is to its centre after each quarter turn.
+    pub decay: f32,
 }
 
 impl Default for ShapeSettings {
@@ -185,6 +203,12 @@ impl Default for ShapeSettings {
             sides: 6,
             points: 5,
             inner: 0.5,
+            columns: 4,
+            rows: 4,
+            rings: 4,
+            spokes: 8,
+            turns: 3.0,
+            decay: 0.8,
         }
     }
 }
@@ -213,6 +237,8 @@ pub struct Editor {
     pub tolerance: u8,
     /// Whether the magic wand keeps to what is joined to the click.
     pub contiguous: bool,
+    /// How far from the clicked colour Colour range still selects.
+    pub fuzziness: f32,
     /// The picture whose mask the brush and eraser paint, instead of the picture.
     pub masking: Option<LayerId>,
     pub brush: BrushSettings,
@@ -272,6 +298,7 @@ impl Editor {
             area_shape: AreaShape::default(),
             tolerance: 32,
             contiguous: true,
+            fuzziness: 40.0,
             masking: None,
             brush: BrushSettings::default(),
             clone_from: None,
@@ -1667,9 +1694,32 @@ impl Editor {
         }]);
     }
 
+    /// Turns layers together about a point of the active format, without
+    /// finishing the undo step.
+    pub(crate) fn turn_layers(&mut self, ids: &[LayerId], about: (f32, f32), degrees: f32) {
+        if degrees == 0.0 {
+            return;
+        }
+        let format = self.active;
+        for &id in ids {
+            let Some(rect) = self.rect(id, format) else {
+                continue;
+            };
+            let at = rect.center();
+            let to = turn(at, about, degrees);
+            let turned = wrap_degrees(self.rotation(id, format) + degrees);
+            self.run(Command::SetRotation {
+                id,
+                degrees: turned,
+            });
+            let (dx, dy) = (to.0 - at.0, to.1 - at.1);
+            self.run(Command::Translate { id, dx, dy });
+        }
+    }
+
     /// Copies the selection. When the selection is a copy that has since been
-    /// moved, the next one goes the same step further, as Illustrator's
-    /// Transform Again does.
+    /// moved or turned, the next one goes the same step further, as
+    /// Illustrator's Transform Again does.
     pub fn duplicate(&mut self) {
         let ids = self.in_stack_order(&self.selection);
         if ids.is_empty() {
@@ -1682,8 +1732,17 @@ impl Editor {
             ids: ids.clone(),
             offset,
         });
-        for (&id, (dx, dy)) in made.iter().zip(steps.into_iter().flatten()) {
+        for (&id, (dx, dy, degrees)) in made.iter().zip(steps.into_iter().flatten()) {
+            // The step turns with the object, which keeps copies on their ring.
+            let (dx, dy) = turn((dx, dy), (0.0, 0.0), degrees);
             self.run(Command::Translate { id, dx, dy });
+            if degrees != 0.0 {
+                let turned = wrap_degrees(self.rotation(id, self.active) + degrees);
+                self.run(Command::SetRotation {
+                    id,
+                    degrees: turned,
+                });
+            }
         }
         self.commit();
         self.remember_copies(ids, made.clone());
@@ -1701,24 +1760,34 @@ impl Editor {
         self.copied = Some((sources, copies));
     }
 
-    /// How far each of `ids` has moved from the layer it was copied from, if
-    /// they are the last copies and have been moved without being resized.
-    fn copy_steps(&self, ids: &[LayerId]) -> Option<Vec<(f32, f32)>> {
+    /// Whether the selection is the last copy made of `sources`.
+    pub(crate) fn selection_copies(&self, sources: &[LayerId]) -> bool {
+        self.copied.as_ref().is_some_and(|(from, to)| {
+            *from == self.in_stack_order(sources) && *to == self.selection
+        })
+    }
+
+    /// How far each of `ids` has moved and turned from the layer it was copied
+    /// from, if they are the last copies and have not been resized.
+    fn copy_steps(&self, ids: &[LayerId]) -> Option<Vec<(f32, f32, f32)>> {
         let (sources, copies) = self.copied.as_ref()?;
         if copies != ids || sources.len() != ids.len() {
             return None;
         }
         let at = |id: LayerId| Some(self.doc.layer(id)?.placements.get(&self.active)?.rect);
-        let steps: Vec<(f32, f32)> = sources
+        let steps: Vec<(f32, f32, f32)> = sources
             .iter()
             .zip(copies)
             .map(|(&source, &copy)| {
                 let (from, to) = (at(source)?, at(copy)?);
                 let same = (from.w - to.w).abs() < 0.5 && (from.h - to.h).abs() < 0.5;
-                same.then_some((to.x - from.x, to.y - from.y))
+                let turned = self.rotation(copy, self.active) - self.rotation(source, self.active);
+                same.then_some((to.x - from.x, to.y - from.y, wrap_degrees(turned)))
             })
             .collect::<Option<_>>()?;
-        let moved = steps.iter().any(|(x, y)| x.abs() > 0.01 || y.abs() > 0.01);
+        let moved = steps
+            .iter()
+            .any(|(x, y, turned)| x.abs() > 0.01 || y.abs() > 0.01 || turned.abs() > 0.01);
         moved.then_some(steps)
     }
 

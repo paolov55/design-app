@@ -1,6 +1,7 @@
 //! Receives a page's drawing operations and builds layers from them.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use hayro_interpret::font::GlyphRun;
 use hayro_interpret::hayro_syntax::object::Dict;
@@ -705,15 +706,16 @@ impl<'a> Device<'a> for Builder<'_, '_> {
         };
         let mask = self.open_mask(&props.soft_mask);
         let converted = paint::convert(&props.paint, Affine::IDENTITY);
-        let color = match converted.paint {
-            Paint::Solid(color) => color,
-            Paint::LinearGradient { stops, .. } | Paint::RadialGradient { stops, .. } => {
-                self.report.approximated(
-                    "pdf.gradient-text",
-                    None,
-                    "Gradient filled text uses one color.",
-                );
-                stops.first().map_or(Color::BLACK, |s| s.color)
+        let (color, gradient) = match converted.paint {
+            Paint::Solid(color) => (color, None),
+            paint => {
+                let first = match &paint {
+                    Paint::LinearGradient { stops, .. } | Paint::RadialGradient { stops, .. } => {
+                        stops.first().map(|s| s.color)
+                    }
+                    Paint::Solid(c) => Some(*c),
+                };
+                (first.unwrap_or(Color::BLACK), Some(Rc::new(paint)))
             }
         };
         // Glyphs without a known character can only be kept as outlines.
@@ -769,6 +771,7 @@ impl<'a> Device<'a> for Builder<'_, '_> {
                 letters,
                 face,
                 fill: fill.then_some(color),
+                gradient: gradient.clone().filter(|_| fill),
                 stroke: line.map(|w| (color, w)),
                 blend: blend(props.blend_mode),
                 path: self.active.clone(),

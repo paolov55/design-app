@@ -4,10 +4,10 @@
 use eframe::egui::{
     Color32, ColorImage, Mesh, Modifiers, Painter, Pos2, Shape, Stroke, TextureOptions, pos2,
 };
-use tandem_core::raster_tools::{Combine, MaskShape, MaskSpec, Point};
+use tandem_core::raster_tools::{self, Brush, Combine, MaskShape, MaskSpec, Point};
 use tandem_core::{FormatId, LayerId, LayerKind, photo, turn};
 
-use crate::editor::Editor;
+use crate::editor::{Editor, Tool};
 use crate::image_edits::AreaShape;
 use crate::theme;
 
@@ -40,6 +40,18 @@ impl Canvas {
                     contiguous: editor.contiguous,
                 };
                 editor.select_area(id, wand, combine);
+            }
+            return;
+        }
+        if editor.area_shape == AreaShape::ColorRange {
+            if let Some(at) = self.in_picture(editor, format, id, pos)
+                && let Some(color) = colour_at(editor, id, format, at)
+            {
+                let range = MaskShape::ColorRange {
+                    color,
+                    fuzziness: editor.fuzziness,
+                };
+                editor.select_area(id, range, combine);
             }
             return;
         }
@@ -94,6 +106,10 @@ impl Canvas {
         end: Pos2,
     ) {
         points.push(end);
+        if editor.area_shape == AreaShape::Brush {
+            self.brush_area(editor, format, id, combine, &points);
+            return;
+        }
         if points
             .iter()
             .all(|p| (*p - points[0]).length() < DRAG_START)
@@ -112,6 +128,33 @@ impl Canvas {
         if let Some(points) = points {
             editor.select_area(id, MaskShape::Polygon { points }, combine);
         }
+    }
+
+    /// Selects what a painted stroke covers. It adds to the selection, or with
+    /// Alt takes from it.
+    fn brush_area(
+        &self,
+        editor: &mut Editor,
+        format: FormatId,
+        id: LayerId,
+        combine: Combine,
+        points: &[Pos2],
+    ) {
+        let Some((pixels, size)) = self.picture_stroke(editor, format, id, points) else {
+            return;
+        };
+        let brush = Brush {
+            size,
+            hardness: editor.brush.hardness,
+            ..Brush::default()
+        };
+        let spots = pixels.iter().map(|p| (p.x, p.y));
+        let stroke = raster_tools::Stroke::new(brush, spots);
+        let combine = match combine {
+            Combine::Replace => Combine::Add,
+            other => other,
+        };
+        editor.select_area(id, MaskShape::Brush { stroke }, combine);
     }
 
     /// The pixel of picture `id` under a screen position.
@@ -142,7 +185,14 @@ impl Canvas {
         if let Drag::Area { points, .. } = &self.drag {
             let mut points = points.clone();
             points.extend(painter.ctx().input(|i| i.pointer.interact_pos()));
-            if points.len() > 1 {
+            if editor.area_shape == AreaShape::Brush {
+                let width = editor.brush.size * self.zoom;
+                let tint = Color32::from_white_alpha(70);
+                for &end in [points.first(), points.last()].into_iter().flatten() {
+                    painter.circle_filled(end, width / 2.0, tint);
+                }
+                painter.add(Shape::line(points, Stroke::new(width, tint)));
+            } else if points.len() > 1 {
                 let outline = outline(editor.area_shape, &points);
                 painter.add(Shape::closed_line(
                     outline,
@@ -151,6 +201,16 @@ impl Canvas {
             }
         }
         self.paint_shade(painter, editor);
+        if editor.tool == Tool::Area
+            && editor.area_shape == AreaShape::Brush
+            && let Some(hover) = painter.ctx().input(|i| i.pointer.hover_pos())
+            && self.area.contains(hover)
+        {
+            let radius = editor.brush.size * self.zoom / 2.0;
+            let dark = Color32::from_black_alpha(160);
+            painter.circle_stroke(hover, radius, Stroke::new(2.0, dark));
+            painter.circle_stroke(hover, radius, Stroke::new(1.0, Color32::WHITE));
+        }
     }
 
     fn paint_shade(&mut self, painter: &Painter, editor: &mut Editor) {
@@ -210,6 +270,17 @@ impl Canvas {
     }
 }
 
+/// The colour of the picture itself at `at`, in its own pixels.
+fn colour_at(editor: &Editor, id: LayerId, format: FormatId, at: Point) -> Option<[u8; 3]> {
+    let props = editor.doc.layer(id)?.props(format);
+    let picture = photo::source(editor.doc.asset(props.asset?)?);
+    if at.x < 0.0 || at.y < 0.0 || at.x >= picture.width as f32 || at.y >= picture.height as f32 {
+        return None;
+    }
+    let [r, g, b, _] = picture.pixel(at.x as u32, at.y as u32);
+    Some([r, g, b])
+}
+
 /// A texture that is coloured where the selection is, the more the stronger.
 fn tint(
     painter: &Painter,
@@ -251,7 +322,9 @@ fn outline(shape: AreaShape, points: &[Pos2]) -> Vec<Pos2> {
     };
     let area = eframe::egui::Rect::from_two_pos(a, b);
     match shape {
-        AreaShape::Lasso | AreaShape::Wand => points.to_vec(),
+        AreaShape::Lasso | AreaShape::Wand | AreaShape::Brush | AreaShape::ColorRange => {
+            points.to_vec()
+        }
         AreaShape::Rectangle => vec![
             area.left_top(),
             area.right_top(),

@@ -15,7 +15,7 @@ pub const FORMATS: [(&str, u32, u32); 5] = [
     ("Link", 1200, 628),
 ];
 
-pub const NAMES: [&str; 22] = [
+pub const NAMES: [&str; 26] = [
     "sale",
     "event",
     "carousel",
@@ -38,6 +38,10 @@ pub const NAMES: [&str; 22] = [
     "partners",
     "tags",
     "badge",
+    "timeline",
+    "tiles",
+    "sticker",
+    "halves",
 ];
 
 const W: f32 = 1080.0;
@@ -481,6 +485,177 @@ pub fn card(name: &str) -> Card {
             );
             let words: Vec<LayerId> = c.doc.layers[first..].iter().map(|l| l.id).collect();
             c.doc.group_layers(&words).expect("groups");
+        }
+        "timeline" => {
+            c = Card::new([250, 248, 244, 255]);
+            c.text(
+                "Title",
+                "Our first ten years",
+                [80.0, 100.0, 920.0],
+                76.0,
+                INK,
+                Left,
+                true,
+            );
+            c.shape("Line", Box, [115.0, 290.0, 6.0, 870.0], INK, 3.0);
+            let years = [
+                ("2016", "Two friends and a borrowed press"),
+                ("2019", "The first shop opens on Rua do Sol"),
+                ("2022", "Twelve people, three workshops"),
+                ("2026", "Shipping to forty cities"),
+            ];
+            for (i, (year, what)) in years.iter().enumerate() {
+                let y = 300.0 + 240.0 * i as f32;
+                c.shape(
+                    &format!("Dot {i}"),
+                    Ellipse,
+                    [94.0, y, 48.0, 48.0],
+                    RED,
+                    0.0,
+                );
+                c.text(
+                    &format!("Year {i}"),
+                    year,
+                    [190.0, y - 4.0, 400.0],
+                    48.0,
+                    RED,
+                    Left,
+                    true,
+                );
+                c.text(
+                    &format!("What {i}"),
+                    what,
+                    [190.0, y + 66.0, 800.0],
+                    34.0,
+                    INK,
+                    Left,
+                    false,
+                );
+            }
+        }
+        "tiles" => {
+            c = Card::new([28, 58, 70, 255]);
+            c.text(
+                "Title",
+                "The year in numbers",
+                [80.0, 110.0, 920.0],
+                76.0,
+                WHITE,
+                Center,
+                true,
+            );
+            let stats = [
+                ("1 200", "orders"),
+                ("38", "cities"),
+                ("96%", "came back"),
+                ("7", "new people"),
+            ];
+            for (i, (n, what)) in stats.iter().enumerate() {
+                let x = 80.0 + 470.0 * (i % 2) as f32;
+                let y = 320.0 + 430.0 * (i / 2) as f32;
+                c.shape(&format!("Tile {i}"), Box, [x, y, 450.0, 410.0], WHITE, 32.0);
+                c.text(
+                    &format!("Stat {i}"),
+                    n,
+                    [x, y + 110.0, 450.0],
+                    110.0,
+                    RED,
+                    Center,
+                    true,
+                );
+                c.text(
+                    &format!("Unit {i}"),
+                    what,
+                    [x, y + 270.0, 450.0],
+                    40.0,
+                    INK,
+                    Center,
+                    false,
+                );
+            }
+            c.picture("Logo", logo(), [432.0, 1230.0, 216.0, 60.0], 0.0);
+        }
+        "sticker" => {
+            c = Card::new([245, 240, 232, 255]);
+            c.picture("Photo", scene(1200, 1500), [0.0, 0.0, W, H], 0.0);
+            c.shape("Sticker", Box, [620.0, 130.0, 400.0, 130.0], RED, 16.0);
+            c.text(
+                "Shout",
+                "NEW!",
+                [620.0, 160.0, 400.0],
+                64.0,
+                WHITE,
+                Center,
+                true,
+            );
+            let turned: Vec<LayerId> = c.doc.layers[c.doc.layers.len() - 2..]
+                .iter()
+                .map(|l| l.id)
+                .collect();
+            for id in turned {
+                let layer = c.doc.layer_mut(id).expect("added");
+                layer.placements.get_mut(&c.feed).expect("placed").rotation = 12.0;
+            }
+            c.shape("Panel", Box, [60.0, 960.0, 960.0, 330.0], WHITE, 28.0);
+            c.text(
+                "Title",
+                "Ceramics for slow mornings",
+                [110.0, 1010.0, 860.0],
+                58.0,
+                INK,
+                Left,
+                true,
+            );
+            c.text(
+                "Info",
+                "Open studio on Saturday, from 10 to 6. Coffee is on us.",
+                [110.0, 1110.0, 760.0],
+                36.0,
+                INK,
+                Left,
+                false,
+            );
+        }
+        "halves" => {
+            c = Card::new([250, 248, 244, 255]);
+            c.picture("Photo", scene(700, 1400), [0.0, 0.0, 500.0, H], 0.0);
+            c.text(
+                "Kicker",
+                "JUST ARRIVED",
+                [560.0, 260.0, 440.0],
+                34.0,
+                RED,
+                Left,
+                true,
+            );
+            c.text(
+                "Title",
+                "The linen\napron",
+                [560.0, 330.0, 440.0],
+                80.0,
+                INK,
+                Left,
+                true,
+            );
+            c.text(
+                "Body",
+                "Washed twice, with a pocket deep enough for a whole notebook.",
+                [560.0, 560.0, 440.0],
+                34.0,
+                INK,
+                Left,
+                false,
+            );
+            c.shape("Button", Box, [560.0, 840.0, 320.0, 100.0], INK, 50.0);
+            c.text(
+                "Shop",
+                "Shop now",
+                [560.0, 868.0, 320.0],
+                36.0,
+                WHITE,
+                Center,
+                true,
+            );
         }
         "sale" => {
             c = Card::new([28, 58, 70, 255]);
@@ -1479,12 +1654,12 @@ pub fn problems(
             }
         }
         // Buttons set close together stay close together.
-        if l.kind == LayerKind::Rect && was[i].w < 0.4 * sw {
+        if l.kind == LayerKind::Rect && was[i].w < 0.45 * sw {
             for (j, other) in layers.iter().enumerate().skip(i + 1) {
                 let (a, b) = (was[i], was[j]);
                 let gap = (b.x - a.right()).max(a.x - b.right());
                 if other.kind == LayerKind::Rect
-                    && b.w < 0.4 * sw
+                    && b.w < 0.45 * sw
                     && (a.y - b.y).abs() < 0.3 * a.h
                     && (0.0..=0.05 * sw).contains(&gap)
                     && (now[j].x - r.right()).max(r.x - now[j].right()) > 0.07 * w.min(h)
@@ -1494,11 +1669,11 @@ pub fn problems(
             }
         }
         // Tags and plates set side by side stay that way.
-        if l.kind == LayerKind::Rect && was[i].w < 0.4 * sw {
+        if l.kind == LayerKind::Rect && was[i].w < 0.45 * sw {
             for (j, other) in layers.iter().enumerate() {
                 let (a, b) = (was[i], was[j]);
                 if other.kind == LayerKind::Rect
-                    && b.w < 0.4 * sw
+                    && b.w < 0.45 * sw
                     && (a.y - b.y).abs() < 1.0
                     && (0.0..=0.05 * sw).contains(&(b.x - a.right()))
                     && ((r.y - now[j].y).abs() > 1.0 || now[j].x - r.right() < 0.005 * w.min(h))
