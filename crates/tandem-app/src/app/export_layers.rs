@@ -82,6 +82,14 @@ fn editable_text(
     if pieces.iter().any(|p| p.fake_italic || p.outline.is_some()) {
         return None;
     }
+    // One style of lines for the whole text.
+    let (underline, strikethrough) = (first.underline, first.strikethrough);
+    if pieces
+        .iter()
+        .any(|p| (p.underline, p.strikethrough) != (underline, strikethrough))
+    {
+        return None;
+    }
     let named = |font| Some(text.font_file(font)?.postscript_name);
     let name = named(first.font)?;
     let [r, g, b, _] = props.fill;
@@ -155,6 +163,8 @@ fn editable_text(
         size: first.size * scale,
         leading: leading * scale,
         tracking: props.tracking,
+        underline,
+        strikethrough,
         color: [r, g, b],
         align,
         transform: [cos, sin, -sin, cos, at.0 * scale, at.1 * scale],

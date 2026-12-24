@@ -1,4 +1,4 @@
-//! Bold, italic or colour on part of a text, such as one word in a headline.
+//! Bold, italic, lines or colour on part of a text, such as one word in a headline.
 //! Positions count characters, so that they mean the same to every client.
 
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,10 @@ pub struct StyleRun {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub italic: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub underline: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub strikethrough: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<Rgba>,
 }
 
@@ -28,6 +32,8 @@ pub struct StyleRun {
 pub struct CharStyle {
     pub bold: Option<bool>,
     pub italic: Option<bool>,
+    pub underline: Option<bool>,
+    pub strikethrough: Option<bool>,
     pub fill: Option<Rgba>,
 }
 
@@ -40,6 +46,8 @@ pub fn per_char(runs: &[StyleRun], len: usize) -> Vec<CharStyle> {
         for style in &mut styles[start..end] {
             style.bold = run.bold.or(style.bold);
             style.italic = run.italic.or(style.italic);
+            style.underline = run.underline.or(style.underline);
+            style.strikethrough = run.strikethrough.or(style.strikethrough);
             style.fill = run.fill.or(style.fill);
         }
     }
@@ -52,13 +60,21 @@ pub fn from_chars(styles: &[CharStyle]) -> Vec<StyleRun> {
     let mut start = 0;
     for same in styles.chunk_by(|a, b| a == b) {
         let end = start + same.len() as u32;
-        let CharStyle { bold, italic, fill } = same[0];
+        let CharStyle {
+            bold,
+            italic,
+            underline,
+            strikethrough,
+            fill,
+        } = same[0];
         if same[0] != CharStyle::default() {
             runs.push(StyleRun {
                 start,
                 end,
                 bold,
                 italic,
+                underline,
+                strikethrough,
                 fill,
             });
         }

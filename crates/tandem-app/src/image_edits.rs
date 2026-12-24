@@ -569,6 +569,27 @@ impl Editor {
         true
     }
 
+    /// Photoshop's Alt+Delete: paints what is selected in the brush's colour, as
+    /// an edit that can be removed later. False without a selection.
+    pub fn fill_selection(&mut self) -> bool {
+        let Some(area) = &self.area else {
+            return false;
+        };
+        let Some(region) = self.area_of(area.layer).cloned() else {
+            return false;
+        };
+        let id = area.layer;
+        let [r, g, b] = self.brush.color;
+        let step = Step::new(Op::Fill {
+            color: [r, g, b, 255],
+        });
+        self.run_step([Command::AddEdit {
+            id,
+            step: Box::new(step.masked(region)),
+        }]);
+        true
+    }
+
     /// Hides everything outside the selection, without deleting it.
     pub fn mask_to_area(&mut self) {
         let Some(area) = self.area.take() else {
@@ -985,6 +1006,28 @@ mod tests {
         let parts = props(&editor, id).mask.unwrap().parts.clone();
         assert!(matches!(parts[0].shape, MaskShape::NotBackground { .. }));
         assert_eq!(parts[1].combine, Combine::Subtract);
+    }
+
+    #[test]
+    fn a_selection_fills_with_the_brush_colour() {
+        let (mut editor, id) = editor_with_photo();
+        assert!(!editor.fill_selection());
+        let rect = MaskShape::Rect {
+            rect: Rect::new(0.0, 0.0, 4.0, 4.0),
+        };
+        editor.select_area(id, rect, Combine::Replace);
+        let area = editor.area_of(id).cloned().unwrap();
+        editor.brush.color = [200, 10, 20];
+        assert!(editor.fill_selection());
+        let steps = props(&editor, id).edits.steps.clone();
+        let red = Op::Fill {
+            color: [200, 10, 20, 255],
+        };
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].op, red);
+        assert_eq!(steps[0].mask.as_ref(), Some(&area));
+        editor.undo();
+        assert!(props(&editor, id).edits.steps.is_empty());
     }
 
     #[test]

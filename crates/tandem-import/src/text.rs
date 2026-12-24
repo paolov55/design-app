@@ -40,6 +40,8 @@ impl Block {
             font_size: size,
             bold: style.weight >= 600,
             italic: style.italic,
+            underline: style.underline,
+            strikethrough: style.strikethrough,
             align,
             tracking: tracking(style),
             line_height: text
@@ -227,6 +229,8 @@ fn looks_like(a: &di::TextStyle, b: &di::TextStyle) -> bool {
         && a.font_family == b.font_family
         && (a.weight >= 600) == (b.weight >= 600)
         && a.italic == b.italic
+        && a.underline == b.underline
+        && a.strikethrough == b.strikethrough
         && a.color == b.color
         && a.stroke == b.stroke
         && a.letter_spacing == b.letter_spacing
@@ -241,6 +245,8 @@ fn advance(engine: &mut TextEngine, text: &di::Text) -> f64 {
         font_family: family(engine, &style.font_family),
         bold: style.weight >= 600,
         italic: style.italic,
+        underline: style.underline,
+        strikethrough: style.strikethrough,
         tracking: tracking(style),
         ..Props::default()
     };

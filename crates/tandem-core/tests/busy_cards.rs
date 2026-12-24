@@ -26,6 +26,8 @@ fn busy_cards_adapt_without_problems() {
 fn a_hand_placed_layer_stays_where_it_is() {
     let (card, ids) = cards::adapted("event");
     let story = ids[0];
+    // The first format added to a feed card is the story.
+    assert_eq!(card.doc.format(story).expect("story").name, "Story");
     let speaker = card
         .doc
         .layers

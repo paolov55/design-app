@@ -37,7 +37,10 @@ const LONGEST_LINE: f32 = 1.3;
 
 struct Block {
     members: Vec<usize>,
+    /// Where the block counts as being when rows and gaps are worked out.
     bounds: Rect,
+    /// Where it is in the source, which its members are placed against.
+    home: Rect,
     kind: Kind,
     visual: bool,
 }
@@ -67,11 +70,9 @@ fn is_figure(ctx: &Ctx<'_>, members: &[usize], b: Rect) -> bool {
     b.area() <= FIGURE_MAX * canvas
         && b.w <= 1.5 * b.h
         && b.h <= 1.5 * b.w
-        && members.iter().any(|&i| match ctx.el(i).kind {
-            ElementKind::Image(_) => true,
-            ElementKind::Shape => members.len() > 1,
-            _ => false,
-        })
+        && members
+            .iter()
+            .any(|&i| matches!(ctx.el(i).kind, ElementKind::Image(_) | ElementKind::Shape))
 }
 
 /// Joins each figure with the texts beside it (a speaker photo and their name,
@@ -104,8 +105,9 @@ fn captioned(ctx: &Ctx<'_>, clusters: Vec<Vec<usize>>) -> Vec<(Vec<usize>, bool)
                     let fb = bounds[f];
                     let gap = (tb.x - fb.right()).max(fb.x - tb.right());
                     let level = tb.cy() >= fb.y && tb.cy() <= fb.bottom();
-                    (level && gap >= -1.0 && gap <= 0.08 * ctx.design.format.width)
-                        .then_some((f, gap))
+                    // Words further off than the figure is wide are not its own.
+                    let reach = (0.08 * ctx.design.format.width).min(0.8 * fb.w);
+                    (level && gap >= -1.0 && gap <= reach).then_some((f, gap))
                 })
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(f, _)| f)
@@ -186,6 +188,7 @@ fn make_block(ctx: &Ctx<'_>, members: Vec<usize>, joined: bool) -> Block {
     Block {
         members,
         bounds,
+        home: bounds,
         kind,
         visual,
     }
@@ -198,7 +201,7 @@ pub(crate) fn source_lines(t: &TextSpec, height: f32) -> u32 {
 }
 
 pub(crate) fn min_font(ctx: &Ctx<'_>, t: &TextSpec) -> f32 {
-    let t_min = 0.018 * ctx.target.width.min(ctx.target.height);
+    let t_min = 0.02 * ctx.target.width.min(ctx.target.height);
     t.min_font_size.unwrap_or(t_min).min(t.font_size)
 }
 
@@ -471,6 +474,9 @@ struct Plan {
     lines: Vec<Line>,
     total: f32,
     squeeze: f32,
+    /// How much of the gaps can close, and the size a gap keeps.
+    slack: f32,
+    loose: f32,
 }
 
 fn plan(ctx: &Ctx<'_>, region: &Region<'_>, source_rows: &[Row], s: f32) -> Plan {
@@ -533,11 +539,16 @@ fn plan(ctx: &Ctx<'_>, region: &Region<'_>, source_rows: &[Row], s: f32) -> Plan
         .filter(|l| l.items.len() == 1)
         .map(|l| sizes[l.items[0]].h - sizes[l.items[0]].h_min)
         .sum();
+    // White space gives way before type shrinks.
+    let loose = 0.06 * region.src.w * s;
+    let slack = lines.iter().map(|l| (l.gap - loose).max(0.0)).sum();
     Plan {
         sizes,
         lines,
         total,
         squeeze,
+        slack,
+        loose,
     }
 }
 
@@ -639,7 +650,7 @@ fn solve(ctx: &Ctx<'_>, region: &Region<'_>, slots: &mut [Option<Slot>]) -> bool
     let source_rows = rows(blocks);
     let fits = |p: &Plan| {
         let widest = p.sizes.iter().map(|z| z.w).fold(0.0, f32::max);
-        p.total - p.squeeze <= dst.h + 0.5 && widest <= dst.w + 0.5
+        p.total - p.squeeze - p.slack <= dst.h + 0.5 && widest <= dst.w + 0.5
     };
 
     let mut s = max_scale;
@@ -673,6 +684,14 @@ fn solve(ctx: &Ctx<'_>, region: &Region<'_>, slots: &mut [Option<Slot>]) -> bool
     };
 
     let mut total = p.total;
+    if total > dst.h && p.slack > 0.0 {
+        let cut = ((total - dst.h) / p.slack).min(1.0);
+        for line in &mut p.lines {
+            let d = (line.gap - p.loose).max(0.0) * cut;
+            line.gap -= d;
+            total -= d;
+        }
+    }
     if total > dst.h && p.squeeze > 0.0 {
         let cut = ((total - dst.h) / p.squeeze).min(1.0);
         for line in &mut p.lines {
@@ -685,7 +704,7 @@ fn solve(ctx: &Ctx<'_>, region: &Region<'_>, slots: &mut [Option<Slot>]) -> bool
             line.height -= d;
             total -= d;
         }
-    } else {
+    } else if total < dst.h {
         // Room beyond what the source leaves empty goes to pictures, then gaps.
         let mut surplus = dst.h - total - src_free * s;
         if surplus > 0.5 {
@@ -807,10 +826,10 @@ fn place(
             let tr = ctx.bounds(text);
             // The spacing around the text scales with the layout, not the type.
             let k = z.spacing;
-            let x = at.x + (tr.x - b.bounds.x) * k;
-            let y = at.y + (tr.y - b.bounds.y) * k;
-            let w = (at.w - (b.bounds.w - tr.w) * k).max(1.0);
-            let h = (at.h - (b.bounds.h - tr.h) * k).max(1.0);
+            let x = at.x + (tr.x - b.home.x) * k;
+            let y = at.y + (tr.y - b.home.y) * k;
+            let w = (at.w - (b.home.w - tr.w) * k).max(1.0);
+            let h = (at.h - (b.home.h - tr.h) * k).max(1.0);
             slots[text] = Some(Slot {
                 rect: Rect::new(x, y, w, h),
                 font: z.font,
@@ -849,19 +868,19 @@ fn place(
                 let e = ctx.el(i).rect;
                 slots[i] = Some(ctx.uniform_slot(
                     i,
-                    at.x + (e.cx() - b.bounds.x) * z.scale,
+                    at.x + (e.cx() - b.home.x) * z.scale,
                     at.y + (e.cy() - band.y) * z.scale,
                     z.scale,
                 ));
             }
         }
         Kind::Collage | Kind::Captioned | Kind::Fixed => {
-            let kx = at.w / b.bounds.w.max(1.0);
-            let ky = at.h / b.bounds.h.max(1.0);
+            let kx = at.w / b.home.w.max(1.0);
+            let ky = at.h / b.home.h.max(1.0);
             for &i in &b.members {
                 let e = ctx.el(i).rect;
-                let cx = at.x + (e.cx() - b.bounds.x) * kx;
-                let cy = at.y + (e.cy() - b.bounds.y) * ky;
+                let cx = at.x + (e.cx() - b.home.x) * kx;
+                let cy = at.y + (e.cy() - b.home.y) * ky;
                 let mut slot = ctx.uniform_slot(i, cx, cy, z.scale);
                 slot.rect = Rect::new(cx - e.w * kx / 2.0, cy - e.h * ky / 2.0, e.w * kx, e.h * ky);
                 slots[i] = Some(slot);
@@ -952,6 +971,73 @@ fn columns<'a>(
         .then_some((left, right))
 }
 
+/// Moves the second of two columns under the first, for a canvas too narrow to
+/// hold them side by side, and returns the frame the result fills. A column of
+/// pictures goes first, otherwise the one with the largest text. Columns that line up row by row (a price
+/// list) are left alone.
+fn unfold(ctx: &Ctx<'_>, blocks: &mut [Block], src: Rect) -> Option<Rect> {
+    if blocks.len() < 3 {
+        return None;
+    }
+    let mut order: Vec<usize> = (0..blocks.len()).collect();
+    order.sort_by(|&a, &b| blocks[a].bounds.x.total_cmp(&blocks[b].bounds.x));
+    // The widest clear gutter between two sets of blocks.
+    let mut right_edge = f32::MIN;
+    let mut gutter: Option<(f32, usize)> = None;
+    for n in 0..order.len() - 1 {
+        right_edge = right_edge.max(blocks[order[n]].bounds.right());
+        let gap = blocks[order[n + 1]].bounds.x - right_edge;
+        if gap >= 0.03 * src.w && gutter.is_none_or(|(g, _)| gap > g) {
+            gutter = Some((gap, n + 1));
+        }
+    }
+    let (left, right) = order.split_at(gutter?.1);
+    let union = |side: &[usize]| {
+        side.iter()
+            .map(|&i| blocks[i].bounds)
+            .reduce(|a, b| a.union(&b))
+            .unwrap_or_default()
+    };
+    let (l, r) = (union(left), union(right));
+    let level = |i: usize, others: &[usize]| {
+        let a = blocks[i].bounds;
+        others.iter().any(|&j| {
+            let b = blocks[j].bounds;
+            (a.cy() - b.cy()).abs() <= 0.25 * a.h.min(b.h)
+        })
+    };
+    let in_rows = |side: &[usize], others: &[usize]| {
+        2 * side.iter().filter(|&&i| level(i, others)).count() > side.len()
+    };
+    // Side by side, not one above the other, and not the cells of a table.
+    if l.y >= r.bottom() || r.y >= l.bottom() || (in_rows(left, right) && in_rows(right, left)) {
+        return None;
+    }
+    let font = |side: &[usize]| {
+        side.iter()
+            .flat_map(|&i| &blocks[i].members)
+            .filter_map(|&i| match &ctx.el(i).kind {
+                ElementKind::Text(t) => Some(t.font_size),
+                _ => None,
+            })
+            .fold(0.0, f32::max)
+    };
+    // A column of pictures alone goes on top.
+    let wordless = font(right) == 0.0 && font(left) > 0.0;
+    let (second, a, b) = if wordless || (font(left) > 0.0 && font(right) > font(left)) {
+        (left, r, l)
+    } else {
+        (right, l, r)
+    };
+    let gap = 0.08 * a.h.max(b.h);
+    let (dx, dy) = (a.x - b.x, a.bottom() + gap - b.y);
+    for &i in second {
+        blocks[i].bounds.x += dx;
+        blocks[i].bounds.y += dy;
+    }
+    Some(Rect::new(a.x, a.y, a.w.max(b.w), a.h + gap + b.h))
+}
+
 /// Alignment of the largest text, which the rest of a column follows.
 fn headline_align(ctx: &Ctx<'_>, blocks: &[&Block]) -> Option<TextAlign> {
     blocks
@@ -971,11 +1057,16 @@ pub(crate) fn run(
     slots: &mut [Option<Slot>],
     warnings: &mut Vec<Warning>,
 ) -> Arrangement {
-    let (src, dst) = (input.src, input.dst);
-    let blocks: Vec<Block> = captioned(ctx, cluster(ctx.design, input.items))
+    let dst = input.dst;
+    let mut blocks: Vec<Block> = captioned(ctx, cluster(ctx.design, input.items))
         .into_iter()
         .map(|(m, joined)| make_block(ctx, m, joined))
         .collect();
+    let wider = |f: &Format| f.width > 1.15 * f.height;
+    let unfolded = (wider(&ctx.design.format) && !wider(ctx.target))
+        .then(|| unfold(ctx, &mut blocks, input.src))
+        .flatten();
+    let src = unfolded.unwrap_or(input.src);
     let (visual, other): (Vec<&Block>, Vec<&Block>) = blocks.iter().partition(|b| b.visual);
     let shape = dst.w / dst.h;
     // Room taken by a logo or fine print must not make a square count as wide.

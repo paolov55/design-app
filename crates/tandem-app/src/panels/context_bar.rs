@@ -102,6 +102,7 @@ pub fn context_bar(
                 Tool::Eraser => "Drag on a picture or across shapes. [ and ] change the size.",
                 Tool::Clone | Tool::Heal => "Drag on a picture. [ and ] change the size.",
                 Tool::Knife => "Drag across a shape to cut it. Shift for a straight cut.",
+                Tool::Scissors => "Click on an outline to cut it there.",
                 Tool::ShapeBuilder => "Drag across shapes to merge them. Alt erases.",
                 Tool::BlobBrush => "Drag to paint a filled shape.",
                 Tool::Measure => "Drag to measure. Shift keeps to 45 degree steps.",
@@ -163,7 +164,7 @@ pub fn context_bar(
     });
 }
 
-/// Bold, italic and alignment, where other editors keep them.
+/// Bold, italic, the lines and alignment, where other editors keep them.
 fn text_style(ui: &mut egui::Ui, editor: &mut Editor, icons: &mut Icons, props: &Props) {
     if icons
         .button(ui, Icon::Bold, 26.0, props.bold, "Bold (Ctrl+B)")
@@ -176,6 +177,30 @@ fn text_style(ui: &mut egui::Ui, editor: &mut Editor, icons: &mut Icons, props: 
         .clicked()
     {
         editor.set_selected(Value::Italic(!props.italic));
+    }
+    if icons
+        .button(
+            ui,
+            Icon::Underline,
+            26.0,
+            props.underline,
+            "Underline (Ctrl+Shift+U)",
+        )
+        .clicked()
+    {
+        editor.set_selected(Value::Underline(!props.underline));
+    }
+    if icons
+        .button(
+            ui,
+            Icon::Strikethrough,
+            26.0,
+            props.strikethrough,
+            "Strikethrough (Ctrl+Shift+/)",
+        )
+        .clicked()
+    {
+        editor.set_selected(Value::Strikethrough(!props.strikethrough));
     }
     for (align, icon, tip) in [
         (TextAlign::Left, Icon::TextAlignLeft, "Align text left"),

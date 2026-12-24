@@ -171,6 +171,8 @@ fn text_comes_back_as_text_when_asked_for() {
         size: 24.0,
         leading: 30.0,
         tracking: 20.0,
+        underline: false,
+        strikethrough: true,
         color: [10, 20, 30],
         align: PsdAlign::Center,
         transform: [1.0, 0.0, 0.0, 1.0, 20.0, 12.0],
@@ -199,6 +201,7 @@ fn text_comes_back_as_text_when_asked_for() {
     assert_eq!(style.postscript_name.as_deref(), Some("Inter-Bold"));
     assert_eq!((style.size, style.weight), (24.0, 700));
     assert!((style.letter_spacing - 0.48).abs() < 1e-6);
+    assert_eq!((style.underline, style.strikethrough), (false, true));
     let color = style.color.unwrap();
     assert_eq!((color.r, color.g, color.b), (10, 20, 30));
 }
@@ -371,6 +374,8 @@ fn words_with_their_own_font_and_color_come_back_as_runs() {
         size: 24.0,
         leading: 30.0,
         tracking: 0.0,
+        underline: false,
+        strikethrough: false,
         color: [10, 20, 30],
         align: PsdAlign::Left,
         transform: [1.0, 0.0, 0.0, 1.0, 0.0, 24.0],

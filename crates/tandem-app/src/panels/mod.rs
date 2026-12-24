@@ -94,6 +94,8 @@ pub enum Action {
     Delete,
     /// The Delete key: clears the pixel selection, or else deletes the layers.
     Clear,
+    /// Alt+Delete: paints the pixel selection in the brush's colour.
+    FillSelection,
     SelectAll,
     SelectSame(crate::editor::Same),
     Deselect,
