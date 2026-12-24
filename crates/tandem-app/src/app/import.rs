@@ -49,6 +49,8 @@ pub(super) struct ImportNotes {
 impl TandemApp {
     /// Opens a file from other software as a new design.
     pub(super) fn import_design(&mut self, ctx: &egui::Context, path: PathBuf) {
+        // It becomes a new design, so the design's own path never names it.
+        self.recent.add(&path);
         self.start_import(ctx, path, None, |path, text| {
             tandem_import::open(path, text).map(Imported::Design)
         });
@@ -56,6 +58,9 @@ impl TandemApp {
 
     /// Opens files as one new design with a format for each.
     pub(super) fn import_together(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
+        for path in &paths {
+            self.recent.add(path);
+        }
         let count = paths.len();
         let file = format!("{count} files");
         self.read_in_background(ctx, file, None, move |text| {
