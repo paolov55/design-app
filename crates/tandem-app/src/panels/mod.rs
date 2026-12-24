@@ -76,6 +76,8 @@ pub enum Action {
     ConvertToPath,
     Combine(BooleanOp),
     Reshape(PathOp),
+    /// Opens the settings of a Distort effect.
+    Distort(PathOp),
     Blend,
     Trace(Trace),
     Join,

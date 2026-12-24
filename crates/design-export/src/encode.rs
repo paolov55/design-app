@@ -183,6 +183,132 @@ pub(crate) fn png_indexed(
     Ok(out)
 }
 
+/// A still GIF with at most `max_colors` colors, one of them "see-through" if
+/// the picture needs it. Also says how many colors it was cut down to, if the
+/// picture had more.
+pub(crate) fn gif(
+    raster: &Raster,
+    max_colors: usize,
+) -> Result<(Vec<u8>, Option<u16>), ExportError> {
+    let (width, height) = (raster.width(), raster.height());
+    let size = u16::try_from(width).and_then(|w| Ok((w, u16::try_from(height)?)));
+    let Ok((w, h)) = size else {
+        return Err(ExportError::Invalid(
+            "GIF can't be larger than 65535 pixels on a side".into(),
+        ));
+    };
+    // A GIF pixel is either solid or not there at all.
+    let mut data = raster.data().to_vec();
+    for p in data.chunks_exact_mut(4) {
+        if p[3] < 128 {
+            p.fill(0);
+        } else {
+            p[3] = 255;
+        }
+    }
+    let solid = Raster::from_rgba8(width, height, data)?;
+    let exact = exact_palette(&solid).filter(|i| i.palette.len() <= max_colors);
+    let (image, reduced) = match exact {
+        Some(image) => (image, None),
+        None => (dithered(&solid, max_colors), Some(max_colors as u16)),
+    };
+
+    let palette: Vec<u8> = image
+        .palette
+        .iter()
+        .flat_map(|c| [c[0], c[1], c[2]])
+        .collect();
+    let mut out = Vec::new();
+    let mut encoder = gif::Encoder::new(&mut out, w, h, &palette).map_err(encode_error)?;
+    let frame = gif::Frame {
+        width: w,
+        height: h,
+        transparent: image
+            .palette
+            .iter()
+            .position(|c| c[3] == 0)
+            .map(|i| i as u8),
+        buffer: Cow::Borrowed(&image.pixels),
+        ..Default::default()
+    };
+    encoder.write_frame(&frame).map_err(encode_error)?;
+    drop(encoder);
+    Ok((out, reduced))
+}
+
+/// Picks `colors` colors for a picture whose alpha is all 0 or 255, and spreads
+/// the error of each pixel over its neighbours so that gradients do not band.
+fn dithered(raster: &Raster, colors: usize) -> Indexed {
+    let data = raster.data();
+    let see_through = data.chunks_exact(4).any(|p| p[3] == 0);
+    let solid: Vec<u8> = data
+        .chunks_exact(4)
+        .filter(|p| p[3] != 0)
+        .flatten()
+        .copied()
+        .collect();
+    let colors = colors - usize::from(see_through);
+    let quant = color_quant::NeuQuant::new(10, colors, &solid);
+    let mut palette: Vec<[u8; 4]> = quant
+        .color_map_rgba()
+        .chunks_exact(4)
+        .map(|c| [c[0], c[1], c[2], 255])
+        .collect();
+
+    let width = raster.width() as usize;
+    let mut pixels = Vec::with_capacity(data.len() / 4);
+    // What is left over for each pixel of this row and the next, in sixteenths.
+    let mut carried = vec![[0i32; 3]; width + 2];
+    let mut below = vec![[0i32; 3]; width + 2];
+    for row in data.chunks_exact(width * 4) {
+        for (x, p) in row.chunks_exact(4).enumerate() {
+            if p[3] == 0 {
+                pixels.push(colors as u8);
+                continue;
+            }
+            let want: [u8; 3] = std::array::from_fn(|i| {
+                (i32::from(p[i]) + carried[x + 1][i] / 16).clamp(0, 255) as u8
+            });
+            let index = quant.index_of(&[want[0], want[1], want[2], 255]);
+            pixels.push(index as u8);
+            for i in 0..3 {
+                let error = i32::from(want[i]) - i32::from(palette[index][i]);
+                carried[x + 2][i] += error * 7;
+                below[x][i] += error * 3;
+                below[x + 1][i] += error * 5;
+                below[x + 2][i] += error;
+            }
+        }
+        std::mem::swap(&mut carried, &mut below);
+        below.fill([0; 3]);
+    }
+    if see_through {
+        palette.push([0; 4]);
+    }
+    Indexed { palette, pixels }
+}
+
+/// An AVIF in sRGB, with transparency if the picture has any.
+pub(crate) fn avif(raster: &Raster, quality: u8) -> Result<Vec<u8>, ExportError> {
+    let pixels: Vec<rgb::RGBA8> = raster
+        .data()
+        .chunks_exact(4)
+        .map(|p| rgb::RGBA8::new(p[0], p[1], p[2], p[3]))
+        .collect();
+    let image = ravif::Img::new(
+        &pixels[..],
+        raster.width() as usize,
+        raster.height() as usize,
+    );
+    let encoded = ravif::Encoder::new()
+        .with_quality(f32::from(quality))
+        .with_alpha_quality(f32::from(quality))
+        .with_speed(6)
+        .encode_rgba(image)
+        .map_err(encode_error)?;
+    Ok(encoded.avif_file)
+}
+
 pub(crate) struct JpegOptions<'a> {
     pub quality: u8,
     /// Keep color at full resolution (sharper text, larger file).

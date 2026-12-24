@@ -14,6 +14,7 @@ use ai_bridge::{
 };
 use serde_json::json;
 use tandem_core::adapt::unit;
+use tandem_core::raster_tools::Effect;
 use tandem_core::render::{layer_rect, render_format};
 use tandem_core::{
     Asset, Blend, Command, Document, FormatId, LayerId, LayerKind, Prop, Props, Rect, Rgba, Scope,
@@ -86,6 +87,21 @@ pub struct EditorHost<'a> {
     pub brand_notes: Option<&'a str>,
     /// Set when the canvas should show the whole design again.
     pub fit: &'a mut bool,
+}
+
+/// One of every layer effect with its starting settings, so the assistant knows
+/// their names and fields.
+fn effect_defaults() -> [Effect; 8] {
+    [
+        Effect::DropShadow(Default::default()),
+        Effect::InnerShadow(Default::default()),
+        Effect::OuterGlow(Default::default()),
+        Effect::InnerGlow(Default::default()),
+        Effect::Stroke(Default::default()),
+        Effect::ColorOverlay(Default::default()),
+        Effect::GradientOverlay(Default::default()),
+        Effect::BevelEmboss(Default::default()),
+    ]
 }
 
 const PERSONS_STEP: &str = "a change by the person";
@@ -1027,6 +1043,12 @@ impl DesignHost for EditorHost<'_> {
             "export_settings": schemars::schema_for!(ExportOptions).to_value(),
             "photo_filters": photo::filter_tools(),
             "photo_filter_data": photo::data_settings(),
+            "layer_effects": {
+                "how": "Command {\"command\": \"set\", \"id\": layer, \"value\": {\"effects\": \
+                        [...]}}. The list replaces the layer's effects, which get_layer shows. \
+                        A field left out takes the value shown here.",
+                "types": effect_defaults(),
+            },
         }))
     }
 
@@ -1498,7 +1520,7 @@ mod tests {
             .created_layers[0];
         host.apply(&[fill(id, S::All, None, "#336699")], "AI: colour")
             .unwrap();
-        let review = Review::new(&mut editor, &mut history, from).unwrap();
+        let review = Review::new(&mut editor, &mut history, &from).unwrap();
         assert!(review.is_current(&editor));
         review.undo(&mut editor, &mut history);
         assert!(editor.doc.layers.is_empty());
@@ -1509,12 +1531,44 @@ mod tests {
 
         // Nothing to review when nothing changed, or when the person joined in.
         let from = Baseline::take(&editor, &mut history);
-        assert!(Review::new(&mut editor, &mut history, from).is_none());
+        assert!(Review::new(&mut editor, &mut history, &from).is_none());
         let from = Baseline::take(&editor, &mut history);
         let mut host = rest.host(&mut editor, &mut history);
         host.apply(&[headline(feed)], "AI: add").unwrap();
         editor.undo();
-        assert!(Review::new(&mut editor, &mut history, from).is_none());
+        assert!(Review::new(&mut editor, &mut history, &from).is_none());
+    }
+
+    #[test]
+    fn a_connected_assistants_changes_add_up_until_the_person_edits() {
+        use super::super::review::{Baseline, Review};
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let feed = editor.doc.formats[0].id;
+        let mut rest = Rest::default();
+        let from = Baseline::take(&editor, &mut history);
+        assert!(from.holds(&editor, &mut history));
+        assert!(!from.changed(&editor, &mut history));
+        for label in ["AI: one", "AI: two"] {
+            let mut host = rest.host(&mut editor, &mut history);
+            host.apply(&[headline(feed)], label).unwrap();
+        }
+        assert!(from.changed(&editor, &mut history));
+        let review = Review::new(&mut editor, &mut history, &from).unwrap();
+        review.undo(&mut editor, &mut history);
+        assert!(editor.doc.layers.is_empty());
+        // Nothing left to show, and the next change counts from the same start.
+        assert!(from.holds(&editor, &mut history));
+        assert!(!from.changed(&editor, &mut history));
+        let mut host = rest.host(&mut editor, &mut history);
+        host.apply(&[headline(feed)], "AI: three").unwrap();
+        assert!(from.changed(&editor, &mut history));
+
+        editor.run_step([Command::SetBrand {
+            brand: Some("Acme".into()),
+        }]);
+        assert!(!from.holds(&editor, &mut history));
+        assert!(Review::new(&mut editor, &mut history, &from).is_none());
     }
 
     #[test]
@@ -1801,6 +1855,32 @@ mod tests {
             host.snapshot().brand_notes.as_deref(),
             Some("Write in Portuguese.")
         );
+    }
+
+    #[test]
+    fn every_layer_effect_listed_for_the_assistant_can_be_set_and_read_back() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let mut rest = Rest::default();
+        let feed = editor.doc.formats[0].id;
+        let mut host = rest.host(&mut editor, &mut history);
+        let layer = host
+            .apply(&[headline(feed)], "AI: a")
+            .unwrap()
+            .created_layers[0];
+        let listed = host.app_commands().unwrap()["layer_effects"]["types"].clone();
+        let set = json!({"command": "set", "id": layer, "value": {"effects": listed}});
+        host.apply(&[app(feed, set)], "AI: effects").unwrap();
+        let effects = host.layer_details(layer).unwrap()["shared"]["effects"].clone();
+        assert_eq!(effects, listed);
+        assert_eq!(effects.as_array().unwrap().len(), 8);
+        // Fields may be left out, as the note says.
+        let short = json!({"command": "set", "id": layer,
+            "value": {"effects": [{"type": "stroke", "width": 8}]}});
+        host.apply(&[app(feed, short)], "AI: stroke").unwrap();
+        let effects = host.layer_details(layer).unwrap()["shared"]["effects"].clone();
+        assert_eq!(effects[0]["position"], "outside");
+        assert_eq!(effects[0]["width"], 8.0);
     }
 
     #[test]

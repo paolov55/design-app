@@ -36,6 +36,10 @@ pub(crate) struct ExportOptions {
     tiff: bool,
     /// Pixels per inch written into TIFF files, 36 to 1200.
     tiff_dpi: f32,
+    /// A still picture in 256 colors.
+    gif: bool,
+    /// Smaller than JPG and WebP, but slower to make.
+    avif: bool,
     pdf: bool,
     svg: bool,
     /// Photoshop files with separate layers, at the chosen sizes.
@@ -83,6 +87,8 @@ impl Default for ExportOptions {
             webp: false,
             tiff: false,
             tiff_dpi: 300.0,
+            gif: false,
+            avif: false,
             pdf: false,
             svg: false,
             psd: false,
@@ -116,7 +122,7 @@ fn is_cmyk(color: &ColorProfile) -> bool {
 
 impl ExportOptions {
     fn images(&self) -> bool {
-        self.png || self.jpg || self.webp || self.tiff
+        self.png || self.jpg || self.webp || self.tiff || self.gif || self.avif
     }
 
     fn outputs(&self) -> Vec<OutputSpec> {
@@ -134,6 +140,8 @@ impl ExportOptions {
             (self.jpg, ImageFormat::Jpeg),
             (self.webp, ImageFormat::WebP),
             (self.tiff, ImageFormat::Tiff),
+            (self.gif, ImageFormat::Gif),
+            (self.avif, ImageFormat::Avif),
         ] {
             if on && !scales.is_empty() {
                 let settings = ImageSettings {
@@ -407,11 +415,13 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
     }
 
     section(ui, "FILE TYPES");
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut o.png, "PNG");
         ui.checkbox(&mut o.jpg, "JPG");
         ui.checkbox(&mut o.webp, "WebP");
         ui.checkbox(&mut o.tiff, "TIFF");
+        ui.checkbox(&mut o.gif, "GIF");
+        ui.checkbox(&mut o.avif, "AVIF");
         ui.checkbox(&mut o.pdf, "PDF");
         ui.checkbox(&mut o.svg, "SVG");
         ui.checkbox(&mut o.psd, "PSD");
@@ -604,6 +614,8 @@ fn limits(ui: &mut egui::Ui, doc: &Document, o: &ExportOptions) {
         "TIFF",
         "one flat picture: no layers or editable text.",
     );
+    line(o.gif, "GIF", "256 colors, and no partial transparency.");
+    line(o.avif, "AVIF", "slow to make, and some apps can't open it.");
     line(o.pdf, "PDF", "layer names are not kept.");
     line(
         o.psd,
@@ -932,6 +944,8 @@ mod tests {
             svg: true,
             psd: true,
             tiff: true,
+            gif: true,
+            avif: true,
             pdf_bleed_mm: 3.0,
             pdf_crop_marks: true,
             double_size: true,
@@ -946,8 +960,8 @@ mod tests {
             Control::default(),
         )
         .unwrap();
-        // Four image types and PSD at two sizes, one SVG per format and one PDF.
-        assert_eq!(finished.report.written(), formats * 11 + 1);
+        // Six image types and PSD at two sizes, one SVG per format and one PDF.
+        assert_eq!(finished.report.written(), formats * 15 + 1);
         assert!(!finished.report.lost_anything());
         std::fs::remove_dir_all(folder).unwrap();
     }

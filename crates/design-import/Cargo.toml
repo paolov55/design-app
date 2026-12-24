@@ -8,11 +8,17 @@ base64 = "0.23"
 flate2 = "1"
 hayro-interpret = "0.10"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff", "bmp"] }
+moxcms = "0.9"
 roxmltree = "0.21"
 serde = { version = "1", features = ["derive"], optional = true }
 simplecss = "0.2"
 svgtypes = "0.16"
 thiserror = "2"
+zune-core = "0.5"
+zune-jpeg = "0.5"
 
 [features]
 serde = ["dep:serde"]
+
+[dev-dependencies]
+moxcms = "0.9"
