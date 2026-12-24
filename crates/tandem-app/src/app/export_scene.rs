@@ -341,7 +341,7 @@ fn with_opacity(c: Rgba, opacity: f32) -> Rgba {
 }
 
 /// `None` for the modes that PDF and SVG do not have.
-fn blend(blend: Blend) -> Option<SceneBlend> {
+pub(super) fn blend(blend: Blend) -> Option<SceneBlend> {
     Some(match blend {
         Blend::Normal => SceneBlend::Normal,
         Blend::Multiply => SceneBlend::Multiply,
