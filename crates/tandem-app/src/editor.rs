@@ -1103,6 +1103,47 @@ impl Editor {
         }));
     }
 
+    pub fn any_locked(&self) -> bool {
+        self.doc.layers.iter().any(|l| l.locked)
+    }
+
+    /// Whether the active format hides any layer.
+    pub fn any_hidden(&self) -> bool {
+        let format = self.active;
+        self.doc.layers.iter().any(|l| !l.props(format).visible)
+    }
+
+    pub fn unlock_all(&mut self) {
+        let locked: Vec<LayerId> = self
+            .doc
+            .layers
+            .iter()
+            .filter(|l| l.locked)
+            .map(|l| l.id)
+            .collect();
+        self.run_step(
+            locked
+                .into_iter()
+                .map(|id| Command::SetLocked { id, locked: false }),
+        );
+    }
+
+    /// Shows what the active format hides, in the current scope.
+    pub fn show_all(&mut self) {
+        let format = self.active;
+        let hidden: Vec<LayerId> = self
+            .doc
+            .layers
+            .iter()
+            .filter(|l| !l.props(format).visible)
+            .map(|l| l.id)
+            .collect();
+        self.run_step(hidden.into_iter().map(|id| Command::Set {
+            id,
+            value: Value::Visible(true),
+        }));
+    }
+
     pub fn set_opacity(&mut self, opacity: f32) {
         self.set_selected(Value::Opacity(opacity));
         self.commit();
@@ -1596,6 +1637,22 @@ mod tests {
             let width = e.doc.format(format).unwrap().size().0;
             let right = e.rect(id, format).unwrap().right();
             assert!((right - width).abs() < 0.01, "{right} {width}");
+        }
+    }
+
+    #[test]
+    fn unlock_all_and_show_all_bring_everything_back() {
+        let mut e = editor();
+        let id = rect(&mut e);
+        e.selection = vec![id];
+        e.toggle_hidden();
+        e.toggle_locked();
+        assert!(e.any_locked() && e.any_hidden());
+        e.unlock_all();
+        e.show_all();
+        assert!(!e.any_locked() && !e.any_hidden());
+        for format in &e.doc.formats {
+            assert!(e.doc.layer(id).unwrap().props(format.id).visible);
         }
     }
 

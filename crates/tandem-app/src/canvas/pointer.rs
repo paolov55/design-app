@@ -29,6 +29,12 @@ impl Canvas {
         });
         let Some(pos) = pos else { return };
 
+        if response.secondary_clicked() && !self.is_dragging() {
+            self.finish_text_editing(editor);
+            editor.commit();
+            self.select_for_menu(editor, pos);
+        }
+
         if pressed && !self.is_dragging() && response.contains_pointer() {
             // Leave any text field before acting on the canvas.
             ui.memory_mut(|m| {
@@ -63,6 +69,28 @@ impl Canvas {
                 .is_some_and(|l| l.kind == LayerKind::Text)
         {
             self.edit_text(editor, id);
+        }
+    }
+
+    /// A right click acts on what is under it: a layer outside the selection
+    /// replaces it, and bare canvas clears it.
+    fn select_for_menu(&mut self, editor: &mut Editor, pos: Pos2) {
+        // Painting and picture tools work on what is already selected.
+        if matches!(
+            editor.tool,
+            Tool::Brush | Tool::Eraser | Tool::Clone | Tool::Heal | Tool::Area | Tool::Crop
+        ) {
+            return;
+        }
+        let Some((format, x, y)) = self.format_at(&editor.doc, pos) else {
+            editor.selection.clear();
+            return;
+        };
+        editor.active = format;
+        match editor.hit(format, x, y) {
+            Some(id) if editor.selection.contains(&id) => {}
+            Some(id) => editor.selection = editor.pick(id, false),
+            None => editor.selection.clear(),
         }
     }
 
