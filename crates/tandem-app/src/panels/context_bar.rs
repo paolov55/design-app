@@ -191,6 +191,9 @@ fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
             (HealKind::Healing, "Healing"),
             (HealKind::Smudge, "Smudge"),
             (HealKind::RedEye, "Red eye"),
+            (HealKind::Dodge, "Dodge"),
+            (HealKind::Burn, "Burn"),
+            (HealKind::Sponge, "Sponge"),
         ] {
             ui.selectable_value(&mut editor.brush.heal, kind, label);
         }
@@ -215,11 +218,19 @@ fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
     if number(ui, "Hardness", &mut hardness, 0.0..=100.0, 1.0, "%") {
         brush.hardness = hardness / 100.0;
     }
-    let smudge = tool == Tool::Heal && brush.heal == HealKind::Smudge;
+    let healing = (tool == Tool::Heal).then_some(brush.heal);
     let mut opacity = brush.opacity * 100.0;
-    let label = if smudge { "Strength" } else { "Opacity" };
+    let label = match healing {
+        Some(HealKind::Smudge) => "Strength",
+        Some(HealKind::Dodge | HealKind::Burn) => "Exposure",
+        Some(HealKind::Sponge) => "Flow",
+        _ => "Opacity",
+    };
     if number(ui, label, &mut opacity, 1.0..=100.0, 1.0, "%") {
         brush.opacity = opacity / 100.0;
+    }
+    if healing == Some(HealKind::Sponge) {
+        ui.checkbox(&mut brush.saturate, "Saturate");
     }
     if copies {
         ui.label(RichText::new("Alt+click sets what to copy").color(theme::DIM));
