@@ -123,6 +123,7 @@ impl eframe::App for TandemApp {
             self.leaving = Some(Leaving::Quit);
         }
         self.dropped_files(&ctx);
+        self.system_opened_files(&ctx);
         self.keyboard(&ctx);
 
         let mut actions = Vec::new();

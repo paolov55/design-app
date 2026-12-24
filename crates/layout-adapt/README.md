@@ -48,6 +48,10 @@ overrides.record(&presets::instagram_story(), element, story.placement(&element.
 | Covers the whole canvas | Fills the new canvas, cropped around the focal point |
 | Touches three edges (photo half, footer bar) | Stays on an edge; a large one turns sideways on wide canvases |
 | Sits on such a panel | Keeps its relative spot on it |
+| Sticker straddling a panel edge | Keeps straddling it, at a readable size, sliding along if it would cover text |
+| Strip across the canvas with a label on it | Stays edge to edge, label and all |
+| Accent bar beside a text | The text rewraps and the bar follows its height |
+| Text card low or high on a full photo | Moves to one side on wide canvases, away from the photo's focal point |
 | Logo at top or bottom, corner badge, fine print | Stays pinned |
 | Ornament bleeding off the canvas | Keeps its distance to the nearest edge |
 | Has constraints | Follows them |
@@ -61,7 +65,10 @@ seven formats. `cargo test -p layout-adapt` covers the behaviour above.
 - The rules are heuristics, tested on simple card designs. Dense or unusual
   compositions will need overrides.
 - Text inside a group (for example a label on a button) scales with the group
-  and does not rewrap. Rotated elements scale uniformly.
+  and does not rewrap, except for a text with accent bars beside it. Rotated
+  elements scale uniformly.
+- A `TextMeasurer` should wrap the way the renderer does. The engine leaves one
+  pixel to spare on the boxes it sizes.
 - Columns are ordered left to right; there is no right-to-left mode.
 - Profile pictures that overlap LinkedIn, X and Facebook covers are not
   modelled as unsafe areas.

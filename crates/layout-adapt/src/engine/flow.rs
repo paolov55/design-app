@@ -5,6 +5,7 @@ use crate::geom::Rect;
 use crate::model::*;
 use crate::output::{Arrangement, Warning};
 
+use super::classify::{cluster, is_band, is_rule};
 use super::{Ctx, Slot};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -13,6 +14,10 @@ enum Kind {
     Text,
     /// One cropped picture, whose frame may change shape.
     Media,
+    /// A text with accent bars beside it: the text rewraps, the bars follow.
+    Ruled { text: usize },
+    /// A strip across the canvas, with whatever sits on it.
+    Band { strip: usize },
     /// Anything else. Scales uniformly.
     Fixed,
 }
@@ -34,85 +39,56 @@ struct Size {
     font: Option<f32>,
     lines: Option<u32>,
     scale: f32,
+    /// The layout scale the block was measured at.
+    spacing: f32,
 }
 
-/// A little shape right next to another shape is part of the same drawing
-/// (steam over a cup, rays around a sun).
-fn small_part(ctx: &Ctx<'_>, i: usize, r: Rect, other: usize, o: Rect) -> bool {
-    let canvas = &ctx.design.format;
-    let short = canvas.width.min(canvas.height);
-    let shape = |i: usize| matches!(ctx.el(i).kind, ElementKind::Shape);
-    let gap = (o.x - r.right())
-        .max(r.x - o.right())
-        .max(o.y - r.bottom())
-        .max(r.y - o.bottom());
-    shape(i)
-        && shape(other)
-        && r.w.max(r.h) <= 0.15 * short
-        && r.area() < 0.015 * canvas.width * canvas.height
-        && gap <= 0.06 * short
-}
-
-/// Groups elements that overlap noticeably or share a group name.
-pub(crate) fn cluster(ctx: &Ctx<'_>, items: &[usize]) -> Vec<Vec<usize>> {
-    let mut parent: Vec<usize> = (0..items.len()).collect();
-    fn root(p: &mut [usize], mut i: usize) -> usize {
-        while p[i] != i {
-            p[i] = p[p[i]];
-            i = p[i];
-        }
-        i
-    }
-    for a in 0..items.len() {
-        for b in a + 1..items.len() {
-            let (ra, rb) = (ctx.bounds(items[a]), ctx.bounds(items[b]));
-            let same_group = ctx.el(items[a]).group.is_some()
-                && ctx.el(items[a]).group == ctx.el(items[b]).group;
-            let part = |i: usize, r: Rect, o: usize, other: Rect| small_part(ctx, i, r, o, other);
-            if same_group
-                || ra.intersection_area(&rb) > 0.2 * ra.area().min(rb.area())
-                || part(items[a], ra, items[b], rb)
-                || part(items[b], rb, items[a], ra)
-            {
-                let (x, y) = (root(&mut parent, a), root(&mut parent, b));
-                parent[x] = y;
-            }
-        }
-    }
-    let mut out: Vec<(usize, Vec<usize>)> = Vec::new();
-    for (a, &item) in items.iter().enumerate() {
-        let r = root(&mut parent, a);
-        match out.iter_mut().find(|(k, _)| *k == r) {
-            Some((_, v)) => v.push(item),
-            None => out.push((r, vec![item])),
-        }
-    }
-    out.into_iter().map(|(_, v)| v).collect()
+fn union_of(ctx: &Ctx<'_>, members: impl Iterator<Item = usize>) -> Option<Rect> {
+    members.map(|i| ctx.bounds(i)).reduce(|a, b| a.union(&b))
 }
 
 fn make_block(ctx: &Ctx<'_>, members: Vec<usize>) -> Block {
-    let bounds = members
-        .iter()
-        .map(|&i| ctx.bounds(i))
-        .reduce(|a, b| a.union(&b))
-        .unwrap_or_default();
+    let mut bounds = union_of(ctx, members.iter().copied()).unwrap_or_default();
     let single = (members.len() == 1).then(|| ctx.el(members[0]));
-    let kind = match single {
-        Some(e) if e.rotation == 0.0 => match &e.kind {
-            ElementKind::Text(_) => Kind::Text,
-            ElementKind::Image(i) if i.fit == ImageFit::Cover => Kind::Media,
+    let strip = members.iter().copied().find(|&i| is_band(ctx.design, i));
+    let texts: Vec<usize> = members
+        .iter()
+        .copied()
+        .filter(|&i| matches!(ctx.el(i).kind, ElementKind::Text(_)) && ctx.el(i).rotation == 0.0)
+        .collect();
+    let ruled = members.len() > 1
+        && texts.len() == 1
+        && members
+            .iter()
+            .all(|&i| i == texts[0] || is_rule(ctx.design, i));
+    let kind = if let Some(strip) = strip {
+        // Sideways, a band is only as wide as what is written on it.
+        let labels = union_of(ctx, members.iter().copied().filter(|&i| i != strip));
+        let band = ctx.bounds(strip);
+        bounds = labels.map_or(band, |l| Rect::new(l.x, band.y, l.w, band.h));
+        Kind::Band { strip }
+    } else if ruled {
+        Kind::Ruled { text: texts[0] }
+    } else {
+        match single {
+            Some(e) if e.rotation == 0.0 => match &e.kind {
+                ElementKind::Text(_) => Kind::Text,
+                ElementKind::Image(i) if i.fit == ImageFit::Cover => Kind::Media,
+                _ => Kind::Fixed,
+            },
             _ => Kind::Fixed,
-        },
-        _ => Kind::Fixed,
-    };
-    let visual = members.iter().any(|&i| {
-        let area = ctx.bounds(i).area();
-        match ctx.el(i).kind {
-            ElementKind::Image(_) => area >= 0.4 * bounds.area(),
-            ElementKind::Logo => area >= 0.08 * ctx.design.format.width * ctx.design.format.height,
-            _ => false,
         }
-    });
+    };
+    let canvas = ctx.design.format.width * ctx.design.format.height;
+    let pictures: f32 = members
+        .iter()
+        .filter(|&&i| matches!(ctx.el(i).kind, ElementKind::Image(_)))
+        .map(|&i| ctx.bounds(i).area())
+        .sum();
+    let visual = pictures >= 0.35 * bounds.area()
+        || members.iter().any(|&i| {
+            matches!(ctx.el(i).kind, ElementKind::Logo) && ctx.bounds(i).area() >= 0.08 * canvas
+        });
     Block {
         members,
         bounds,
@@ -145,6 +121,7 @@ fn fit_text(ctx: &Ctx<'_>, t: &TextSpec, src: Rect, width: f32, s: f32) -> Size 
         font: Some(font),
         lines: Some(lines),
         scale: font / t.font_size,
+        spacing: s,
     };
     // Same proportions as the source: the wrapping cannot change.
     if (width / font - ratio).abs() <= 0.02 * ratio {
@@ -162,7 +139,11 @@ fn fit_text(ctx: &Ctx<'_>, t: &TextSpec, src: Rect, width: f32, s: f32) -> Size 
         if longest > width && font > floor {
             font = (font * width / longest * 0.995).max(floor);
         }
-        let lines = ctx.measurer.line_count(t, font, width * slack) as u32;
+        // The search below settles right where a line is about to break, so
+        // leave a pixel to spare for whatever draws the box.
+        let lines = ctx
+            .measurer
+            .line_count(t, font, (width * slack - 1.0).max(1.0)) as u32;
         if lines > max_lines && font > floor {
             font = (font * 0.94).max(floor);
             continue;
@@ -183,6 +164,21 @@ struct Region<'a> {
     removed: Vec<(f32, f32)>,
     /// Forces one horizontal alignment on every block.
     align: Option<TextAlign>,
+    /// Left edge and width that a band spans.
+    across: (f32, f32),
+}
+
+/// How wide a text box wants to be at scale `s`, given `available` room.
+fn text_width(region: &Region<'_>, box_width: f32, own: f32, available: f32, s: f32) -> f32 {
+    let (src, dst) = (region.src, region.dst);
+    let (shape, source_shape) = (dst.w / dst.h, src.w / src.h);
+    let mut width = own * s;
+    if box_width >= 0.97 * src.w || (shape < 0.7 * source_shape && width >= 0.5 * dst.w) {
+        width = available;
+    } else if shape > 1.15 * source_shape && box_width >= 0.55 * src.w {
+        width *= (dst.w / (src.w * s)).clamp(1.0, 1.6);
+    }
+    width.min(available)
 }
 
 /// Length of the part of `from..to` covered by `spans`.
@@ -205,22 +201,45 @@ fn measure(ctx: &Ctx<'_>, region: &Region<'_>, b: &Block, s: f32) -> Size {
     let (src, dst) = (region.src, region.dst);
     let r = b.bounds;
     let full = r.w >= 0.97 * src.w;
-    let shape = dst.w / dst.h;
-    let source_shape = src.w / src.h;
-    let wider = shape > 1.15 * source_shape;
-    let taller = shape < 0.7 * source_shape;
+    let taller = dst.w / dst.h < 0.7 * (src.w / src.h);
     match b.kind {
         Kind::Text => {
             let ElementKind::Text(t) = &ctx.el(b.members[0]).kind else {
                 unreachable!("text block holds a text element")
             };
-            let mut width = r.w * s;
-            if full || (taller && width >= 0.5 * dst.w) {
-                width = dst.w;
-            } else if wider && r.w >= 0.55 * src.w {
-                width *= (dst.w / (src.w * s)).clamp(1.0, 1.6);
+            fit_text(ctx, t, r, text_width(region, r.w, r.w, dst.w, s), s)
+        }
+        Kind::Ruled { text } => {
+            let ElementKind::Text(t) = &ctx.el(text).kind else {
+                unreachable!("ruled block holds a text element")
+            };
+            let tr = ctx.bounds(text);
+            let beside = (r.w - tr.w) * s;
+            let width = text_width(region, r.w, tr.w, (dst.w - beside).max(1.0), s);
+            let z = fit_text(ctx, t, tr, width, s);
+            let h = z.h + (r.h - tr.h) * s;
+            Size {
+                w: z.w + beside,
+                h,
+                h_min: h,
+                h_max: h,
+                ..z
             }
-            fit_text(ctx, t, r, width.min(dst.w), s)
+        }
+        Kind::Band { strip } => {
+            let lone = b.members.len() == 1;
+            let k = if lone { s } else { s.min(dst.w / r.w.max(1.0)) };
+            let h = ctx.bounds(strip).h * k;
+            Size {
+                w: if lone { dst.w } else { r.w * k },
+                h,
+                h_min: h,
+                h_max: h,
+                font: None,
+                lines: None,
+                scale: k,
+                spacing: s,
+            }
         }
         Kind::Media => {
             let (w, h) = if taller && r.w >= 0.35 * src.w {
@@ -240,10 +259,12 @@ fn measure(ctx: &Ctx<'_>, region: &Region<'_>, b: &Block, s: f32) -> Size {
                 font: None,
                 lines: None,
                 scale: s,
+                spacing: s,
             }
         }
         Kind::Fixed => {
-            let lone_bar = full
+            // A divider as wide as the content stays as wide as the content.
+            let lone_bar = r.w >= 0.97 * region.src.w
                 && b.members.len() == 1
                 && matches!(ctx.el(b.members[0]).kind, ElementKind::Shape);
             let k = s.min(dst.w / r.w.max(1.0));
@@ -260,6 +281,7 @@ fn measure(ctx: &Ctx<'_>, region: &Region<'_>, b: &Block, s: f32) -> Size {
                 font: None,
                 lines: None,
                 scale: k,
+                spacing: s,
             }
         }
     }
@@ -386,6 +408,88 @@ fn plan(ctx: &Ctx<'_>, region: &Region<'_>, source_rows: &[Row], s: f32) -> Plan
     }
 }
 
+/// Which side of the frame a box belongs to, going by its margins.
+fn natural_anchor(src: Rect, b: Rect) -> TextAlign {
+    let left = b.x - src.x;
+    let right = src.right() - b.right();
+    // Something well clear of both sides is placed from the middle.
+    if left.min(right) > 0.15 * src.w || (left - right).abs() <= 0.04 * src.w {
+        TextAlign::Center
+    } else if left < right {
+        TextAlign::Left
+    } else {
+        TextAlign::Right
+    }
+}
+
+/// The horizontal anchor of every block. Boxes that shared an edge in the
+/// source go on sharing it.
+fn anchors(ctx: &Ctx<'_>, region: &Region<'_>) -> Vec<TextAlign> {
+    let src = region.src;
+    let blocks = &region.blocks;
+    if let Some(forced) = region.align {
+        return vec![forced; blocks.len()];
+    }
+    let text_align = |b: &Block| {
+        let text = match b.kind {
+            Kind::Text => b.members[0],
+            Kind::Ruled { text } => text,
+            _ => return None,
+        };
+        match &ctx.el(text).kind {
+            ElementKind::Text(t) => Some(t.align),
+            _ => None,
+        }
+    };
+    let natural: Vec<TextAlign> = blocks
+        .iter()
+        .map(|b| {
+            let by_box = natural_anchor(src, b.bounds);
+            // A box centered on the canvas can still hold ranged-left type.
+            let near = |gap: f32| gap <= 0.04 * src.w;
+            match (by_box, text_align(b)) {
+                (TextAlign::Center, Some(TextAlign::Left)) if near(b.bounds.x - src.x) => {
+                    TextAlign::Left
+                }
+                (TextAlign::Center, Some(TextAlign::Right))
+                    if near(src.right() - b.bounds.right()) =>
+                {
+                    TextAlign::Right
+                }
+                _ => by_box,
+            }
+        })
+        .collect();
+    let tol = 0.02 * src.w;
+    (0..blocks.len())
+        .map(|i| {
+            let b = blocks[i].bounds;
+            let shares = |side: TextAlign, edge: &dyn Fn(Rect) -> f32| {
+                (0..blocks.len()).any(|j| {
+                    j != i && natural[j] == side && (edge(blocks[j].bounds) - edge(b)).abs() <= tol
+                })
+            };
+            let own = text_align(blocks[i]);
+            if natural[i] == TextAlign::Left || natural[i] == TextAlign::Right {
+                let other_way = natural[i] == TextAlign::Right
+                    && own == Some(TextAlign::Left)
+                    && shares(TextAlign::Left, &|r| r.x);
+                if other_way {
+                    TextAlign::Left
+                } else {
+                    natural[i]
+                }
+            } else if own != Some(TextAlign::Right) && shares(TextAlign::Left, &|r| r.x) {
+                TextAlign::Left
+            } else if own != Some(TextAlign::Left) && shares(TextAlign::Right, &|r| r.right()) {
+                TextAlign::Right
+            } else {
+                TextAlign::Center
+            }
+        })
+        .collect()
+}
+
 /// Lays out one region and returns false if it could not be made to fit.
 fn solve(ctx: &Ctx<'_>, region: &Region<'_>, slots: &mut [Option<Slot>]) -> bool {
     let blocks = &region.blocks;
@@ -476,23 +580,18 @@ fn solve(ctx: &Ctx<'_>, region: &Region<'_>, slots: &mut [Option<Slot>]) -> bool
     }
 
     let mut y = dst.y + (dst.h - total).max(0.0) * top_share;
-    let align = |b: Rect, w: f32| {
+    let anchors = anchors(ctx, region);
+    let align = |b: Rect, anchor: TextAlign, w: f32| {
         match region.align {
             Some(TextAlign::Left) => return dst.x,
             Some(TextAlign::Center) => return dst.cx() - w / 2.0,
             Some(TextAlign::Right) => return (dst.right() - w).max(dst.x),
             None => {}
         }
-        let left = b.x - src.x;
-        let right = src.right() - b.right();
-        // Something well clear of both sides is placed from the middle.
-        let afloat = left.min(right) > 0.15 * src.w;
-        let x = if afloat || (left - right).abs() <= 0.04 * src.w {
-            dst.cx() - w / 2.0 + (b.cx() - src.cx()) * s
-        } else if left < right {
-            dst.x + left * s
-        } else {
-            dst.right() - right * s - w
+        let x = match anchor {
+            TextAlign::Left => dst.x + (b.x - src.x) * s,
+            TextAlign::Center => dst.cx() - w / 2.0 + (b.cx() - src.cx()) * s,
+            TextAlign::Right => dst.right() - (src.right() - b.right()) * s - w,
         };
         x.clamp(dst.x, (dst.right() - w).max(dst.x))
     };
@@ -512,17 +611,15 @@ fn solve(ctx: &Ctx<'_>, region: &Region<'_>, slots: &mut [Option<Slot>]) -> bool
                     // A broken-up row keeps the alignment of the row as a whole.
                     Some(whole) => {
                         let b = blocks[i].bounds;
-                        let left = whole.x - src.x;
-                        let right = src.right() - whole.right();
-                        if (left - right).abs() <= 0.04 * src.w {
-                            align(Rect::new(src.cx() - b.w / 2.0, b.y, b.w, b.h), w)
-                        } else if left < right {
-                            align(Rect::new(whole.x, b.y, b.w, b.h), w)
-                        } else {
-                            align(Rect::new(whole.right() - b.w, b.y, b.w, b.h), w)
-                        }
+                        let anchor = natural_anchor(src, whole);
+                        let x = match anchor {
+                            TextAlign::Left => whole.x,
+                            TextAlign::Center => src.cx() - b.w / 2.0,
+                            TextAlign::Right => whole.right() - b.w,
+                        };
+                        align(Rect::new(x, b.y, b.w, b.h), anchor, w)
                     }
-                    None => align(blocks[i].bounds, w),
+                    None => align(blocks[i].bounds, anchors[i], w),
                 }
             })
             .collect();
@@ -548,20 +645,22 @@ fn solve(ctx: &Ctx<'_>, region: &Region<'_>, slots: &mut [Option<Slot>]) -> bool
             } else {
                 y + (blocks[i].bounds.y - row_top) * s
             };
-            place(
-                ctx,
-                blocks[i],
-                Rect::new(xs[n], top, p.sizes[i].w, p.sizes[i].h),
-                p.sizes[i],
-                slots,
-            );
+            let at = Rect::new(xs[n], top, p.sizes[i].w, p.sizes[i].h);
+            place(ctx, blocks[i], at, p.sizes[i], region.across, slots);
         }
         y += line.height;
     }
     ok
 }
 
-fn place(ctx: &Ctx<'_>, b: &Block, at: Rect, z: Size, slots: &mut [Option<Slot>]) {
+fn place(
+    ctx: &Ctx<'_>,
+    b: &Block,
+    at: Rect,
+    z: Size,
+    across: (f32, f32),
+    slots: &mut [Option<Slot>],
+) {
     match b.kind {
         Kind::Text | Kind::Media => {
             slots[b.members[0]] = Some(Slot {
@@ -570,6 +669,58 @@ fn place(ctx: &Ctx<'_>, b: &Block, at: Rect, z: Size, slots: &mut [Option<Slot>]
                 lines: z.lines,
                 scale: z.scale,
             });
+        }
+        Kind::Ruled { text } => {
+            let tr = ctx.bounds(text);
+            // The spacing around the text scales with the layout, not the type.
+            let k = z.spacing;
+            let x = at.x + (tr.x - b.bounds.x) * k;
+            let y = at.y + (tr.y - b.bounds.y) * k;
+            let w = (at.w - (b.bounds.w - tr.w) * k).max(1.0);
+            let h = (at.h - (b.bounds.h - tr.h) * k).max(1.0);
+            slots[text] = Some(Slot {
+                rect: Rect::new(x, y, w, h),
+                font: z.font,
+                lines: z.lines,
+                scale: z.scale,
+            });
+            for &i in b.members.iter().filter(|&&i| i != text) {
+                let rr = ctx.bounds(i);
+                let rx = if rr.cx() < tr.cx() {
+                    x - (tr.x - rr.x) * k
+                } else {
+                    x + w + (rr.x - tr.right()) * k
+                };
+                slots[i] = Some(Slot {
+                    rect: Rect::new(
+                        rx,
+                        y + (rr.y - tr.y) * k,
+                        (rr.w * k).max(1.0),
+                        (h + (rr.h - tr.h) * k).max(1.0),
+                    ),
+                    font: None,
+                    lines: None,
+                    scale: k,
+                });
+            }
+        }
+        Kind::Band { strip } => {
+            let band = ctx.bounds(strip);
+            slots[strip] = Some(Slot {
+                rect: Rect::new(across.0, at.y, across.1, at.h),
+                font: None,
+                lines: None,
+                scale: z.scale,
+            });
+            for &i in b.members.iter().filter(|&&i| i != strip) {
+                let e = ctx.el(i).rect;
+                slots[i] = Some(ctx.uniform_slot(
+                    i,
+                    at.x + (e.cx() - b.bounds.x) * z.scale,
+                    at.y + (e.cy() - band.y) * z.scale,
+                    z.scale,
+                ));
+            }
         }
         Kind::Fixed => {
             let kx = at.w / b.bounds.w.max(1.0);
@@ -596,6 +747,10 @@ pub(crate) struct Input<'a> {
     /// Where the pinned elements ended up.
     pub obstacles: &'a [Rect],
     pub hidden: &'a [(f32, f32)],
+    /// The part of the target canvas the panels leave free.
+    pub region: Rect,
+    /// Focal point, across, of a photo that fills the canvas.
+    pub backdrop: Option<f32>,
 }
 
 /// Cuts a column short where a pinned element sits above or below it.
@@ -634,14 +789,22 @@ pub(crate) fn run(
     warnings: &mut Vec<Warning>,
 ) -> Arrangement {
     let (src, dst) = (input.src, input.dst);
-    let blocks: Vec<Block> = cluster(ctx, input.items)
+    let blocks: Vec<Block> = cluster(ctx.design, input.items)
         .into_iter()
         .map(|m| make_block(ctx, m))
         .collect();
     let (visual, other): (Vec<&Block>, Vec<&Block>) = blocks.iter().partition(|b| b.visual);
     let shape = dst.w / dst.h;
-    let split =
-        shape > 1.25 && shape > 1.35 * (src.w / src.h) && !visual.is_empty() && !other.is_empty();
+    let wide = shape > 1.25 && shape > 1.35 * (src.w / src.h);
+    let split = wide && !visual.is_empty() && !other.is_empty();
+    // A low or high card over a photo moves aside instead of covering it.
+    let height = ctx.design.format.height;
+    let card = input
+        .backdrop
+        .filter(|_| wide && visual.is_empty())
+        .zip(blocks.iter().map(|b| b.bounds).reduce(|a, b| a.union(&b)))
+        .filter(|(_, u)| u.h < 0.65 * height && !(0.4 * height..=0.6 * height).contains(&u.cy()));
+    let across = (input.region.x, input.region.w);
 
     let ok = if split {
         let union = |v: &[&Block]| {
@@ -708,6 +871,7 @@ pub(crate) fn run(
                 dst: media,
                 removed: removed_for_media,
                 align: None,
+                across: (media.x, media.w),
             };
             solve(ctx, &region, slots)
         };
@@ -717,9 +881,32 @@ pub(crate) fn run(
             dst: text,
             removed: removed_for_text,
             align,
+            across: (text.x, text.w),
         };
         let b = solve(ctx, &region, slots);
         a && b
+    } else if let Some((focal, u)) = card {
+        let open = input.open;
+        let w = (u.w * ctx.base).clamp(0.4 * open.w, 0.46 * open.w);
+        let x = if focal > 0.55 {
+            open.x
+        } else {
+            open.right() - w
+        };
+        let column = carve(
+            Rect::new(x, open.y, w, open.h),
+            input.obstacles,
+            0.03 * open.h,
+        );
+        let region = Region {
+            blocks: blocks.iter().collect(),
+            src: u,
+            dst: column,
+            removed: input.hidden.to_vec(),
+            align: None,
+            across: (column.x, column.w),
+        };
+        solve(ctx, &region, slots)
     } else {
         let region = Region {
             blocks: blocks.iter().collect(),
@@ -727,6 +914,7 @@ pub(crate) fn run(
             dst,
             removed: input.hidden.to_vec(),
             align: None,
+            across,
         };
         solve(ctx, &region, slots)
     };

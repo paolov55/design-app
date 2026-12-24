@@ -177,10 +177,7 @@ fn night_owl() -> Template {
             text("Read more", "Swipe to read the three changes", 72.0, 1244.0, 700.0, Font::Serif, 34.0, amber).italic(),
             text("Page", "1 / 6", 868.0, 1250.0, 140.0, Font::Sans, 26.0, cream).right(),
         ],
-        tweaks: vec![
-            at("square", "Rule", 72.0, 719.0, 5.0, 219.0),
-            at("square", "Body", 99.0, 716.0, 770.0, 0.0),
-        ],
+        tweaks: vec![],
     }
 }
 
@@ -419,7 +416,7 @@ fn week_recap() -> Template {
         about: "Three overlapping prints with captions and a counter.",
         background: sage,
         layers,
-        tweaks: print_tweaks(),
+        tweaks: vec![],
     }
 }
 
@@ -713,39 +710,6 @@ fn quote_card() -> Template {
             at("link", "Quote", 56.0, 180.0, 900.0, 0.0),
         ],
     }
-}
-
-/// The tall pin restacks the prints so far that captions get covered.
-fn print_tweaks() -> Vec<Tweak> {
-    let mut out = Vec::new();
-    for (n, x, y, w) in [
-        (1, 60.0, 240.0, 480.0),
-        (2, 460.0, 640.0, 480.0),
-        (3, 90.0, 1062.0, 390.0),
-    ] {
-        let h = w * 1.02;
-        out.push(at("pin", &format!("Print {n}"), x, y, w, h));
-        out.push(at(
-            "pin",
-            &format!("Photo {n}"),
-            x + 20.0,
-            y + 20.0,
-            w - 40.0,
-            h - 100.0,
-        ));
-        out.push(
-            at(
-                "pin",
-                &format!("Caption {n}"),
-                x + 20.0,
-                y + h - 62.0,
-                w - 40.0,
-                0.0,
-            )
-            .size(30.0),
-        );
-    }
-    out
 }
 
 fn workshop_wide() -> Vec<Tweak> {

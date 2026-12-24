@@ -22,6 +22,9 @@ impl TandemApp {
         if dialog {
             return;
         }
+        if closes_a_menu(ctx) {
+            return;
+        }
         let mut actions = Vec::new();
         let command = Modifiers::COMMAND;
         let shift = Modifiers::SHIFT;
@@ -274,5 +277,52 @@ impl TandemApp {
                 self.editor.nudge(dx * step, dy * step);
             }
         }
+    }
+}
+
+/// Escape closes an open menu, and only that: the selection and tool stay.
+fn closes_a_menu(ctx: &egui::Context) -> bool {
+    egui::Popup::is_any_open(ctx) && ctx.input(|i| i.key_pressed(Key::Escape))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escape_is_left_to_an_open_menu() {
+        let ctx = egui::Context::default();
+        let menu = egui::Id::unique("menu");
+        let frame = |events: Vec<Event>, open: bool| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut seen = false;
+            let mut output = ctx.run_ui(input, |ui| {
+                // As in the app, shortcuts are read before the menus are drawn.
+                seen = closes_a_menu(ui.ctx());
+                let button = ui.button("File");
+                egui::Popup::menu(&button)
+                    .id(menu)
+                    .open_memory(open.then_some(egui::SetOpenCommand::Bool(true)))
+                    .show(|ui| ui.label("New"));
+            });
+            output.textures_delta.clear();
+            seen
+        };
+        let escape = || {
+            vec![Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }]
+        };
+        assert!(!frame(escape(), false));
+        frame(Vec::new(), true);
+        frame(Vec::new(), false);
+        assert!(frame(escape(), false));
     }
 }
