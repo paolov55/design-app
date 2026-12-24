@@ -164,6 +164,8 @@ pub enum AreaShape {
     Wand,
     /// Paint over what to select, with the brush's size.
     Brush,
+    /// Paint inside a subject and the selection grows to where its colours end.
+    Quick,
     /// Click a colour: everything near it, softly, as Select > Color Range.
     ColorRange,
 }
