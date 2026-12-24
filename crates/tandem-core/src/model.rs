@@ -18,6 +18,7 @@ use crate::groups::{Group, GroupId};
 use crate::guides::{Grid, Guide};
 use crate::props::{FillStyle, Overrides, Prop, Props, Rgba, Value};
 use crate::runs::{self, CharStyle, StyleRun};
+use crate::styles::TextStyle;
 use crate::swatches::Swatch;
 
 pub type FormatId = u64;
@@ -139,6 +140,8 @@ pub struct Clip {
     pub formats: Vec<Format>,
     /// The groups the layers are in, and whether all of each was copied.
     pub groups: Vec<(Group, bool)>,
+    /// The text styles the layers follow.
+    pub text_styles: Vec<TextStyle>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -162,6 +165,9 @@ pub struct Document {
     /// Colours saved by name; see `swatches`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub swatches: Vec<Swatch>,
+    /// Text styles saved by name; see `styles`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub text_styles: Vec<TextStyle>,
     next_id: u64,
 }
 
@@ -177,6 +183,7 @@ impl Default for Document {
             grid: None,
             brand: None,
             swatches: Vec::new(),
+            text_styles: Vec::new(),
             next_id: 1,
         }
     }
@@ -541,6 +548,11 @@ impl Document {
             .map(|a| (a.0.id, self.adopt_asset(&a.0)))
             .collect();
         let groups = self.adopt_groups(&clip.groups);
+        let styles: BTreeMap<u64, u64> = self
+            .adopt_text_styles(&clip.text_styles)
+            .into_iter()
+            .collect();
+        let restyle = |id: u64| styles.get(&id).copied().unwrap_or(0);
         let mut ids = Vec::new();
         for source in &clip.layers {
             let mut layer = source.clone();
@@ -558,7 +570,9 @@ impl Document {
                 }
             };
             repoint(&mut layer.shared.fill_style);
+            layer.shared.text_style = restyle(layer.shared.text_style);
             for p in layer.placements.values_mut() {
+                p.overrides.text_style = p.overrides.text_style.map(restyle);
                 if let Some(asset) = &mut p.overrides.asset {
                     remap(asset);
                 }
@@ -653,6 +667,16 @@ impl Document {
             .iter()
             .flat_map(|l| self.group_chain(l.group))
             .collect();
+        let followed = |id: u64| {
+            layers.iter().any(|l| {
+                l.shared.text_style == id
+                    || (l.placements.values()).any(|p| p.overrides.text_style == Some(id))
+            })
+        };
+        let text_styles = (self.text_styles.iter())
+            .filter(|s| followed(s.id))
+            .cloned()
+            .collect();
         let groups = self
             .groups
             .iter()
@@ -663,6 +687,7 @@ impl Document {
             })
             .collect();
         Clip {
+            text_styles,
             layers,
             assets,
             formats: self.formats.clone(),
@@ -1184,7 +1209,7 @@ fn with_aspect(r: Rect, like: Rect) -> Rect {
 /// Keeps the styles on single words right as `value` is about to be set:
 /// they move with their words when the text changes, and give way when the
 /// whole layer is made bold, italic, lined or another colour.
-fn keep_runs(layer: &mut Layer, format: FormatId, scope: Scope, value: &Value) {
+pub(crate) fn keep_runs(layer: &mut Layer, format: FormatId, scope: Scope, value: &Value) {
     let shared = layer.shared.clone();
     let Some(here) = layer
         .placements

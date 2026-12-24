@@ -6,7 +6,7 @@ use std::sync::Arc;
 use ai_bridge::model::{
     BlendMode, FormatInfo, GridInfo, GroupInfo, GuideInfo, GuidePosition, LayerInfo,
     LayerKind as AiKind, Paint, PhotoPatch, PictureInfo, PictureSource, PlacementInfo, Snapshot,
-    Style, StylePatch, SwatchInfo, TextAlign as AiAlign,
+    Style, StylePatch, SwatchInfo, TextAlign as AiAlign, TextStyleInfo,
 };
 use ai_bridge::{
     ApplyReport, Color, DesignHost, EditCommand, Exported, HostError, Rendered, Scope as AiScope,
@@ -967,6 +967,16 @@ impl DesignHost for EditorHost<'_> {
                 .map(|s| SwatchInfo {
                     id: s.id,
                     name: s.name.clone(),
+                    color: Color(s.color),
+                })
+                .collect(),
+            text_styles: (editor.doc.text_styles.iter())
+                .map(|s| TextStyleInfo {
+                    id: s.id,
+                    name: s.name.clone(),
+                    font_family: s.font_family.clone(),
+                    font_size: s.font_size,
+                    bold: s.bold,
                     color: Color(s.color),
                 })
                 .collect(),
