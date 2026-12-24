@@ -59,6 +59,7 @@ icons! {
     Eye => "eye",
     EyeOff => "eye-off",
     Brush => "brush",
+    BlobBrush => "blob-brush",
     Eraser => "eraser",
     Stamp => "stamp",
     Heal => "heal",

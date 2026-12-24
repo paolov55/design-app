@@ -14,7 +14,7 @@ mod text;
 
 use std::path::Path;
 
-use design_import::{ImportOptions, ImportedDocument, import_path};
+use design_import::{ImportOptions, ImportedDocument, import_bytes, import_path};
 use tandem_core::{Document, TextEngine};
 
 /// File extensions that can be opened or placed.
@@ -69,6 +69,9 @@ pub struct Flattened {
     /// The file's name without its extension.
     pub name: String,
     pub png: Vec<u8>,
+    /// How large the picture is in the file's own units. A small drawing is
+    /// painted with more pixels than this, so it stays sharp when enlarged.
+    pub size: (f32, f32),
     pub notes: Vec<Note>,
 }
 
@@ -84,6 +87,13 @@ fn read(path: &Path) -> Result<(ImportedDocument, String), String> {
 pub fn open(path: &Path, text: &mut TextEngine) -> Result<Opened, String> {
     let (doc, name) = read(path)?;
     convert_document(&doc, &name, text)
+}
+
+/// Reads a file already in memory, such as markup pasted from the clipboard.
+pub fn open_bytes(data: &[u8], name: &str, text: &mut TextEngine) -> Result<Opened, String> {
+    let doc =
+        import_bytes(data, Some(name), &ImportOptions::default()).map_err(|e| e.to_string())?;
+    convert_document(&doc, name, text)
 }
 
 /// Turns an already imported file into a document.
@@ -127,18 +137,25 @@ pub fn flatten_document(
 ) -> Result<Flattened, String> {
     /// Larger canvases are scaled down.
     const MAX_SIDE: f64 = 8192.0;
+    /// Small ones are painted a whole number of times larger, up to this side.
+    const SHARP_SIDE: f64 = 2048.0;
     // A flattened copy saved by the source program is exact, so nothing is lost.
     if let Some(composite) = &doc.composite
         && let Some(pixmap) = paint::pixmap_of(composite)
-        && let Some((png, _)) = convert::trim(&pixmap, (0.0, 0.0))
+        && let Some((png, area)) = convert::trim(&pixmap, (0.0, 0.0))
     {
         return Ok(Flattened {
             name,
             png,
+            size: (area.width as f32, area.height as f32),
             notes: Vec::new(),
         });
     }
-    let scale = (MAX_SIDE / doc.width.max(doc.height)).min(1.0);
+    let longest = doc.width.max(doc.height).max(1.0);
+    let scale = (SHARP_SIDE / longest)
+        .floor()
+        .max(1.0)
+        .min(MAX_SIDE / longest);
     let size = |length: f64| (length * scale).ceil().max(1.0) as u32;
     let mut pixmap = tiny_skia::Pixmap::new(size(doc.width), size(doc.height))
         .ok_or("The file is too large to place.")?;
@@ -148,10 +165,11 @@ pub fn flatten_document(
         scale,
     };
     paint::Painter { text }.layers(&doc.layers, &mut pixmap, view);
-    let (png, _) = convert::trim(&pixmap, (0.0, 0.0)).ok_or("There is nothing to see in it.")?;
+    let (png, area) = convert::trim(&pixmap, (0.0, 0.0)).ok_or("There is nothing to see in it.")?;
     Ok(Flattened {
         name,
         png,
+        size: ((area.width / scale) as f32, (area.height / scale) as f32),
         notes: Notes::from_import(doc).0,
     })
 }

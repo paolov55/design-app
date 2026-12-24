@@ -4,14 +4,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use tandem_core::align::{AlignTo, AlignX, AlignY};
+use tandem_core::align::{AlignTo, AlignX, AlignY, Spread};
 use tandem_core::outline;
 use tandem_core::photo;
 use tandem_core::render::layer_rect;
-use tandem_core::vector_tools::arrange::{Axis, distribute_spacing};
+use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::vector_tools::paint::Color;
-use tandem_core::vector_tools::{self, Affine, Point, Rect as PathRect};
+use tandem_core::vector_tools::{self, Affine, Point};
 use tandem_core::{
     Asset, Clip, Command, Document, FillStyle, FormatId, Gradient, GradientKind, GroupId, History,
     LayerId, LayerKind, PathOp, Pattern, Props, Rect, Rgba, Scope, Target, TextEngine, Trace,
@@ -36,6 +36,8 @@ pub enum Tool {
     Brush,
     /// Rubs a picture out, without losing its pixels.
     Eraser,
+    /// Paints filled shapes that run into each other.
+    BlobBrush,
     /// Paints a copy of another part of the picture.
     Clone,
     /// Repairs blemishes, smudges and red eyes.
@@ -997,6 +999,33 @@ impl Editor {
         self.selection.retain(|id| self.doc.layer(*id).is_some());
     }
 
+    /// The Blob Brush, in its own colour. It joins shapes of that colour that
+    /// it touches: among the selected ones, or with nothing selected any.
+    pub fn blob(&mut self, points: Vec<(f32, f32)>) {
+        let selected = !self.selection.is_empty();
+        let ids = if selected {
+            self.reshapable_selection()
+        } else {
+            self.doc.layers.iter().map(|l| l.id).collect()
+        };
+        let [r, g, b] = self.brush.blob;
+        let made = self.run_step([Command::Blob {
+            ids,
+            points,
+            width: self.brush.size,
+            color: [r, g, b, 255],
+        }]);
+        // With nothing selected it stays so, for the next stroke to join any.
+        if selected {
+            self.selection.retain(|id| self.doc.layer(*id).is_some());
+            for id in made {
+                if !self.selection.contains(&id) {
+                    self.selection.push(id);
+                }
+            }
+        }
+    }
+
     /// Shape Builder on the selected shapes, along a drag over the active
     /// format. The shapes stay selected, ready for the next drag.
     pub fn shape_build(&mut self, points: Vec<(f32, f32)>, erase: bool) {
@@ -1048,39 +1077,18 @@ impl Editor {
         }
     }
 
-    /// Makes the gaps between the selected layers equal; the outer two stay.
+    /// Makes the gaps between the selected layers equal, in every format from
+    /// where they sit there; the outer two stay.
     pub fn distribute(&mut self, axis: Axis) {
-        let units = self.doc.units(&self.selection, self.entered);
-        let mut shown = self.unit_boxes(units);
-        shown.retain(|(unit, _)| !unit.is_empty());
-        if shown.len() < 3 {
-            self.say("Select three or more layers or groups to space them evenly.");
-            return;
-        }
-        let boxes: Vec<PathRect> = shown
-            .iter()
-            .map(|(_, r)| {
-                PathRect::new(
-                    f64::from(r.x),
-                    f64::from(r.y),
-                    f64::from(r.right()),
-                    f64::from(r.bottom()),
-                )
-            })
-            .collect();
-        let moves = distribute_spacing(&boxes, axis, None, None);
-        let commands: Vec<Command> = shown
-            .iter()
-            .zip(moves)
-            .flat_map(|((unit, _), by)| {
-                unit.iter().map(move |id| Command::Translate {
-                    id: *id,
-                    dx: by.x as f32,
-                    dy: by.y as f32,
-                })
-            })
-            .collect();
-        self.run_step(commands);
+        let axis = match axis {
+            Axis::Horizontal => Spread::Horizontal,
+            Axis::Vertical => Spread::Vertical,
+        };
+        self.run_step([Command::Distribute {
+            ids: self.selection.clone(),
+            axis,
+            within: self.entered,
+        }]);
     }
 
     /// Mirrors the selected paths about their own centres.
@@ -1141,6 +1149,67 @@ impl Editor {
         }
     }
 
+    /// The selected layer, if a picture placed now would go into it: a single
+    /// unlocked shape that shows in the active format and, when `at` is given
+    /// (pixels of that format), has it inside its box.
+    pub fn frame_for(&self, at: Option<(f32, f32)>) -> Option<LayerId> {
+        let [id] = self.selection[..] else {
+            return None;
+        };
+        let layer = self.doc.layer(id)?;
+        let placed = layer.placements.get(&self.active)?;
+        let shape = matches!(
+            layer.kind,
+            LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path
+        );
+        if !shape || layer.clipped || layer.locked || !layer.props(self.active).visible {
+            return None;
+        }
+        if let Some((x, y)) = at {
+            // The point as the unturned box sees it.
+            let r = placed.rect;
+            let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+            let (sin, cos) = (-placed.rotation).to_radians().sin_cos();
+            let (dx, dy) = (x - cx, y - cy);
+            let (u, v) = (dx * cos - dy * sin, dx * sin + dy * cos);
+            if u.abs() > r.w / 2.0 || v.abs() > r.h / 2.0 {
+                return None;
+            }
+        }
+        Some(id)
+    }
+
+    /// Places an image inside a shape, which crops it in every format.
+    pub fn fill_frame(
+        &mut self,
+        frame: LayerId,
+        name: &str,
+        data: Vec<u8>,
+    ) -> Result<LayerId, String> {
+        let asset = Arc::new(Asset::decode(name, data)?);
+        let shape = self.doc.layer(frame).map(|l| l.name.clone());
+        let title = Path::new(name)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned());
+        self.commit();
+        let target = self.target();
+        let created = self.change(|doc, _| {
+            Command::FillShape {
+                id: frame,
+                asset,
+                name: title,
+            }
+            .apply(doc, target)
+        })?;
+        self.commit();
+        let id = *created.first().ok_or("The image was not added")?;
+        self.selection = vec![id];
+        if let Some(shape) = shape {
+            self.say(format!("Placed inside {shape}. Undo to take it out."));
+        }
+        Ok(id)
+    }
+
     /// Places an image in the active format, centred on `center` if given.
     pub fn add_image(
         &mut self,
@@ -1148,14 +1217,26 @@ impl Editor {
         data: Vec<u8>,
         center: Option<(f32, f32)>,
     ) -> Result<LayerId, String> {
+        self.add_image_sized(name, data, center, None)
+    }
+
+    /// Like [`Self::add_image`], for a picture whose own size is not its number
+    /// of pixels, such as a drawing painted large to stay sharp.
+    pub fn add_image_sized(
+        &mut self,
+        name: &str,
+        data: Vec<u8>,
+        center: Option<(f32, f32)>,
+        size: Option<(f32, f32)>,
+    ) -> Result<LayerId, String> {
         let asset = Asset::decode(name, data)?;
-        let (iw, ih) = (asset.width() as f32, asset.height() as f32);
+        let (iw, ih) = size.unwrap_or((asset.width() as f32, asset.height() as f32));
         let Some(format) = self.doc.format(self.active) else {
             return Err("No format selected".into());
         };
         let (fw, fh) = format.size();
         let fit = (fw * 0.8 / iw).min(fh * 0.8 / ih).min(1.0);
-        let (w, h) = ((iw * fit).round(), (ih * fit).round());
+        let (w, h) = ((iw * fit).round().max(1.0), (ih * fit).round().max(1.0));
         let (cx, cy) = center.unwrap_or((fw / 2.0, fh / 2.0));
         let rect = Rect::new((cx - w / 2.0).round(), (cy - h / 2.0).round(), w, h);
         let title = Path::new(name)
@@ -1277,6 +1358,39 @@ impl Editor {
         self.selection = self.run_step([Command::Paste {
             clip: Box::new(clip),
             offset,
+        }]);
+    }
+
+    /// Adds the layers of another design to the active format, centred, at
+    /// their own size where that fits. Other formats get their own layout.
+    pub fn paste_design(&mut self, design: &Document) {
+        let (Some(into), Some(from)) = (
+            self.doc.format(self.active).cloned(),
+            design.formats.first(),
+        ) else {
+            return;
+        };
+        let ids: Vec<_> = design.layers.iter().map(|l| l.id).collect();
+        let mut clip = design.copy(&ids);
+        let ((fw, fh), (w, h)) = (into.size(), from.size());
+        let k = (fw / w).min(fh / h).min(1.0);
+        let (dx, dy) = ((fw - w * k) / 2.0, (fh - h * k) / 2.0);
+        for layer in &mut clip.layers {
+            let Some(mut placed) = layer.placements.remove(&from.id) else {
+                continue;
+            };
+            let r = placed.rect;
+            placed.rect = Rect::new(r.x * k + dx, r.y * k + dy, r.w * k, r.h * k);
+            placed.scale *= k;
+            placed.custom = false;
+            layer.placements.clear();
+            layer.placements.insert(into.id, placed);
+            layer.home = into.id;
+        }
+        clip.formats = vec![into];
+        self.selection = self.run_step([Command::Paste {
+            clip: Box::new(clip),
+            offset: 0.0,
         }]);
     }
 
@@ -1474,22 +1588,43 @@ impl Editor {
         self.run_step(ids.into_iter().map(|id| Command::ApplyToAll { id }));
     }
 
-    /// The box around each of `units` in the active format, with the layers of
-    /// it that may move. A unit that is locked throughout is left with none.
-    fn unit_boxes(&mut self, units: Vec<Vec<LayerId>>) -> Vec<(Vec<LayerId>, Rect)> {
-        let format = self.active;
-        let mut boxes = Vec::new();
-        for mut unit in units {
-            let shown = unit
-                .iter()
-                .filter_map(|id| self.bounds(*id, format))
-                .reduce(|a, b| a.union(&b));
-            unit.retain(|id| self.doc.layer(*id).is_some_and(|l| !l.locked));
-            if let Some(shown) = shown {
-                boxes.push((unit, shown));
+    /// Near-black or white, whichever reads better over what the active format
+    /// shows inside `area`.
+    pub fn ink_for(&mut self, area: Rect) -> [u8; 4] {
+        const DARK: [u8; 4] = [20, 20, 20, 255];
+        const LIGHT: [u8; 4] = [255, 255, 255, 255];
+        let Some(format) = self.doc.format(self.active) else {
+            return DARK;
+        };
+        let (width, height) = format.size();
+        // A small copy is enough to tell light from dark.
+        let factor = (200.0 / width.max(height)).min(1.0);
+        let Some(picture) =
+            tandem_core::render::render_format(&self.doc, self.active, &mut self.text, factor)
+        else {
+            return DARK;
+        };
+        let span = |from: f32, to: f32, limit: u32| {
+            let from = (from * factor).floor().clamp(0.0, limit as f32 - 1.0) as u32;
+            let to = (to * factor).ceil().clamp(0.0, limit as f32) as u32;
+            from..to.max(from + 1)
+        };
+        let mut total = 0.0;
+        let mut count = 0.0;
+        for y in span(area.y, area.bottom(), picture.height()) {
+            for x in span(area.x, area.right(), picture.width()) {
+                if let Some(p) = picture.pixel(x, y) {
+                    // Premultiplied, so a see-through pixel counts as white.
+                    let light = 0.2126 * f32::from(p.red())
+                        + 0.7152 * f32::from(p.green())
+                        + 0.0722 * f32::from(p.blue());
+                    total += light + f32::from(255 - p.alpha());
+                    count += 1.0;
+                }
             }
         }
-        boxes
+        // The level where white and near-black contrast about equally.
+        if total < 115.0 * count { LIGHT } else { DARK }
     }
 
     /// Aligns to the format with one layer or group selected, else to the
@@ -1703,6 +1838,70 @@ fn path_hit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pasted_design_lands_centred_in_the_active_format() {
+        let mut design = Document::new_social();
+        design.formats.truncate(1);
+        design.formats[0].id = 900;
+        (design.formats[0].width, design.formats[0].height) = (200, 100);
+        let mut from = Editor::new(design, TextEngine::bundled_only());
+        let rect = Rect::new(20.0, 20.0, 40.0, 40.0);
+        from.add_layer(LayerKind::Rect, rect, Props::default());
+
+        let mut e = editor();
+        e.paste_design(&from.doc);
+        let [id] = e.selection[..] else {
+            panic!("one layer pasted");
+        };
+        let layer = e.doc.layer(id).unwrap();
+        let (w, h) = e.doc.format(e.active).unwrap().size();
+        let placed = layer.placements[&e.active].rect;
+        assert_eq!(
+            (placed.x, placed.y),
+            ((w - 200.0) / 2.0 + 20.0, (h - 100.0) / 2.0 + 20.0)
+        );
+        // Every format has it.
+        assert_eq!(layer.placements.len(), e.doc.formats.len());
+    }
+
+    #[test]
+    fn a_drawing_painted_large_is_placed_at_its_own_size() {
+        let mut e = editor();
+        let png = tiny_skia::Pixmap::new(40, 20)
+            .unwrap()
+            .encode_png()
+            .unwrap();
+        let size = Some((8.0, 4.0));
+        let id = e.add_image_sized("logo.svg", png, None, size).unwrap();
+        let rect = e.doc.layer(id).unwrap().placements[&e.active].rect;
+        assert_eq!((rect.w, rect.h), (8.0, 4.0));
+    }
+
+    #[test]
+    fn a_picture_placed_on_a_selected_shape_fills_it_in_every_format() {
+        let mut e = editor();
+        let shape = rect(&mut e);
+        e.selection = vec![shape];
+        let picture = || tiny_skia::Pixmap::new(4, 4).unwrap().encode_png().unwrap();
+        let frame = e.frame_for(None).unwrap();
+        let id = e.fill_frame(frame, "Photo.png", picture()).unwrap();
+        let (shape_layer, filled) = (e.doc.layer(shape).unwrap(), e.doc.layer(id).unwrap());
+        assert!(filled.clipped);
+        for f in &e.doc.formats {
+            assert_eq!(
+                filled.placements[&f.id].rect,
+                shape_layer.placements[&f.id].rect
+            );
+        }
+        // Placing again on the same shape swaps the picture.
+        e.selection = vec![shape];
+        assert_eq!(e.fill_frame(shape, "Other.png", picture()).unwrap(), id);
+        assert_eq!(e.doc.layers.len(), 2);
+        // Elsewhere than on the shape, a dropped picture stands on its own.
+        e.selection = vec![shape];
+        assert_eq!(e.frame_for(Some((-500.0, -500.0))), None);
+    }
 
     fn editor() -> Editor {
         Editor::new(Document::new_social(), TextEngine::bundled_only())
@@ -2195,5 +2394,21 @@ mod tests {
         editor.commit();
         assert_eq!(editor.hit(feed, cx, cy), Some(below));
         assert_eq!(editor.hit(feed, 5.0, 5.0), None);
+    }
+
+    #[test]
+    fn new_text_contrasts_with_what_is_behind_it() {
+        let mut e = editor();
+        let spot = Rect::new(100.0, 100.0, 300.0, 100.0);
+        assert_eq!(e.ink_for(spot), [20, 20, 20, 255]);
+        let dark = Props {
+            fill: [20, 60, 50, 255],
+            ..Props::default()
+        };
+        e.add_layer(LayerKind::Rect, Rect::new(0.0, 0.0, 600.0, 600.0), dark)
+            .unwrap();
+        assert_eq!(e.ink_for(spot), [255, 255, 255, 255]);
+        let below = Rect::new(100.0, 900.0, 300.0, 100.0);
+        assert_eq!(e.ink_for(below), [20, 20, 20, 255]);
     }
 }

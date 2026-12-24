@@ -69,7 +69,7 @@ pub fn context_bar(
         // With a brush in hand, the layer's own settings would read as the brush's.
         if matches!(
             editor.tool,
-            Tool::Brush | Tool::Eraser | Tool::Clone | Tool::Heal
+            Tool::Brush | Tool::Eraser | Tool::BlobBrush | Tool::Clone | Tool::Heal
         ) {
             return;
         }
@@ -102,6 +102,7 @@ pub fn context_bar(
                 Tool::Clone | Tool::Heal => "Drag on a picture. [ and ] change the size.",
                 Tool::Knife => "Drag across a shape to cut it. Shift for a straight cut.",
                 Tool::ShapeBuilder => "Drag across shapes to merge them. Alt erases.",
+                Tool::BlobBrush => "Drag to paint a filled shape.",
                 Tool::Gradient => {
                     "Select layers, then drag across them. Shift for 45 degree steps."
                 }
@@ -176,7 +177,10 @@ fn area_settings(ui: &mut egui::Ui, editor: &mut Editor) {
 /// What the brush, eraser, clone stamp and healing tools paint with.
 fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
     let tool = editor.tool;
-    if !matches!(tool, Tool::Brush | Tool::Eraser | Tool::Clone | Tool::Heal) {
+    if !matches!(
+        tool,
+        Tool::Brush | Tool::Eraser | Tool::BlobBrush | Tool::Clone | Tool::Heal
+    ) {
         return;
     }
     if tool == Tool::Heal {
@@ -189,12 +193,16 @@ fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
             ui.selectable_value(&mut editor.brush.heal, kind, label);
         }
     }
-    // On shapes the eraser cuts clean, so only its size counts.
-    let shapes = tool == Tool::Eraser && !editor.reshapable_selection().is_empty();
+    // Shapes are cut and painted clean, so only the size counts.
+    let shapes = tool == Tool::BlobBrush
+        || tool == Tool::Eraser && !editor.reshapable_selection().is_empty();
     let copies = editor.copies();
     let brush = &mut editor.brush;
     if tool == Tool::Brush {
         ui.color_edit_button_srgb(&mut brush.color);
+    }
+    if tool == Tool::BlobBrush {
+        ui.color_edit_button_srgb(&mut brush.blob);
     }
     number(ui, "Size", &mut brush.size, 1.0..=2000.0, 1.0, "");
     if shapes {

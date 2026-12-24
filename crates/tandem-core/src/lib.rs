@@ -27,7 +27,7 @@ pub mod text;
 pub mod textpath;
 pub mod trace;
 
-pub use align::{AlignTo, AlignX, AlignY, Alignment};
+pub use align::{AlignTo, AlignX, AlignY, Alignment, Spread};
 pub use asset::Asset;
 pub use command::{Command, Target};
 pub use geom::{Rect, turn, wrap_degrees};

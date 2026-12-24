@@ -624,7 +624,7 @@ impl Batch<'_> {
                     command,
                     Command::AddFormat { .. } | Command::DuplicateFormat { .. }
                 );
-                if let Command::Align { ids, .. } = &command
+                if let Command::Align { ids, .. } | Command::Distribute { ids, .. } = &command
                     && *scope == AiScope::All
                 {
                     self.note_kept_positions(ids, *format);

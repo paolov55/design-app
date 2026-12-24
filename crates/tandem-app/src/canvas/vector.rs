@@ -55,6 +55,11 @@ pub(super) enum Gesture {
         format: FormatId,
         points: Vec<Point>,
     },
+    /// A Blob Brush stroke.
+    Blob {
+        format: FormatId,
+        points: Vec<Point>,
+    },
     /// A Gradient tool drag.
     Gradient {
         format: FormatId,
@@ -135,6 +140,28 @@ impl Canvas {
                     .map_or(editor.active, |(format, ..)| format);
                 editor.active = format;
                 self.vector.gesture = Gesture::Erase {
+                    format,
+                    points: vec![self.point_in(&editor.doc, format, pos)],
+                };
+                self.drag = Drag::Vector;
+            }
+            Tool::BlobBrush => {
+                let under = self.format_at(&editor.doc, pos);
+                if modifiers.alt {
+                    // As with other brushes, Alt picks up the colour.
+                    let hit = under.and_then(|(format, x, y)| {
+                        let id = editor.hit(format, x, y)?;
+                        Some(editor.doc.layer(id)?.props(format).fill)
+                    });
+                    if let Some([r, g, b, _]) = hit {
+                        editor.brush.blob = [r, g, b];
+                    }
+                    return;
+                }
+                // Like the eraser, a stroke may start outside the format.
+                let format = under.map_or(editor.active, |(format, ..)| format);
+                editor.active = format;
+                self.vector.gesture = Gesture::Blob {
                     format,
                     points: vec![self.point_in(&editor.doc, format, pos)],
                 };
@@ -294,7 +321,8 @@ impl Canvas {
             }
             Gesture::Pencil { format, points }
             | Gesture::Knife { format, points }
-            | Gesture::Erase { format, points } => {
+            | Gesture::Erase { format, points }
+            | Gesture::Blob { format, points } => {
                 let p = self.point_in(&editor.doc, *format, pos);
                 let step = f64::from(1.0 / self.zoom);
                 if points.last().is_none_or(|last| last.distance(p) >= step) {
@@ -344,6 +372,11 @@ impl Canvas {
                 editor.active = format;
                 let points = points.iter().map(|p| (p.x as f32, p.y as f32));
                 editor.erase_shapes(points.collect());
+            }
+            Gesture::Blob { format, points } => {
+                editor.active = format;
+                let points = points.iter().map(|p| (p.x as f32, p.y as f32));
+                editor.blob(points.collect());
             }
             // Applied as it was dragged.
             Gesture::Gradient { format, start } => {
@@ -548,6 +581,22 @@ impl Canvas {
                         painter.circle_filled(end, radius, tint);
                     }
                     painter.add(egui::Shape::line(line, Stroke::new(radius * 2.0, tint)));
+                }
+            }
+            Gesture::Blob { format, points } => {
+                if let Some(board) = self.board(&editor.doc, *format) {
+                    let line: Vec<Pos2> = points
+                        .iter()
+                        .map(|p| self.point_on_screen(board, *p))
+                        .collect();
+                    let radius = editor.brush.size * self.zoom / 2.0;
+                    let [r, g, b] = editor.brush.blob;
+                    let paint = Color32::from_rgb(r, g, b);
+                    // Round ends and bends, as the finished shape has.
+                    for &at in &line {
+                        painter.circle_filled(at, radius, paint);
+                    }
+                    painter.add(egui::Shape::line(line, Stroke::new(radius * 2.0, paint)));
                 }
             }
             Gesture::Gradient { start, .. } => {
@@ -838,6 +887,30 @@ mod tests {
         assert_eq!(w.editor.selection, [w.editor.doc.layers[0].id]);
         w.editor.undo();
         assert_eq!(w.editor.doc.layers.len(), 2);
+    }
+
+    #[test]
+    fn the_eraser_reaches_a_shape_under_a_bare_paint_layer() {
+        let mut w = Window::new(Tool::Rect);
+        w.drag((200.0, 300.0), (600.0, 700.0));
+        w.editor.commit();
+        let id = w.editor.selection[0];
+        w.editor.add_paint_layer().unwrap();
+        w.editor.selection.clear();
+        w.editor.tool = Tool::Eraser;
+        w.editor.brush.size = 60.0;
+        w.time += 1.0;
+        w.drag((400.0, 500.0), (700.0, 500.0));
+        assert_eq!(w.editor.doc.layer(id).unwrap().kind, LayerKind::Path);
+    }
+
+    #[test]
+    fn a_blob_brush_drag_paints_a_shape() {
+        let mut w = Window::new(Tool::BlobBrush);
+        w.drag((200.0, 300.0), (600.0, 300.0));
+        assert_eq!(w.editor.doc.layers.len(), 1);
+        assert_eq!(w.editor.doc.layers[0].kind, LayerKind::Path);
+        assert!(w.editor.selection.is_empty());
     }
 
     #[test]

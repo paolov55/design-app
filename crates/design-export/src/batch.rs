@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use crate::error::ExportError;
 use crate::image_export::{ImageSettings, encode_image};
 use crate::naming::{self, NameValues, Taken};
-use crate::pdf::{PdfSettings, to_pdf};
+use crate::pdf::{Page, PdfSettings, pages_to_pdf};
 use crate::psd::{LayeredImage, PsdSettings, to_psd};
 use crate::raster::{Raster, check_size};
 use crate::report::{Note, NoteKind, Notes, Severity};
@@ -199,6 +199,12 @@ pub struct ExportRequest {
     /// Text for `{date}`; the caller chooses the form and time zone.
     #[cfg_attr(feature = "serde", serde(default))]
     pub date: String,
+    /// Cuts formats that are a whole number of these wide (two or more) into
+    /// that many slides of a carousel, side by side. In pixels of the design,
+    /// so scales cut in the same places. Pictures become one file a slide and
+    /// PDF files get one page a slide; SVG and PSD keep the whole format.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub slide_width: Option<u32>,
 }
 
 #[cfg(feature = "serde")]
@@ -214,6 +220,7 @@ impl ExportRequest {
             name_pattern: naming::DEFAULT_PATTERN.into(),
             on_existing: OnExisting::KeepBoth,
             date: String::new(),
+            slide_width: None,
         }
     }
 }
@@ -231,6 +238,32 @@ pub struct PlannedFile {
     pub width: u32,
     pub height: u32,
     pub scale: f32,
+    /// Set when the file is one slide of a wider format.
+    pub slide: Option<Slide>,
+}
+
+/// Which part of a wider picture a file holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Slide {
+    /// Counted from zero, left to right.
+    pub index: u32,
+    pub count: u32,
+    /// Width in pixels of the whole picture this is cut from.
+    pub full_width: u32,
+}
+
+/// How many slides a format `width` pixels wide is cut into.
+pub fn slide_count(width: u32, slide_width: u32) -> u32 {
+    match width.checked_div(slide_width) {
+        Some(count) if count >= 2 && width.is_multiple_of(slide_width) => count,
+        _ => 1,
+    }
+}
+
+/// The first column of a slide and the one after its last.
+fn slide_edges(width: u32, index: u32, count: u32) -> (u32, u32) {
+    let edge = |i: u32| (u64::from(width) * u64::from(i) / u64::from(count)) as u32;
+    (edge(index), edge(index + 1))
 }
 
 /// The files a request would produce, for the export dialog. Names that clash
@@ -273,16 +306,25 @@ fn plan_in(
             date: &request.date,
             extension,
         };
+        // The width of a format's PDF page.
+        let page_width = |board: &Artboard<'_>| {
+            board.width
+                / request
+                    .slide_width
+                    .map_or(1, |s| slide_count(board.width, s))
+        };
         if let Output::Pdf(PdfSettings { combine: true, .. }) = spec.output {
             let first = &artboards[0];
-            let path = claim(spec, values("all", first.width, first.height, 1.0, 1))?;
+            let width = page_width(first);
+            let path = claim(spec, values("all", width, first.height, 1.0, 1))?;
             files.push(PlannedFile {
                 path,
                 artboards: (0..artboards.len()).collect(),
                 output: o,
-                width: first.width,
+                width,
                 height: first.height,
                 scale: 1.0,
+                slide: None,
             });
             continue;
         }
@@ -291,20 +333,43 @@ fn plan_in(
             _ => &[Scale::Factor(1.0)],
         };
         for (i, board) in artboards.iter().enumerate() {
+            let count = match (&spec.output, request.slide_width) {
+                (Output::Image(_), Some(slide)) => slide_count(board.width, slide),
+                _ => 1,
+            };
             for scale in scales {
                 let size = scale.size_for(board.width, board.height)?;
-                let path = claim(
-                    spec,
-                    values(&board.name, size.width, size.height, size.scale, i + 1),
-                )?;
-                files.push(PlannedFile {
-                    path,
-                    artboards: vec![i],
-                    output: o,
-                    width: size.width,
-                    height: size.height,
-                    scale: size.scale,
-                });
+                for index in 0..count {
+                    let (left, mut right) = slide_edges(size.width, index, count);
+                    if let Output::Pdf(_) = spec.output {
+                        right = page_width(board);
+                    }
+                    let slide = (count > 1).then_some(Slide {
+                        index,
+                        count,
+                        full_width: size.width,
+                    });
+                    let name = match slide {
+                        Some(_) => format!("{} {}", board.name, index + 1),
+                        None => board.name.clone(),
+                    };
+                    // A slide's name is made here, so it does not live as long
+                    // as the other names.
+                    let named = NameValues {
+                        format: &name,
+                        ..values("", right - left, size.height, size.scale, i + 1)
+                    };
+                    let path = claim(spec, named)?;
+                    files.push(PlannedFile {
+                        path,
+                        artboards: vec![i],
+                        output: o,
+                        width: right - left,
+                        height: size.height,
+                        scale: size.scale,
+                        slide,
+                    });
+                }
             }
         }
     }
@@ -415,6 +480,8 @@ fn make(
     match &request.outputs[file.output].output {
         Output::Image(settings) => {
             let mut notes = Notes::default();
+            // A slide is cut from the whole picture, drawn at this scale.
+            let width = file.slide.map_or(file.width, |s| s.full_width);
             let raster = match &board.pixels {
                 None => {
                     return Err(ExportError::Invalid(format!(
@@ -425,7 +492,7 @@ fn make(
                 Some(PixelSource::Render(render)) => {
                     let size = RenderSize {
                         scale: file.scale,
-                        width: file.width,
+                        width,
                         height: file.height,
                     };
                     let raster = render(size).map_err(ExportError::Render)?;
@@ -444,7 +511,7 @@ fn make(
                     }
                 }
                 Some(PixelSource::Ready(raster)) => {
-                    if file.width > raster.width() + 1 || file.height > raster.height() + 1 {
+                    if width > raster.width() + 1 || file.height > raster.height() + 1 {
                         notes.changed(
                             NoteKind::Resolution,
                             None,
@@ -455,8 +522,15 @@ fn make(
                             ),
                         );
                     }
-                    raster.resized(file.width, file.height)?
+                    raster.resized(width, file.height)?
                 }
+            };
+            let raster = match file.slide {
+                Some(slide) => {
+                    let (left, right) = slide_edges(width, slide.index, slide.count);
+                    raster.columns(left, right - left)?
+                }
+                None => raster,
             };
             let encoded = encode_image(&raster, settings)?;
             notes.0.extend(encoded.notes);
@@ -477,8 +551,19 @@ fn make(
                 .iter()
                 .map(|i| scene_of(&artboards[*i]))
                 .collect::<Result<Vec<_>, _>>()?;
-            let scenes: Vec<&Scene> = scenes.iter().map(Arc::as_ref).collect();
-            let pdf = to_pdf(&scenes, &request.document_name, settings)?;
+            let mut pages = Vec::new();
+            for (scene, &i) in scenes.iter().zip(&file.artboards) {
+                let count = request
+                    .slide_width
+                    .map_or(1, |s| slide_count(artboards[i].width, s));
+                let width = scene.width / count as f32;
+                pages.extend((0..count).map(|slide| Page {
+                    scene: scene.as_ref(),
+                    left: slide as f32 * width,
+                    width,
+                }));
+            }
+            let pdf = pages_to_pdf(&pages, &request.document_name, settings)?;
             Ok(Made {
                 bytes: pdf.bytes,
                 quality: None,

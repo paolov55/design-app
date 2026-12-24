@@ -81,6 +81,25 @@ impl Raster {
         &self.data
     }
 
+    /// The strip `width` pixels wide that starts at column `left`.
+    pub fn columns(&self, left: u32, width: u32) -> Result<Raster, ExportError> {
+        if left.saturating_add(width) > self.width {
+            return Err(ExportError::Invalid(format!(
+                "columns {left} to {} are outside a picture {} px wide",
+                u64::from(left) + u64::from(width),
+                self.width
+            )));
+        }
+        let (from, len) = (left as usize * 4, width as usize * 4);
+        let data = self
+            .data
+            .chunks_exact(self.width as usize * 4)
+            .flat_map(|row| &row[from..from + len])
+            .copied()
+            .collect();
+        Raster::from_rgba8(width, self.height, data)
+    }
+
     pub fn has_transparency(&self) -> bool {
         self.data.chunks_exact(4).any(|p| p[3] != 255)
     }

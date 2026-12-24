@@ -27,6 +27,8 @@ pub(super) fn can_import(path: &Path) -> bool {
 pub(super) enum Imported {
     Design(Opened),
     Picture(Flattened),
+    /// Layers to add to the design that is open.
+    Pasted(Opened),
 }
 
 pub(super) struct Importing {
@@ -62,6 +64,14 @@ impl TandemApp {
         });
     }
 
+    /// Adds SVG markup from the clipboard, as design tools copy it, to the
+    /// active format as editable layers.
+    pub(super) fn paste_svg(&mut self, ctx: &egui::Context, markup: String) {
+        self.read_in_background(ctx, "Pasted SVG".into(), None, move |text| {
+            tandem_import::open_bytes(markup.as_bytes(), "Pasted SVG", text).map(Imported::Pasted)
+        });
+    }
+
     fn start_import(
         &mut self,
         ctx: &egui::Context,
@@ -69,11 +79,21 @@ impl TandemApp {
         at: Option<(FormatId, f32, f32)>,
         read: fn(&Path, &mut TextEngine) -> Result<Imported, String>,
     ) {
-        let (send, result) = channel();
         let file = files::file_name(&path);
+        self.read_in_background(ctx, file, at, move |text| read(&path, text));
+    }
+
+    fn read_in_background(
+        &mut self,
+        ctx: &egui::Context,
+        file: String,
+        at: Option<(FormatId, f32, f32)>,
+        read: impl FnOnce(&mut TextEngine) -> Result<Imported, String> + Send + 'static,
+    ) {
+        let (send, result) = channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let outcome = read(&path, &mut TextEngine::new());
+            let outcome = read(&mut TextEngine::new());
             // Nobody is listening if the user cancelled.
             let _ = send.send(outcome);
             ctx.request_repaint();
@@ -101,7 +121,15 @@ impl TandemApp {
                     .file_stem()
                     .map(|s| s.to_string_lossy().into_owned());
                 self.canvas.reset();
-                opened.notes
+                self.check_fonts();
+                without_font_notes(opened.notes)
+            }
+            Ok(Imported::Pasted(opened)) => {
+                self.canvas.finish_text_editing(&mut self.editor);
+                self.editor.paste_design(&opened.document);
+                self.editor.tool = Tool::Move;
+                self.check_fonts();
+                without_font_notes(opened.notes)
             }
             Ok(Imported::Picture(picture)) => {
                 if let Some((format, ..)) = at
@@ -109,9 +137,15 @@ impl TandemApp {
                 {
                     self.editor.active = format;
                 }
-                let placed =
-                    self.editor
-                        .add_image(&picture.name, picture.png, at.map(|(_, x, y)| (x, y)));
+                let at = at.map(|(_, x, y)| (x, y));
+                let placed = match self.editor.frame_for(at) {
+                    Some(frame) => self.editor.fill_frame(frame, &picture.name, picture.png),
+                    None => {
+                        let size = Some(picture.size);
+                        self.editor
+                            .add_image_sized(&picture.name, picture.png, at, size)
+                    }
+                };
                 if let Err(error) = placed {
                     self.editor.say(format!("Could not place {file}: {error}"));
                     return;
@@ -175,6 +209,15 @@ impl TandemApp {
             self.import_notes = None;
         }
     }
+}
+
+/// Missing fonts get a dialog of their own, where they can be replaced.
+fn without_font_notes(mut notes: Vec<Note>) -> Vec<Note> {
+    notes.retain(|n| {
+        !n.message
+            .contains("is not installed, so another one is used")
+    });
+    notes
 }
 
 /// The first few names, and how many more there are.

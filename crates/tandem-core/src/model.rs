@@ -5,13 +5,13 @@
 //!   placement together with every placement that has not been customised.
 //! * `Scope::Format` writes only the touched format, as an override.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use raster_tools::{EditStack, Step};
 use serde::{Deserialize, Serialize};
 
-use crate::adapt::{Laid, adapt, layout, unit};
+use crate::adapt::{Laid, Part, adapt, adapt_together, layout, unit};
 use crate::asset::{Asset, AssetRef};
 use crate::geom::{Rect, wrap_degrees};
 use crate::groups::{Group, GroupId};
@@ -321,9 +321,33 @@ impl Document {
         format.width = width.clamp(16, 16_000);
         format.height = height.clamp(16, 16_000);
         let new = format.size();
-        for layer in &mut self.layers {
-            if let Some(p) = layer.placements.get_mut(&id) {
-                let (rect, ratio) = adapt(p.rect, old, new);
+        // Hidden layers move too, but tie nothing together.
+        let (shown, hidden): (Vec<_>, Vec<_>) = self
+            .layers
+            .iter()
+            .enumerate()
+            .filter_map(|(i, l)| {
+                let rect = l.placements.get(&id)?.rect;
+                Some((i, rect, l.props(id).visible))
+            })
+            .partition(|(_, _, visible)| *visible);
+        let parts: Vec<_> = shown
+            .iter()
+            .map(|&(i, rect, _)| {
+                let layer = &self.layers[i];
+                Part {
+                    rect,
+                    group: self.group_chain(layer.group).first().copied(),
+                    text: layer.kind == LayerKind::Text,
+                }
+            })
+            .collect();
+        let (moved, ratio) = adapt_together(&parts, old, new);
+        let hidden = hidden
+            .iter()
+            .map(|&(i, rect, _)| (i, adapt(rect, old, new).0));
+        for (i, rect) in shown.iter().map(|s| s.0).zip(moved).chain(hidden) {
+            if let Some(p) = self.layers[i].placements.get_mut(&id) {
                 p.rect = rect;
                 p.scale *= ratio;
             }
@@ -438,7 +462,15 @@ impl Document {
         mut props: Props,
     ) -> LayerId {
         let id = self.take_id();
-        let number = self.layers.iter().filter(|l| l.kind == kind).count() + 1;
+        // One past the highest in use, so that no two layers get the same name
+        // after some have been deleted.
+        let prefix = format!("{} ", kind.label());
+        let number = self
+            .layers
+            .iter()
+            .filter_map(|l| l.name.strip_prefix(&prefix)?.parse::<u32>().ok())
+            .max()
+            .map_or(1, |n| n.saturating_add(1));
         let size = self.format(home).map_or((1080.0, 1080.0), Format::size);
         let scale = unit(size);
         // New lengths are given in pixels of the home format.
@@ -718,6 +750,73 @@ impl Document {
             Scope::Format => {
                 if let Some(p) = layer.placements.get_mut(&format) {
                     p.overrides.set(value);
+                }
+            }
+        }
+    }
+
+    /// Adds a picture clipped to the shape at `index`, laid out like the shape
+    /// in every format.
+    pub(crate) fn fill_shape(&mut self, index: usize, asset: u64, name: Option<String>) -> LayerId {
+        let id = self.take_id();
+        let number = self
+            .layers
+            .iter()
+            .filter(|l| l.kind == LayerKind::Image)
+            .count()
+            + 1;
+        let shape = &self.layers[index];
+        let mut placements = shape.placements.clone();
+        for placed in placements.values_mut() {
+            placed.overrides = Overrides {
+                visible: placed.overrides.visible,
+                ..Overrides::default()
+            };
+        }
+        let picture = Layer {
+            id,
+            name: name.unwrap_or_else(|| format!("{} {number}", LayerKind::Image.label())),
+            kind: LayerKind::Image,
+            locked: false,
+            clipped: true,
+            group: shape.group,
+            shared: Props {
+                asset: Some(asset),
+                visible: shape.shared.visible,
+                ..Props::default()
+            },
+            home: shape.home,
+            placements,
+        };
+        self.layers.insert(index + 1, picture);
+        id
+    }
+
+    /// The font families that text layers are set in, in any format, each with
+    /// the number of layers using it.
+    pub fn font_families(&self) -> BTreeMap<String, usize> {
+        let mut families = BTreeMap::new();
+        for layer in self.layers.iter().filter(|l| l.kind == LayerKind::Text) {
+            let own = layer
+                .placements
+                .values()
+                .filter_map(|p| p.overrides.font_family.as_ref());
+            let used: BTreeSet<_> = own.chain([&layer.shared.font_family]).collect();
+            for family in used {
+                *families.entry(family.clone()).or_default() += 1;
+            }
+        }
+        families
+    }
+
+    pub(crate) fn replace_font(&mut self, from: &str, to: &str) {
+        for layer in &mut self.layers {
+            if layer.shared.font_family == from {
+                layer.shared.font_family = to.to_string();
+            }
+            for placed in layer.placements.values_mut() {
+                if placed.overrides.font_family.as_deref() == Some(from) {
+                    placed.overrides.font_family = Some(to.to_string());
                 }
             }
         }
@@ -1059,6 +1158,49 @@ mod tests {
     }
 
     #[test]
+    fn a_new_layer_never_takes_a_name_that_is_in_use() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let add = |doc: &mut Document| {
+            let rect = Rect::new(10.0, 10.0, 100.0, 100.0);
+            doc.add_layer(LayerKind::Rect, feed, rect, Props::default())
+        };
+        let first = add(&mut doc);
+        let second = add(&mut doc);
+        doc.layers.retain(|l| l.id != first);
+        let third = add(&mut doc);
+        let name = |id| doc.layer(id).unwrap().name.clone();
+        assert_eq!(name(second), "Rectangle 2");
+        assert_eq!(name(third), "Rectangle 3");
+    }
+
+    #[test]
+    fn widening_a_format_keeps_touching_parts_together() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let add = |doc: &mut Document, r| doc.add_layer(LayerKind::Rect, feed, r, Props::default());
+        // A glow, a cup and its handle, then a badge alone in a corner.
+        let glow = add(&mut doc, Rect::new(610.0, 250.0, 660.0, 660.0));
+        let cup = add(&mut doc, Rect::new(340.0, 680.0, 360.0, 270.0));
+        let handle = add(&mut doc, Rect::new(650.0, 720.0, 150.0, 150.0));
+        let badge = add(&mut doc, Rect::new(900.0, 40.0, 140.0, 140.0));
+        // A headline that clips the glow is not part of it.
+        let headline = Rect::new(90.0, 110.0, 900.0, 294.0);
+        let headline = doc.add_layer(LayerKind::Text, feed, headline, Props::default());
+        doc.resize_format(feed, 3240, 1350);
+
+        let (g, c, h) = (
+            rect(&doc, glow, feed),
+            rect(&doc, cup, feed),
+            rect(&doc, handle, feed),
+        );
+        assert!((h.x - c.x - 310.0 * 1.25).abs() < 0.01, "{c:?} {h:?}");
+        assert!((g.x - c.x - 270.0 * 1.25).abs() < 0.01, "{c:?} {g:?}");
+        assert!((rect(&doc, badge, feed).right() - (3240.0 - 40.0 * 1.25)).abs() < 0.01);
+        assert!((rect(&doc, headline, feed).y - 110.0 * 1.25).abs() < 0.01);
+    }
+
+    #[test]
     fn new_layers_appear_in_every_format() {
         let (doc, _, story, layer) = setup();
         let r = rect(&doc, layer, story);
@@ -1239,6 +1381,38 @@ mod tests {
         assert_eq!(doc.layer(layer).unwrap().shared.opacity, 0.5);
         assert!(!doc.layer(layer).unwrap().is_custom(story));
         assert!(!doc.layer(layer).unwrap().is_custom(feed));
+    }
+
+    #[test]
+    fn a_missing_font_is_replaced_in_every_format() {
+        let mut doc = Document::new_social();
+        let (feed, story) = (doc.formats[0].id, doc.formats[1].id);
+        let text = Props {
+            font_family: "Gone".into(),
+            ..Props::default()
+        };
+        let id = doc.add_layer(
+            LayerKind::Text,
+            feed,
+            Rect::new(0.0, 0.0, 100.0, 40.0),
+            text,
+        );
+        doc.set_prop(
+            id,
+            story,
+            Scope::Format,
+            Value::FontFamily("Gone Condensed".into()),
+        );
+        assert_eq!(
+            doc.font_families().into_iter().collect::<Vec<_>>(),
+            [("Gone".to_string(), 1), ("Gone Condensed".to_string(), 1)]
+        );
+
+        doc.replace_font("Gone", "Inter");
+        doc.replace_font("Gone Condensed", "Anton");
+        let layer = doc.layer(id).unwrap();
+        assert_eq!(layer.props(feed).font_family, "Inter");
+        assert_eq!(layer.props(story).font_family, "Anton");
     }
 
     #[test]
