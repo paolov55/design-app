@@ -5,6 +5,7 @@
 //! finds its areas in formats where the shapes are laid out differently.
 
 use vector_tools::boolean::{self, BooleanOp};
+use vector_tools::kurbo::Shape as _;
 use vector_tools::stroke::{Cap, Join, StrokeStyle, outline};
 use vector_tools::{Affine, Path, Point, Subpath};
 
@@ -21,9 +22,23 @@ fn failed(error: impl std::fmt::Display) -> String {
     format!("Those shapes could not be worked out: {error}")
 }
 
+/// Contours thinner than this, in pixels, are leftovers of edges that should
+/// have met exactly.
+const SLIVER: f64 = 0.5;
+
+/// Drops the hairline slivers that cutting one curve along another can leave.
+fn solid(mut path: Path) -> Path {
+    path.subpaths.retain(|s| {
+        let bez = Path::new(vec![s.clone()]).to_bez();
+        // Twice the area over the length round it is the average width.
+        2.0 * bez.area().abs() > SLIVER * bez.perimeter(0.01)
+    });
+    path
+}
+
 /// What two areas have to do with each other, with nothing for an empty one.
 fn op(a: &Path, b: &Path, how: BooleanOp) -> Result<Path> {
-    boolean::boolean(a, b, how).map_err(failed)
+    boolean::boolean(a, b, how).map(solid).map_err(failed)
 }
 
 /// The shapes a drag works on, as one format shows them.
@@ -66,6 +81,15 @@ impl Shown {
     }
 }
 
+/// Areas that lie side by side, as one. Joining them all in one go leaves no
+/// seams or slivers, where adding them one at a time can.
+fn joined(areas: &[Path]) -> Result<Path> {
+    if areas.is_empty() {
+        return Ok(Path::default());
+    }
+    boolean::unite(areas).map(solid).map_err(failed)
+}
+
 /// The areas a drag touched in one format.
 struct Touched {
     /// The shapes covering each area, in the order they were reached.
@@ -77,11 +101,11 @@ struct Touched {
 fn touched(shown: &Shown, points: &[(f32, f32)]) -> Result<Touched> {
     let mut covers: Vec<Vec<usize>> = Vec::new();
     let mut areas: Vec<(Vec<usize>, Vec<Path>)> = Vec::new();
-    let mut area = Path::default();
+    let mut picked: Vec<Path> = Vec::new();
     for &(x, y) in points.iter().take(MAX_POINTS) {
         let p = Point::new(f64::from(x), f64::from(y));
         let cover = shown.cover(p);
-        if cover.is_empty() || area.contains(p) {
+        if cover.is_empty() || picked.iter().any(|a| a.contains(p)) {
             continue;
         }
         if !areas.iter().any(|(c, _)| *c == cover) {
@@ -91,12 +115,13 @@ fn touched(shown: &Shown, points: &[(f32, f32)]) -> Result<Touched> {
         let pieces = areas.iter().find(|(c, _)| *c == cover);
         // Only the piece under the pointer, when the same shapes meet twice.
         if let Some(piece) = pieces.and_then(|(_, all)| all.iter().find(|a| a.contains(p))) {
-            area = op(&area, piece, BooleanOp::Unite)?;
+            picked.push(piece.clone());
             if !covers.contains(&cover) {
                 covers.push(cover);
             }
         }
     }
+    let area = joined(&picked)?;
     Ok(Touched { covers, area })
 }
 
@@ -283,11 +308,9 @@ impl Document {
             let area = if f == format {
                 dragged.area.clone()
             } else {
-                let mut area = Path::default();
-                for cover in &dragged.covers {
-                    area = op(&area, &shown.area(cover)?, BooleanOp::Unite)?;
-                }
-                area
+                let areas: Result<Vec<Path>> =
+                    dragged.covers.iter().map(|c| shown.area(c)).collect();
+                joined(&areas?)?
             };
             for (i, &id) in inputs.iter().enumerate() {
                 let mut shape = self.shown_outline(id, f);
@@ -401,6 +424,33 @@ mod tests {
         assert!(holds(&doc, made, feed, 250.0, 450.0));
         assert!(holds(&doc, made, feed, 600.0, 450.0));
         assert!(layer.props(story).visible);
+    }
+
+    #[test]
+    fn areas_side_by_side_become_one_outline_with_nothing_left_over() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let ids: Vec<_> = [(170.0, 420.0), (410.0, 420.0), (290.0, 620.0)]
+            .into_iter()
+            .map(|(x, y)| {
+                let rect = Rect::new(x, y, 500.0, 500.0);
+                doc.add_layer(LayerKind::Ellipse, feed, rect, Props::default())
+            })
+            .collect();
+        // Across the two top circles, above the third.
+        let drag: Vec<(f32, f32)> = (0..40).map(|i| (230.0 + 16.0 * i as f32, 560.0)).collect();
+        let made = doc.shape_build(&ids, feed, &drag, false);
+        let made = made.unwrap().unwrap();
+        let path = doc.shown_outline(made, feed).unwrap();
+        assert_eq!(path.subpaths.len(), 1);
+        for layer in &doc.layers {
+            let path = doc.shown_outline(layer.id, feed).unwrap();
+            for part in path.subpaths {
+                let bounds = Path::new(vec![part]).bounds().unwrap();
+                // What is left of a circle sits under the third one.
+                assert!(layer.id == made || bounds.y0 > 600.0, "{bounds:?}");
+            }
+        }
     }
 
     #[test]
