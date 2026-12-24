@@ -98,6 +98,8 @@ fn window(open: Option<PathBuf>, sample: bool) -> ExitCode {
         Box::new(move |cc| {
             let ctx = cc.egui_ctx.clone();
             tandem_macos_open::set_waker(move || ctx.request_repaint());
+            let ctx = cc.egui_ctx.clone();
+            tandem_core::photo::on_ready(move || ctx.request_repaint());
             Ok(Box::new(app::TandemApp::new(cc, open, sample)))
         }),
     );

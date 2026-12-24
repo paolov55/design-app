@@ -19,6 +19,7 @@ mod guard;
 mod host;
 mod ideas;
 mod photo;
+mod prefs;
 mod review;
 mod shares;
 mod window;
@@ -42,6 +43,9 @@ pub struct Ai {
     prompt: String,
     lines: Vec<Line>,
     settings: PromptSettings,
+    prefs: prefs::Prefs,
+    /// Connections were left on last time, and are still to be opened.
+    restore_connections: bool,
     key_field: String,
     /// Asked once, as reading the credential store is not free.
     has_key: Option<bool>,
@@ -76,14 +80,24 @@ pub struct Ai {
 impl Ai {
     pub fn new(ctx: &egui::Context) -> Self {
         let ctx = ctx.clone();
+        let prefs = prefs::Prefs::load(prefs::Prefs::default_path());
+        let mut settings = PromptSettings::default();
+        // A model no longer offered gives way to the usual one.
+        if let Some(model) = &prefs.saved.model
+            && MODELS.iter().any(|(id, _)| id == model)
+        {
+            settings.model = model.clone();
+        }
         Ai {
+            restore_connections: prefs.saved.keep_connections,
+            prefs,
             service: AiService::new(move || ctx.request_repaint()).ok(),
             history: AiHistory::default(),
             document: 0,
             open: false,
             prompt: String::new(),
             lines: Vec::new(),
-            settings: PromptSettings::default(),
+            settings,
             key_field: String::new(),
             has_key: None,
             key_problem: None,
@@ -110,6 +124,9 @@ impl Ai {
     /// of a drag, which would otherwise overwrite the AI's edit. `fit` is set when
     /// the canvas should show the whole design again.
     pub fn update(&mut self, editor: &mut Editor, fit: &mut bool, busy: bool) {
+        if std::mem::take(&mut self.restore_connections) {
+            self.allow_connections(true);
+        }
         let Some(service) = &mut self.service else {
             return;
         };

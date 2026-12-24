@@ -13,11 +13,12 @@ use tandem_core::raster_tools::Effect;
 use tandem_core::render::{Part, layer_rect, render_layer};
 use tandem_core::text::{FAKE_ITALIC_DEGREES, FontId, TextPiece};
 use tandem_core::textpath::glyphs_on_path;
-use tandem_core::vector_tools::stroke::{Arrowhead, StrokeStyle, render_outline};
+use tandem_core::vector_tools::stroke::render_outline;
 use tandem_core::vector_tools::{Path as VectorPath, PathEl};
 use tandem_core::{
     Asset, Blend, Cap, Document, FillStyle, Format, Gradient, GradientKind, Join, Layer, LayerKind,
-    LineStyle, Props, Rect, Rgba, StrokeAlign, TextAlign, TextEngine, outline, photo, turn,
+    LineProfile, LineStyle, Props, Rect, Rgba, StrokeAlign, TextAlign, TextEngine, outline, photo,
+    turn,
 };
 
 /// Builds scenes, sharing fonts and images between formats.
@@ -798,29 +799,14 @@ impl SceneBuilder {
             // inside or outside a shape have no such setting in the files.
             let plain_enough = line.align == StrokeAlign::Center
                 && line.start_arrow.is_none()
-                && line.end_arrow.is_none();
+                && line.end_arrow.is_none()
+                && line.profile == LineProfile::Uniform;
             if plain_enough {
                 if dash > 0.0 {
                     stroke.dash = vec![dash, if gap > 0.0 { gap } else { dash }];
                 }
             } else {
-                let arrow = |kind| Arrowhead { kind, scale: 1.0 };
-                let style = StrokeStyle {
-                    cap: line.cap,
-                    join: line.join,
-                    align: line.align,
-                    dashes: if dash > 0.0 {
-                        vec![
-                            f64::from(dash),
-                            f64::from(if gap > 0.0 { gap } else { dash }),
-                        ]
-                    } else {
-                        Vec::new()
-                    },
-                    start_arrow: line.start_arrow.map(arrow),
-                    end_arrow: line.end_arrow.map(arrow),
-                    ..StrokeStyle::new(f64::from(width))
-                };
+                let style = line.stroke_style(width, scale);
                 if let Ok(expanded) = render_outline(path, &style) {
                     self.note(name, "its line became a shape in PDF and SVG");
                     let expanded = VectorPath::from_bez(&expanded);
