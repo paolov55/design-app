@@ -4,9 +4,11 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use eframe::egui::{self, Align, Layout, RichText, vec2};
-use tandem_core::{Clip, Command, Document, Rect, TextEngine, render::render_format};
+use tandem_core::{
+    Clip, Command, Document, Rect, Swatch, TextEngine, TextStyle, render::render_format,
+};
 
-use super::heading;
+use super::{heading, pick_swatches};
 use crate::app::library::{Element, Library};
 use crate::editor::Editor;
 use crate::theme;
@@ -54,6 +56,88 @@ impl Shelf {
             .unwrap_or_else(|| format!("Saved \"{name}\" to the library."));
         editor.say(message);
     }
+}
+
+/// Buttons to keep this design's colours and styles for other designs, and to
+/// bring in the ones kept from them.
+pub(super) fn kit(ui: &mut egui::Ui, editor: &mut Editor, shelf: &mut Shelf) {
+    let brand = editor.doc.brand.clone();
+    let brand = brand.as_deref();
+    let kit = shelf.library().kit(brand);
+
+    let kept_colour =
+        |s: &Swatch| (kit.swatches.iter()).any(|k| k.color == s.color && k.name == s.name);
+    let kept_style = |s: &TextStyle| {
+        (kit.text_styles.iter()).any(|k| k.name == s.name && k.values() == s.values())
+    };
+    let unkept = !editor.doc.swatches.iter().all(kept_colour)
+        || !editor.doc.text_styles.iter().all(kept_style);
+    if unkept
+        && ui
+            .button("Keep for other designs")
+            .on_hover_text(match brand {
+                Some(_) => "Offer these colours and text styles to this brand's designs",
+                None => "Offer these colours and text styles to every design",
+            })
+            .clicked()
+    {
+        let (colours, styles) = (&editor.doc.swatches, &editor.doc.text_styles);
+        shelf.library().keep(brand, colours, styles);
+    }
+
+    let new_colours: Vec<Swatch> = (kit.swatches.iter())
+        .filter(|k| editor.doc.swatch_of(k.color).is_none())
+        .cloned()
+        .collect();
+    let new_styles: Vec<TextStyle> = (kit.text_styles.iter())
+        .filter(|k| !(editor.doc.text_styles.iter()).any(|s| s.name.eq_ignore_ascii_case(&k.name)))
+        .cloned()
+        .collect();
+    if !new_colours.is_empty() {
+        let colors: Vec<_> = new_colours.iter().map(|s| s.color).collect();
+        let hint = "Click to add to this design, right-click to stop keeping it";
+        let (added, forgotten) = pick_swatches(ui, "Kept colours", &colors, hint);
+        if let Some(swatch) = added.and_then(|c| new_colours.iter().find(|s| s.color == c)) {
+            editor.run_step([Command::AddSwatch {
+                name: swatch.name.clone(),
+                color: swatch.color,
+            }]);
+        }
+        if let Some(swatch) = forgotten.and_then(|c| new_colours.iter().find(|s| s.color == c)) {
+            shelf.library().forget_swatch(brand, swatch);
+        }
+    }
+    if !new_styles.is_empty() {
+        ui.label(RichText::new("Kept text styles").small().color(theme::DIM));
+        ui.horizontal_wrapped(|ui| {
+            for style in &new_styles {
+                let button = ui
+                    .button(format!("+ {}", style.name))
+                    .on_hover_text("Click to add to this design, right-click to stop keeping it");
+                if button.clicked() {
+                    add_style(editor, style);
+                }
+                if button.secondary_clicked() {
+                    shelf.library().forget_style(brand, style);
+                }
+            }
+        });
+    }
+}
+
+/// A style comes in the way a pasted layer's would, with no layer.
+fn add_style(editor: &mut Editor, style: &TextStyle) {
+    let clip = Clip {
+        layers: Vec::new(),
+        assets: Vec::new(),
+        formats: Vec::new(),
+        groups: Vec::new(),
+        text_styles: vec![style.clone()],
+    };
+    editor.run_step([Command::Paste {
+        clip: Box::new(clip),
+        offset: 0.0,
+    }]);
 }
 
 /// The elements offered to this design, each with a picture, to place in it.
