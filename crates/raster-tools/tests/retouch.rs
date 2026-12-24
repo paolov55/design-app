@@ -306,3 +306,34 @@ fn steps_serialize() {
         );
     }
 }
+
+#[test]
+fn dodge_burn_and_sponge_change_only_what_the_stroke_covers() {
+    let mut picture = Image::new(40, 10);
+    picture.for_each_pixel(|_, _, p| p.copy_from_slice(&[160, 100, 60, 255]));
+    let stroke = || {
+        let mut stroke = Stroke::new(Brush::default(), [(5.0, 5.0)]);
+        stroke.brush.size = 8.0;
+        stroke.brush.hardness = 1.0;
+        stroke
+    };
+    let after = |tool: Retouch| {
+        let out = tool.apply(&picture, &picture, 1.0);
+        assert_eq!(out.pixel(30, 5), picture.pixel(30, 5));
+        out.pixel(5, 5)
+    };
+    let [r, g, b, a] = after(Retouch::Dodge { stroke: stroke() });
+    assert!(r > 160 && g > 100 && b > 60 && a == 255);
+    let [r, g, b, _] = after(Retouch::Burn { stroke: stroke() });
+    assert!(r < 160 && g < 100 && b < 60);
+    let [r, g, b, _] = after(Retouch::Sponge {
+        stroke: stroke(),
+        saturate: false,
+    });
+    assert!(r == g && g == b, "{r} {g} {b}");
+    let [r, _, b, _] = after(Retouch::Sponge {
+        stroke: stroke(),
+        saturate: true,
+    });
+    assert!(r > 160 && b < 60);
+}

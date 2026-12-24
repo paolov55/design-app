@@ -42,6 +42,8 @@ pub struct BrushSettings {
     /// The Blob Brush's own colour, kept apart from the brush's.
     pub blob: [u8; 3],
     pub heal: HealKind,
+    /// Whether the sponge adds colour instead of taking it out.
+    pub saturate: bool,
 }
 
 impl Default for BrushSettings {
@@ -53,6 +55,7 @@ impl Default for BrushSettings {
             color: [0, 0, 0],
             blob: [20, 20, 20],
             heal: HealKind::Spot,
+            saturate: false,
         }
     }
 }
@@ -64,6 +67,9 @@ pub enum HealKind {
     Healing,
     Smudge,
     RedEye,
+    Dodge,
+    Burn,
+    Sponge,
 }
 
 /// The place Alt+click chose to copy from.
@@ -334,6 +340,12 @@ impl Editor {
                 HealKind::Smudge => Retouch::Smudge {
                     stroke,
                     strength: settings.opacity,
+                },
+                HealKind::Dodge => Retouch::Dodge { stroke },
+                HealKind::Burn => Retouch::Burn { stroke },
+                HealKind::Sponge => Retouch::Sponge {
+                    stroke,
+                    saturate: settings.saturate,
                 },
                 HealKind::RedEye => Retouch::RedEye {
                     center: first,
@@ -799,6 +811,9 @@ mod tests {
             HealKind::Healing,
             HealKind::Smudge,
             HealKind::RedEye,
+            HealKind::Dodge,
+            HealKind::Burn,
+            HealKind::Sponge,
         ] {
             editor.brush.heal = heal;
             assert!(
