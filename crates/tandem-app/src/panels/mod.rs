@@ -60,6 +60,8 @@ pub enum Action {
     Redo,
     Cut,
     Copy,
+    /// The format being worked on, onto the clipboard as a picture.
+    CopyPicture,
     Paste,
     PasteInPlace,
     Duplicate,
