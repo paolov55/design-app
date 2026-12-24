@@ -117,6 +117,11 @@ impl Canvas {
         middle: bool,
         modifiers: Modifiers,
     ) {
+        // Ctrl+Space (Cmd on macOS) borrows the Zoom tool, Alt zooms out.
+        if !middle && self.space_held && modifiers.command {
+            self.drag = Drag::ZoomBox { start: pos };
+            return;
+        }
         if middle || self.space_held || editor.tool == Tool::Hand {
             self.drag = Drag::Pan;
             return;
