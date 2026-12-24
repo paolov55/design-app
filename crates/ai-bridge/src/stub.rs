@@ -422,6 +422,7 @@ impl StubDocument {
             // The stand-in holds no pictures and none of the app's own commands.
             EditCommand::AddImage { .. }
             | EditCommand::ReplaceImage { .. }
+            | EditCommand::AdjustPhoto { .. }
             | EditCommand::App { .. } => {
                 return Err(HostError::Rejected("the demo app cannot do that".into()));
             }

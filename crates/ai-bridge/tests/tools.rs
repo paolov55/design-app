@@ -205,6 +205,8 @@ async fn app_commands_and_pictures_are_checked_before_the_app_sees_them() {
                 "command": { "command": "scale_lengths", "id": 3, "factor": 1e30 } }),
         json!({ "op": "app", "format": 99, "command": { "command": "rename" } }),
         json!({ "op": "add_image", "picture": 1, "format": 1 }),
+        // Layer 3 of the stand-in is not a photo, and is checked before the values.
+        json!({ "op": "adjust_photo", "layer": 3, "photo": { "brightness": 10 } }),
     ] {
         let out = edit(&app, json!([bad])).await;
         assert!(out.is_error, "{}", text(&out));

@@ -241,6 +241,69 @@ impl StylePatch {
     }
 }
 
+/// Changes to how a photo looks and which part of it shows. Only what is given
+/// changes. Numbers are the values of the app's sliders: 0 takes an adjustment away.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct PhotoPatch {
+    /// First remove every adjustment, filter and crop.
+    pub reset: bool,
+    /// -100 to 100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brightness: Option<f32>,
+    /// -100 to 100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contrast: Option<f32>,
+    /// In stops, -5 to 5.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exposure: Option<f32>,
+    /// -100 to 100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saturation: Option<f32>,
+    /// Like saturation, but mostly for dull colours. -100 to 100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vibrance: Option<f32>,
+    /// Cooler below 0, warmer above. -100 to 100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f32>,
+    /// Greener below 0, more magenta above. -100 to 100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tint: Option<f32>,
+    /// Turns every colour around the colour wheel, -180 to 180.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hue: Option<f32>,
+    /// 0 to 100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sharpen: Option<f32>,
+    /// Gaussian blur radius in pixels of the picture, 0 to 250.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blur: Option<f32>,
+    /// Darker corners below 0, lighter above. -100 to 100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vignette: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub black_and_white: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invert: Option<bool>,
+    /// Levels a tilted horizon: degrees clockwise, -45 to 45.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub straighten: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flip_horizontal: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flip_vertical: Option<bool>,
+    /// [left, top, width, height] as fractions (0 to 1) of the picture as
+    /// view_picture shows it. A layer of another shape shows as much of this as fits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crop: Option<[f32; 4]>,
+    /// The point, as fractions across and down, that stays in view when a
+    /// format's box cannot show the whole picture.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub focus: Option<[f32; 2]>,
+    /// Put `focus` on what looks like the subject.
+    pub focus_on_subject: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LayerKind {

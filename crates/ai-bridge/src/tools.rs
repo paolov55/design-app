@@ -33,6 +33,8 @@ the problems an edit caused. After editing, call render_design and check every f
 that cannot see, such as poor contrast or text lost against a picture, and in tall story formats \
 other things in the top 14% or bottom 20%, which the platform covers. Fix what you find with \
 scope \"one\". \
+For photos, use the \"adjust_photo\" operation (brightness, warmth, black and white, crop, \
+straighten and so on) and look at the picture with view_picture before cropping. \
 To centre layers or put them against an edge, do not work out coordinates: send \
 {\"op\": \"app\", \"format\": id, \"command\": {\"command\": \"align\", \"ids\": [..], \
 \"horizontal\": \"left\"|\"center\"|\"right\", \"vertical\": \"top\"|\"middle\"|\"bottom\"}}, which places \
