@@ -82,19 +82,6 @@ impl TandemApp {
         }
     }
 
-    pub(super) fn open_recent(&mut self, ctx: &egui::Context, at: usize) {
-        let Some(path) = self.recent.files().get(at).cloned() else {
-            return;
-        };
-        if path.exists() {
-            self.request_leave(ctx, Leaving::OpenPath(path));
-        } else {
-            self.recent.remove(&path);
-            self.editor
-                .say(format!("{} is no longer there.", file_name(&path)));
-        }
-    }
-
     /// One file opens as it is. Several design files become one design with a
     /// format for each.
     fn open_paths(&mut self, ctx: &egui::Context, mut paths: Vec<PathBuf>) {
@@ -105,6 +92,19 @@ impl TandemApp {
                 .say("A Tandem design opens on its own. Pick one, or only other files.");
         } else if let Some(path) = paths.pop() {
             self.open_path(ctx, &path);
+        }
+    }
+
+    pub(super) fn open_recent(&mut self, ctx: &egui::Context, at: usize) {
+        let Some(path) = self.recent.files().get(at).cloned() else {
+            return;
+        };
+        if path.exists() {
+            self.request_leave(ctx, Leaving::OpenPath(path));
+        } else {
+            self.recent.remove(&path);
+            self.editor
+                .say(format!("{} is no longer there.", file_name(&path)));
         }
     }
 

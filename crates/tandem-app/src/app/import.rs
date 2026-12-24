@@ -58,6 +58,9 @@ impl TandemApp {
 
     /// Opens files as one new design with a format for each.
     pub(super) fn import_together(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
+        for path in &paths {
+            self.recent.add(path);
+        }
         let count = paths.len();
         let file = format!("{count} files");
         self.read_in_background(ctx, file, None, move |text| {
