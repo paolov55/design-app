@@ -6,6 +6,7 @@ dependency on the app's document model.
 | Input | Kept |
 | --- | --- |
 | SVG, SVGZ (Figma, Illustrator, Inkscape exports) | groups as layers, names, editable text, rectangles, ellipses and paths, fills, gradients, strokes, images (embedded or next to the file), clip paths, opacity, blend modes, hidden and locked layers |
+| PDF, AI (saved with PDF content) | each page or Illustrator artboard as an artboard, layers (including hidden ones), editable text joined back into lines and paragraphs, rectangles, ellipses and paths, fills, gradients, strokes, images, clip paths, opacity, blend modes |
 | PSD, PSB | layer tree, artboards, names, visibility, opacity, blend modes, clipping masks, layer and vector masks, editable text, shape and fill layers, pixels, resolution |
 | PNG, JPEG, GIF, WebP, TIFF, BMP | one image layer, EXIF rotation applied, DPI for PNG and JPEG |
 
@@ -56,5 +57,12 @@ Layer effects (shadows, glows…), adjustment layers, smart object contents
 image, text warp and text on a path, animation, color profiles (colors are not
 color-managed).
 
-Known gaps: a text-on-path layer in a PSD is only detected by a heuristic;
-AI, PDF, Sketch, Figma (`.fig`) and XD files are not read.
+From PDF and AI: soft masks, gradient meshes, repeating patterns, gradients on
+text, comments and form fields, and invisible text are reported. Horizontally
+stretched text is shown unstretched. Fonts that are not in the file are matched
+by name.
+
+Known gaps: a text-on-path layer in a PSD is only detected by a heuristic; a
+PDF does not say where a paragraph starts and ends, so text is grouped by how
+it is set; password-protected PDFs, EPS and PostScript-only AI files, Sketch,
+Figma (`.fig`) and XD files are not read.
