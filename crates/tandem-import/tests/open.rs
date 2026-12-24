@@ -178,3 +178,94 @@ fn artboards_become_formats_that_share_their_layers() {
     assert_eq!(headline.props(story).text, "Back in stock");
     assert!((size(headline, story) - 120.0).abs() < 0.1);
 }
+
+/// Two artboards whose layers a designer would expect to stay put.
+const CAMPAIGN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="2260" height="1920">
+  <g id="Feed" data-artboard="0 0 1080 1350">
+    <rect id="Top" x="100" y="80" width="300" height="100" fill="#ff0000"/>
+    <rect id="Middle" x="100" y="600" width="300" height="100" fill="#00ff00"/>
+    <rect id="Bottom" x="100" y="1200" width="300" height="100" fill="#0000ff"/>
+  </g>
+</svg>"##;
+
+#[test]
+fn layers_shared_by_artboards_stay_where_each_one_had_them() {
+    use design_import::{Artboard, Group, LayerKind as Kind, Rect as Area};
+    let mut source = import(CAMPAIGN);
+    let template = source.layers[0].clone();
+    let Kind::Group(group) = &template.kind else {
+        panic!("a group");
+    };
+    // The same three boxes on two artboards, moved down by these amounts.
+    let board = |x: f64, height: f64, ys: [f64; 3]| {
+        let mut layer = template.clone();
+        let mut children = group.children.clone();
+        for (child, y) in children.iter_mut().zip(ys) {
+            child.transform = design_import::Transform::translate(x, y);
+            child.bounds = None;
+        }
+        let rect = Area::new(x, 0.0, 1080.0, height);
+        layer.bounds = Some(rect);
+        layer.transform = design_import::Transform::IDENTITY;
+        layer.kind = Kind::Group(Group {
+            children,
+            artboard: Some(Artboard {
+                rect,
+                background: None,
+            }),
+            pass_through: false,
+        });
+        layer
+    };
+    // The second artboard has the first two exactly where automatic layout
+    // would put them, which must not leave them free to be moved again.
+    source.layers = vec![
+        board(0.0, 1350.0, [0.0, 0.0, 0.0]),
+        board(1180.0, 1920.0, [188.8, 266.0, 300.0]),
+    ];
+    source.width = 2260.0;
+    source.height = 1920.0;
+    let mut text = TextEngine::bundled_only();
+    let doc = convert_document(&source, "campaign", &mut text)
+        .unwrap()
+        .document;
+    assert_eq!(doc.layers.len(), 3);
+    let tops = |format: u64| -> Vec<f32> {
+        doc.layers
+            .iter()
+            .map(|l| l.placements[&format].rect.y)
+            .collect()
+    };
+    assert_eq!(tops(doc.formats[0].id), [80.0, 600.0, 1200.0]);
+    for (got, wanted) in tops(doc.formats[1].id).iter().zip([268.8, 866.0, 1500.0]) {
+        assert!((got - wanted).abs() < 0.1, "{got} instead of {wanted}");
+    }
+}
+
+#[test]
+fn clipping_masks_use_the_apps_own() {
+    let mut source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350">
+  <rect id="Window" x="200" y="200" width="600" height="600" fill="#ffffff"/>
+  <text id="Headline" x="100" y="500" font-family="Poppins" font-size="120" fill="#ff0000">Big sale today</text>
+</svg>"##,
+    );
+    source.layers[1].clipped = true;
+    let mut text = TextEngine::bundled_only();
+    let opened = convert_document(&source, "clip", &mut text).unwrap();
+    let doc = &opened.document;
+    // The text is still text, clipped to the box below it.
+    assert_eq!(doc.layers[1].kind, LayerKind::Text);
+    assert!(doc.layers[1].clipped && !doc.layers[0].clipped);
+    let got = render_format(doc, doc.formats[0].id, &mut text, 1.0).unwrap();
+    // Red letters show, and only inside the box.
+    let red: Vec<_> = (0..got.width())
+        .flat_map(|x| (0..got.height()).map(move |y| (x, y)))
+        .filter(|&(x, y)| {
+            let p = got.pixel(x, y).unwrap();
+            p.red() > 200 && p.green() < 100
+        })
+        .collect();
+    assert!(!red.is_empty());
+    assert!(red.iter().all(|&(x, _)| (200..800).contains(&x)));
+}
