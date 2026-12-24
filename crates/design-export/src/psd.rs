@@ -7,6 +7,97 @@ use crate::raster::{Raster, check_size};
 use crate::report::{Note, NoteKind, Notes};
 use crate::scene::Blend;
 
+/// The blend modes of Photoshop, which are more than PDF and SVG have.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PsdBlend {
+    #[default]
+    Normal,
+    Dissolve,
+    Darken,
+    Multiply,
+    ColorBurn,
+    LinearBurn,
+    DarkerColor,
+    Lighten,
+    Screen,
+    ColorDodge,
+    LinearDodge,
+    LighterColor,
+    Overlay,
+    SoftLight,
+    HardLight,
+    VividLight,
+    LinearLight,
+    PinLight,
+    HardMix,
+    Difference,
+    Exclusion,
+    Subtract,
+    Divide,
+    Hue,
+    Saturation,
+    Color,
+    Luminosity,
+}
+
+impl PsdBlend {
+    /// How the file names the mode.
+    fn key(self) -> &'static [u8; 4] {
+        match self {
+            Self::Normal => b"norm",
+            Self::Dissolve => b"diss",
+            Self::Darken => b"dark",
+            Self::Multiply => b"mul ",
+            Self::ColorBurn => b"idiv",
+            Self::LinearBurn => b"lbrn",
+            Self::DarkerColor => b"dkCl",
+            Self::Lighten => b"lite",
+            Self::Screen => b"scrn",
+            Self::ColorDodge => b"div ",
+            Self::LinearDodge => b"lddg",
+            Self::LighterColor => b"lgCl",
+            Self::Overlay => b"over",
+            Self::SoftLight => b"sLit",
+            Self::HardLight => b"hLit",
+            Self::VividLight => b"vLit",
+            Self::LinearLight => b"lLit",
+            Self::PinLight => b"pLit",
+            Self::HardMix => b"hMix",
+            Self::Difference => b"diff",
+            Self::Exclusion => b"smud",
+            Self::Subtract => b"fsub",
+            Self::Divide => b"fdiv",
+            Self::Hue => b"hue ",
+            Self::Saturation => b"sat ",
+            Self::Color => b"colr",
+            Self::Luminosity => b"lum ",
+        }
+    }
+}
+
+impl From<Blend> for PsdBlend {
+    fn from(blend: Blend) -> Self {
+        match blend {
+            Blend::Normal => Self::Normal,
+            Blend::Multiply => Self::Multiply,
+            Blend::Screen => Self::Screen,
+            Blend::Overlay => Self::Overlay,
+            Blend::Darken => Self::Darken,
+            Blend::Lighten => Self::Lighten,
+            Blend::ColorDodge => Self::ColorDodge,
+            Blend::ColorBurn => Self::ColorBurn,
+            Blend::HardLight => Self::HardLight,
+            Blend::SoftLight => Self::SoftLight,
+            Blend::Difference => Self::Difference,
+            Blend::Exclusion => Self::Exclusion,
+            Blend::Hue => Self::Hue,
+            Blend::Saturation => Self::Saturation,
+            Blend::Color => Self::Color,
+            Blend::Luminosity => Self::Luminosity,
+        }
+    }
+}
+
 /// One layer of a [`LayeredImage`].
 #[derive(Clone, Debug)]
 pub struct PsdLayer {
@@ -19,7 +110,7 @@ pub struct PsdLayer {
     pub top: i32,
     /// 0 to 1.
     pub opacity: f32,
-    pub blend: Blend,
+    pub blend: PsdBlend,
     pub visible: bool,
     /// Shows only where the first unclipped layer below it has pixels.
     pub clipped: bool,
@@ -134,27 +225,6 @@ fn plane(raster: &Raster, channel: usize) -> Vec<u8> {
     raster.data().chunks_exact(4).map(|p| p[channel]).collect()
 }
 
-fn blend_key(blend: Blend) -> &'static [u8; 4] {
-    match blend {
-        Blend::Normal => b"norm",
-        Blend::Multiply => b"mul ",
-        Blend::Screen => b"scrn",
-        Blend::Overlay => b"over",
-        Blend::Darken => b"dark",
-        Blend::Lighten => b"lite",
-        Blend::ColorDodge => b"div ",
-        Blend::ColorBurn => b"idiv",
-        Blend::HardLight => b"hLit",
-        Blend::SoftLight => b"sLit",
-        Blend::Difference => b"diff",
-        Blend::Exclusion => b"smud",
-        Blend::Hue => b"hue ",
-        Blend::Saturation => b"sat ",
-        Blend::Color => b"colr",
-        Blend::Luminosity => b"lum ",
-    }
-}
-
 /// The layer's record, and its channels in the order the record lists them.
 fn layer(record: &mut Vec<u8>, pixels: &mut Vec<u8>, layer: &PsdLayer) {
     let (width, height) = layer
@@ -186,7 +256,7 @@ fn layer(record: &mut Vec<u8>, pixels: &mut Vec<u8>, layer: &PsdLayer) {
         u32_be(record, (pixels.len() - at) as u32);
     }
     record.extend_from_slice(b"8BIM");
-    record.extend_from_slice(blend_key(layer.blend));
+    record.extend_from_slice(layer.blend.key());
     record.push((layer.opacity.clamp(0.0, 1.0) * 255.0).round() as u8);
     record.push(u8::from(layer.clipped));
     // Bit 1 hides the layer; bit 3 says bit 4 means something.
