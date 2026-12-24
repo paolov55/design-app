@@ -175,6 +175,12 @@ impl TandemApp {
                     }
                 }
             }
+            // Photoshop's keys to walk through the layers.
+            for (bracket, up) in [(Key::CloseBracket, true), (Key::OpenBracket, false)] {
+                if key(Modifiers::ALT, bracket) {
+                    self.editor.step_selection(up);
+                }
+            }
             for (modifiers, k, action) in [
                 (command_shift, Key::Z, Action::Redo),
                 (command, Key::Z, Action::Undo),
