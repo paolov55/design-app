@@ -213,6 +213,8 @@ pub struct Editor {
     pub tolerance: u8,
     /// Whether the magic wand keeps to what is joined to the click.
     pub contiguous: bool,
+    /// The picture whose mask the brush and eraser paint, instead of the picture.
+    pub masking: Option<LayerId>,
     pub brush: BrushSettings,
     /// Where the clone stamp and healing brush copy from.
     pub clone_from: Option<CloneSource>,
@@ -270,6 +272,7 @@ impl Editor {
             area_shape: AreaShape::default(),
             tolerance: 32,
             contiguous: true,
+            masking: None,
             brush: BrushSettings::default(),
             clone_from: None,
             copied: None,
@@ -1343,14 +1346,16 @@ impl Editor {
         self.place_picture(asset, rect, title)
     }
 
-    /// The adjustment layer whose mask the brush and eraser paint: the only one selected.
+    /// The layer whose mask the brush and eraser paint: the only one selected, an
+    /// adjustment layer or the picture the mask is being brushed on.
     pub fn painted_mask(&self) -> Option<LayerId> {
         let [id] = self.selection[..] else {
             return None;
         };
         let paints = matches!(self.tool, Tool::Brush | Tool::Eraser);
         let layer = self.doc.layer(id).filter(|_| paints)?;
-        (layer.kind == LayerKind::Adjustment && !layer.locked).then_some(id)
+        let brushed = self.masking == Some(id) && layer.props(self.active).mask.is_some();
+        ((layer.kind == LayerKind::Adjustment || brushed) && !layer.locked).then_some(id)
     }
 
     /// Adds a see-through picture that covers the active format, to paint on.

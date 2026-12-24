@@ -1033,6 +1033,22 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_mask_takes_the_brush_only_when_asked() {
+        let (mut editor, id) = editor_with_photo();
+        editor.tool = Tool::Brush;
+        editor.masking = Some(id);
+        // Without a mask the brush paints the picture as usual.
+        assert_eq!(editor.painted_mask(), None);
+        editor.fade(true);
+        assert_eq!(editor.painted_mask(), Some(id));
+        editor.tool = Tool::Move;
+        assert_eq!(editor.painted_mask(), None);
+        editor.tool = Tool::Eraser;
+        editor.masking = None;
+        assert_eq!(editor.painted_mask(), None);
+    }
+
+    #[test]
     fn an_adjustment_is_added_once_and_filters_stack() {
         let (mut editor, id) = editor_with_photo();
         editor.add_filter("curves");
