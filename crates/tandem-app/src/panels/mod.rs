@@ -3,7 +3,7 @@
 use eframe::egui::{self, Color32};
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
-use tandem_core::{Document, FormatId, GroupId, LayerId, PathOp, Rgba, Scope};
+use tandem_core::{Document, FormatId, GroupId, LayerId, PathOp, Rgba, Scope, Warp};
 
 use crate::canvas::Canvas;
 use crate::editor::Editor;
@@ -128,6 +128,17 @@ pub(super) enum Renamed {
     Group(GroupId),
     Format(FormatId),
 }
+
+pub(super) const WARPS: [(Warp, &str); 8] = [
+    (Warp::Arc, "Arc"),
+    (Warp::ArcLower, "Arc lower"),
+    (Warp::ArcUpper, "Arc upper"),
+    (Warp::Bulge, "Bulge"),
+    (Warp::Flag, "Flag"),
+    (Warp::Wave, "Wave"),
+    (Warp::Rise, "Rise"),
+    (Warp::Squeeze, "Squeeze"),
+];
 
 pub(super) fn accent(scope: Scope) -> Color32 {
     match scope {

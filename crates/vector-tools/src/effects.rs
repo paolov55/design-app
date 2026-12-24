@@ -69,6 +69,7 @@ pub fn distort(path: &Path, f: impl Fn(Point) -> Point) -> Path {
 /// Illustrator's warp presets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Warp {
     Arc,
     ArcLower,
@@ -88,18 +89,23 @@ pub fn warp(path: &Path, kind: Warp, bend: f64) -> Path {
     let bend = bend.clamp(-1.0, 1.0);
     let (hw, hh) = (b.width().max(SAME) / 2.0, b.height().max(SAME) / 2.0);
     let c = b.center();
+    // A long, low shape such as a headline has to move by more than its own
+    // height for the bend to show.
+    let lift = hh.max(hw * 0.6);
+    // An edge that moves into the shape may not pass the other one.
+    let edge = if bend > 0.0 { lift } else { hh };
     distort(path, |p| {
         // Position relative to the centre, -1 to 1 on each axis.
         let (u, v) = ((p.x - c.x) / hw, (p.y - c.y) / hh);
         let arch = 1.0 - u * u;
         let dy = match kind {
-            Warp::Arc => -bend * hh * arch,
-            Warp::ArcLower => bend * hh * arch * (v + 1.0) / 2.0,
-            Warp::ArcUpper => -bend * hh * arch * (1.0 - v) / 2.0,
+            Warp::Arc => -bend * lift * arch,
+            Warp::ArcLower => bend * edge * arch * (v + 1.0) / 2.0,
+            Warp::ArcUpper => -bend * edge * arch * (1.0 - v) / 2.0,
             Warp::Bulge => bend * hh * arch * v,
-            Warp::Flag => bend * hh * (u * std::f64::consts::PI).sin() * 0.5,
+            Warp::Flag => bend * lift * (u * std::f64::consts::PI).sin() * 0.5,
             Warp::Wave => bend * hh * (u * std::f64::consts::PI).sin() * (1.0 - v.abs().min(1.0)),
-            Warp::Rise => -bend * hh * (u * std::f64::consts::FRAC_PI_2).sin() * 0.5,
+            Warp::Rise => -bend * lift * (u * std::f64::consts::FRAC_PI_2).sin() * 0.5,
             Warp::Squeeze => 0.0,
         };
         let dx = match kind {

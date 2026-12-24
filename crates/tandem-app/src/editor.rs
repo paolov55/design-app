@@ -11,7 +11,7 @@ use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::vector_tools::{self, Affine, Point, Rect as PathRect};
 use tandem_core::{
     Asset, Clip, Command, Document, FillStyle, FormatId, GroupId, History, LayerId, LayerKind,
-    PathOp, Props, Rect, Rgba, Scope, Target, TextEngine, Value, command, io, turn,
+    PathOp, Props, Rect, Rgba, Scope, Target, TextEngine, Value, Warp, command, io, turn,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,6 +86,10 @@ pub struct Editor {
     pub offset: f32,
     /// How many shapes "blend" adds.
     pub blend_steps: u32,
+    /// Radius for "round corners", in design units.
+    pub round: f32,
+    /// What "warp" does next: the envelope and its bend from -1 to 1.
+    pub warp: (Warp, f32),
     /// How close to a thin path a click has to be, in format pixels.
     pub reach: f32,
     pub path: Option<PathBuf>,
@@ -119,6 +123,8 @@ impl Editor {
             shape: ShapeSettings::default(),
             offset: 20.0,
             blend_steps: 5,
+            round: 24.0,
+            warp: (Warp::Arc, 0.3),
             reach: 6.0,
             path: None,
             name: None,
@@ -704,16 +710,22 @@ impl Editor {
     /// Offsets, outlines, simplifies or distorts the selected shapes, as one
     /// undo step. The results become the selection.
     pub fn reshape_selected(&mut self, op: PathOp) {
-        let commands: Vec<Command> = self
-            .unlocked_selection()
-            .into_iter()
-            .filter(|id| {
-                self.doc
-                    .layer(*id)
-                    .is_some_and(|l| !matches!(l.kind, LayerKind::Text | LayerKind::Image))
-            })
-            .map(|id| Command::Reshape { id, op })
-            .collect();
+        // Warping text turns it into shapes first; other operations skip it.
+        let warping = matches!(op, PathOp::Warp { .. });
+        let mut words = false;
+        let mut commands = Vec::new();
+        for id in self.unlocked_selection() {
+            match self.doc.layer(id).map(|l| l.kind) {
+                None | Some(LayerKind::Image) => continue,
+                Some(LayerKind::Text) if !warping => continue,
+                Some(LayerKind::Text) => {
+                    words = true;
+                    commands.push(Command::ConvertToPath { id });
+                }
+                Some(_) => {}
+            }
+            commands.push(Command::Reshape { id, op });
+        }
         if commands.is_empty() {
             self.say("Select a shape or path first.");
             return;
@@ -721,6 +733,9 @@ impl Editor {
         let made = self.run_step(commands);
         if !made.is_empty() {
             self.selection = made;
+            if words {
+                self.say("The text is now shapes, in every format. Undo to edit the words.");
+            }
         }
     }
 
@@ -1430,6 +1445,24 @@ mod tests {
         e.swap_fill_and_line();
         let back = e.doc.layer(id).unwrap().props(e.active);
         assert_eq!((back.fill, back.stroke_width), ([10, 20, 30, 255], 0.0));
+    }
+
+    #[test]
+    fn warping_text_turns_it_into_shapes_in_one_step() {
+        let mut e = editor();
+        let props = Props {
+            text: "Arch".into(),
+            font_size: 100.0,
+            ..Props::default()
+        };
+        let id = e
+            .add_layer(LayerKind::Text, Rect::new(0.0, 0.0, 400.0, 130.0), props)
+            .unwrap();
+        let (shape, bend) = e.warp;
+        e.reshape_selected(PathOp::Warp { shape, bend });
+        assert_eq!(e.doc.layer(id).unwrap().kind, LayerKind::Path);
+        e.undo();
+        assert_eq!(e.doc.layer(id).unwrap().kind, LayerKind::Text);
     }
 
     #[test]

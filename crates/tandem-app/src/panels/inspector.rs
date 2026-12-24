@@ -813,6 +813,38 @@ fn layer_inspector(
                 }
             }
         });
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::DragValue::new(&mut editor.round)
+                    .range(1.0..=500.0)
+                    .prefix("Radius  "),
+            );
+            if ui.button("Round corners").clicked() {
+                let radius = editor.round;
+                actions.push(Action::Reshape(PathOp::RoundCorners { radius }));
+            }
+        });
+    }
+
+    if layer.kind != LayerKind::Image {
+        ui.separator();
+        heading(ui, "Warp");
+        let (mut shape, bend) = editor.warp;
+        let mut percent = bend * 100.0;
+        ui.horizontal(|ui| {
+            choice(ui, "warp", &mut shape, &WARPS);
+            ui.add(
+                egui::DragValue::new(&mut percent)
+                    .range(-100.0..=100.0)
+                    .prefix("Bend  ")
+                    .suffix("%"),
+            );
+        });
+        editor.warp = (shape, percent / 100.0);
+        if ui.button("Apply warp").clicked() {
+            let bend = percent / 100.0;
+            actions.push(Action::Reshape(PathOp::Warp { shape, bend }));
+        }
     }
 
     if props.is_on_path() {
