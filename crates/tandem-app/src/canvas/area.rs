@@ -24,28 +24,7 @@ pub(super) struct Shade {
 
 impl Canvas {
     pub(super) fn begin_area(&mut self, editor: &mut Editor, pos: Pos2, modifiers: Modifiers) {
-        let Some((format, x, y)) = self.format_at(&editor.doc, pos) else {
-            return;
-        };
-        editor.active = format;
-        let is_image = |editor: &Editor, id: LayerId| {
-            editor
-                .doc
-                .layer(id)
-                .is_some_and(|l| l.kind == LayerKind::Image && !l.locked)
-        };
-        // The selected picture wins, even under something else.
-        let selected = editor.selection.first().copied().filter(|id| {
-            let degrees = editor.rotation(*id, format);
-            is_image(editor, *id)
-                && editor.rect(*id, format).is_some_and(|r| {
-                    let (x, y) = turn((x, y), r.center(), -degrees);
-                    r.contains(x, y)
-                })
-        });
-        let Some(id) =
-            selected.or_else(|| editor.hit(format, x, y).filter(|id| is_image(editor, *id)))
-        else {
+        let Some((format, id)) = self.picture_under(editor, pos) else {
             editor.area = None;
             editor.say("Drag over a picture to select part of it.");
             return;
@@ -70,6 +49,35 @@ impl Canvas {
             combine,
             points: vec![pos],
         };
+    }
+
+    /// The picture a tool that works on pictures would use at `pos`, and its
+    /// format, which becomes the active one.
+    pub(super) fn picture_under(
+        &self,
+        editor: &mut Editor,
+        pos: Pos2,
+    ) -> Option<(FormatId, LayerId)> {
+        let (format, x, y) = self.format_at(&editor.doc, pos)?;
+        editor.active = format;
+        let is_image = |editor: &Editor, id: LayerId| {
+            editor
+                .doc
+                .layer(id)
+                .is_some_and(|l| l.kind == LayerKind::Image && !l.locked)
+        };
+        // The selected picture wins, even under something else.
+        let selected = editor.selection.first().copied().filter(|id| {
+            let degrees = editor.rotation(*id, format);
+            is_image(editor, *id)
+                && editor.rect(*id, format).is_some_and(|r| {
+                    let (x, y) = turn((x, y), r.center(), -degrees);
+                    r.contains(x, y)
+                })
+        });
+        selected
+            .or_else(|| editor.hit(format, x, y).filter(|id| is_image(editor, *id)))
+            .map(|id| (format, id))
     }
 
     pub(super) fn end_area(
@@ -103,7 +111,7 @@ impl Canvas {
     }
 
     /// The pixel of picture `id` under a screen position.
-    fn in_picture(
+    pub(super) fn in_picture(
         &self,
         editor: &mut Editor,
         format: FormatId,

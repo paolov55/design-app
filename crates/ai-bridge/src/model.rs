@@ -323,7 +323,8 @@ pub struct PhotoPatch {
     /// Put `focus` on what looks like the subject.
     pub focus_on_subject: bool,
     /// Any other adjustment or filter of the app, by the id list_app_commands shows
-    /// under `photo_filters`, such as {"pixelate": {"size": 12}}. null removes one.
+    /// under `photo_filters`, such as {"pixelate": {"size": 12}}; settings marked
+    /// `data` are written as under `photo_filter_data`. null removes one.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub filters: BTreeMap<String, Option<serde_json::Map<String, serde_json::Value>>>,
 }

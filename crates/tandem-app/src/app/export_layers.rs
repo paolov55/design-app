@@ -1,7 +1,7 @@
 //! A format's layers as separate pictures, for PSD files.
 
 use design_export::{LayeredImage, PsdLayer, Raster};
-use tandem_core::render::{render_format, render_layer};
+use tandem_core::render::{Part, render_format, render_layer};
 use tandem_core::{Document, Format, Layer, Prop, TextEngine};
 
 use super::export_scene::blend;
@@ -90,6 +90,7 @@ pub(super) fn layered(
                 doc,
                 &at_full_strength(layer, format),
                 format.id,
+                Part::Styled,
                 text,
                 &mut alone.as_mut(),
                 tiny_skia::Transform::from_scale(scale, scale),
