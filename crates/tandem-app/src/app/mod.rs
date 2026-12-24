@@ -79,6 +79,8 @@ pub struct TandemApp {
     grid_open: bool,
     export_window: Option<export_window::ExportWindow>,
     export_options: export_window::ExportOptions,
+    /// Where the last export went, in an earlier run of Tandem.
+    export_folder_before: Option<PathBuf>,
     export_presets: export_presets::Presets,
     recent: recent::Recent,
     q_down_since: Option<Instant>,
@@ -116,6 +118,9 @@ impl TandemApp {
             }
         }
         let autosave = recovery::Autosave::start(&mut editor);
+        let (export_options, export_folder_before) = export_presets::last_path()
+            .and_then(|path| export_presets::recall(&path))
+            .unwrap_or_default();
         let mut app = TandemApp {
             editor,
             canvas: Canvas::default(),
@@ -131,7 +136,8 @@ impl TandemApp {
             shortcuts_open: false,
             grid_open: false,
             export_window: None,
-            export_options: Default::default(),
+            export_options,
+            export_folder_before,
             export_presets: export_presets::Presets::load(export_presets::Presets::default_path()),
             recent: recent::Recent::load(recent::Recent::default_store()),
             q_down_since: None,

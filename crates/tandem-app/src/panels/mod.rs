@@ -21,6 +21,7 @@ mod inspector;
 mod layers;
 mod menu;
 mod status;
+mod thumbs;
 mod tone;
 mod tool_rail;
 mod widgets;
@@ -106,6 +107,8 @@ pub enum Action {
     Blend,
     Trace(Trace),
     Join,
+    CompoundPath,
+    ReleaseCompoundPath,
     CutPoints,
     Repeat(Pattern),
     /// Picks a picture file to fill the selection with, tiled.
@@ -147,6 +150,9 @@ pub struct PanelState {
     pub(super) renaming: Option<(Renamed, String, bool)>,
     pub(super) dragged_layer: Option<LayerId>,
     pub(super) dragged_group: Option<GroupId>,
+    /// The layers row last clicked without Shift, where a range starts.
+    pub(super) anchor: Option<LayerId>,
+    thumbs: thumbs::Thumbs,
     /// Groups shown closed in the layers panel.
     pub(super) collapsed: std::collections::HashSet<GroupId>,
     pub(super) font_filter: String,

@@ -221,6 +221,25 @@ fn fit_text(ctx: &Ctx<'_>, t: &TextSpec, src: Rect, width: f32, s: f32) -> Size 
     }
     let pad = (src.h - planned as f32 * t.font_size * t.line_height).max(0.0) / t.font_size;
     let max_lines = t.max_lines.unwrap_or(planned + 2);
+    // On a wide canvas, a headline of one line stays on one if slightly smaller
+    // type does it. A tall one has room to wrap it instead.
+    let source = &ctx.design.format;
+    let landscape = ctx.target.width > 1.15 * ctx.target.height;
+    if landscape && planned == 1 && t.font_size >= 0.08 * source.width.min(source.height) {
+        let least = (font * 0.75).max(floor);
+        let mut one = font;
+        while one >= least {
+            let fits = ctx.measurer.longest_word_width(t, one) / slack <= width
+                && ctx
+                    .measurer
+                    .line_count(t, one, (width * slack - 1.0).max(1.0))
+                    == 1;
+            if fits {
+                return size(one, 1, one * t.line_height + pad * one);
+            }
+            one *= 0.97;
+        }
+    }
     loop {
         let longest = ctx.measurer.longest_word_width(t, font) / slack;
         if longest > width && font > floor {

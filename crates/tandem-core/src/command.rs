@@ -135,6 +135,17 @@ pub enum Command {
     Join {
         ids: Vec<LayerId>,
     },
+    /// Makes one path of these shapes, with holes where an even number of them
+    /// overlap, in the bottom one's style. Applies to every format. Returns the
+    /// layer holding the result.
+    CompoundPath {
+        ids: Vec<LayerId>,
+    },
+    /// Gives each piece of a path a layer of its own. Applies to every format.
+    /// Returns the layers of the pieces.
+    ReleaseCompoundPath {
+        id: LayerId,
+    },
     /// Shape Builder: the overlap areas of these shapes under `points` (pixels
     /// of the target format) become one new shape, or are removed when `erase`
     /// is set. Applies to every format. Returns the new shape.
@@ -602,6 +613,16 @@ impl Command {
                     need(doc, *id)?;
                 }
                 vec![doc.join_paths(ids)?]
+            }
+            Command::CompoundPath { ids } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                vec![doc.make_compound(ids)?]
+            }
+            Command::ReleaseCompoundPath { id } => {
+                need(doc, *id)?;
+                doc.release_compound(*id)?
             }
             Command::ShapeBuild { ids, points, erase } => {
                 for id in ids {

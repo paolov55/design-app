@@ -1,14 +1,20 @@
-//! Adjustment layers. The app has none, so each one is applied to what lies
-//! under it: pictures get it as a photo edit that can be changed or removed,
-//! and plain colors are changed outright.
+//! Adjustment layers. They become the app's own where those reach the same
+//! layers. Inside a group that keeps its adjustments to itself, which the app
+//! has no equal of, each one is applied to what lies under it instead: pictures
+//! get it as a photo edit that can be changed or removed, and plain colors are
+//! changed outright.
 
 use design_import as di;
+use tandem_core::adjustment::MASK_SIDE;
 use tandem_core::raster_tools::effects::GradientOverlay;
-use tandem_core::raster_tools::{Adjustment, EditStack, Effect, Image, Step, edit};
+use tandem_core::raster_tools::{
+    Adjustment, EditStack, Effect, Image, Mask, MaskShape, MaskSpec, Step, edit,
+};
 use tandem_core::{FillStyle, Props};
 use tiny_skia as sk;
 
 use crate::convert::{Item, blend};
+use crate::paint;
 
 /// The adjustment as a photo edit, with the layer's strength and blend mode.
 pub(crate) fn step(adjustment: &Adjustment, layer: &di::Layer, opacity: f32) -> Step {
@@ -52,6 +58,44 @@ pub(crate) fn masked(layer: &di::Layer) -> bool {
         || layer.mask.as_ref().is_some_and(|m| {
             m.enabled && (m.default_value != 255 || m.data.iter().any(|v| *v != 255))
         })
+}
+
+/// The layer's mask and clip over `area`, kept the way the app keeps the mask of
+/// an adjustment layer: on a square stretched over its box.
+pub(crate) fn mask(layer: &di::Layer, area: di::Rect) -> Option<MaskSpec> {
+    if !masked(layer) {
+        return None;
+    }
+    // As fine as the app draws it.
+    let side = MASK_SIDE / 2;
+    let clip = layer.clip.as_ref().and_then(|clip| {
+        let mut out = sk::Mask::new(side, side)?;
+        let view = sk::Transform::from_scale(
+            side as f32 / area.width as f32,
+            side as f32 / area.height as f32,
+        )
+        .pre_translate(-area.x as f32, -area.y as f32);
+        for shape in &clip.shapes {
+            if let Some(path) = paint::path(&shape.geometry) {
+                let place = view.pre_concat(paint::transform(&shape.transform));
+                out.fill_path(&path, paint::rule(shape.fill_rule), true, place);
+            }
+        }
+        Some(out)
+    });
+    let raster = layer.mask.as_ref().filter(|m| m.enabled);
+    let mut drawn = Mask::new(side, side);
+    for (i, value) in drawn.data.iter_mut().enumerate() {
+        let at = |cell: usize, start: f64, length: f64| {
+            start + (cell as f64 + 0.5) / f64::from(side) * length
+        };
+        let x = at(i % side as usize, area.x, area.width);
+        let y = at(i / side as usize, area.y, area.height);
+        let painted = raster.map_or(255, |m| paint::mask_value(m, x, y));
+        let inside = clip.as_ref().map_or(255, |c| c.data()[i]);
+        *value = ((u32::from(painted) * u32::from(inside) + 127) / 255) as u8;
+    }
+    Some(MaskSpec::new(MaskShape::bitmap(&drawn)))
 }
 
 pub(crate) fn item(step: &Step, item: &mut Item) {

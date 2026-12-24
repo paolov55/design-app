@@ -959,18 +959,24 @@ impl TandemApp {
         window.preset.picked = Some(name);
         self.export_options = options;
         self.export_window = Some(window);
+        self.remember_export();
+    }
+
+    /// Keeps the choices just exported with for the next run.
+    fn remember_export(&self) {
+        if let Some(path) = export_presets::last_path() {
+            export_presets::remember(&path, &self.export_options);
+        }
     }
 
     pub(super) fn open_export(&mut self, only: Option<FormatId>) {
         self.canvas.finish_text_editing(&mut self.editor);
         self.editor.commit();
         if self.export_options.folder.is_none() {
-            self.export_options.folder = self
-                .editor
-                .path
-                .as_ref()
-                .and_then(|p| p.parent())
-                .map(Path::to_path_buf);
+            let beside = self.editor.path.as_ref().and_then(|p| p.parent());
+            self.export_options.folder = beside
+                .map(Path::to_path_buf)
+                .or_else(|| self.export_folder_before.clone());
         }
         self.export_window = Some(ExportWindow::new(&self.editor.doc, only));
     }
@@ -1190,6 +1196,7 @@ impl TandemApp {
                 let mut doc = self.editor.doc.clone();
                 doc.formats.retain(|f| !window.skipped.contains(&f.id));
                 window.stage = start_export(ctx, doc, self.export_options.request(&stem), folder);
+                self.remember_export();
             }
         }
         if !close {

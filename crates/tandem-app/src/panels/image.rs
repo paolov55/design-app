@@ -398,6 +398,14 @@ fn is_stroke(op: &Op) -> bool {
     matches!(op, Op::Paint { .. } | Op::Erase { .. } | Op::Retouch(_))
 }
 
+/// A slider for how far the edge of a selection or mask moves or softens, in the
+/// picture's pixels.
+fn edge_slider<'a>(value: &'a mut f32, from: f32, label: &'a str) -> egui::Slider<'a> {
+    egui::Slider::new(value, from..=300.0)
+        .text(label)
+        .max_decimals(0)
+}
+
 /// What can be done with the selection, and the layer's mask.
 fn selection_section(
     ui: &mut egui::Ui,
@@ -432,6 +440,20 @@ fn selection_section(
                 editor.area = None;
             }
         });
+        if let Some(area) = editor.area.as_mut().filter(|a| a.layer == id) {
+            let (mut grow, mut feather) = (area.mask.grow, area.mask.feather);
+            let expanded = ui
+                .add(edge_slider(&mut grow, -300.0, "Expand"))
+                .on_hover_text("Below zero contracts the selection")
+                .changed();
+            let softened = ui
+                .add(edge_slider(&mut feather, 0.0, "Soft edge"))
+                .changed();
+            if expanded || softened {
+                let mask = Arc::make_mut(&mut area.mask);
+                (mask.grow, mask.feather) = (grow, feather);
+            }
+        }
     } else if ui.button("Select part…").on_hover_text("W").clicked() {
         editor.tool = Tool::Area;
     }
@@ -455,6 +477,13 @@ fn selection_section(
     if ui.add(slider).changed() {
         changed = Some(MaskSpec {
             feather,
+            ..mask.clone()
+        });
+    }
+    let mut grow = mask.grow;
+    if ui.add(edge_slider(&mut grow, -300.0, "Expand")).changed() {
+        changed = Some(MaskSpec {
+            grow,
             ..mask.clone()
         });
     }
