@@ -55,6 +55,11 @@ pub(super) enum Gesture {
         format: FormatId,
         points: Vec<Point>,
     },
+    /// A Gradient tool drag.
+    Gradient {
+        format: FormatId,
+        start: Pos2,
+    },
     /// A Shape Builder drag and the areas it has passed over.
     Build {
         format: FormatId,
@@ -135,6 +140,19 @@ impl Canvas {
                 };
                 self.drag = Drag::Vector;
             }
+            Tool::Gradient => {
+                if editor.selection.is_empty() {
+                    editor.say("Select a layer, then drag across it.");
+                    return;
+                }
+                // The drag may start outside the format, to start the fade there.
+                let format = self
+                    .format_at(&editor.doc, pos)
+                    .map_or(editor.active, |(format, ..)| format);
+                editor.active = format;
+                self.vector.gesture = Gesture::Gradient { format, start: pos };
+                self.drag = Drag::Vector;
+            }
             tool => {
                 // A cut may start outside the format, next to what it cuts.
                 let format = match self.format_at(&editor.doc, pos) {
@@ -161,6 +179,27 @@ impl Canvas {
                 self.drag = Drag::Vector;
             }
         }
+    }
+
+    /// Lays the gradient from where the drag started to `pos`.
+    fn gradient_to(
+        &self,
+        editor: &mut Editor,
+        format: FormatId,
+        start: Pos2,
+        pos: Pos2,
+        modifiers: Modifiers,
+    ) {
+        if (pos - start).length() < DRAG_START {
+            return;
+        }
+        let from = self.point_in(&editor.doc, format, start);
+        let mut to = self.point_in(&editor.doc, format, pos);
+        if modifiers.shift {
+            to = snap_45(from, to);
+        }
+        editor.active = format;
+        editor.drag_gradient((from.x as f32, from.y as f32), (to.x as f32, to.y as f32));
     }
 
     /// Stripes the inside of an area, which egui cannot fill when it has
@@ -263,6 +302,9 @@ impl Canvas {
                 }
             }
             Gesture::Build { .. } => self.build_point(editor, &mut gesture, pos),
+            Gesture::Gradient { format, start } => {
+                self.gradient_to(editor, *format, *start, pos, modifiers);
+            }
             Gesture::Line { .. } | Gesture::Shape { .. } | Gesture::Idle => {}
         }
         self.vector.gesture = gesture;
@@ -302,6 +344,11 @@ impl Canvas {
                 editor.active = format;
                 let points = points.iter().map(|p| (p.x as f32, p.y as f32));
                 editor.erase_shapes(points.collect());
+            }
+            // Applied as it was dragged.
+            Gesture::Gradient { format, start } => {
+                self.gradient_to(editor, format, start, pos, modifiers);
+                editor.commit();
             }
             Gesture::Build { format, points, .. } => {
                 editor.active = format;
@@ -501,6 +548,12 @@ impl Canvas {
                         painter.circle_filled(end, radius, tint);
                     }
                     painter.add(egui::Shape::line(line, Stroke::new(radius * 2.0, tint)));
+                }
+            }
+            Gesture::Gradient { start, .. } => {
+                painter.line_segment([*start, pos], Stroke::new(1.5, accent));
+                for end in [*start, pos] {
+                    painter.circle(end, 4.0, Color32::WHITE, Stroke::new(1.5, accent));
                 }
             }
             Gesture::Build {

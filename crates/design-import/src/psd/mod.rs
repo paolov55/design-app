@@ -4,6 +4,7 @@
 //! clipping, live text and shape layers are kept. Effects, adjustment layers
 //! and other things that have no counterpart are reported.
 
+mod adjustments;
 mod descriptor;
 mod effects;
 mod engine;
@@ -1071,6 +1072,23 @@ impl Decoder<'_> {
     fn leaf(&mut self, record: &Record<'_>, id: u32, path: &str) -> Result<Option<Layer>> {
         let at = At { id, path };
         if let Some(name) = adjustment_name(record) {
+            // The settings are in the document's own color space, so they
+            // only carry over from an RGB document.
+            if self.header.mode == ColorMode::Rgb
+                && let Some((adjustment, partial)) = adjustments::read(|key| record.block(key))
+            {
+                if partial {
+                    self.report.approximated(
+                        "psd.adjustment-detail",
+                        Some(at),
+                        format!("The {name} adjustment lost some of its finer settings."),
+                    );
+                }
+                let mut layer = self.common(record, id, path, record.blend);
+                layer.mask = self.mask(record, false, at)?;
+                layer.kind = LayerKind::Adjustment(adjustment);
+                return Ok(Some(layer));
+            }
             self.report.dropped(
                 "psd.adjustment-layer",
                 Some(at),
