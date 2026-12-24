@@ -5,7 +5,7 @@
 //!   placement together with every placement that has not been customised.
 //! * `Scope::Format` writes only the touched format, as an override.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use raster_tools::{EditStack, Step};
@@ -755,6 +755,36 @@ impl Document {
         id
     }
 
+    /// The font families that text layers are set in, in any format, each with
+    /// the number of layers using it.
+    pub fn font_families(&self) -> BTreeMap<String, usize> {
+        let mut families = BTreeMap::new();
+        for layer in self.layers.iter().filter(|l| l.kind == LayerKind::Text) {
+            let own = layer
+                .placements
+                .values()
+                .filter_map(|p| p.overrides.font_family.as_ref());
+            let used: BTreeSet<_> = own.chain([&layer.shared.font_family]).collect();
+            for family in used {
+                *families.entry(family.clone()).or_default() += 1;
+            }
+        }
+        families
+    }
+
+    pub(crate) fn replace_font(&mut self, from: &str, to: &str) {
+        for layer in &mut self.layers {
+            if layer.shared.font_family == from {
+                layer.shared.font_family = to.to_string();
+            }
+            for placed in layer.placements.values_mut() {
+                if placed.overrides.font_family.as_deref() == Some(from) {
+                    placed.overrides.font_family = Some(to.to_string());
+                }
+            }
+        }
+    }
+
     /// Forgets the crop and position chosen for a picture that is being replaced.
     /// Adjustments stay, and so does a format that shows a picture of its own.
     pub(crate) fn reset_framing(&mut self, id: LayerId, format: FormatId, scope: Scope) {
@@ -1271,6 +1301,38 @@ mod tests {
         assert_eq!(doc.layer(layer).unwrap().shared.opacity, 0.5);
         assert!(!doc.layer(layer).unwrap().is_custom(story));
         assert!(!doc.layer(layer).unwrap().is_custom(feed));
+    }
+
+    #[test]
+    fn a_missing_font_is_replaced_in_every_format() {
+        let mut doc = Document::new_social();
+        let (feed, story) = (doc.formats[0].id, doc.formats[1].id);
+        let text = Props {
+            font_family: "Gone".into(),
+            ..Props::default()
+        };
+        let id = doc.add_layer(
+            LayerKind::Text,
+            feed,
+            Rect::new(0.0, 0.0, 100.0, 40.0),
+            text,
+        );
+        doc.set_prop(
+            id,
+            story,
+            Scope::Format,
+            Value::FontFamily("Gone Condensed".into()),
+        );
+        assert_eq!(
+            doc.font_families().into_iter().collect::<Vec<_>>(),
+            [("Gone".to_string(), 1), ("Gone Condensed".to_string(), 1)]
+        );
+
+        doc.replace_font("Gone", "Inter");
+        doc.replace_font("Gone Condensed", "Anton");
+        let layer = doc.layer(id).unwrap();
+        assert_eq!(layer.props(feed).font_family, "Inter");
+        assert_eq!(layer.props(story).font_family, "Anton");
     }
 
     #[test]

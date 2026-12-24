@@ -321,6 +321,12 @@ pub enum Command {
         from: Rgba,
         to: Rgba,
     },
+    /// Uses the font family `to` wherever text is set in `from`, in every
+    /// format.
+    ReplaceFont {
+        from: String,
+        to: String,
+    },
     /// A ruler guide at `at` pixels of the target format. In `Scope::All`
     /// every format shows it.
     AddGuide {
@@ -779,6 +785,13 @@ impl Command {
             }
             Command::ReplaceColor { from, to } => {
                 doc.replace_color(*from, *to, format, scope);
+                Vec::new()
+            }
+            Command::ReplaceFont { from, to } => {
+                if to.trim().is_empty() {
+                    return Err("A font needs a name.".into());
+                }
+                doc.replace_font(from, to);
                 Vec::new()
             }
             Command::SetBrand { brand } => {

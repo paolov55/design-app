@@ -88,7 +88,10 @@ impl TandemApp {
             return;
         }
         match self.editor.open(path) {
-            Ok(()) => self.canvas.reset(),
+            Ok(()) => {
+                self.canvas.reset();
+                self.check_fonts();
+            }
             Err(error) => self.editor.say(format!("Could not open: {error}")),
         }
     }
