@@ -10,7 +10,9 @@ use tandem_core::raster_tools::{
     Op, Param, Point, Rect, Retouch, Step, Stroke, StrokePoint, auto_contrast, auto_tone, catalog,
     create_step, suggest_focus,
 };
-use tandem_core::{Asset, Command, FormatId, LayerId, LayerKind, Props, Value, photo};
+use tandem_core::{
+    Asset, Command, FormatId, LayerId, LayerKind, Prop, Props, Scope, Target, Value, photo,
+};
 
 use crate::editor::{Editor, Tool};
 
@@ -464,6 +466,54 @@ impl Editor {
         }
     }
 
+    /// Photoshop's "Layer via Copy": what is selected of a picture goes on a
+    /// new layer in the same place, in every format. False without a selection.
+    pub fn copy_selection_to_layer(&mut self) -> bool {
+        let Some(area) = self.area.clone() else {
+            return false;
+        };
+        if !self.selection.contains(&area.layer) {
+            return false;
+        }
+        self.commit();
+        let made = self.run(Command::Duplicate {
+            ids: vec![area.layer],
+            offset: 0.0,
+        });
+        let [copy] = made[..] else {
+            return false;
+        };
+        // A mask that one format changed would hide the selection's own.
+        let formats: Vec<_> = self.doc.formats.iter().map(|f| f.id).collect();
+        let mask = Value::Mask(Some(area.mask));
+        for format in formats {
+            let at = Target {
+                format,
+                scope: Scope::All,
+            };
+            let commands = [
+                Command::ResetProp {
+                    id: copy,
+                    prop: Prop::Mask,
+                },
+                Command::Set {
+                    id: copy,
+                    value: mask.clone(),
+                },
+            ];
+            for command in commands {
+                if let Err(error) = self.change(|doc, _| command.apply(doc, at)) {
+                    self.say(error);
+                }
+            }
+        }
+        self.commit();
+        self.area = None;
+        self.selection = made;
+        self.say("The selection is now a layer of its own.");
+        true
+    }
+
     /// Hides everything outside the selection, without deleting it.
     pub fn mask_to_area(&mut self) {
         let Some(area) = self.area.take() else {
@@ -782,6 +832,32 @@ mod tests {
         assert_eq!(props(&editor, id).mask, None);
         editor.fade(true);
         assert!(props(&editor, id).mask.is_some());
+    }
+
+    #[test]
+    fn a_selection_copies_to_its_own_layer_in_every_format() {
+        let (mut editor, id) = editor_with_photo();
+        assert!(!editor.copy_selection_to_layer());
+        let rect = MaskShape::Rect {
+            rect: Rect::new(0.0, 0.0, 4.0, 4.0),
+        };
+        editor.select_area(id, rect, Combine::Replace);
+        let area = editor.area_of(id).cloned().unwrap();
+        // Even while editing one format only.
+        editor.scope = Scope::Format;
+        assert!(editor.copy_selection_to_layer());
+        let [copy] = editor.selection[..] else {
+            panic!("the copy is selected");
+        };
+        assert_ne!(copy, id);
+        assert_eq!(editor.area, None);
+        for format in &editor.doc.formats {
+            let shown = editor.doc.layer(copy).unwrap().props(format.id);
+            assert_eq!(shown.mask.as_deref(), Some(&area));
+            assert_eq!(editor.doc.layer(id).unwrap().props(format.id).mask, None);
+        }
+        editor.undo();
+        assert!(editor.doc.layer(copy).is_none());
     }
 
     #[test]

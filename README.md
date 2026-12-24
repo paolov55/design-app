@@ -60,7 +60,8 @@ it. Its opacity, blend mode and box say how much and where; it can fade towards 
 bottom, or be limited to the layer under it.
 
 The selection tool (**W**) picks part of a picture with a rectangle, ellipse, lasso or magic
-wand, and **Expand** and **Soft edge** in the panel move or soften its edge. Adjustments and filters then apply only there, or the rest can be masked away. **Fade
+wand, and **Expand** and **Soft edge** in the panel move or soften its edge. Adjustments and filters then apply only there, or the rest can be masked away. **Ctrl+J** copies what is selected to a new layer,
+with the picture left as it was. **Fade
 bottom** and **Fade top** make a picture fade out behind text. Masks stick to the picture, so
 they cover the same things in every format.
 

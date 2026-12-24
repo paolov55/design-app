@@ -70,6 +70,11 @@ impl TandemApp {
             Action::PasteClipboard => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
             Action::PasteInPlace => self.editor.paste(true),
             Action::Duplicate => self.editor.duplicate(),
+            Action::LayerViaCopy => {
+                if !self.editor.copy_selection_to_layer() {
+                    self.editor.duplicate();
+                }
+            }
             Action::Delete => self.editor.delete_selected(),
             Action::SelectAll => self.editor.select_all(),
             Action::SelectSame(what) => self.editor.select_same(what),
