@@ -847,3 +847,38 @@ fn gradients_on_text_are_kept() {
     let notes: Vec<_> = opened.notes.iter().map(|n| &n.message).collect();
     assert!(notes.is_empty(), "{notes:?}");
 }
+
+#[test]
+fn text_on_a_line_stays_on_its_line() {
+    let source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">
+            <defs><path id="ring" d="M 700 500 A 200 200 0 1 1 300 500 A 200 200 0 1 1 700 500 Z"/></defs>
+            <text font-family="Inter" font-size="50" text-anchor="middle">
+                <textPath href="#ring" startOffset="75%">Round the top</textPath>
+            </text>
+            <text font-family="Inter" font-size="50">
+                <textPath path="M 100 900 L 500 900" startOffset="100">Along</textPath>
+            </text>
+        </svg>"##,
+    );
+    let opened = convert_document(&source, "x", &mut TextEngine::bundled_only()).unwrap();
+    let doc = opened.document;
+    let format = doc.formats[0].id;
+    let got: Vec<_> = doc
+        .layers
+        .iter()
+        .map(|l| {
+            let props = l.props(format);
+            let rect = l.placements[&format].rect;
+            (props.text, props.on_path.offset, rect.x, rect.w)
+        })
+        .collect();
+    // Anchored at the top of the ring, where the app starts from; a quarter of
+    // the way along the straight line.
+    assert_eq!(got[0].0, "Round the top");
+    assert!(got[0].1.abs() < 0.01, "{got:?}");
+    assert!((got[0].2 - 300.0).abs() < 1.0 && (got[0].3 - 400.0).abs() < 1.0);
+    assert!((got[1].1 - 0.25).abs() < 0.001, "{got:?}");
+    let notes: Vec<_> = opened.notes.iter().map(|n| &n.message).collect();
+    assert!(notes.is_empty(), "{notes:?}");
+}

@@ -1,14 +1,16 @@
 //! Draws imported layers, for the parts the app cannot keep as editable layers.
 
 use design_import as di;
-use tandem_core::TextEngine;
 use tandem_core::raster_tools::Image;
 use tandem_core::raster_tools::blend::composite;
+use tandem_core::textpath::coloured_on_path;
+use tandem_core::vector_tools::kurbo::Affine;
+use tandem_core::{Props, TextEngine};
 use tiny_skia as sk;
 
 use crate::adjust;
 use crate::styles;
-use crate::text::{Block, split_styles};
+use crate::text::{Block, along, split_styles};
 use tandem_core::raster_tools::Adjustment;
 
 /// Maps document coordinates to the pixels of the pixmap being drawn.
@@ -457,10 +459,26 @@ impl Painter<'_> {
             return;
         };
         // Words of another colour come as outlines of their own.
-        let outlines = self
-            .text
-            .coloured_paths(&block.props, block.size, block.width);
-        let at = place.pre_translate(block.x, block.y);
+        let followed = text
+            .path
+            .as_ref()
+            .and_then(|p| along(p, Affine::IDENTITY, 1.0, block.props.align));
+        let (outlines, at) = match followed {
+            // Laid out along the line, in local units.
+            Some((rect, on_path)) => {
+                let props = Props {
+                    on_path,
+                    ..block.props.clone()
+                };
+                let outlines = coloured_on_path(self.text, &props, block.size, rect);
+                (outlines, place)
+            }
+            None => (
+                self.text
+                    .coloured_paths(&block.props, block.size, block.width),
+                place.pre_translate(block.x, block.y),
+            ),
+        };
         let paint = |c: [u8; 4]| {
             let mut paint = sk::Paint::default();
             paint.set_color_rgba8(c[0], c[1], c[2], c[3]);

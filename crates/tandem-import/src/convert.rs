@@ -13,7 +13,7 @@ use crate::adjust;
 use crate::paint::{Painter, View};
 use crate::shapes::{self, Frame, affine, gradient_of, local};
 use crate::styles;
-use crate::text::{Block, gradient_over, has_family, holds_all_styles, split_styles};
+use crate::text::{Block, along, gradient_over, has_family, holds_all_styles, split_styles};
 use tandem_core::raster_tools::{Adjustment, EditStack, Step};
 
 /// Largest side of an image the app accepts.
@@ -776,8 +776,34 @@ impl Converter<'_> {
         let height = self.text.height(&block.props, block.size, block.width);
         let (x, y) = (f64::from(block.x), f64::from(block.y));
         let (w, h) = (f64::from(block.width), f64::from(height));
-        let (rect, rotation) = turned_box(di::Rect::new(x, y, w, h), t, &frame);
-        let bounds = di::Rect::new(x, y, w, h).transformed(t);
+        // Text on a line takes the line's box, and needs no turn of its own.
+        let followed = text
+            .path
+            .as_ref()
+            .and_then(|p| along(p, affine(t), scale, block.props.align));
+        let ((rect, rotation), bounds) = match &followed {
+            Some((line, _)) => {
+                let line = di::Rect::new(
+                    f64::from(line.x),
+                    f64::from(line.y),
+                    f64::from(line.w),
+                    f64::from(line.h),
+                );
+                // Letters reach past the line by about their size.
+                let reach = f64::from(block.size) * scale;
+                let bounds = di::Rect::new(
+                    line.x - reach,
+                    line.y - reach,
+                    line.width + 2.0 * reach,
+                    line.height + 2.0 * reach,
+                );
+                ((line, 0.0), bounds)
+            }
+            None => (
+                turned_box(di::Rect::new(x, y, w, h), t, &frame),
+                di::Rect::new(x, y, w, h).transformed(t),
+            ),
+        };
         // Masks and clips cannot apply to live text.
         let cut = inherited.cuts.iter().any(|c| {
             c.mask.is_some()
@@ -825,6 +851,9 @@ impl Converter<'_> {
             stroke_width: block.props.stroke_width * k,
             ..block.props
         };
+        if let Some((_, on_path)) = followed {
+            item.props.on_path = on_path;
+        }
         if let Some(gradient) = gradient {
             item.props.fill_style = FillStyle::Gradient(gradient);
         }
