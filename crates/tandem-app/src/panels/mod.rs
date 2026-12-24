@@ -48,6 +48,14 @@ pub enum SelectionFile {
     Svg,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextStyle {
+    Bold,
+    Italic,
+    Underline,
+    Strikethrough,
+}
+
 /// Something a menu or button asks the app to do.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
@@ -159,6 +167,18 @@ pub enum Action {
     GridSettings,
     TogglePanels,
     Shortcuts,
+    /// Turns bold, italic or a line on the selected text on or off.
+    TextStyle(TextStyle),
+    /// Makes the selected text larger or smaller by this many points.
+    TextSize(f32),
+    TextAlign(tandem_core::TextAlign),
+    /// Brings back the part of a picture last let go of.
+    Reselect,
+    SelectInverse,
+    /// Selects the next layer up or down.
+    SelectStep {
+        up: bool,
+    },
     /// Opens the search for tools and commands.
     SearchCommands,
     CustomFormat,
