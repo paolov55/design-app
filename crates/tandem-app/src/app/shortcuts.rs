@@ -33,6 +33,7 @@ const SECTIONS: &[Section] = &[
             ("Alt+click with the Brush", "Pick up a colour"),
             ("I, Alt+click", "Eyedropper, copy the whole style"),
             ("Shift+I", "Measure"),
+            ("Shift+K", "Scissors"),
             ("H or Space, Z", "Pan, Zoom"),
             ("Hold Ctrl", "Move layers, from most tools"),
             ("Hold a tool button", "The other tools under it"),

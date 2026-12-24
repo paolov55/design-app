@@ -343,6 +343,10 @@ impl TandemApp {
         if shift && pressed(Key::I) {
             self.editor.tool = Tool::Measure;
         }
+        // Before K, which ignores an extra Shift.
+        if shift && pressed(Key::K) {
+            self.editor.tool = Tool::Scissors;
+        }
         if shift && pressed(Key::M) {
             self.editor.tool = Tool::ShapeBuilder;
         }

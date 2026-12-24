@@ -53,6 +53,8 @@ pub enum Tool {
     Star,
     /// Cuts shapes along a drawn line.
     Knife,
+    /// Cuts a path where its outline is clicked.
+    Scissors,
     /// Merges or erases the areas of overlapping shapes dragged across.
     ShapeBuilder,
     /// Picks up colours and styles from the design.
