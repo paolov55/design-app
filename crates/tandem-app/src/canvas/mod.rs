@@ -12,6 +12,7 @@ mod area;
 mod brush;
 mod corners;
 mod crop;
+mod curvature;
 mod free_distort;
 mod geometry;
 mod many;

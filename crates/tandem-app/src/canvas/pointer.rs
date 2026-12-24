@@ -14,7 +14,13 @@ use super::*;
 pub(super) fn borrows_move(tool: Tool) -> bool {
     !matches!(
         tool,
-        Tool::Move | Tool::Image | Tool::Hand | Tool::Node | Tool::Pen | Tool::Format
+        Tool::Move
+            | Tool::Image
+            | Tool::Hand
+            | Tool::Node
+            | Tool::Pen
+            | Tool::Curvature
+            | Tool::Format
     )
 }
 
@@ -159,6 +165,7 @@ impl Canvas {
             Tool::Rect | Tool::Ellipse => self.begin_create(editor, pos, under),
             Tool::Node
             | Tool::Pen
+            | Tool::Curvature
             | Tool::Line
             | Tool::Pencil
             | Tool::Polygon

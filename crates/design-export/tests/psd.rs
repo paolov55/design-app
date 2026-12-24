@@ -4,8 +4,9 @@ mod common;
 
 use common::solid;
 use design_export::{
-    Adjustment, Artboard, ExportRequest, LayeredImage, Output, OutputSpec, PsdAlign, PsdBlend,
-    PsdLayer, PsdMask, PsdSettings, PsdSpan, PsdText, Raster, export, psd_can_adjust, to_psd,
+    Adjustment, Artboard, ExportRequest, LayerEffect, LayeredImage, Output, OutputSpec, PsdAlign,
+    PsdBlend, PsdLayer, PsdMask, PsdSettings, PsdSpan, PsdText, Raster, export, psd_can_adjust,
+    psd_can_style, to_psd,
 };
 use design_import::{BlendMode, ImportOptions, LayerKind, import_bytes};
 use raster_tools::LevelsChannel;
@@ -22,6 +23,7 @@ fn layer(name: &str, pixels: Option<Raster>) -> PsdLayer {
         clipped: false,
         text: None,
         adjustment: None,
+        effects: Vec::new(),
         mask: None,
     }
 }
@@ -416,4 +418,38 @@ fn words_with_their_own_font_and_color_come_back_as_runs() {
             ("\ntoday", "Inter-Regular", [10, 20, 30]),
         ]
     );
+}
+
+#[test]
+fn layer_effects_are_written_as_layer_styles() {
+    let shadow = LayerEffect::DropShadow(Default::default());
+    let styled = |effects: Vec<LayerEffect>| {
+        let mut image = sample([10, 120, 90, 255]);
+        image.layers[1].effects = effects;
+        to_psd(&image, &PsdSettings::default())
+    };
+    let has = |bytes: &[u8], key: &[u8]| bytes.windows(key.len()).any(|w| w == key);
+
+    let one = styled(vec![shadow.clone()]).unwrap();
+    assert!(has(&one.bytes, b"8BIMlfx2") && has(&one.bytes, b"DrSh"));
+    assert!(
+        one.notes
+            .iter()
+            .any(|n| n.message.contains("layer effects"))
+    );
+    // Two of a kind go in a list, under the block that has lists.
+    let two = styled(vec![shadow.clone(), shadow]).unwrap();
+    assert!(has(&two.bytes, b"8BIMlmfx") && has(&two.bytes, b"dropShadowMulti"));
+
+    // Photoshop sizes stop at 250 pixels, and it has one bevel to a layer.
+    let wide = raster_tools::effects::StrokeStyle {
+        width: 300.0,
+        ..Default::default()
+    };
+    let bevel = LayerEffect::BevelEmboss(Default::default());
+    for effects in [vec![LayerEffect::Stroke(wide)], vec![bevel.clone(), bevel]] {
+        assert!(!psd_can_style(&effects));
+        assert!(styled(effects).is_err());
+    }
+    assert!(!psd_can_style(&[]));
 }

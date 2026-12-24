@@ -15,7 +15,7 @@ pub const FORMATS: [(&str, u32, u32); 5] = [
     ("Link", 1200, 628),
 ];
 
-pub const NAMES: [&str; 15] = [
+pub const NAMES: [&str; 19] = [
     "sale",
     "event",
     "carousel",
@@ -31,6 +31,10 @@ pub const NAMES: [&str; 15] = [
     "wide event",
     "wide banner",
     "wide features",
+    "compare",
+    "team",
+    "app",
+    "recipe",
 ];
 
 const W: f32 = 1080.0;
@@ -164,6 +168,169 @@ pub fn card(name: &str) -> Card {
     use LayerKind::{Ellipse, Rect as Box};
     let mut c;
     match name {
+        "compare" => {
+            c = Card::new([245, 240, 232, 255]);
+            c.text(
+                "Title",
+                "One week apart",
+                [60.0, 110.0, 960.0],
+                92.0,
+                INK,
+                Center,
+                true,
+            );
+            for (i, label) in ["Before", "After"].iter().enumerate() {
+                let x = 60.0 + 490.0 * i as f32;
+                c.picture(
+                    &format!("Photo {i}"),
+                    scene(700, 1000),
+                    [x, 300.0, 470.0, 700.0],
+                    24.0,
+                );
+                c.text(
+                    &format!("Label {i}"),
+                    label,
+                    [x, 1030.0, 470.0],
+                    44.0,
+                    INK,
+                    Center,
+                    true,
+                );
+            }
+            c.text(
+                "Handle",
+                "@ateliê.nimbus",
+                [60.0, 1220.0, 960.0],
+                32.0,
+                RED,
+                Center,
+                false,
+            );
+        }
+        "team" => {
+            c = Card::new([28, 58, 70, 255]);
+            c.text(
+                "Title",
+                "Meet the team",
+                [60.0, 90.0, 960.0],
+                92.0,
+                WHITE,
+                Center,
+                true,
+            );
+            let people = [
+                ("Ana Ribeiro", "Art direction"),
+                ("Caio Lima", "Motion"),
+                ("Duda Alves", "Illustration"),
+                ("Noa Castro", "Copy"),
+            ];
+            for (i, (who, role)) in people.iter().enumerate() {
+                let x = 130.0 + 500.0 * (i % 2) as f32;
+                let y = 270.0 + 500.0 * (i / 2) as f32;
+                c.picture(
+                    &format!("Face {i}"),
+                    portrait(),
+                    [x + 25.0, y, 270.0, 270.0],
+                    135.0,
+                );
+                c.text(
+                    &format!("Who {i}"),
+                    who,
+                    [x - 30.0, y + 295.0, 380.0],
+                    42.0,
+                    WHITE,
+                    Center,
+                    true,
+                );
+                c.text(
+                    &format!("Role {i}"),
+                    role,
+                    [x - 30.0, y + 355.0, 380.0],
+                    32.0,
+                    GOLD,
+                    Center,
+                    false,
+                );
+            }
+        }
+        "app" => {
+            c = Card::new([238, 232, 250, 255]);
+            c.text(
+                "Headline",
+                "Your week,\nin one place",
+                [80.0, 100.0, 920.0],
+                90.0,
+                INK,
+                Center,
+                true,
+            );
+            c.shape("Phone", Box, [340.0, 370.0, 400.0, 720.0], INK, 56.0);
+            c.picture(
+                "Screen",
+                scene(720, 1360),
+                [360.0, 390.0, 360.0, 680.0],
+                40.0,
+            );
+            for (i, store) in ["App Store", "Google Play"].iter().enumerate() {
+                let x = 190.0 + 370.0 * i as f32;
+                c.shape(
+                    &format!("Button {i}"),
+                    Box,
+                    [x, 1160.0, 330.0, 96.0],
+                    INK,
+                    48.0,
+                );
+                c.text(
+                    &format!("Store {i}"),
+                    store,
+                    [x, 1188.0, 330.0],
+                    36.0,
+                    WHITE,
+                    Center,
+                    true,
+                );
+            }
+        }
+        "recipe" => {
+            c = Card::new([255, 250, 242, 255]);
+            c.picture("Dish", scene(1400, 800), [0.0, 0.0, W, 560.0], 0.0);
+            c.text(
+                "Title",
+                "Pão de queijo",
+                [80.0, 620.0, 920.0],
+                88.0,
+                INK,
+                Left,
+                true,
+            );
+            c.text(
+                "Time",
+                "40 min  •  makes 24",
+                [80.0, 740.0, 920.0],
+                34.0,
+                RED,
+                Left,
+                true,
+            );
+            c.text(
+                "Ingredients",
+                "500 g sour starch\n250 ml whole milk\n120 ml oil\n2 eggs\n200 g aged cheese\n1 tsp salt",
+                [80.0, 830.0, 420.0],
+                34.0,
+                INK,
+                Left,
+                false,
+            );
+            c.text(
+                "Method",
+                "Scald the starch with the hot milk and oil. Let it cool, then work in the eggs and cheese. Roll small balls and bake at 200 °C until golden.",
+                [580.0, 830.0, 420.0],
+                34.0,
+                INK,
+                Left,
+                false,
+            );
+        }
         "sale" => {
             c = Card::new([28, 58, 70, 255]);
             c.picture("Logo", logo(), [80.0, 70.0, 216.0, 60.0], 0.0);
@@ -1157,6 +1324,39 @@ pub fn problems(
                 let gap = |t: Rect, f: Rect| (t.x - f.right()).max(f.x - t.right()) / f.h;
                 if !level(r, now[j]) || gap(r, now[j]) > gap(was[i], was[j]) + 0.6 {
                     out.push(format!("pulled apart: {name} and {}", figure.name));
+                }
+            }
+        }
+        // Buttons set close together stay close together.
+        if l.kind == LayerKind::Rect && was[i].w < 0.4 * sw {
+            for (j, other) in layers.iter().enumerate().skip(i + 1) {
+                let (a, b) = (was[i], was[j]);
+                let gap = (b.x - a.right()).max(a.x - b.right());
+                if other.kind == LayerKind::Rect
+                    && b.w < 0.4 * sw
+                    && (a.y - b.y).abs() < 0.3 * a.h
+                    && (0.0..=0.05 * sw).contains(&gap)
+                    && (now[j].x - r.right()).max(r.x - now[j].right()) > 0.07 * w.min(h)
+                {
+                    out.push(format!("drifted apart: {name} and {}", other.name));
+                }
+            }
+        }
+        // A short line set under a picture stays under that picture.
+        for (j, picture) in layers.iter().enumerate() {
+            let (t, p) = (was[i], was[j]);
+            if words
+                && picture.kind == LayerKind::Image
+                && picture.name != "Logo"
+                && p.w <= 0.6 * sw
+                && l.props(feed).font_size <= 0.05 * sw.min(sh)
+                && (-1.0..=0.04 * sh).contains(&(t.y - p.bottom()))
+                && (t.x + t.w / 2.0 - p.x - p.w / 2.0).abs() <= 0.25 * p.w
+            {
+                let (t, p) = (r, now[j]);
+                let under = (-1.0..=0.06 * h).contains(&(t.y - p.bottom()));
+                if !under || (t.x + t.w / 2.0 - p.x - p.w / 2.0).abs() > 0.5 * p.w {
+                    out.push(format!("caption strayed: {name} from {}", picture.name));
                 }
             }
         }

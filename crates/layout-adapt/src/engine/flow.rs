@@ -131,6 +131,92 @@ fn captioned(ctx: &Ctx<'_>, clusters: Vec<Vec<usize>>) -> Vec<(Vec<usize>, bool)
     out
 }
 
+/// Joins pictures set side by side with the short lines centred or ranged
+/// under each (names under portraits, "before" and "after"), so a caption
+/// never leaves its picture.
+fn under(ctx: &Ctx<'_>, clusters: Vec<(Vec<usize>, bool)>) -> Vec<(Vec<usize>, bool)> {
+    let f = &ctx.design.format;
+    // The text of a cluster that is one line or two of small print.
+    let line = |c: &(Vec<usize>, bool)| match (c.1, c.0.as_slice()) {
+        (false, &[i]) => match &ctx.el(i).kind {
+            ElementKind::Text(t)
+                if ctx.el(i).rotation == 0.0
+                    && t.font_size <= 0.05 * f.width.min(f.height)
+                    && source_lines(t, ctx.bounds(i).h) <= 2 =>
+            {
+                Some(ctx.bounds(i))
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    let pictures: Vec<(usize, Rect)> = clusters
+        .iter()
+        .enumerate()
+        .flat_map(|(c, (members, _))| members.iter().map(move |&i| (c, i)))
+        .filter(|&(_, i)| matches!(ctx.el(i).kind, ElementKind::Image(_)))
+        .map(|(c, i)| (c, ctx.bounds(i)))
+        .collect();
+    let mut texts: Vec<(usize, Rect)> = clusters
+        .iter()
+        .enumerate()
+        .filter_map(|(c, cluster)| Some((c, line(cluster)?)))
+        .collect();
+    texts.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
+    // How far down each picture's captions reach, and which they are.
+    let mut bottoms: Vec<f32> = pictures.iter().map(|p| p.1.bottom()).collect();
+    let mut captions: Vec<Vec<usize>> = vec![Vec::new(); pictures.len()];
+    for (c, t) in texts {
+        let owner = (0..pictures.len()).find(|&n| {
+            let p = pictures[n].1;
+            let reach = (0.04 * f.height).min(0.3 * p.h);
+            let centred = (t.cx() - p.cx()).abs() <= 0.25 * p.w;
+            let ranged = (t.x - p.x).abs() <= 0.1 * p.w;
+            (-1.0..=reach).contains(&(t.y - bottoms[n])) && (centred || ranged) && t.w <= 1.6 * p.w
+        });
+        if let Some(n) = owner {
+            bottoms[n] = t.bottom();
+            captions[n].push(c);
+        }
+    }
+    // Only pictures with a captioned neighbour: one picture over a line of
+    // text is already kept in order by the flow.
+    let paired = |n: usize| {
+        let a = pictures[n].1;
+        (0..pictures.len()).any(|m| {
+            let b = pictures[m].1;
+            m != n
+                && !captions[m].is_empty()
+                && (a.cy() - b.cy()).abs() <= 0.25 * a.h.min(b.h)
+                && (a.right() <= b.x + 1.0 || b.right() <= a.x + 1.0)
+        })
+    };
+    let mut owner: Vec<Option<usize>> = vec![None; clusters.len()];
+    for (n, under) in captions.iter().enumerate() {
+        if paired(n) {
+            for &c in under {
+                owner[c] = Some(pictures[n].0);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (c, (members, joined)) in clusters.iter().enumerate() {
+        if owner[c].is_some() {
+            continue;
+        }
+        let mut members = members.clone();
+        let own = members.len();
+        for (t, o) in owner.iter().enumerate() {
+            if *o == Some(c) {
+                members.extend_from_slice(&clusters[t].0);
+            }
+        }
+        let joined = *joined || members.len() > own;
+        out.push((members, joined));
+    }
+    out
+}
+
 fn make_block(ctx: &Ctx<'_>, members: Vec<usize>, joined: bool) -> Block {
     let mut bounds = union_of(ctx, members.iter().copied()).unwrap_or_default();
     let single = (members.len() == 1).then(|| ctx.el(members[0]));
@@ -634,6 +720,22 @@ fn anchors(ctx: &Ctx<'_>, region: &Region<'_>) -> Vec<TextAlign> {
         .collect()
 }
 
+/// Whether a row's blocks were set close together, centred as a whole.
+fn huddled(src: Rect, blocks: &[&Block], items: &[usize]) -> bool {
+    let mut row: Vec<Rect> = items.iter().map(|&i| blocks[i].bounds).collect();
+    row.sort_by(|a, b| a.x.total_cmp(&b.x));
+    let Some(whole) = row.iter().copied().reduce(|a, b| a.union(&b)) else {
+        return false;
+    };
+    row.len() > 1
+        // Text boxes are often far wider than their words.
+        && items.iter().all(|&i| blocks[i].kind == Kind::Fixed)
+        && (whole.cx() - src.cx()).abs() <= 0.04 * src.w
+        && row
+            .windows(2)
+            .all(|p| (0.0..=0.06 * src.w).contains(&(p[1].x - p[0].right())))
+}
+
 /// Lays out one region and returns false if it could not be made to fit.
 fn solve(ctx: &Ctx<'_>, region: &Region<'_>, slots: &mut [Option<Slot>]) -> bool {
     let blocks = &region.blocks;
@@ -754,6 +856,8 @@ fn solve(ctx: &Ctx<'_>, region: &Region<'_>, slots: &mut [Option<Slot>]) -> bool
             .iter()
             .map(|&i| blocks[i].bounds.y)
             .fold(f32::MAX, f32::min);
+        // Things set close together about the middle (two buttons) stay so.
+        let together = line.anchor.is_none() && huddled(src, blocks, &line.items);
         let mut xs: Vec<f32> = line
             .items
             .iter()
@@ -771,6 +875,7 @@ fn solve(ctx: &Ctx<'_>, region: &Region<'_>, slots: &mut [Option<Slot>]) -> bool
                         };
                         align(Rect::new(x, b.y, b.w, b.h), anchor, w)
                     }
+                    None if together => align(blocks[i].bounds, TextAlign::Center, w),
                     None => align(blocks[i].bounds, anchors[i], w),
                 }
             })
@@ -1058,7 +1163,7 @@ pub(crate) fn run(
     warnings: &mut Vec<Warning>,
 ) -> Arrangement {
     let dst = input.dst;
-    let mut blocks: Vec<Block> = captioned(ctx, cluster(ctx.design, input.items))
+    let mut blocks: Vec<Block> = under(ctx, captioned(ctx, cluster(ctx.design, input.items)))
         .into_iter()
         .map(|(m, joined)| make_block(ctx, m, joined))
         .collect();

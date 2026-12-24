@@ -12,6 +12,7 @@ use tandem_core::{Document, FormatId, LayerId, Props};
 
 use crate::editor::{Editor, Tool};
 
+use super::curvature::Curve;
 use super::nodes::NodeDrag;
 use super::pen::Drawing;
 use super::*;
@@ -20,6 +21,8 @@ use super::*;
 pub(super) struct VectorState {
     /// The pen path in progress.
     pub(super) drawing: Option<Drawing>,
+    /// The Curvature tool's path in progress.
+    pub(super) curve: Option<Curve>,
     /// Anchors picked with the node tool, in the layer `picked_in`.
     pub(super) anchors: Vec<AnchorRef>,
     pub(super) picked_in: Option<LayerId>,
@@ -32,6 +35,8 @@ pub(super) enum Gesture {
     #[default]
     Idle,
     Pen,
+    /// Placing a point of a curve.
+    Curve,
     Node(Box<NodeDrag>),
     /// A marquee around anchors.
     Anchors {
@@ -118,6 +123,14 @@ impl Canvas {
                 editor.commit();
             }
         }
+        if let Some(curve) = &self.vector.curve {
+            if editor.doc.format(curve.format).is_none() {
+                self.vector.curve = None;
+            } else if editor.tool != Tool::Curvature && !self.is_dragging() {
+                self.finish_curve(editor, false);
+                editor.commit();
+            }
+        }
         let selected = match editor.selection[..] {
             [id] => Some(id),
             _ => None,
@@ -131,6 +144,7 @@ impl Canvas {
     pub(super) fn begin_vector(&mut self, editor: &mut Editor, pos: Pos2, modifiers: Modifiers) {
         match editor.tool {
             Tool::Pen => self.pen_press(editor, pos, modifiers),
+            Tool::Curvature => self.curve_press(editor, pos, modifiers),
             Tool::Node => self.node_press(editor, pos, modifiers),
             Tool::ShapeBuilder => self.build_press(editor, pos),
             Tool::Eraser => {
@@ -315,6 +329,7 @@ impl Canvas {
         let mut gesture = std::mem::take(&mut self.vector.gesture);
         match &mut gesture {
             Gesture::Pen => self.pen_drag(editor, pos, modifiers),
+            Gesture::Curve => self.curve_drag(editor, pos),
             Gesture::Node(drag) => self.node_drag(editor, drag, pos, modifiers),
             Gesture::Anchors { start, keep } => {
                 self.anchor_marquee(editor, *start, keep, pos);
@@ -403,7 +418,7 @@ impl Canvas {
                     editor.knife(blade);
                 }
             }
-            Gesture::Node(_) | Gesture::Anchors { .. } | Gesture::Idle => {}
+            Gesture::Curve | Gesture::Node(_) | Gesture::Anchors { .. } | Gesture::Idle => {}
         }
     }
 
@@ -497,6 +512,24 @@ impl Canvas {
             }
             return;
         }
+        if let Some(curve) = &mut self.vector.curve {
+            let shift = ctx.input(|i| i.modifiers.shift);
+            if key(Modifiers::NONE, Key::Enter) || key(Modifiers::NONE, Key::Escape) {
+                self.finish_curve(editor, false);
+                editor.commit();
+            } else if key(Modifiers::NONE, Key::Delete)
+                || key(Modifiers::NONE, Key::Backspace)
+                || (!shift && key(Modifiers::COMMAND, Key::Z))
+            {
+                curve.points.pop();
+                if curve.points.is_empty() {
+                    self.vector.curve = None;
+                }
+                self.drag = Drag::None;
+                self.vector.gesture = Gesture::Idle;
+            }
+            return;
+        }
         if editor.tool != Tool::Node || self.vector.anchors.is_empty() || self.is_dragging() {
             return;
         }
@@ -528,6 +561,7 @@ impl Canvas {
 
         let pointer = painter.ctx().input(|i| i.pointer.interact_pos());
         let modifiers = painter.ctx().input(|i| i.modifiers);
+        self.paint_curve(painter, editor, pointer, accent);
         if let Some(drawing) = &self.vector.drawing
             && let Some(board) = self.board(&editor.doc, drawing.format)
         {
@@ -633,7 +667,7 @@ impl Canvas {
                 let r = egui::Rect::from_two_pos(*start, pos);
                 painter.rect_stroke(r, 0.0, Stroke::new(1.0, accent), StrokeKind::Middle);
             }
-            Gesture::Pen | Gesture::Node(_) | Gesture::Idle => {}
+            Gesture::Pen | Gesture::Curve | Gesture::Node(_) | Gesture::Idle => {}
         }
     }
 }
@@ -720,7 +754,7 @@ pub(super) mod tests {
             self.drag((x, y), (x, y));
         }
 
-        fn key(&mut self, key: Key) {
+        pub(in crate::canvas) fn key(&mut self, key: Key) {
             let pressed = vec![Event::Key {
                 key,
                 physical_key: None,

@@ -53,6 +53,8 @@ pub enum Retouch {
     BlurBrush { stroke: Stroke },
     /// The Sharpen tool: brings out detail under the stroke.
     SharpenBrush { stroke: Stroke },
+    /// Liquify's Forward Warp: pushes what is under the brush the way it moves.
+    Liquify { stroke: Stroke },
     /// Turns the red of a flash-lit pupil into a dark neutral inside the circle.
     RedEye {
         center: Point,
@@ -101,6 +103,7 @@ impl Retouch {
             }
             Retouch::BlurBrush { stroke } => detail(input, &mut out, stroke, scale, false),
             Retouch::SharpenBrush { stroke } => detail(input, &mut out, stroke, scale, true),
+            Retouch::Liquify { stroke } => liquify(input, &mut out, stroke, scale),
             Retouch::RedEye { center, radius } => red_eye(input, &mut out, *center, *radius, scale),
         }
         out
@@ -1184,6 +1187,66 @@ fn detail(input: &Image, out: &mut Image, stroke: &Stroke, scale: f32, sharpen: 
             *v = to.round().clamp(0.0, 255.0) as u8;
         }
         out.set_pixel(x, y, p);
+    }
+}
+
+fn liquify(input: &Image, out: &mut Image, stroke: &Stroke, scale: f32) {
+    let mut stroke = sanitize(stroke, input, scale);
+    // Small steps, so the picture follows the brush without tearing.
+    stroke.brush.spacing = stroke.brush.spacing.min(0.1);
+    let dabs = stroke.dabs(scale);
+    let Some((area, _)) = stroke_area(&stroke, input, scale, 1.0) else {
+        return;
+    };
+    let (w, h) = (area.w as usize, area.h as usize);
+    // Where each pixel now takes its colour from, relative to itself.
+    let mut from = vec![[0.0f32; 2]; area.len()];
+    let mut next = Vec::new();
+    let falloff = 1.0 + 2.0 * (1.0 - stroke.brush.hardness);
+    for pair in dabs.windows(2) {
+        let (before, d) = (pair[0].center, pair[1]);
+        let (mx, my) = (d.center.x - before.x, d.center.y - before.y);
+        let r = d.radius;
+        let (lx, ly) = (d.center.x - area.x as f32, d.center.y - area.y as f32);
+        let x0 = (lx - r - 1.0).clamp(0.0, w as f32) as usize;
+        let y0 = (ly - r - 1.0).clamp(0.0, h as f32) as usize;
+        let x1 = (lx + r + 2.0).clamp(0.0, w as f32) as usize;
+        let y1 = (ly + r + 2.0).clamp(0.0, h as f32) as usize;
+        // Read everything before writing, so a dab never reads its own output.
+        next.clear();
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let dist = (x as f32 + 0.5 - lx).hypot(y as f32 + 0.5 - ly);
+                if dist >= r {
+                    continue;
+                }
+                let k = (1.0 - (dist / r).powi(2)).powf(falloff) * stroke.brush.opacity;
+                let (sx, sy) = (
+                    (x as f32 - mx * k).clamp(0.0, (w - 1) as f32),
+                    (y as f32 - my * k).clamp(0.0, (h - 1) as f32),
+                );
+                // What the warp so far shows there.
+                let (ix, iy) = (sx as usize, sy as usize);
+                let (jx, jy) = ((ix + 1).min(w - 1), (iy + 1).min(h - 1));
+                let (tx, ty) = (sx - ix as f32, sy - iy as f32);
+                let mix = |c: usize| {
+                    let top = from[iy * w + ix][c] * (1.0 - tx) + from[iy * w + jx][c] * tx;
+                    let bottom = from[jy * w + ix][c] * (1.0 - tx) + from[jy * w + jx][c] * tx;
+                    top * (1.0 - ty) + bottom * ty
+                };
+                next.push((y * w + x, [mix(0) - mx * k, mix(1) - my * k]));
+            }
+        }
+        for &(i, value) in &next {
+            from[i] = value;
+        }
+    }
+    for (i, &[dx, dy]) in from.iter().enumerate() {
+        if dx != 0.0 || dy != 0.0 {
+            let (x, y) = area.at(i);
+            let pixel = input.sample(x as f32 + 0.5 + dx, y as f32 + 0.5 + dy);
+            out.set_pixel(x, y, pixel);
+        }
     }
 }
 

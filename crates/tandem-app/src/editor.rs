@@ -49,6 +49,8 @@ pub enum Tool {
     Pen,
     Line,
     Pencil,
+    /// Draws a smooth curve through clicked points.
+    Curvature,
     Polygon,
     Star,
     /// Cuts shapes along a drawn line.
@@ -200,8 +202,8 @@ pub struct Editor {
     pub active: FormatId,
     pub scope: Scope,
     pub tool: Tool,
-    /// Characters selected while typing on the canvas. Bold, italic, the lines
-    /// and fill then change only those.
+    /// Characters selected while typing on the canvas. Bold, italic, the lines,
+    /// fill, font and size then change only those.
     pub text_range: Option<(LayerId, Range<usize>)>,
     pub shape: ShapeSettings,
     /// The selected part of a picture, and how the next one is drawn.
@@ -1422,7 +1424,7 @@ impl Editor {
             .filter(|(id, range)| self.selection == [*id] && !range.is_empty())
     }
 
-    /// Applies bold, italic, underline, strikethrough or a fill to the selected characters only. False
+    /// Applies a style to the selected characters only. False
     /// when none are selected or `value` is something else.
     fn style_range(&mut self, value: &Value) -> bool {
         let Some((id, range)) = self.selected_characters() else {
@@ -1444,6 +1446,14 @@ impl Editor {
                 runs(&|s| s.strikethrough = changed(on, props.strikethrough))
             }
             Value::Fill(c) => runs(&|s| s.fill = (c != props.fill).then_some(c)),
+            Value::FontFamily(ref font) => {
+                runs(&|s| s.font = (*font != props.font_family).then(|| font.clone()))
+            }
+            // Kept as a multiple, so that it scales with each format.
+            Value::FontSize(size) => {
+                let k = size / props.font_size.max(0.01);
+                runs(&|s| s.scale = ((k - 1.0).abs() > 0.001).then_some(k))
+            }
             // Choosing a colour asks for a plain fill first; the layer's
             // gradient stays for the other words.
             Value::FillStyle(FillStyle::Solid) => return true,
@@ -1458,7 +1468,7 @@ impl Editor {
         true
     }
 
-    /// `props` with bold, italic, the lines and fill as the selected characters have them,
+    /// `props` with the style as the selected characters have it,
     /// for the controls that show and toggle them.
     pub fn shown_style(&self, mut props: Props) -> Props {
         let Some((_, range)) = self.selected_characters() else {
@@ -1477,6 +1487,10 @@ impl Editor {
             .iter()
             .all(|s| s.strikethrough.unwrap_or(props.strikethrough));
         props.fill = styles[0].fill.unwrap_or(props.fill);
+        if let Some(font) = &styles[0].font {
+            props.font_family.clone_from(font);
+        }
+        props.font_size *= styles[0].scale.unwrap_or(1.0);
         props
     }
 
@@ -1856,6 +1870,14 @@ impl Editor {
     /// Makes the selected text larger or smaller, each layer from its own size.
     pub fn step_font_size(&mut self, step: f32) {
         let format = self.active;
+        if let Some((id, _)) = self.selected_characters()
+            && let Some(props) = self.doc.layer(id).map(|l| l.props(format))
+        {
+            let size = (self.shown_style(props).font_size + step).max(1.0);
+            self.style_range(&Value::FontSize(size));
+            self.commit();
+            return;
+        }
         let commands: Vec<Command> = self
             .selection
             .iter()
@@ -2863,6 +2885,40 @@ mod tests {
         e.text_range = None;
         e.set_selected(Value::Bold(true));
         assert!(look(&e).bold);
+    }
+
+    #[test]
+    fn size_and_font_reach_only_the_selected_characters() {
+        let mut e = editor();
+        let props = Props {
+            text: "50% off".into(),
+            font_size: 100.0,
+            ..Props::default()
+        };
+        let area = Rect::new(100.0, 100.0, 800.0, 130.0);
+        let id = e.add_layer(LayerKind::Text, area, props).unwrap();
+        e.commit();
+        let look = |e: &Editor| e.doc.layer(id).unwrap().props(e.active);
+
+        e.text_range = Some((id, 0..3));
+        e.set_selected(Value::FontSize(180.0));
+        e.set_selected(Value::FontFamily("Anton".into()));
+        e.step_font_size(20.0);
+        let shown = e.shown_style(look(&e));
+        assert_eq!(
+            (shown.font_size, shown.font_family.as_str()),
+            (200.0, "Anton")
+        );
+        assert_eq!(look(&e).font_size, 100.0);
+        assert_eq!(look(&e).runs[0].scale, Some(2.0));
+
+        // A new size for the whole layer keeps the word twice as large, and a
+        // new font for it takes over the word's.
+        e.text_range = None;
+        e.set_selected(Value::FontSize(50.0));
+        e.set_selected(Value::FontFamily("Inter".into()));
+        let run = &look(&e).runs[0];
+        assert_eq!((run.scale, run.font.as_deref()), (Some(2.0), None));
     }
 
     #[test]
