@@ -8,13 +8,14 @@ use std::time::Duration;
 
 use design_export::{
     Artboard, ColorProfile, Control, ExportReport, ExportRequest, ImageFormat, ImageSettings,
-    OnExisting, Outcome, Output, OutputSpec, PdfSettings, Progress, Raster, Severity, SvgSettings,
-    TextMode, export, naming, plan,
+    OnExisting, Outcome, Output, OutputSpec, PdfSettings, Progress, PsdSettings, Raster, Scale,
+    Severity, SvgSettings, TextMode, export, naming, plan,
 };
 use eframe::egui::{self, Color32, RichText, vec2};
 use tandem_core::render::render_format;
 use tandem_core::{Blend, Document, FormatId, TextEngine};
 
+use super::export_layers;
 use super::export_scene::SceneBuilder;
 use super::*;
 use crate::theme;
@@ -29,6 +30,8 @@ pub(super) struct ExportOptions {
     webp: bool,
     pdf: bool,
     svg: bool,
+    /// Photoshop files with separate layers.
+    psd: bool,
     half_size: bool,
     full_size: bool,
     double_size: bool,
@@ -56,6 +59,7 @@ impl Default for ExportOptions {
             webp: false,
             pdf: false,
             svg: false,
+            psd: false,
             half_size: false,
             full_size: true,
             double_size: false,
@@ -135,6 +139,15 @@ impl ExportOptions {
                 text: text(self.svg_outlines),
                 embed_fonts: self.svg_embed_fonts,
             })));
+        }
+        if self.psd && !scales.is_empty() {
+            outputs.push(OutputSpec {
+                output: Output::Psd(PsdSettings {
+                    color: self.color.clone(),
+                    ..PsdSettings::default()
+                }),
+                scales: scales.iter().map(|s| Scale::Factor(*s)).collect(),
+            });
         }
         outputs
     }
@@ -235,7 +248,7 @@ fn run_export(
     let vector = request
         .outputs
         .iter()
-        .any(|o| !matches!(o.output, Output::Image(_)));
+        .any(|o| matches!(o.output, Output::Pdf(_) | Output::Svg(_)));
     let mut builder = SceneBuilder::default();
     let scenes: Vec<_> = doc
         .formats
@@ -257,6 +270,10 @@ fn run_export(
                     let (w, h) = (pixels.width(), pixels.height());
                     Raster::from_premultiplied_rgba8(w, h, pixels.take()).map_err(|e| e.to_string())
                 });
+            let board = board.with_layers(move |size| {
+                let mut text = text.lock().unwrap_or_else(PoisonError::into_inner);
+                export_layers::layered(doc, format, &mut text, size.scale)
+            });
             match scene {
                 Some(scene) => board.with_scene(scene),
                 None => board,
@@ -306,9 +323,10 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
         ui.checkbox(&mut o.webp, "WebP");
         ui.checkbox(&mut o.pdf, "PDF");
         ui.checkbox(&mut o.svg, "SVG");
+        ui.checkbox(&mut o.psd, "PSD");
     });
 
-    if o.images() {
+    if o.images() || o.psd {
         section(ui, "IMAGES");
         ui.horizontal(|ui| {
             ui.label("Size");
@@ -322,21 +340,24 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
         if o.jpg || (o.webp && !o.webp_lossless) {
             ui.add(egui::Slider::new(&mut o.quality, 1..=100).text("Quality"));
         }
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut o.limit_size, "Keep each file under");
-            ui.add_enabled(
-                o.limit_size,
-                egui::DragValue::new(&mut o.limit_kb)
-                    .range(10..=100_000)
-                    .suffix(" KB"),
-            );
-        });
-        if o.limit_size {
-            ui.checkbox(&mut o.allow_smaller, "Make the picture smaller if needed");
+        // A size limit is for pictures; a PSD keeps every layer as it is.
+        if o.images() {
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut o.limit_size, "Keep each file under");
+                ui.add_enabled(
+                    o.limit_size,
+                    egui::DragValue::new(&mut o.limit_kb)
+                        .range(10..=100_000)
+                        .suffix(" KB"),
+                );
+            });
+            if o.limit_size {
+                ui.checkbox(&mut o.allow_smaller, "Make the picture smaller if needed");
+            }
         }
     }
 
-    if o.images() || o.pdf {
+    if o.images() || o.pdf || o.psd {
         section(ui, "COLOR PROFILE");
         let current = match &o.color {
             ColorProfile::Srgb => "sRGB",
@@ -468,6 +489,11 @@ fn limits(ui: &mut egui::Ui, doc: &Document, o: &ExportOptions) {
         "one flat picture: no layers or editable text.",
     );
     line(o.pdf, "PDF", "layer names are not kept.");
+    line(
+        o.psd,
+        "PSD",
+        "keeps layers, blend modes and masks; text and shapes become pixels.",
+    );
     let blended = doc.layers.iter().any(|l| l.shared.blend != Blend::Normal);
     line(
         o.svg,
@@ -788,6 +814,7 @@ mod tests {
             webp: true,
             pdf: true,
             svg: true,
+            psd: true,
             double_size: true,
             ..ExportOptions::default()
         };
@@ -800,8 +827,8 @@ mod tests {
             Control::default(),
         )
         .unwrap();
-        // Three image types at two sizes, one SVG per format and one PDF.
-        assert_eq!(finished.report.written(), formats * 7 + 1);
+        // Three image types and PSD at two sizes, one SVG per format and one PDF.
+        assert_eq!(finished.report.written(), formats * 9 + 1);
         assert!(!finished.report.lost_anything());
         std::fs::remove_dir_all(folder).unwrap();
     }

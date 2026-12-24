@@ -340,7 +340,7 @@ fn with_opacity(c: Rgba, opacity: f32) -> Rgba {
     [c[0], c[1], c[2], a]
 }
 
-fn blend(blend: Blend) -> SceneBlend {
+pub(super) fn blend(blend: Blend) -> SceneBlend {
     match blend {
         Blend::Normal => SceneBlend::Normal,
         Blend::Multiply => SceneBlend::Multiply,

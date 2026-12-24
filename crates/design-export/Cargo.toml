@@ -26,3 +26,4 @@ serde = { workspace = true, optional = true }
 [dev-dependencies]
 serde_json.workspace = true
 image-webp = "0.2"
+design-import = { path = "../design-import" }

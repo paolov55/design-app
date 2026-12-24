@@ -9,6 +9,7 @@ Saves every format of a design at once. No UI and no dependency on the app's cod
 | WebP | pixels | transparency, color profile | layers, editable text, DPI |
 | PDF | scene | shapes, gradients, clips, blend modes, editable text with embedded font subsets, CMYK | layer names; shadows and blurs (need a fallback picture) |
 | SVG | scene | layer names, shapes, gradients, clips, editable text, optional embedded fonts | some apps ignore its blend modes and filters |
+| PSD | layers | layers with names, blend modes, opacity, visibility and clipping masks; transparency, DPI, RGB profile | editable text and shapes (layers are pixels), CMYK |
 
 Image options: quality, scales (`1x`, `2x`, fixed width or height), file size limit (lowers
 quality, then PNG colors, then pixel size if allowed), sRGB / Display P3 / Adobe RGB / custom ICC.
@@ -24,7 +25,9 @@ let boards = vec![
         // Raster::from_premultiplied_rgba8(w, h, pixmap.take()).
         .with_renderer(|size| render_feed(size.scale))
         // Only needed for PDF and SVG.
-        .with_scene(feed_scene),
+        .with_scene(feed_scene)
+        // Only needed for PSD: each layer alone, and the finished picture.
+        .with_layers(|size| feed_layers(size.scale)),
 ];
 let request = ExportRequest::new("Summer sale", vec![
     OutputSpec::image(ImageSettings::png(), &[1.0, 2.0]),
@@ -67,7 +70,7 @@ Coordinates are artboard pixels, nodes are bottom to top, and each node has its 
   apply to image files only.
 - Text is shaped with the one font given per run (no fallback fonts); missing characters are reported.
 - A font whose license forbids embedding is written as shapes.
-- No PDF bleed or crop marks, TIFF, AVIF, GIF or PSD yet.
+- No PDF bleed or crop marks, TIFF, AVIF or GIF yet.
 
 ## Check
 
