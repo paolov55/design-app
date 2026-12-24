@@ -812,14 +812,11 @@ impl Editor {
 
     /// Makes the gaps between the selected layers equal; the outer two stay.
     pub fn distribute(&mut self, axis: Axis) {
-        let format = self.active;
-        let ids = self.unlocked_selection();
-        let shown: Vec<(LayerId, Rect)> = ids
-            .into_iter()
-            .filter_map(|id| Some((id, self.bounds(id, format)?)))
-            .collect();
+        let units = self.doc.units(&self.selection, self.entered);
+        let mut shown = self.unit_boxes(units);
+        shown.retain(|(unit, _)| !unit.is_empty());
         if shown.len() < 3 {
-            self.say("Select three or more layers to space them evenly.");
+            self.say("Select three or more layers or groups to space them evenly.");
             return;
         }
         let boxes: Vec<PathRect> = shown
@@ -837,10 +834,12 @@ impl Editor {
         let commands: Vec<Command> = shown
             .iter()
             .zip(moves)
-            .map(|((id, _), by)| Command::Translate {
-                id: *id,
-                dx: by.x as f32,
-                dy: by.y as f32,
+            .flat_map(|((unit, _), by)| {
+                unit.iter().map(move |id| Command::Translate {
+                    id: *id,
+                    dx: by.x as f32,
+                    dy: by.y as f32,
+                })
             })
             .collect();
         self.run_step(commands);
@@ -1085,13 +1084,33 @@ impl Editor {
         self.run_step(ids.into_iter().map(|id| Command::ApplyToAll { id }));
     }
 
-    /// Aligns to the format with one layer selected, else to the selection.
+    /// The box around each of `units` in the active format, with the layers of
+    /// it that may move. A unit that is locked throughout is left with none.
+    fn unit_boxes(&mut self, units: Vec<Vec<LayerId>>) -> Vec<(Vec<LayerId>, Rect)> {
+        let format = self.active;
+        let mut boxes = Vec::new();
+        for mut unit in units {
+            let shown = unit
+                .iter()
+                .filter_map(|id| self.bounds(*id, format))
+                .reduce(|a, b| a.union(&b));
+            unit.retain(|id| self.doc.layer(*id).is_some_and(|l| !l.locked));
+            if let Some(shown) = shown {
+                boxes.push((unit, shown));
+            }
+        }
+        boxes
+    }
+
+    /// Aligns to the format with one layer or group selected, else to the
+    /// selection. A group moves as one.
     pub fn align(&mut self, how: Align) {
         let format = self.active;
         let Some((fw, fh)) = self.doc.format(format).map(|f| f.size()) else {
             return;
         };
-        let target = if self.selection.len() > 1 {
+        let units = self.doc.units(&self.selection, self.entered);
+        let target = if units.len() > 1 {
             match self.selection_bounds(format) {
                 Some(r) => r,
                 None => return,
@@ -1100,10 +1119,7 @@ impl Editor {
             Rect::new(0.0, 0.0, fw, fh)
         };
         let mut commands = Vec::new();
-        for id in self.unlocked_selection() {
-            let Some(shown) = self.bounds(id, format) else {
-                continue;
-            };
+        for (unit, shown) in self.unit_boxes(units) {
             let (dx, dy) = match how {
                 Align::Left => (target.x - shown.x, 0.0),
                 Align::HCenter => (target.center().0 - shown.center().0, 0.0),
@@ -1112,7 +1128,7 @@ impl Editor {
                 Align::VCenter => (0.0, target.center().1 - shown.center().1),
                 Align::Bottom => (0.0, target.bottom() - shown.bottom()),
             };
-            commands.push(Command::Translate { id, dx, dy });
+            commands.extend(unit.into_iter().map(|id| Command::Translate { id, dx, dy }));
         }
         self.run_step(commands);
     }

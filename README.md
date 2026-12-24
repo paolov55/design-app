@@ -31,7 +31,8 @@ keeps its distance to the same edge in every format. **View > Layout grid** adds
 and rows that scale with each format.
 
 Ctrl+G groups layers. A click takes the whole group, a double-click (or Enter) goes into
-it and Ctrl+click reaches a layer directly. Grouping is the same in every format.
+it and Ctrl+click reaches a layer directly. A group aligns and distributes as one. Grouping
+is the same in every format.
 
 Unsaved work is copied aside every few seconds. If the app stops without closing,
 it offers that copy at the next start. Your own file is only written when you save.

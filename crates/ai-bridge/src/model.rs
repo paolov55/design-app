@@ -417,6 +417,32 @@ pub struct FormatInfo {
     pub background: Color,
 }
 
+/// A ruler guide and where it falls.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GuideInfo {
+    pub id: u64,
+    /// A vertical guide has a position along x, a horizontal one along y.
+    pub vertical: bool,
+    /// One entry per format that shows the guide.
+    pub positions: Vec<GuidePosition>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GuidePosition {
+    pub format: FormatId,
+    /// Pixels of the format.
+    pub at: f32,
+}
+
+/// The layout grid, in design units (pixels of a 1080 px wide format).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GridInfo {
+    pub columns: u32,
+    pub rows: u32,
+    pub gutter: f32,
+    pub margin: f32,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     /// Goes up with every change to the document.
@@ -432,6 +458,10 @@ pub struct Snapshot {
     pub redo_label: Option<String>,
     #[serde(default)]
     pub pictures: Vec<PictureInfo>,
+    #[serde(default)]
+    pub guides: Vec<GuideInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<GridInfo>,
 }
 
 impl Snapshot {

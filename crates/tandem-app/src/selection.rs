@@ -93,6 +93,8 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editor::Align;
+    use tandem_core::vector_tools::arrange::Axis;
     use tandem_core::{Document, LayerKind, Props, Rect, TextEngine};
 
     #[test]
@@ -133,5 +135,44 @@ mod tests {
         e.ungroup_selected();
         assert_eq!(e.selected_group(), None);
         assert_eq!(e.pick(ids[0], false), vec![ids[0], ids[1]]);
+    }
+
+    #[test]
+    fn aligning_and_distributing_keep_a_group_together() {
+        let mut e = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let ids: Vec<LayerId> = [0.0, 100.0, 300.0, 700.0]
+            .into_iter()
+            .map(|x| {
+                let at = Rect::new(x + 50.0, 0.0, 80.0, 80.0);
+                e.add_layer(LayerKind::Rect, at, Props::default()).unwrap()
+            })
+            .collect();
+        let format = e.active;
+        let xs = |e: &mut Editor| -> Vec<f32> {
+            ids.iter()
+                .map(|id| e.rect(*id, format).unwrap().x)
+                .collect()
+        };
+        e.selection = vec![ids[0], ids[1]];
+        e.group_selected();
+
+        // The group alone goes to the format's edge as a block.
+        e.align(Align::Left);
+        assert_eq!(xs(&mut e)[..2], [0.0, 100.0]);
+
+        e.selection = ids.clone();
+        e.distribute(Axis::Horizontal);
+        let spread = xs(&mut e);
+        assert_eq!(spread[1] - spread[0], 100.0);
+        assert_eq!(
+            spread[2] - (spread[1] + 80.0),
+            spread[3] - (spread[2] + 80.0)
+        );
+
+        // Inside the group, its layers line up with each other.
+        e.entered = e.doc.layer(ids[0]).unwrap().group;
+        e.selection = vec![ids[0], ids[1]];
+        e.align(Align::Left);
+        assert_eq!(xs(&mut e)[..2], [0.0, 0.0]);
     }
 }

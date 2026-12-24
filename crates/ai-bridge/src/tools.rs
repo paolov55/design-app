@@ -39,6 +39,8 @@ To centre layers or put them against an edge, do not work out coordinates: send 
 {\"op\": \"app\", \"format\": id, \"command\": {\"command\": \"align\", \"ids\": [..], \
 \"horizontal\": \"left\"|\"center\"|\"right\", \"vertical\": \"top\"|\"middle\"|\"bottom\"}}, which places \
 them in every format at once; list_app_commands shows its margin, safe area and other options. \
+get_design also lists ruler guides and the layout grid; change them with app commands such as \
+add_guide and set_grid. \
 For gradients, path shapes, combining shapes and anything else edit_design has no operation \
 for, read list_app_commands and send those with the \"app\" operation. Pictures can only come \
 from the `pictures` list; if the one needed is not there, ask the person to add it in Tandem's \
