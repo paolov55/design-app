@@ -489,3 +489,14 @@ fn files_opened_together_share_their_layers() {
     let at = |i: usize| doc.layers[0].placements[&doc.formats[i].id].rect.y;
     assert!(at(1) - at(0) > 250.0);
 }
+
+#[test]
+fn letter_spacing_is_kept() {
+    let opened = open(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350">
+            <text x="100" y="300" font-size="90" letter-spacing="9">SALE</text>
+        </svg>"##,
+    );
+    let doc = &opened.document;
+    assert_eq!(doc.layers[0].props(doc.formats[0].id).tracking, 100.0);
+}

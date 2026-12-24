@@ -35,9 +35,11 @@ impl TandemApp {
                 }
             }
             Action::Filter(filter) => self.editor.add_filter(filter),
+            Action::NewAdjustmentLayer(filter) => self.editor.add_adjustment_layer(filter),
             Action::ExportAll => self.open_export(None),
             Action::ExportFormat(id) => self.open_export(Some(id)),
             Action::ExportPreset(at) => self.export_preset(ctx, at),
+            Action::ExportSelection(times) => self.export_selection(ctx, f32::from(times)),
             Action::Undo => self.editor.undo(),
             Action::Redo => self.editor.redo(),
             Action::CopyPicture => self.copy_picture(ctx),

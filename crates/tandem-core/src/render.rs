@@ -7,6 +7,7 @@ use tiny_skia::{
     Transform,
 };
 
+use crate::adjustment;
 use crate::effects::draw_styled;
 use crate::geom::Rect;
 use crate::model::{Document, FormatId, Layer, LayerKind, Placement};
@@ -325,6 +326,12 @@ fn paint_layer(
     target: &mut PixmapMut<'_>,
     view: Transform,
 ) {
+    if kind == LayerKind::Adjustment {
+        if let Some(path) = shape(kind, rect, props.corner_radius * scale) {
+            adjustment::apply(props, rect, &path, target, view);
+        }
+        return;
+    }
     if !props.effects.is_empty() {
         draw_styled(doc, kind, props, rect, scale, text, target, view, 1.0);
         return;
@@ -554,6 +561,10 @@ pub(crate) fn draw_layer(
     let Some(path) = shape(kind, rect, props.corner_radius * scale) else {
         return;
     };
+    if kind == LayerKind::Adjustment {
+        // It has nothing to show alone, only what it does to `target`.
+        return;
+    }
     let asset = props.asset.and_then(|id| doc.asset(id));
     if let (LayerKind::Image, Some(asset)) = (kind, asset) {
         let to_target = (view.sx * view.sx + view.ky * view.ky).sqrt();

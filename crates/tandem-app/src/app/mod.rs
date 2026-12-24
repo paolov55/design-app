@@ -20,6 +20,7 @@ mod export_checks;
 mod export_layers;
 mod export_presets;
 mod export_scene;
+mod export_selection;
 mod export_sizes;
 mod export_window;
 mod export_zip;

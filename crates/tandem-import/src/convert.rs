@@ -719,10 +719,10 @@ impl Converter<'_> {
         if text
             .runs
             .iter()
-            .any(|r| r.style.letter_spacing.abs() > 0.01)
+            .any(|r| r.style.underline || r.style.strikethrough)
         {
             self.notes
-                .add("Letter spacing is not in the app yet", &layer.name);
+                .add("Underline and strikethrough are not kept", &layer.name);
         }
         let mut item = self.item(layer, inherited, LayerKind::Text);
         let k = scale as f32;
