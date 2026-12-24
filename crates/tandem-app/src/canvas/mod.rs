@@ -13,6 +13,7 @@ mod nodes;
 mod paint;
 mod pen;
 mod pointer;
+mod rulers;
 mod smart;
 mod text_edit;
 mod vector;
@@ -88,6 +89,8 @@ pub(super) enum Drag {
     },
     /// Drawing or editing a path; the details are in `VectorState`.
     Vector,
+    /// Placing a ruler guide.
+    Guide(Box<rulers::GuideDrag>),
 }
 
 pub(super) struct TextEditing {
@@ -117,6 +120,10 @@ pub struct Canvas {
     pub fit_selection_requested: bool,
     pub show_safe_zones: bool,
     pub snapping: bool,
+    pub show_rulers: bool,
+    pub show_guides: bool,
+    pub lock_guides: bool,
+    pub show_grid: bool,
     pub space_held: bool,
     drag: Drag,
     last_pan: Option<Pos2>,
@@ -141,6 +148,10 @@ impl Default for Canvas {
             fit_selection_requested: false,
             show_safe_zones: true,
             snapping: true,
+            show_rulers: false,
+            show_guides: true,
+            lock_guides: false,
+            show_grid: true,
             space_held: false,
             drag: Drag::None,
             last_pan: None,
@@ -305,6 +316,7 @@ impl Canvas {
         painter.rect_filled(area, 0.0, theme::CANVAS);
         self.paint_formats(ui.ctx(), &painter, editor);
         self.paint_overlays(&painter, &response, editor);
+        self.paint_rulers(&painter, editor);
         self.text_editor(ui.ctx(), editor);
     }
 
@@ -330,6 +342,10 @@ impl Canvas {
             return;
         }
         let hover = ui.input(|i| i.pointer.hover_pos());
+        if let Some(icon) = hover.and_then(|p| self.guide_cursor(&editor.doc, p, editor.tool)) {
+            ui.ctx().set_cursor_icon(icon);
+            return;
+        }
         let icon = match &self.drag {
             Drag::Pan => CursorIcon::Grabbing,
             Drag::Resize { handle, id, .. } => {

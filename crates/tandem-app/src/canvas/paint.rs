@@ -112,6 +112,7 @@ impl Canvas {
                 (f.id, f.name.clone(), f.width, f.height, overridden)
             })
             .collect();
+        self.paint_guides(painter, editor);
         for (format, board) in self.boards(&editor.doc) {
             let Some((_, name, w, h, overridden)) = formats.iter().find(|f| f.0 == format) else {
                 continue;
@@ -309,7 +310,10 @@ impl Canvas {
         };
         let galley = painter.layout_no_wrap(label, theme::semibold(12.0), theme::ON_ACCENT);
         let pill = Rect::from_center_size(
-            pos2(self.area.center().x, self.area.top() + 24.0),
+            pos2(
+                self.area.center().x,
+                self.area.top() + self.ruler_height() + 24.0,
+            ),
             galley.size() + vec2(28.0, 10.0),
         );
         painter.rect_filled(pill, pill.height() / 2.0, accent);

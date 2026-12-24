@@ -1,7 +1,7 @@
 //! What menu items and buttons do.
 
 use eframe::egui::{self};
-use tandem_core::Scope;
+use tandem_core::{Command, Scope};
 
 use crate::panels::Action;
 
@@ -74,6 +74,17 @@ impl TandemApp {
                 self.canvas.show_safe_zones = !self.canvas.show_safe_zones;
             }
             Action::ToggleSnapping => self.canvas.snapping = !self.canvas.snapping,
+            Action::ToggleRulers => self.canvas.show_rulers = !self.canvas.show_rulers,
+            Action::ToggleGuides => self.canvas.show_guides = !self.canvas.show_guides,
+            Action::LockGuides => self.canvas.lock_guides = !self.canvas.lock_guides,
+            Action::ClearGuides => {
+                self.editor.run_step([Command::ClearGuides]);
+            }
+            Action::ToggleGrid => self.toggle_grid(),
+            Action::GridSettings => {
+                self.show_grid();
+                self.grid_open = true;
+            }
             Action::TogglePanels => self.show_panels = !self.show_panels,
             Action::Shortcuts => self.shortcuts_open = true,
             Action::Assistant => self.ai.open = !self.ai.open,

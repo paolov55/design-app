@@ -88,6 +88,8 @@ pub struct Editor {
     history: History,
     /// The document before the edit that is in progress.
     pending: Option<Document>,
+    /// Whether there was unsaved work before that edit.
+    was_dirty: bool,
     clipboard: Option<Clip>,
 }
 
@@ -111,6 +113,7 @@ impl Editor {
             generation: 0,
             history: History::default(),
             pending: None,
+            was_dirty: false,
             clipboard: None,
         }
     }
@@ -124,6 +127,7 @@ impl Editor {
     /// Applies an edit. Edits until the next `commit` undo as one step.
     pub fn change<R>(&mut self, edit: impl FnOnce(&mut Document, &mut TextEngine) -> R) -> R {
         if self.pending.is_none() {
+            self.was_dirty = self.dirty;
             self.pending = Some(self.doc.clone());
         }
         let result = edit(&mut self.doc, &mut self.text);
@@ -181,6 +185,7 @@ impl Editor {
     /// Replaces the document as part of the edit in progress.
     pub fn replace(&mut self, doc: Document) {
         if self.pending.is_none() {
+            self.was_dirty = self.dirty;
             self.pending = Some(std::mem::replace(&mut self.doc, doc));
         } else {
             self.doc = doc;
@@ -191,6 +196,15 @@ impl Editor {
     pub fn commit(&mut self) {
         if let Some(before) = self.pending.take() {
             self.history.push(before);
+        }
+    }
+
+    /// Drops the edit in progress, as if it had never started.
+    pub fn cancel(&mut self) {
+        if let Some(before) = self.pending.take() {
+            self.doc = before;
+            self.dirty = self.was_dirty;
+            self.revision += 1;
         }
     }
 

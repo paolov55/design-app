@@ -16,7 +16,8 @@ impl TandemApp {
         let dialog = self.leaving.is_some()
             || self.custom_format.is_some()
             || self.templates.is_some()
-            || self.shortcuts_open;
+            || self.shortcuts_open
+            || self.grid_open;
         self.canvas.space_held = !typing && !dialog && ctx.input(|i| i.key_down(Key::Space));
         if dialog {
             return;
@@ -75,6 +76,9 @@ impl TandemApp {
                 (shift, Key::Num2, Action::FitSelection),
                 (shift, Key::Num0, Action::Zoom100),
                 (command, Key::Backslash, Action::TogglePanels),
+                (command, Key::R, Action::ToggleRulers),
+                (command, Key::Semicolon, Action::ToggleGuides),
+                (command, Key::Quote, Action::ToggleGrid),
                 (none, Key::Tab, Action::TogglePanels),
                 (none, Key::Delete, Action::Delete),
                 (none, Key::Backspace, Action::Delete),

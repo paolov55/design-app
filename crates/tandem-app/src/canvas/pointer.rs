@@ -37,7 +37,9 @@ impl Canvas {
             });
             self.finish_text_editing(editor);
             editor.commit();
-            self.begin(editor, pos, middle, modifiers);
+            if middle || !self.begin_guide(editor, pos) {
+                self.begin(editor, pos, middle, modifiers);
+            }
         }
         if self.is_dragging() {
             self.update(editor, pos, modifiers);
@@ -420,6 +422,7 @@ impl Canvas {
                 }
             }
             Drag::Vector => self.update_vector(editor, pos, modifiers),
+            Drag::Guide(guide) => self.update_guide(editor, guide, pos, snap),
             Drag::Create { format, start } => {
                 // A square or a shape drawn from its centre keeps its form.
                 if snap && !modifiers.shift && !modifiers.alt && editor.tool != Tool::Text {
@@ -478,6 +481,7 @@ impl Canvas {
                 }
             }
             Drag::Vector => self.end_vector(editor, pos, modifiers),
+            Drag::Guide(guide) => self.end_guide(editor, &guide),
             _ => {}
         }
         editor.commit();
@@ -549,6 +553,18 @@ impl Canvas {
 
     /// Lines that moving edges and centres can stick to.
     pub(super) fn snap_lines(
+        &self,
+        editor: &mut Editor,
+        format: FormatId,
+        skip: &[LayerId],
+    ) -> (Vec<f32>, Vec<f32>) {
+        let (mut xs, mut ys) = self.content_lines(editor, format, skip);
+        self.ruled_lines(editor, format, &mut xs, &mut ys);
+        (xs, ys)
+    }
+
+    /// The lines of the format and of its layers.
+    pub(super) fn content_lines(
         &self,
         editor: &mut Editor,
         format: FormatId,

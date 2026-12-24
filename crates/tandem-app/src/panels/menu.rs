@@ -178,6 +178,21 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                     "Turn snapping on"
                 };
                 act(ui, snap, "", true, Action::ToggleSnapping);
+                ui.separator();
+                let pick = |on: bool, hide, show| if on { hide } else { show };
+                let rulers = pick(canvas.show_rulers, "Hide rulers", "Show rulers");
+                act(ui, rulers, "Ctrl+R", true, Action::ToggleRulers);
+                let guides = pick(canvas.show_guides, "Hide guides", "Show guides");
+                act(ui, guides, "Ctrl+;", true, Action::ToggleGuides);
+                let lock = pick(canvas.lock_guides, "Unlock guides", "Lock guides");
+                act(ui, lock, "", true, Action::LockGuides);
+                let any = !editor.doc.guides.is_empty();
+                act(ui, "Clear guides", "", any, Action::ClearGuides);
+                let gridded = canvas.show_grid && editor.doc.grid.is_some();
+                let grid = pick(gridded, "Hide grid", "Show grid");
+                act(ui, grid, "Ctrl+'", true, Action::ToggleGrid);
+                act(ui, "Layout grid...", "", true, Action::GridSettings);
+                ui.separator();
                 act(ui, "Show or hide panels", "Tab", true, Action::TogglePanels);
                 act(ui, "AI assistant", "", true, Action::Assistant);
             });

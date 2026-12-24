@@ -116,6 +116,8 @@ impl TandemApp {
                         ("1 to 9, 0", "Opacity 10% to 100%"),
                         ("N, Shift+N", "Next, previous format"),
                         ("Ctrl+0, Ctrl+1", "Fit all, actual size"),
+                        ("Ctrl+R, Ctrl+;, Ctrl+'", "Rulers, guides, grid"),
+                        ("Alt over a layer", "Show distances"),
                         ("Tab", "Show or hide panels"),
                         ("Ctrl+Shift+N", "New from template"),
                         ("Ctrl+Shift+E", "Export all formats"),

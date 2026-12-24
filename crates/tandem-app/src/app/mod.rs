@@ -16,6 +16,7 @@ use crate::{sample, theme};
 mod actions;
 mod dialogs;
 mod files;
+mod grid;
 mod keyboard;
 mod recovery;
 mod templates;
@@ -56,6 +57,7 @@ pub struct TandemApp {
     templates: Option<templates::Picker>,
     chosen_template: Option<Document>,
     shortcuts_open: bool,
+    grid_open: bool,
     q_down_since: Option<Instant>,
     title: String,
     ai: Ai,
@@ -89,6 +91,7 @@ impl TandemApp {
             templates: None,
             chosen_template: None,
             shortcuts_open: false,
+            grid_open: false,
             q_down_since: None,
             title: String::new(),
             ai: Ai::new(&cc.egui_ctx),
@@ -199,6 +202,7 @@ impl eframe::App for TandemApp {
         }
         self.template_picker(&ctx);
         self.dialogs(&ctx);
+        self.grid_dialog(&ctx);
         self.recovery_dialog(&ctx);
         self.ai.window(&ctx);
 
