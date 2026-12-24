@@ -169,6 +169,10 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                     act(ui, "Radial", "", selected, Action::Repeat(ring));
                 });
                 ui.menu_button("Path", |ui| {
+                    act(ui, "Join ends", "", selected, Action::Join);
+                    let points = editor.tool == crate::editor::Tool::Node;
+                    act(ui, "Cut at selected points", "", points, Action::CutPoints);
+                    ui.separator();
                     let offset = editor.offset;
                     for (label, op) in [
                         ("Offset outward", PathOp::Offset { distance: offset }),
@@ -199,14 +203,14 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                         seed: 1,
                     };
                     for (label, op) in [
-                        ("Zig-zag", zig(false)),
-                        ("Wave", zig(true)),
-                        ("Roughen", rough),
-                        ("Pucker", PathOp::PuckerBloat { amount: -0.3 }),
-                        ("Bloat", PathOp::PuckerBloat { amount: 0.3 }),
-                        ("Twirl", PathOp::Twirl { degrees: 45.0 }),
+                        ("Zig-zag…", zig(false)),
+                        ("Wave…", zig(true)),
+                        ("Roughen…", rough),
+                        ("Pucker…", PathOp::PuckerBloat { amount: -0.3 }),
+                        ("Bloat…", PathOp::PuckerBloat { amount: 0.3 }),
+                        ("Twirl…", PathOp::Twirl { degrees: 45.0 }),
                     ] {
-                        act(ui, label, "", selected, Action::Reshape(op));
+                        act(ui, label, "", selected, Action::Distort(op));
                     }
                 });
                 ui.menu_button("Warp", |ui| {

@@ -4,6 +4,7 @@ use ai_bridge::agent::{MODELS, PromptEvent, PromptSettings};
 use ai_bridge::server::DEFAULT_PORT;
 use ai_bridge::{AiService, Connection, ServiceEvent};
 use eframe::egui;
+use tandem_core::Command;
 use tandem_templates::Library;
 
 use crate::app::IMAGE_TYPES;
@@ -12,11 +13,11 @@ use host::{AiHistory, EditorHost};
 use review::{Baseline, Review};
 use shares::Shares;
 
+mod brands;
 mod checks;
 mod guard;
 mod host;
 mod ideas;
-mod notes;
 mod photo;
 mod review;
 mod shares;
@@ -50,8 +51,14 @@ pub struct Ai {
     /// How adding Tandem to Claude Desktop went.
     desktop_note: Option<Result<(), String>>,
     shares: Shares,
-    notes: notes::Notes,
-    notes_problem: Option<String>,
+    brands: brands::Brands,
+    /// The brand the open design names, kept here for the window to show.
+    design_brand: Option<String>,
+    /// Chosen in the window, to be written into the design.
+    pick_brand: Option<Option<String>>,
+    new_brand: String,
+    /// Deleting a brand takes a second click.
+    delete_asked: bool,
     share_problem: Option<String>,
     templates: Option<Library>,
     /// The design as the running request found it.
@@ -79,8 +86,11 @@ impl Ai {
             connection_problem: None,
             desktop_note: None,
             shares: Shares::default(),
-            notes: notes::Notes::load(notes::Notes::default_path()),
-            notes_problem: None,
+            brands: brands::Brands::load(brands::Brands::default_path()),
+            design_brand: None,
+            pick_brand: None,
+            new_brand: String::new(),
+            delete_asked: false,
             share_problem: None,
             templates: None,
             baseline: None,
@@ -106,8 +116,28 @@ impl Ai {
             self.baseline = None;
             self.review = None;
             self.undo_review = false;
+            self.design_brand = editor.doc.brand.clone();
+            self.pick_brand = None;
+            self.delete_asked = false;
         }
         if !busy {
+            if let Some(brand) = self.pick_brand.take()
+                && brand != editor.doc.brand
+            {
+                editor.run_step([Command::SetBrand { brand }]);
+            }
+            // The conversation so far was held for another brand, whether it was
+            // changed here or by undo: the assistant must not carry it over.
+            if self.design_brand != editor.doc.brand {
+                self.design_brand = editor.doc.brand.clone();
+                self.delete_asked = false;
+                service.new_conversation();
+                if !self.lines.is_empty() {
+                    self.lines.push(Line::Step(
+                        "The brand changed, so the assistant starts afresh.".into(),
+                    ));
+                }
+            }
             if service.is_busy() && self.baseline.is_none() {
                 self.baseline = Some(Baseline::take(editor, &mut self.history));
             }
@@ -116,12 +146,13 @@ impl Ai {
             {
                 review.undo(editor, &mut self.history);
             }
+            let brand_notes = self.brands.for_ai(editor.doc.brand.as_deref());
             service.pump(&mut EditorHost {
                 editor,
                 history: &mut self.history,
                 shares: &self.shares,
                 templates: &mut self.templates,
-                brand_notes: self.notes.for_ai(),
+                brand_notes: brand_notes.as_deref(),
                 fit,
             });
         }

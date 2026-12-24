@@ -7,6 +7,7 @@ Saves every format of a design at once. No UI and no dependency on the app's cod
 | PNG | pixels | transparency, DPI, color profile | layers, editable text |
 | JPG | pixels | DPI, color profile, CMYK | transparency, layers, editable text |
 | WebP | pixels | transparency, color profile | layers, editable text, DPI |
+| TIFF | pixels | transparency (not in CMYK), DPI, color profile, CMYK | layers, editable text |
 | PDF | scene | shapes, gradients, clips, blend modes, editable text with embedded font subsets, CMYK | layer names; shadows and blurs (need a fallback picture) |
 | SVG | scene | layer names, shapes, gradients, clips, editable text, optional embedded fonts | some apps ignore its blend modes and filters |
 | PSD | layers | layers with names, blend modes, opacity, visibility and clipping masks; transparency, DPI, RGB profile | editable text and shapes (layers are pixels), CMYK |
@@ -70,7 +71,7 @@ Coordinates are artboard pixels, nodes are bottom to top, and each node has its 
   apply to image files only.
 - Text is shaped with the one font given per run (no fallback fonts); missing characters are reported.
 - A font whose license forbids embedding is written as shapes.
-- No PDF bleed or crop marks, TIFF, AVIF or GIF yet.
+- `PdfSettings::bleed_mm` and `crop_marks` are for print. No AVIF or GIF yet.
 
 ## Check
 

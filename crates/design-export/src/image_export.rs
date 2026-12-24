@@ -1,7 +1,7 @@
 //! PNG, JPG and WebP from finished pixels, with a file size target.
 
 use crate::color::{ColorProfile, Model, Target};
-use crate::encode::{self, JpegOptions, JpegPixels, PngMeta};
+use crate::encode::{self, JpegOptions, JpegPixels, PngMeta, TiffPixels};
 use crate::error::ExportError;
 use crate::raster::Raster;
 use crate::report::{Note, NoteKind, Notes};
@@ -13,6 +13,7 @@ pub enum ImageFormat {
     Png,
     Jpeg,
     WebP,
+    Tiff,
 }
 
 impl ImageFormat {
@@ -21,6 +22,7 @@ impl ImageFormat {
             Self::Png => "png",
             Self::Jpeg => "jpg",
             Self::WebP => "webp",
+            Self::Tiff => "tif",
         }
     }
 }
@@ -120,23 +122,30 @@ pub fn encode_image(
 ) -> Result<EncodedImage, ExportError> {
     let mut notes = Notes::default();
     let target = settings.color.target()?;
-    if matches!(target.model, Model::Cmyk) && settings.format != ImageFormat::Jpeg {
+    let cmyk_capable = matches!(settings.format, ImageFormat::Jpeg | ImageFormat::Tiff);
+    if matches!(target.model, Model::Cmyk) && !cmyk_capable {
         return Err(ExportError::Invalid(format!(
-            "{} can't store CMYK; use JPG or PDF",
+            "{} can't store CMYK; use JPG, TIFF or PDF",
             settings.format.extension().to_uppercase()
         )));
     }
 
     let flattened;
     let mut source = raster;
-    if settings.format == ImageFormat::Jpeg && raster.has_transparency() {
+    // CMYK has no place for transparency in the files written here.
+    let flattens = settings.format == ImageFormat::Jpeg
+        || (settings.format == ImageFormat::Tiff && matches!(target.model, Model::Cmyk));
+    if flattens && raster.has_transparency() {
         let [r, g, b] = settings.matte;
+        let why = if settings.format == ImageFormat::Jpeg {
+            "JPG has no transparency"
+        } else {
+            "CMYK TIFF is written without transparency"
+        };
         notes.lost(
             NoteKind::Transparency,
             None,
-            format!(
-                "JPG has no transparency; see-through areas were filled with #{r:02X}{g:02X}{b:02X}"
-            ),
+            format!("{why}; see-through areas were filled with #{r:02X}{g:02X}{b:02X}"),
         );
         flattened = raster.flattened(settings.matte);
         source = &flattened;
@@ -215,7 +224,7 @@ pub fn encode_image(
             "WebP files don't carry a print resolution (DPI)",
         );
     }
-    if settings.format == ImageFormat::Jpeg && matches!(target.model, Model::Cmyk) {
+    if cmyk_capable && matches!(target.model, Model::Cmyk) {
         notes.info(
             NoteKind::Color,
             None,
@@ -310,6 +319,31 @@ fn fit(raster: &Raster, settings: &ImageSettings, target: &Target) -> Result<Att
                         dpi: settings.dpi,
                     },
                 )
+            })
+        }
+        ImageFormat::Tiff => {
+            let dpi = settings.dpi.unwrap_or(300.0);
+            let (width, height) = (raster.width(), raster.height());
+            let bytes = match target.model {
+                Model::Cmyk => {
+                    let ink = target.cmyk_converter()?.convert(&raster.rgb())?;
+                    encode::tiff(width, height, TiffPixels::Cmyk(&ink), icc, dpi)?
+                }
+                Model::Rgb => {
+                    let converted = target.convert_rgba(raster.clone())?;
+                    if converted.has_transparency() {
+                        let pixels = TiffPixels::Rgba(converted.data());
+                        encode::tiff(width, height, pixels, icc, dpi)?
+                    } else {
+                        let rgb = converted.rgb();
+                        encode::tiff(width, height, TiffPixels::Rgb(&rgb), icc, dpi)?
+                    }
+                }
+            };
+            Ok(Attempt {
+                bytes,
+                quality: None,
+                reduced_colors: None,
             })
         }
         ImageFormat::WebP => {
