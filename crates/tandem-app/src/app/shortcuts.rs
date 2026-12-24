@@ -56,6 +56,7 @@ const SECTIONS: &[Section] = &[
                 "Fill it with the brush's colour",
             ),
             ("Ctrl+J with a selection", "Copy it to a new layer"),
+            ("Ctrl+Shift+J with a selection", "Cut it to a new layer"),
             ("Ctrl+Shift+C", "Copy the format as a picture"),
             ("Alt+drag", "Drag a copy"),
             (

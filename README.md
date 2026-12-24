@@ -63,7 +63,8 @@ brush over and the brush brings it back.
 The selection tool (**W**) picks part of a picture with a rectangle, ellipse, lasso, magic
 wand or by painting over it, and **Expand** and **Soft edge** in the panel move or soften its edge. Adjustments and
 filters then apply only there, or the rest can be masked away. **Ctrl+J** copies what is selected
-to a new layer, with the picture left as it was. **Fade bottom** and **Fade top** make a picture
+to a new layer, with the picture left as it was, and
+**Ctrl+Shift+J** cuts it out into one. **Fade bottom** and **Fade top** make a picture
 fade out behind text. **Remove background** cuts a subject out from a plain background, with a
 slider for how much goes. **Brush the mask** fixes the
 rest by hand: the brush brings back and the eraser hides. Masks stick to the picture, so
