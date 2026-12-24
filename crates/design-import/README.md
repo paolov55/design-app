@@ -50,12 +50,19 @@ the layer tree and warnings.
   natural "format" (feed, story, …) in a multi-format document.
 * `composite` is the whole PSD flattened, when the file has one.
 
+## Color
+
+Everything comes out in sRGB. Embedded ICC profiles of PNG, JPEG (CMYK
+included), WebP, TIFF and 8 or 16 bit PSD files are applied to pixels, fills,
+gradients and text. A profile that cannot be applied, and CMYK without one, is
+reported in `warnings`. Profiles in images other than PNG, JPEG, WebP and TIFF,
+and in 32 bit PSD files, are ignored.
+
 ## Not carried over (always reported in `warnings`)
 
 Layer effects (shadows, glows…), adjustment layers, smart object contents
 (pixels are kept), SVG filters and masks, SVG patterns other than a single
-image, text warp and text on a path, animation, color profiles (colors are not
-color-managed).
+image, text warp and text on a path, animation.
 
 From PDF and AI: soft masks, gradient meshes, repeating patterns, gradients on
 text, comments and form fields, and invisible text are reported. Horizontally
