@@ -187,12 +187,18 @@ fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
             ui.selectable_value(&mut editor.brush.heal, kind, label);
         }
     }
+    // On shapes the eraser cuts clean, so only its size counts.
+    let shapes = tool == Tool::Eraser && !editor.reshapable_selection().is_empty();
     let copies = editor.copies();
     let brush = &mut editor.brush;
     if tool == Tool::Brush {
         ui.color_edit_button_srgb(&mut brush.color);
     }
     number(ui, "Size", &mut brush.size, 1.0..=2000.0, 1.0, "");
+    if shapes {
+        ui.separator();
+        return;
+    }
     let mut hardness = brush.hardness * 100.0;
     if number(ui, "Hardness", &mut hardness, 0.0..=100.0, 1.0, "%") {
         brush.hardness = hardness / 100.0;

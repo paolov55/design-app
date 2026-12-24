@@ -46,6 +46,8 @@ pub enum Action {
     Save,
     SaveAs,
     PlaceImage,
+    /// An empty layer to paint on.
+    NewPaintLayer,
     ReplaceImage,
     Image(ImageOp),
     /// Add this filter of the catalog to the selected pictures.

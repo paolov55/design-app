@@ -432,3 +432,25 @@ fn adjustment_layers_change_what_is_under_them() {
         ]
     );
 }
+
+#[test]
+fn a_cards_shadow_goes_to_its_backdrop() {
+    let opened = open(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200">
+  <g id="Card" style="filter: drop-shadow(0px 4px 2px black)">
+    <rect id="Backdrop" x="20" y="20" width="100" height="100" fill="white"/>
+    <rect id="Dot" x="30" y="30" width="10" height="10" fill="red"/>
+  </g>
+</svg>"##,
+    );
+    let effects: Vec<_> = opened
+        .document
+        .layers
+        .iter()
+        .map(|l| {
+            let format = opened.document.formats[0].id;
+            (l.name.as_str(), l.props(format).effects.len())
+        })
+        .collect();
+    assert_eq!(effects, [("Backdrop", 1), ("Dot", 0)]);
+}

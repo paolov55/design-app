@@ -154,6 +154,13 @@ impl Canvas {
                     hatch(&painter.with_clip_rect(zone.intersect(self.area)), zone);
                 }
             }
+            if self.show_safe_zones {
+                let inside = painter.with_clip_rect(screen.intersect(self.area));
+                for at in slide_cuts(*w, *h) {
+                    let x = screen.left() + screen.width() * at;
+                    cut_line(&inside, x, screen);
+                }
+            }
             if active && editor.scope == Scope::Format {
                 painter.rect_stroke(screen, 0.0, Stroke::new(1.0, accent), StrokeKind::Outside);
             }
@@ -341,6 +348,32 @@ impl Canvas {
     }
 }
 
+/// Width of one slide of a carousel, the usual one for social posts.
+const SLIDE_WIDTH: u32 = 1080;
+
+/// Where a format that holds several carousel slides side by side would be cut
+/// apart, as fractions of its width. Taller ones than a story are left alone,
+/// as those are more likely print sizes than carousels.
+fn slide_cuts(width: u32, height: u32) -> impl Iterator<Item = f32> {
+    let slides = if width.is_multiple_of(SLIDE_WIDTH) && height <= 1920 {
+        width / SLIDE_WIDTH
+    } else {
+        0
+    };
+    (1..slides).map(move |i| i as f32 / slides as f32)
+}
+
+/// A dashed line down the board, light and dark so it shows on any color.
+fn cut_line(painter: &egui::Painter, x: f32, board: Rect) {
+    for (dx, color) in [
+        (0.0, Color32::from_white_alpha(170)),
+        (1.0, Color32::from_black_alpha(140)),
+    ] {
+        let ends = [pos2(x + dx, board.top()), pos2(x + dx, board.bottom())];
+        painter.extend(Shape::dashed_line(&ends, Stroke::new(1.0, color), 6.0, 4.0));
+    }
+}
+
 pub(super) fn hatch(painter: &egui::Painter, zone: Rect) {
     painter.rect_filled(zone, 0.0, Color32::from_black_alpha(28));
     let stroke = Stroke::new(1.0, Color32::from_white_alpha(45));
@@ -361,5 +394,20 @@ pub(super) fn hatch(painter: &egui::Painter, zone: Rect) {
             stroke,
         );
         x += step;
+    }
+}
+
+#[cfg(test)]
+mod slide_tests {
+    use super::slide_cuts;
+
+    #[test]
+    fn only_formats_holding_several_slides_get_cut_lines() {
+        let cuts = |w, h| slide_cuts(w, h).collect::<Vec<_>>();
+        assert_eq!(cuts(3240, 1350), [1.0 / 3.0, 2.0 / 3.0]);
+        assert_eq!(cuts(2160, 1080), [0.5]);
+        for (w, h) in [(1080, 1350), (1920, 1080), (2160, 3840), (0, 0)] {
+            assert!(cuts(w, h).is_empty(), "{w} x {h}");
+        }
     }
 }

@@ -29,6 +29,10 @@ impl Canvas {
         });
         let Some(pos) = pos else { return };
 
+        if !self.is_dragging() && self.text_pointer(ui, response, editor, pos) {
+            return;
+        }
+
         if response.secondary_clicked() && !self.is_dragging() {
             self.finish_text_editing(editor);
             editor.commit();
@@ -42,8 +46,11 @@ impl Canvas {
                     m.surrender_focus(id);
                 }
             });
-            self.finish_text_editing(editor);
-            editor.commit();
+            // Panning with the middle button leaves the typing as it is.
+            if !middle {
+                self.finish_text_editing(editor);
+                editor.commit();
+            }
             if middle || !self.begin_guide(editor, pos) {
                 self.begin(editor, pos, middle, modifiers);
             }
@@ -68,7 +75,7 @@ impl Canvas {
                 .layer(id)
                 .is_some_and(|l| l.kind == LayerKind::Text)
         {
-            self.edit_text(editor, id);
+            self.edit_text_at(editor, id, pos);
         }
     }
 
@@ -92,14 +99,6 @@ impl Canvas {
             Some(id) => editor.selection = editor.pick(id, false),
             None => editor.selection.clear(),
         }
-    }
-
-    pub fn edit_text(&mut self, editor: &mut Editor, layer: LayerId) {
-        editor.selection = vec![layer];
-        self.editing = Some(TextEditing {
-            layer,
-            first_frame: true,
-        });
     }
 
     pub(super) fn begin(
@@ -127,14 +126,13 @@ impl Canvas {
                 }
             }
             Tool::Format => self.drag = Drag::NewFormat { start: pos },
-            Tool::Rect | Tool::Ellipse | Tool::Text => {
-                if let Some((format, ..)) = under {
-                    editor.active = format;
-                    self.drag = Drag::Create { format, start: pos };
-                } else {
-                    editor.say("Draw inside a format.");
+            // Clicking on text with the Text tool types into it, as elsewhere.
+            Tool::Text => {
+                if !self.click_into_text(editor, pos, under) {
+                    self.begin_create(editor, pos, under);
                 }
             }
+            Tool::Rect | Tool::Ellipse => self.begin_create(editor, pos, under),
             Tool::Node
             | Tool::Pen
             | Tool::Line
@@ -150,6 +148,42 @@ impl Canvas {
             },
             Tool::Move | Tool::Image | Tool::Hand => self.begin_move(editor, pos, under, modifiers),
         }
+    }
+
+    fn begin_create(
+        &mut self,
+        editor: &mut Editor,
+        pos: Pos2,
+        under: Option<(FormatId, f32, f32)>,
+    ) {
+        if let Some((format, ..)) = under {
+            editor.active = format;
+            self.drag = Drag::Create { format, start: pos };
+        } else {
+            editor.say("Draw inside a format.");
+        }
+    }
+
+    fn click_into_text(
+        &mut self,
+        editor: &mut Editor,
+        pos: Pos2,
+        under: Option<(FormatId, f32, f32)>,
+    ) -> bool {
+        let Some((format, x, y)) = under else {
+            return false;
+        };
+        let Some(id) = editor.hit(format, x, y).filter(|id| {
+            editor
+                .doc
+                .layer(*id)
+                .is_some_and(|l| l.kind == LayerKind::Text && !l.locked)
+        }) else {
+            return false;
+        };
+        editor.active = format;
+        self.edit_text_at(editor, id, pos);
+        true
     }
 
     pub(super) fn begin_move(

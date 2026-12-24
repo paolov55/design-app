@@ -20,10 +20,12 @@ mod pointer;
 mod rulers;
 mod smart;
 mod text_edit;
+mod typing;
 mod vector;
 
 use geometry::*;
 use pointer::handle_cursor;
+use text_edit::TextEditing;
 
 pub(super) const MIN_ZOOM: f32 = 0.02;
 pub(super) const MAX_ZOOM: f32 = 64.0;
@@ -117,11 +119,6 @@ pub(super) enum Drag {
         points: Vec<Pos2>,
         step: Option<u64>,
     },
-}
-
-pub(super) struct TextEditing {
-    pub(super) layer: LayerId,
-    pub(super) first_frame: bool,
 }
 
 pub(super) struct Cached {
@@ -285,6 +282,21 @@ impl Canvas {
         self.format_at(doc, screen)
     }
 
+    /// Outlines the format that files dragged in from the desktop would go to.
+    pub fn mark_drop_target(&self, ui: &egui::Ui, doc: &Document, screen: Pos2) {
+        if let Some((format, ..)) = self.format_at(doc, screen)
+            && let Some(board) = self.board(doc, format)
+        {
+            let rect = Rect::from_min_max(self.to_screen(board.min), self.to_screen(board.max));
+            ui.painter().with_clip_rect(self.area).rect_stroke(
+                rect,
+                0.0,
+                egui::Stroke::new(3.0, theme::SHARED),
+                egui::StrokeKind::Outside,
+            );
+        }
+    }
+
     /// A board position as an offset from the closest format. The gap between
     /// formats depends on the zoom, so only this stays true across a zoom.
     fn pin(&self, doc: &Document, p: Pos2) -> Pin {
@@ -383,6 +395,8 @@ impl Canvas {
         self.settle_vector(editor);
         self.pointer(ui, &response, editor);
         self.set_cursor(ui, &response, editor);
+        self.text_cursor(ui, editor);
+        self.text_input(ui, editor);
 
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 0.0, theme::CANVAS);
@@ -392,7 +406,8 @@ impl Canvas {
         self.paint_area(&painter, editor);
         self.paint_brush(&painter, &response, editor);
         self.paint_rulers(&painter, editor);
-        self.text_editor(ui.ctx(), editor);
+        self.paint_text_editing(ui, &painter, editor);
+        self.text_box(ui.ctx(), editor);
         response
     }
 
