@@ -297,6 +297,10 @@ impl TandemApp {
         if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::B)) {
             self.editor.tool = Tool::BlobBrush;
         }
+        // Before I, which ignores an extra Shift.
+        if shift && pressed(Key::I) {
+            self.editor.tool = Tool::Measure;
+        }
         if shift && pressed(Key::M) {
             self.editor.tool = Tool::ShapeBuilder;
         }

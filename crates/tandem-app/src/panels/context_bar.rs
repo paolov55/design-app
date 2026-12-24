@@ -104,6 +104,7 @@ pub fn context_bar(
                 Tool::Knife => "Drag across a shape to cut it. Shift for a straight cut.",
                 Tool::ShapeBuilder => "Drag across shapes to merge them. Alt erases.",
                 Tool::BlobBrush => "Drag to paint a filled shape.",
+                Tool::Measure => "Drag to measure. Shift keeps to 45 degree steps.",
                 Tool::Gradient => {
                     "Select layers, then drag across them. Shift for 45 degree steps."
                 }

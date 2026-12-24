@@ -14,6 +14,7 @@ mod corners;
 mod crop;
 mod geometry;
 mod many;
+mod measure;
 mod nodes;
 mod paint;
 mod pen;
@@ -102,6 +103,8 @@ pub(super) enum Drag {
     ResizeMany(Box<many::ManyDrag>),
     /// Rounding the corners of a box by one of its dots.
     Corner(Box<corners::CornerDrag>),
+    /// Stretching the Measure tool's line.
+    Measure,
     Crop {
         format: FormatId,
         id: LayerId,
@@ -162,6 +165,8 @@ pub struct Canvas {
     guides: Vec<Guide>,
     /// Gaps shown while dragging.
     measures: Vec<smart::Measure>,
+    /// The Measure tool's line.
+    tape: Option<measure::Tape>,
     /// Where the shape being drawn starts and ends, once snapped.
     drawing: Option<(Pos2, Pos2)>,
     area: Rect,
@@ -192,6 +197,7 @@ impl Default for Canvas {
             textures: HashMap::new(),
             guides: Vec::new(),
             measures: Vec::new(),
+            tape: None,
             drawing: None,
             area: Rect::ZERO,
             vector: vector::VectorState::default(),
