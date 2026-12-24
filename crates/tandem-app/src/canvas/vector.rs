@@ -959,4 +959,44 @@ pub(super) mod tests {
         assert!(left.contains(Point::new(250.0, 500.0)));
         assert_eq!(w.editor.selection, [id]);
     }
+
+    #[test]
+    fn ctrl_borrows_the_move_tool_while_drawing() {
+        let mut w = Window::new(Tool::Rect);
+        w.drag((100.0, 100.0), (400.0, 400.0));
+        let id = w.editor.selection[0];
+        let feed = w.editor.doc.formats[0].id;
+        let before = w.editor.rect(id, feed).unwrap();
+        let layers = w.editor.doc.layers.len();
+
+        w.editor.tool = Tool::Rect;
+        w.frame(vec![Event::ModifiersChanged(Modifiers::COMMAND)]);
+        w.drag((200.0, 200.0), (300.0, 250.0));
+        let after = w.editor.rect(id, feed).unwrap();
+        assert_eq!(w.editor.doc.layers.len(), layers, "nothing new is drawn");
+        assert!(after.x > before.x && after.y > before.y);
+        assert_eq!(w.editor.tool, Tool::Rect, "the tool stays in hand");
+    }
+
+    #[test]
+    fn alt_click_with_the_brush_picks_up_a_colour() {
+        let mut w = Window::new(Tool::Rect);
+        w.drag((100.0, 100.0), (400.0, 400.0));
+        let feed = w.editor.doc.formats[0].id;
+        let fill = w
+            .editor
+            .doc
+            .layer(w.editor.selection[0])
+            .unwrap()
+            .props(feed)
+            .fill;
+        let layers = w.editor.doc.layers.len();
+
+        w.editor.tool = Tool::Brush;
+        w.editor.brush.color = [1, 2, 3];
+        w.frame(vec![Event::ModifiersChanged(Modifiers::ALT)]);
+        w.drag((200.0, 200.0), (200.0, 200.0));
+        assert_eq!(w.editor.brush.color, [fill[0], fill[1], fill[2]]);
+        assert_eq!(w.editor.doc.layers.len(), layers, "nothing is painted");
+    }
 }
