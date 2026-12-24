@@ -144,6 +144,37 @@ fn pick(editor: &mut Editor, actions: &mut Vec<Action>, tool: Tool) {
     }
 }
 
+/// What Photoshop or Illustrator call a tool that has another name here.
+fn elsewhere(tool: Tool) -> Option<&'static str> {
+    match tool {
+        Tool::Node => Some("Direct Selection"),
+        Tool::Format => Some("Artboard"),
+        Tool::Area => Some("Marquee, Lasso and Magic Wand"),
+        _ => None,
+    }
+}
+
+/// What hovering a button says: the tool, its keys and what else is under it.
+fn tip(slot: &[Entry], entry: &Entry) -> String {
+    let mut tip = entry.name.to_string();
+    if !entry.keys.is_empty() {
+        tip = format!("{tip} ({})", keys(entry));
+    }
+    if let Some(name) = elsewhere(entry.tool) {
+        tip = format!("{tip}\nAdobe's {name}");
+    }
+    let others: Vec<&str> = slot
+        .iter()
+        .filter(|e| e.tool != entry.tool)
+        .map(|e| e.name)
+        .collect();
+    if !others.is_empty() {
+        let others = others.join(", ");
+        tip = format!("{tip}\nHold or right-click for {others}");
+    }
+    tip
+}
+
 /// What Photoshop does on a double click of this tool's button.
 fn double_click(tool: Tool) -> Option<(&'static str, Action)> {
     match tool {
@@ -207,13 +238,7 @@ pub fn tool_rail(
                     let entry = shown(ui, slot, at, editor.tool);
                     let selected = editor.tool == entry.tool;
                     let more = slot.len() > 1;
-                    let mut tip = entry.name.to_string();
-                    if !entry.keys.is_empty() {
-                        tip = format!("{tip} ({})", keys(entry));
-                    }
-                    if more {
-                        tip.push_str("\nHold or right-click for more");
-                    }
+                    let mut tip = tip(slot, entry);
                     let view = double_click(entry.tool);
                     if let Some((what, _)) = &view {
                         tip = format!("{tip}\nDouble-click: {what}");
@@ -314,5 +339,23 @@ mod tests {
             assert!(!listed[at + 1..].contains(tool), "{tool:?}");
         }
         assert_eq!(listed.len(), 39);
+    }
+
+    #[test]
+    fn a_tooltip_names_what_else_is_under_the_button() {
+        let slot = SLOTS
+            .iter()
+            .find(|s| s.first().is_some_and(|e| e.tool == Tool::Rect))
+            .unwrap();
+        let said = tip(slot, &slot[0]);
+        assert!(
+            said.ends_with("Hold or right-click for Ellipse, Polygon, Star"),
+            "{said}"
+        );
+        let slot = SLOTS
+            .iter()
+            .find(|s| s.first().is_some_and(|e| e.tool == Tool::Node))
+            .unwrap();
+        assert!(tip(slot, &slot[0]).contains("Adobe's Direct Selection"));
     }
 }
