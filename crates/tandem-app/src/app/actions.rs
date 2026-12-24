@@ -30,6 +30,7 @@ impl TandemApp {
             Action::Filter(filter) => self.editor.add_filter(filter),
             Action::ExportAll => self.open_export(None),
             Action::ExportFormat(id) => self.open_export(Some(id)),
+            Action::ExportPreset(at) => self.export_preset(ctx, at),
             Action::Undo => self.editor.undo(),
             Action::Redo => self.editor.redo(),
             Action::Copy => {
