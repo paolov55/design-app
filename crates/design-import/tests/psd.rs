@@ -59,12 +59,15 @@ struct TestLayer {
     mask: Option<TestMask>,
 }
 
-/// A painted mask, black around its own rectangle.
+/// A painted mask, black around its own rectangle. With settings for a vector
+/// mask it stands for that mask's rendering instead.
 struct TestMask {
     rect: (i32, i32, i32, i32),
     values: Vec<u8>,
     density: Option<u8>,
     feather: Option<f64>,
+    vector_density: Option<u8>,
+    vector_feather: Option<f64>,
 }
 
 fn layer(name: &'static str) -> TestLayer {
@@ -153,14 +156,25 @@ fn psd_with(width: u32, height: u32, layers: &[TestLayer], profile: Option<&[u8]
             for v in [top, left, bottom, right] {
                 mask_block.u32(v as u32);
             }
-            let which = u8::from(mask.density.is_some()) | u8::from(mask.feather.is_some()) << 1;
-            mask_block.u8(0).u8(if which != 0 { 16 } else { 0 });
+            let which = u8::from(mask.density.is_some())
+                | u8::from(mask.feather.is_some()) << 1
+                | u8::from(mask.vector_density.is_some()) << 2
+                | u8::from(mask.vector_feather.is_some()) << 3;
+            let rendered = mask.vector_density.is_some() || mask.vector_feather.is_some();
+            let flags = u8::from(rendered) << 3 | u8::from(which != 0) << 4;
+            mask_block.u8(0).u8(flags);
             if which != 0 {
                 mask_block.u8(which);
                 if let Some(density) = mask.density {
                     mask_block.u8(density);
                 }
                 if let Some(feather) = mask.feather {
+                    mask_block.f64(feather);
+                }
+                if let Some(density) = mask.vector_density {
+                    mask_block.u8(density);
+                }
+                if let Some(feather) = mask.vector_feather {
                     mask_block.f64(feather);
                 }
             }
@@ -389,6 +403,8 @@ fn mask_density_and_feather_are_applied() {
             values: vec![255; 400],
             density,
             feather,
+            vector_density: None,
+            vector_feather: None,
         });
         let doc = import(&psd(100, 100, &[l]));
         assert!(doc.warnings.iter().all(|w| w.code != "psd.mask-settings"));
@@ -422,14 +438,16 @@ fn paint_that_reaches_the_canvas_edge_is_not_faded_there() {
         values: vec![255; 1600],
         density: None,
         feather: Some(5.0),
+        vector_density: None,
+        vector_feather: None,
     });
     let doc = import(&psd(40, 40, &[l]));
     let mask = doc.layers[0].mask.as_ref().unwrap();
     assert!(mask.data.iter().all(|v| *v == 255));
 }
 
-#[test]
-fn shape_layers_stay_editable() {
+/// The blocks of a triangle filled with orange.
+fn triangle() -> (Vec<u8>, Vec<u8>) {
     let mut mask = Out::default();
     mask.u32(3).u32(0);
     let mut record = |kind: u16, count: u16| {
@@ -453,8 +471,45 @@ fn shape_layers_stay_editable() {
     for (key, value) in [("Rd  ", 255.0), ("Grn ", 128.0), ("Bl  ", 0.0)] {
         fill.id(key).bytes(b"doub").f64(value);
     }
+    (mask.0, fill.0)
+}
+
+#[test]
+fn a_feathered_shape_becomes_a_fill_with_a_soft_mask() {
+    let (outline, fill) = triangle();
+    let mut shape = layer("Glow");
+    shape.blocks = vec![(b"vmsk", outline), (b"SoCo", fill)];
+    shape.mask = Some(TestMask {
+        rect: (10, 10, 90, 90),
+        values: vec![255; 6400],
+        density: None,
+        feather: None,
+        vector_density: Some(128),
+        vector_feather: Some(4.0),
+    });
+    let doc = import(&psd(100, 100, &[shape]));
+    assert!(doc.warnings.iter().all(|w| w.code != "psd.mask-settings"));
+    let layer = &doc.layers[0];
+    assert!(layer.clip.is_none());
+    let mask = layer.mask.as_ref().unwrap();
+    // Outside the outline half shows, and the fill covers all the mask does.
+    assert_eq!(mask.default_value, 127);
+    assert!(mask.x < 10 && mask.width > 80);
+    let LayerKind::Shape(shape) = &layer.kind else {
+        panic!("{:?}", doc.warnings)
+    };
+    let covered = shape.geometry.bounds().unwrap();
+    assert_eq!(
+        (covered.x, covered.width),
+        (f64::from(mask.x), f64::from(mask.width))
+    );
+}
+
+#[test]
+fn shape_layers_stay_editable() {
+    let (outline, fill) = triangle();
     let mut shape = layer("Triangle");
-    shape.blocks = vec![(b"vmsk", mask.0), (b"SoCo", fill.0)];
+    shape.blocks = vec![(b"vmsk", outline), (b"SoCo", fill)];
     let doc = import(&psd(100, 100, &[shape]));
     let LayerKind::Shape(shape) = &doc.layers[0].kind else {
         panic!("{:?}", doc.warnings)
