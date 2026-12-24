@@ -209,6 +209,8 @@ fn area_settings(ui: &mut egui::Ui, editor: &mut Editor) {
                 .range(0..=255)
                 .prefix("Tolerance  "),
         );
+        ui.checkbox(&mut editor.contiguous, "Connected only")
+            .on_hover_text("Off selects the colour everywhere in the picture");
     }
     ui.label(RichText::new("Shift adds, Alt removes").color(theme::DIM));
     ui.separator();

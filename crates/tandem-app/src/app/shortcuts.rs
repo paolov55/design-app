@@ -14,6 +14,7 @@ const SECTIONS: &[Section] = &[
             ("N, Shift+N", "Next, previous format"),
             ("F or Shift+O", "Format tool"),
             ("Ctrl+Shift+E", "Export all formats"),
+            ("Ctrl+Alt+E", "Export again, as last time"),
         ],
     ),
     (
@@ -46,6 +47,7 @@ const SECTIONS: &[Section] = &[
             ("Ctrl+F, Ctrl+B", "Paste in front of, behind the selection"),
             ("Ctrl+D or Ctrl+J", "Duplicate; repeats a moved copy's step"),
             ("Ctrl+Alt+Shift+D", "Transform each"),
+            ("Delete with a selection", "Clear what is selected"),
             ("Ctrl+J with a selection", "Copy it to a new layer"),
             ("Ctrl+Shift+C", "Copy the format as a picture"),
             ("Alt+drag", "Drag a copy"),

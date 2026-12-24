@@ -66,7 +66,8 @@ filters then apply only there, or the rest can be masked away. **Ctrl+J** copies
 to a new layer, with the picture left as it was. **Fade bottom** and **Fade top** make a picture
 fade out behind text. **Remove background** cuts a subject out from a plain background, with a
 slider for how much goes. Masks stick to the picture, so
-they cover the same things in every format.
+they cover the same things in every format. With a selection, **Delete** clears what is selected
+and keeps the layer.
 
 Paint on a picture with the **brush** (**B**) or **eraser** (**E**), copy one part over another
 with the **clone stamp** (**S**, Alt+click what to copy), or repair it with the **healing** tools
@@ -104,7 +105,7 @@ Each change made by the AI is one undo step.
 | `packaging` | Windows installer and macOS disk image |
 | `crates/tandem-templates` | Starter designs, each laid out in five formats |
 | `crates/layout-adapt` | Lays a design out in another format (no UI, no app types) |
-| `crates/design-export` | PNG, JPG, WebP, TIFF, GIF, AVIF, PDF, SVG and layered PSD (optionally with editable text and adjustment layers) export of every format at once, with ready-made and saved presets (File > Export with preset), wide formats cut into carousel slides, one ZIP of the results, and the selection alone as a transparent PNG or an SVG (File > Export selection) |
+| `crates/design-export` | PNG, JPG, WebP, TIFF, GIF, AVIF, PDF, SVG and layered PSD (optionally with editable text and adjustment layers) export of every format at once, with ready-made and saved presets (File > Export with preset), the last export repeated in one step, wide formats cut into carousel slides, one ZIP of the results, and the selection alone as a transparent PNG or an SVG (File > Export selection) |
 | `crates/raster-tools` | Photo editing: framing, adjustments, filters, masks, retouching, layer effects |
 | `crates/design-import` | Reads SVG, PSD, PDF, Illustrator and image files made in other software |
 | `crates/tandem-import` | Turns those files into Tandem designs, with artboards as formats |

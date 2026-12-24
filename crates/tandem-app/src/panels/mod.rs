@@ -68,6 +68,7 @@ pub enum Action {
     /// A layer that applies this adjustment to everything below it.
     NewAdjustmentLayer(&'static str),
     ExportAll,
+    ExportAgain,
     /// Every format with the saved export settings at this place in the list,
     /// without the window.
     ExportPreset(usize),
@@ -91,6 +92,8 @@ pub enum Action {
     /// Ctrl+J: the pixel selection on a new layer, or else a duplicate.
     LayerViaCopy,
     Delete,
+    /// The Delete key: clears the pixel selection, or else deletes the layers.
+    Clear,
     SelectAll,
     SelectSame(crate::editor::Same),
     Deselect,

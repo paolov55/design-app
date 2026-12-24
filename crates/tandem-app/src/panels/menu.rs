@@ -115,6 +115,7 @@ pub fn menu_bar(
                     true,
                     Action::ExportAll,
                 );
+                act(ui, "Export again", "Ctrl+Alt+E", true, Action::ExportAgain);
                 ui.menu_button("Export with preset", |ui| {
                     for (at, name) in presets.iter().enumerate() {
                         act(ui, name, "", true, Action::ExportPreset(at));

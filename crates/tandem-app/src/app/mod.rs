@@ -16,6 +16,7 @@ use crate::{sample, theme};
 mod actions;
 mod dialogs;
 mod distort;
+mod export_again;
 mod export_checks;
 mod export_layers;
 mod export_presets;
@@ -81,6 +82,8 @@ pub struct TandemApp {
     grid_open: bool,
     export_window: Option<export_window::ExportWindow>,
     export_options: export_window::ExportOptions,
+    /// What "Export again" repeats.
+    last_export: Option<export_again::LastExport>,
     /// Where the last export went, in an earlier run of Tandem.
     export_folder_before: Option<PathBuf>,
     export_presets: export_presets::Presets,
@@ -120,9 +123,11 @@ impl TandemApp {
             }
         }
         let autosave = recovery::Autosave::start(&mut editor);
-        let (export_options, export_folder_before) = export_presets::last_path()
-            .and_then(|path| export_presets::recall(&path))
-            .unwrap_or_default();
+        let recalled = export_presets::last_path().and_then(|path| export_presets::recall(&path));
+        let last_export = recalled
+            .as_ref()
+            .map(|(options, _)| export_again::LastExport::remembered(options.clone()));
+        let (export_options, export_folder_before) = recalled.unwrap_or_default();
         let mut app = TandemApp {
             editor,
             canvas: Canvas::default(),
@@ -140,6 +145,7 @@ impl TandemApp {
             grid_open: false,
             export_window: None,
             export_options,
+            last_export,
             export_folder_before,
             export_presets: export_presets::Presets::load(export_presets::Presets::default_path()),
             recent: recent::Recent::load(recent::Recent::default_store()),
