@@ -16,6 +16,7 @@ mod checks;
 mod guard;
 mod host;
 mod ideas;
+mod notes;
 mod photo;
 mod review;
 mod shares;
@@ -49,6 +50,8 @@ pub struct Ai {
     /// How adding Tandem to Claude Desktop went.
     desktop_note: Option<Result<(), String>>,
     shares: Shares,
+    notes: notes::Notes,
+    notes_problem: Option<String>,
     share_problem: Option<String>,
     templates: Option<Library>,
     /// The design as the running request found it.
@@ -76,6 +79,8 @@ impl Ai {
             connection_problem: None,
             desktop_note: None,
             shares: Shares::default(),
+            notes: notes::Notes::load(notes::Notes::default_path()),
+            notes_problem: None,
             share_problem: None,
             templates: None,
             baseline: None,
@@ -116,6 +121,7 @@ impl Ai {
                 history: &mut self.history,
                 shares: &self.shares,
                 templates: &mut self.templates,
+                brand_notes: self.notes.for_ai(),
                 fit,
             });
         }
