@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use tiny_skia::Pixmap;
-use vector_tools::kurbo::{Affine, BezPath};
+use vector_tools::contour::{self, ContourOptions};
+use vector_tools::kurbo::Affine;
 use vector_tools::{FillRule, Path};
 
 use crate::asset::Asset;
@@ -166,53 +167,148 @@ fn flat_colors(pixels: &[Option<Rgb>], width: usize) -> Vec<Rgb> {
     }
 }
 
-/// The outline of the `true` pixels of a `width` wide mask, in a 1 by 1 box.
-fn outline(mask: &[bool], width: u32, height: u32) -> Result<Option<Path>, String> {
-    if !mask.contains(&true) {
-        return Ok(None);
+/// What one pixel is made of: a palette colour, or two of them mixed, as on
+/// the soft edge between them. `share` is how much is the second.
+#[derive(Clone, Copy)]
+struct Mix {
+    first: usize,
+    second: usize,
+    share: f32,
+}
+
+fn mix_of(palette: &[Rgb], c: Rgb) -> Mix {
+    let plain = nearest(palette, c);
+    let mut best = Mix {
+        first: plain,
+        second: plain,
+        share: 0.0,
+    };
+    let mut off = distance(palette[plain], c) as f32;
+    // A colour of the palette itself is not taken for a mix of two others.
+    if off <= (SAME_COLOR / 2).pow(2) as f32 {
+        return best;
     }
-    let image = vtracer::ColorImage {
-        pixels: mask
-            .iter()
-            .flat_map(|&on| if on { [0, 0, 0, 255] } else { [255; 4] })
-            .collect(),
-        width: width as usize,
-        height: height as usize,
-    };
-    let config = vtracer::Config {
-        clustering: vtracer::Clustering::Binary,
-        ..vtracer::Config::default()
-    };
-    let traced = config
-        .build()
-        .and_then(|p| p.run(&image))
-        .map_err(|e| format!("The picture could not be traced: {e}"))?;
-    let mut bez = BezPath::new();
-    let at = |p: vtracer::PointF64| (p.x, p.y);
-    for shape in &traced.shapes {
-        for sub in &shape.path.subpaths {
-            for command in &sub.commands {
-                use vtracer::ir::PathCmd as C;
-                match *command {
-                    C::MoveTo(p) => bez.move_to(at(p)),
-                    C::LineTo(p) => bez.line_to(at(p)),
-                    C::CubicTo(a, b, p) => bez.curve_to(at(a), at(b), at(p)),
-                    C::Close => bez.close_path(),
-                }
+    let float = |c: Rgb| c.map(f32::from);
+    let p = float(c);
+    for i in 0..palette.len() {
+        for j in i + 1..palette.len() {
+            let (a, b) = (float(palette[i]), float(palette[j]));
+            let along: [f32; 3] = std::array::from_fn(|k| b[k] - a[k]);
+            let length: f32 = along.iter().map(|v| v * v).sum();
+            if length <= 0.0 {
+                continue;
+            }
+            let dot: f32 = (0..3).map(|k| (p[k] - a[k]) * along[k]).sum();
+            let share = (dot / length).clamp(0.0, 1.0);
+            let miss: f32 = (0..3)
+                .map(|k| (p[k] - a[k] - along[k] * share).powi(2))
+                .sum();
+            if miss < off {
+                off = miss;
+                best = Mix {
+                    first: i,
+                    second: j,
+                    share,
+                };
             }
         }
     }
-    if bez.elements().is_empty() {
-        return Ok(None);
+    best
+}
+
+/// How much of each pixel is covered by the palette colours from each one up,
+/// one field for each colour.
+fn coverage(picture: &Pixmap, palette: &[Rgb]) -> Vec<Vec<f32>> {
+    let mut fields = vec![vec![0.0; picture.pixels().len()]; palette.len()];
+    if palette.is_empty() {
+        return fields;
     }
-    bez.apply_affine(Affine::scale_non_uniform(
-        1.0 / f64::from(width),
-        1.0 / f64::from(height),
-    ));
-    let mut path = Path::from_bez(&bez);
-    // Holes are inner outlines, whichever way they run.
+    // Pixels alike to five bits a channel are worked out once.
+    let mut known: Vec<Option<Mix>> = vec![None; 1 << 15];
+    for (at, pixel) in picture.pixels().iter().enumerate() {
+        let alpha = f32::from(pixel.alpha()) / 255.0;
+        if alpha <= 0.0 {
+            continue;
+        }
+        let c = pixel.demultiply();
+        let c = [c.red(), c.green(), c.blue()];
+        let key = c.iter().fold(0, |k, &v| k << 5 | usize::from(v >> 3));
+        let mix = *known[key].get_or_insert_with(|| mix_of(palette, c));
+        for (k, field) in fields.iter_mut().enumerate() {
+            let first = if mix.first >= k { 1.0 - mix.share } else { 0.0 };
+            let second = if mix.second >= k { mix.share } else { 0.0 };
+            field[at] = (first + second) * alpha;
+        }
+    }
+    fields
+}
+
+/// The least (`grow` false) or greatest value within `radius` of each pixel.
+fn spread(field: &[f32], width: usize, radius: usize, grow: bool) -> Vec<f32> {
+    let pick = if grow { f32::max } else { f32::min };
+    let height = field.len() / width.max(1);
+    let mut out = field.to_vec();
+    let mut line = Vec::new();
+    let mut pass = |out: &mut [f32], start: usize, step: usize, len: usize| {
+        line.clear();
+        line.extend((0..len).map(|i| out[start + i * step]));
+        for i in 0..len {
+            let near = &line[i.saturating_sub(radius)..(i + radius + 1).min(len)];
+            out[start + i * step] = near.iter().copied().fold(line[i], pick);
+        }
+    };
+    for y in 0..height {
+        pass(&mut out, y * width, 1, width);
+    }
+    for x in 0..width {
+        pass(&mut out, x, width, height);
+    }
+    out
+}
+
+/// Draws each shape back under the ones above it, except where its own colour
+/// is beside them. Two outlines of one edge are never quite alike, and the
+/// lower colour would show as a thin rim.
+fn tuck_under(fields: &mut [Vec<f32>], width: usize, radius: usize) {
+    for k in 1..fields.len() {
+        let (lower, above) = fields.split_at_mut(k + 1);
+        let (Some(field), Some(next)) = (lower.last_mut(), above.first()) else {
+            continue;
+        };
+        let own: Vec<f32> = field
+            .iter()
+            .zip(next)
+            .map(|(&all, &upper)| if all - upper > 0.5 { 1.0 } else { 0.0 })
+            .collect();
+        // Specks of noise are not a colour beside: they go first.
+        let own = spread(&own, width, 1, false);
+        let beside = spread(&own, width, radius * 2 + 1, true);
+        let inner = spread(field, width, radius, false);
+        for ((value, beside), inner) in field.iter_mut().zip(beside).zip(inner) {
+            if beside < 0.5 {
+                *value = inner;
+            }
+        }
+    }
+}
+
+/// The outline of the covered part of a `width` wide field, in a 1 by 1 box.
+/// `enlarged` is how many traced pixels stand for one of the picture's own.
+fn outline(field: Vec<f32>, width: u32, height: u32, enlarged: f32) -> Option<Path> {
+    let (w, h) = (width as usize, height as usize);
+    let options = ContourOptions {
+        tolerance: f64::from(enlarged * 0.3).clamp(1.0, 2.5),
+        corner_angle_deg: 50.0,
+        smallest: f64::from(enlarged * enlarged).clamp(12.0, 80.0),
+    };
+    let path = contour::outlines(&field, w, h, options);
+    if path.subpaths.is_empty() {
+        return None;
+    }
+    let unit = Affine::scale_non_uniform(1.0 / f64::from(width), 1.0 / f64::from(height));
+    let mut path = path.transformed(unit);
     path.fill_rule = FillRule::EvenOdd;
-    Ok(Some(path))
+    Some(path)
 }
 
 /// The picture as a box of shape `w` to `h` shows it, at tracing size.
@@ -229,45 +325,45 @@ struct Traced {
 
 /// Traces one view. `colors` is the palette to keep to, chosen from this view
 /// when empty.
-fn traced(picture: &Pixmap, trace: Trace, colors: &[Rgb]) -> Result<Traced, String> {
-    let pixels = pixels(picture);
+fn traced(picture: &Pixmap, trace: Trace, colors: &[Rgb], enlarged: f32) -> Traced {
     let (width, height) = (picture.width(), picture.height());
     let count = match trace {
         Trace::Colors { count } => count,
         Trace::BlackAndWhite { threshold } => {
-            let dark: Vec<bool> = pixels
+            // Half covered exactly at the threshold, and softly either side.
+            let dark = picture
+                .pixels()
                 .iter()
                 .map(|p| {
-                    p.is_some_and(|[r, g, b]| {
-                        let light = 299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b);
-                        light < 1000 * u32::from(threshold)
-                    })
+                    let c = p.demultiply();
+                    let light = 0.299 * f32::from(c.red())
+                        + 0.587 * f32::from(c.green())
+                        + 0.114 * f32::from(c.blue());
+                    let dark = (0.5 + (f32::from(threshold) - light) / 64.0).clamp(0.0, 1.0);
+                    dark * f32::from(p.alpha()) / 255.0
                 })
                 .collect();
-            return Ok(Traced {
+            return Traced {
                 colors: vec![[0, 0, 0]],
-                outlines: vec![outline(&dark, width, height)?],
-            });
+                outlines: vec![outline(dark, width, height, enlarged)],
+            };
         }
     };
     let colors = if colors.is_empty() {
-        let seen = flat_colors(&pixels, width as usize);
+        let seen = flat_colors(&pixels(picture), width as usize);
         palette(&seen, usize::from(count.clamp(2, MAX_COLORS)))
     } else {
         colors.to_vec()
     };
-    let which: Vec<Option<usize>> = pixels
-        .iter()
-        .map(|p| p.map(|c| nearest(&colors, c)))
-        .collect();
     // Each shape also covers those above it, so no gaps show between them.
-    let outlines = (0..colors.len())
-        .map(|k| {
-            let mask: Vec<bool> = which.iter().map(|w| w.is_some_and(|i| i >= k)).collect();
-            outline(&mask, width, height)
-        })
-        .collect::<Result<_, _>>()?;
-    Ok(Traced { colors, outlines })
+    let mut fields = coverage(picture, &colors);
+    let rim = (enlarged.round() as usize).clamp(2, 4);
+    tuck_under(&mut fields, width as usize, rim);
+    let outlines = fields
+        .into_iter()
+        .map(|field| outline(field, width, height, enlarged))
+        .collect();
+    Traced { colors, outlines }
 }
 
 impl Document {
@@ -328,7 +424,9 @@ impl Document {
             let outlines = match same {
                 Some(&(_, i)) => done[i].1.clone(),
                 None => {
-                    let result = traced(&picture, trace, &colors)?;
+                    let longest = picture.width().max(picture.height()) as f32;
+                    let enlarged = longest / asset.width().max(asset.height()).max(1) as f32;
+                    let result = traced(&picture, trace, &colors, enlarged.max(1.0));
                     colors = result.colors;
                     seen.push((picture, done.len()));
                     result.outlines
