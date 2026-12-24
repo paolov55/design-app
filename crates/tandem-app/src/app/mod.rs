@@ -25,6 +25,7 @@ mod export_window;
 
 pub(crate) use export_window::{ExportOptions, export_for_ai};
 mod files;
+mod fonts;
 mod grid;
 mod import;
 mod keyboard;
@@ -80,6 +81,7 @@ pub struct TandemApp {
     autosave: recovery::Autosave,
     importing: Option<import::Importing>,
     import_notes: Option<import::ImportNotes>,
+    missing_fonts: Option<fonts::MissingFonts>,
 }
 
 impl TandemApp {
@@ -124,6 +126,7 @@ impl TandemApp {
             autosave,
             importing: None,
             import_notes: None,
+            missing_fonts: None,
         };
         if let Some(path) = foreign {
             app.import_design(&cc.egui_ctx, path);
@@ -163,7 +166,7 @@ impl eframe::App for TandemApp {
         self.dropped_files(&ctx);
         self.system_opened_files(&ctx);
         // Nothing can be edited while a file is being read or reported on.
-        if self.importing.is_none() && self.import_notes.is_none() {
+        if self.importing.is_none() && self.import_notes.is_none() && self.missing_fonts.is_none() {
             self.keyboard(&ctx);
         }
 
@@ -252,10 +255,11 @@ impl eframe::App for TandemApp {
         self.distort_dialog(&ctx);
         self.export_dialog(&ctx);
         // Recovering waits for an import, which would replace what came back.
-        if self.importing.is_none() && self.import_notes.is_none() {
+        if self.importing.is_none() && self.import_notes.is_none() && self.missing_fonts.is_none() {
             self.recovery_dialog(&ctx);
         }
         self.import_dialogs(&ctx);
+        self.missing_fonts_dialog(&ctx);
         let format = self.editor.format_name(self.editor.active);
         self.ai.window(&ctx, &format);
 

@@ -121,13 +121,15 @@ impl TandemApp {
                     .file_stem()
                     .map(|s| s.to_string_lossy().into_owned());
                 self.canvas.reset();
-                opened.notes
+                self.check_fonts();
+                without_font_notes(opened.notes)
             }
             Ok(Imported::Pasted(opened)) => {
                 self.canvas.finish_text_editing(&mut self.editor);
                 self.editor.paste_design(&opened.document);
                 self.editor.tool = Tool::Move;
-                opened.notes
+                self.check_fonts();
+                without_font_notes(opened.notes)
             }
             Ok(Imported::Picture(picture)) => {
                 if let Some((format, ..)) = at
@@ -203,6 +205,15 @@ impl TandemApp {
             self.import_notes = None;
         }
     }
+}
+
+/// Missing fonts get a dialog of their own, where they can be replaced.
+fn without_font_notes(mut notes: Vec<Note>) -> Vec<Note> {
+    notes.retain(|n| {
+        !n.message
+            .contains("is not installed, so another one is used")
+    });
+    notes
 }
 
 /// The first few names, and how many more there are.
