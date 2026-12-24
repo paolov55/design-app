@@ -92,6 +92,10 @@ pub enum Command {
         /// Move the layers as one block, keeping their arrangement.
         #[serde(default)]
         together: bool,
+        /// The id of a group, to line up the layers inside it with each other.
+        /// Otherwise a group whose layers are all named moves as one.
+        #[serde(default)]
+        within: Option<GroupId>,
     },
     /// Replaces the shape of a path layer; `path` is in pixels of the target
     /// format.
@@ -447,6 +451,7 @@ impl Command {
                 to,
                 margin,
                 together,
+                within,
             } => {
                 for id in ids {
                     need(doc, *id)?;
@@ -457,6 +462,7 @@ impl Command {
                     to: *to,
                     margin: *margin,
                     together: *together,
+                    within: *within,
                 };
                 doc.align(ids, format, scope, how)?;
                 Vec::new()

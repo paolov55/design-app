@@ -1027,12 +1027,19 @@ impl Decoder<'_> {
 
         // Subtracted and intersected outlines cannot be expressed as one path,
         // so the pixels Photoshop rendered are kept instead when there are any.
-        let combined = vector.as_ref().is_some_and(|v| v.boolean_operations) && pixels.is_some();
+        let stroked = record
+            .block(b"vstk")
+            .and_then(block_descriptor)
+            .is_some_and(|d| d.bool("strokeEnabled") == Some(true));
+        let combined = vector
+            .as_ref()
+            .is_some_and(|v| v.boolean_operations || (v.unions && stroked))
+            && pixels.is_some();
         if is_shape && combined {
             self.report.rasterized(
                 "psd.shape-operations",
                 Some(at),
-                "A combined shape (subtract or intersect) was imported as pixels.",
+                "A shape made of combined outlines was imported as pixels.",
             );
         } else if is_shape {
             if let Some(shape) = self.shape(record, vector.as_ref(), at) {
@@ -1137,9 +1144,9 @@ impl Decoder<'_> {
                 .and_then(block_descriptor),
         };
         let stroke_data = record.block(b"vstk").and_then(block_descriptor);
-        let (stroke, filled, off_center) = stroke_data
+        let (stroke, filled) = stroke_data
             .as_ref()
-            .map_or((None, true, false), |d| vector::stroke(d, bounds, self.dpi));
+            .map_or((None, true), |d| vector::stroke(d, bounds, self.dpi));
         let fill = if filled {
             let fill = vector::fill(content.as_ref()?, bounds)?;
             if let Some(note) = fill.note {
@@ -1149,13 +1156,6 @@ impl Decoder<'_> {
         } else {
             None
         };
-        if off_center {
-            self.report.approximated(
-                "psd.stroke-alignment",
-                Some(at),
-                "An inside or outside stroke is now centered on the edge.",
-            );
-        }
         Some(Shape {
             geometry,
             fill,

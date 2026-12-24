@@ -1197,6 +1197,7 @@ impl<'a> Importer<'a> {
                 miter_limit: style.miter_limit,
                 dash: style.dash.clone(),
                 dash_offset: style.dash_offset,
+                align: StrokeAlign::Center,
             });
 
         if let (Some((pattern, image)), Some(bbox)) = (image_fill, local)
