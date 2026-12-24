@@ -378,3 +378,27 @@ fn broken_scenes_are_errors_not_panics() {
     );
     assert!(to_svg(&s, &SvgSettings::default()).is_ok());
 }
+
+#[test]
+fn bleed_and_crop_marks_make_the_page_larger() {
+    let scene = common::scene();
+    let settings = PdfSettings {
+        bleed_mm: 3.0,
+        crop_marks: true,
+        ..PdfSettings::default()
+    };
+    let pdf = to_pdf(&[&scene], "Print", &settings).unwrap();
+    let text = String::from_utf8_lossy(&pdf.bytes);
+    assert!(text.contains("/TrimBox[") && text.contains("/BleedBox["));
+    // 3 mm from the cut and 5 mm of mark on every side, in points.
+    let width = scene.width + 2.0 * 8.0 * 72.0 / 25.4;
+    let box_start = text.find("/MediaBox[").unwrap() + "/MediaBox[".len();
+    let written: Vec<f32> = text[box_start..]
+        .split(']')
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .map(|v| v.parse().unwrap())
+        .collect();
+    assert!((written[2] - width).abs() < 0.1, "{written:?} {width}");
+}

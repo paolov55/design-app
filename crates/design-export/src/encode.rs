@@ -246,6 +246,65 @@ pub(crate) fn jpeg(
     Ok(out)
 }
 
+pub(crate) enum TiffPixels<'a> {
+    Rgb(&'a [u8]),
+    Rgba(&'a [u8]),
+    /// Ink amounts, 0 = no ink.
+    Cmyk(&'a [u8]),
+}
+
+/// A TIFF compressed without loss.
+pub(crate) fn tiff(
+    width: u32,
+    height: u32,
+    pixels: TiffPixels<'_>,
+    icc: Option<&[u8]>,
+    dpi: f32,
+) -> Result<Vec<u8>, ExportError> {
+    use tiff::encoder::{Compression, DeflateLevel, Predictor, Rational, TiffEncoder, colortype};
+    use tiff::tags::{ResolutionUnit, Tag};
+
+    let mut out = std::io::Cursor::new(Vec::new());
+    let mut encoder = TiffEncoder::new(&mut out)
+        .map_err(encode_error)?
+        .with_compression(Compression::Deflate(DeflateLevel::Balanced))
+        .with_predictor(Predictor::Horizontal);
+    // Resolution as a fraction of thousandths.
+    let resolution = Rational {
+        n: (f64::from(dpi.clamp(1.0, 100_000.0)) * 1000.0).round() as u32,
+        d: 1000,
+    };
+    macro_rules! write {
+        ($color:ty, $data:expr, $alpha:expr) => {{
+            let mut image = encoder
+                .new_image::<$color>(width, height)
+                .map_err(encode_error)?;
+            if $alpha {
+                // RGBA8 already counts the fourth sample; this only says
+                // that it is straight (not premultiplied) alpha.
+                image
+                    .encoder()
+                    .write_tag(Tag::ExtraSamples, &[2u16][..])
+                    .map_err(encode_error)?;
+            }
+            image.resolution(ResolutionUnit::Inch, resolution);
+            if let Some(icc) = icc {
+                image
+                    .encoder()
+                    .write_tag(Tag::IccProfile, icc)
+                    .map_err(encode_error)?;
+            }
+            image.write_data($data).map_err(encode_error)?;
+        }};
+    }
+    match pixels {
+        TiffPixels::Rgb(data) => write!(colortype::RGB8, data, false),
+        TiffPixels::Rgba(data) => write!(colortype::RGBA8, data, true),
+        TiffPixels::Cmyk(data) => write!(colortype::CMYK8, data, false),
+    }
+    Ok(out.into_inner())
+}
+
 pub(crate) const WEBP_MAX_SIDE: u32 = 16_383;
 
 pub(crate) fn webp(
