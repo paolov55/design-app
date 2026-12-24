@@ -355,7 +355,43 @@ impl<'a> Importer<'a> {
             frame: TextFrame::Point,
             line_height,
             warp: None,
+            gradient: self.fill_of_all(lines, ctx, at),
         }
+    }
+
+    /// The gradient that fills the whole text, moved to its local space,
+    /// whose origin is where the first line is anchored.
+    fn fill_of_all(&mut self, lines: &[Line], ctx: &Ctx, at: At<'_>) -> Option<TextGradient> {
+        let mut spans = lines
+            .iter()
+            .flat_map(|l| &l.spans)
+            .filter(|(text, _)| !text.trim().is_empty());
+        let first = &spans.next()?.1;
+        let same = spans.all(|(_, s)| s.fill == first.fill);
+        let mut found = same
+            .then(|| self.text_gradient(&first.fill, first.fill_opacity, first, ctx))
+            .flatten();
+        let painted = lines
+            .iter()
+            .flat_map(|l| &l.spans)
+            .any(|(_, s)| matches!(s.fill, super::style::PaintRef::Url(..)));
+        match &mut found {
+            Some(gradient) if !gradient.boxed => {
+                let back = Transform::translate(-lines[0].x, -lines[0].y);
+                if let Paint::LinearGradient { transform, .. }
+                | Paint::RadialGradient { transform, .. } = &mut gradient.paint
+                {
+                    *transform = back.then_inner(transform);
+                }
+            }
+            None if painted => self.report.approximated(
+                "svg.text-gradient",
+                Some(at),
+                "A gradient or pattern on text became a single color.",
+            ),
+            _ => {}
+        }
+        found
     }
 
     fn text_style(&mut self, style: &Style, ctx: &Ctx, at: At<'_>) -> TextStyle {
@@ -368,14 +404,9 @@ impl<'a> Importer<'a> {
                 stops.first().map(|s| s.color)
             }
         };
-        // A gradient on text needs the text's box, which is unknown here.
+        // Whether a gradient is kept is settled for the text as a whole.
         let color = color.or_else(|| match &style.fill {
             super::style::PaintRef::Url(..) => {
-                self.report.approximated(
-                    "svg.text-gradient",
-                    Some(at),
-                    "A gradient or pattern on text became a single color.",
-                );
                 Some(self.first_stop(&style.fill).unwrap_or(Color::BLACK))
             }
             _ => None,

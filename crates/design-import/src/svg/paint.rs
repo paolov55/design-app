@@ -91,6 +91,34 @@ impl<'a> Importer<'a> {
             .unwrap_or(Color::BLACK)
     }
 
+    /// The gradient that `paint` names, for text: its box is not known here,
+    /// so one measured against it comes back in fractions of it.
+    pub(super) fn text_gradient(
+        &mut self,
+        paint: &PaintRef,
+        opacity: f32,
+        style: &Style,
+        ctx: &Ctx,
+    ) -> Option<TextGradient> {
+        let PaintRef::Url(id, _) = paint else {
+            return None;
+        };
+        let node = self.ids.get(id.as_str()).copied()?;
+        if !matches!(node.tag_name().name(), "linearGradient" | "radialGradient") {
+            return None;
+        }
+        let boxed = self
+            .gradient_chain(node)
+            .iter()
+            .find_map(|n| n.attribute("gradientUnits"))
+            != Some("userSpaceOnUse");
+        let unit = Rect::new(0.0, 0.0, 1.0, 1.0);
+        match self.gradient(node, opacity, style, Some(unit), ctx)? {
+            Paint::Solid(_) => None,
+            paint => Some(TextGradient { paint, boxed }),
+        }
+    }
+
     fn gradient(
         &mut self,
         node: Node<'a, 'a>,
