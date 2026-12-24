@@ -38,6 +38,12 @@ pub(super) enum Gesture {
     Pen,
     /// Placing a point of a curve.
     Curve,
+    /// A stroke of the Smooth or Path eraser tool, in format pixels.
+    PathBrush {
+        format: FormatId,
+        erase: bool,
+        points: Vec<Point>,
+    },
     Node(Box<NodeDrag>),
     /// A marquee around anchors.
     Anchors {
@@ -195,6 +201,13 @@ impl Canvas {
                 self.vector.gesture = Gesture::Gradient { format, start: pos };
                 self.drag = Drag::Vector;
             }
+            Tool::Smooth | Tool::PathEraser => {
+                // The stroke may start outside the format, next to what it changes.
+                let format = self
+                    .format_at(&editor.doc, pos)
+                    .map_or(editor.active, |(format, ..)| format);
+                self.begin_path_brush(editor, format, pos);
+            }
             tool => {
                 // A cut may start outside the format, next to what it cuts.
                 let format = match self.format_at(&editor.doc, pos) {
@@ -338,7 +351,8 @@ impl Canvas {
             Gesture::Pencil { format, points }
             | Gesture::Knife { format, points }
             | Gesture::Erase { format, points }
-            | Gesture::Blob { format, points } => {
+            | Gesture::Blob { format, points }
+            | Gesture::PathBrush { format, points, .. } => {
                 let p = self.point_in(&editor.doc, *format, pos);
                 let step = f64::from(1.0 / self.zoom);
                 if points.last().is_none_or(|last| last.distance(p) >= step) {
@@ -389,6 +403,11 @@ impl Canvas {
                     editor.tool = Tool::Move;
                 }
             }
+            Gesture::PathBrush {
+                format,
+                erase,
+                points,
+            } => self.end_path_brush(editor, format, &points, erase),
             Gesture::Erase { format, points } => {
                 editor.active = format;
                 let points = points.iter().map(|p| (p.x as f32, p.y as f32));
@@ -586,6 +605,7 @@ impl Canvas {
         let pointer = painter.ctx().input(|i| i.pointer.interact_pos());
         let modifiers = painter.ctx().input(|i| i.modifiers);
         self.paint_curve(painter, editor, pointer, accent);
+        self.paint_path_brush(painter, editor, accent);
         if let Some(drawing) = &self.vector.drawing
             && let Some(board) = self.board(&editor.doc, drawing.format)
         {
@@ -691,7 +711,12 @@ impl Canvas {
                 let r = egui::Rect::from_two_pos(*start, pos);
                 painter.rect_stroke(r, 0.0, Stroke::new(1.0, accent), StrokeKind::Middle);
             }
-            Gesture::Pen | Gesture::Curve | Gesture::Node(_) | Gesture::Idle => {}
+            // Its trail is painted by `paint_path_brush`.
+            Gesture::Pen
+            | Gesture::Curve
+            | Gesture::PathBrush { .. }
+            | Gesture::Node(_)
+            | Gesture::Idle => {}
         }
     }
 }

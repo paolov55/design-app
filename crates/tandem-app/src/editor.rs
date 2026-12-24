@@ -51,6 +51,10 @@ pub enum Tool {
     Pen,
     Line,
     Pencil,
+    /// Smooths the part of a path it is dragged along.
+    Smooth,
+    /// Rubs out the part of a path it is dragged along.
+    PathEraser,
     /// Draws a smooth curve through clicked points.
     Curvature,
     Polygon,

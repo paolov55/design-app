@@ -21,6 +21,7 @@ mod measure;
 mod nodes;
 mod outline_view;
 mod paint;
+mod path_brush;
 mod pen;
 mod pointer;
 mod rotate_tool;

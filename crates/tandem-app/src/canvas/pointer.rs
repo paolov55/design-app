@@ -168,6 +168,8 @@ impl Canvas {
             | Tool::Curvature
             | Tool::Line
             | Tool::Pencil
+            | Tool::Smooth
+            | Tool::PathEraser
             | Tool::Polygon
             | Tool::Star
             | Tool::Arc

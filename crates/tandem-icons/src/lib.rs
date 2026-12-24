@@ -118,6 +118,8 @@ icons! {
     Arc => "arc",
     Spiral => "spiral",
     Grid => "grid",
+    Smooth => "smooth",
+    PathEraser => "path-eraser",
     PolarGrid => "polar-grid",
     SafeZones => "safe-zones",
     SelectArea => "select-area",
