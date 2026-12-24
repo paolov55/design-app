@@ -40,8 +40,11 @@ pub struct Ai {
     key_field: String,
     /// Asked once, as reading the credential store is not free.
     has_key: Option<bool>,
+    key_problem: Option<String>,
     connection: Option<Connection>,
     connection_problem: Option<String>,
+    /// How adding Tandem to Claude Desktop went.
+    desktop_note: Option<Result<(), String>>,
     shares: Shares,
     share_problem: Option<String>,
     templates: Option<Library>,
@@ -60,8 +63,10 @@ impl Ai {
             settings: PromptSettings::default(),
             key_field: String::new(),
             has_key: None,
+            key_problem: None,
             connection: None,
             connection_problem: None,
+            desktop_note: None,
             shares: Shares::default(),
             share_problem: None,
             templates: None,
@@ -124,11 +129,19 @@ impl Ai {
         }
     }
 
+    fn add_to_claude_desktop(&mut self) {
+        let Some(connection) = &self.connection else {
+            return;
+        };
+        self.desktop_note = Some(ai_bridge::setup::add_to_claude_desktop(connection));
+    }
+
     fn allow_connections(&mut self, allow: bool) {
         let Some(service) = &mut self.service else {
             return;
         };
         self.connection_problem = None;
+        self.desktop_note = None;
         if !allow {
             service.stop_connections();
             self.connection = None;
@@ -158,11 +171,21 @@ impl Ai {
         let Some(service) = &mut self.service else {
             return;
         };
-        match service.set_api_key(key) {
-            Ok(()) => self.has_key = Some(!key.trim().is_empty()),
-            Err(problem) => self.lines.push(Line::Problem(problem)),
+        let key = if key.is_empty() {
+            Ok(String::new())
+        } else {
+            ai_bridge::setup::clean_api_key(key)
+        };
+        let saved = key.and_then(|key| service.set_api_key(&key).map(|()| key));
+        match saved {
+            Ok(key) => {
+                self.has_key = Some(!key.is_empty());
+                self.key_problem = None;
+                self.key_field.clear();
+            }
+            // What was typed stays, so it can be put right.
+            Err(problem) => self.key_problem = Some(problem),
         }
-        self.key_field.clear();
     }
 
     /// Lets the person pick pictures the AI may place.
