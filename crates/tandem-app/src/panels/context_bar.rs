@@ -100,6 +100,8 @@ pub fn context_bar(
                 Tool::Pen => "Click for corners, drag for curves. Enter ends an open path.",
                 Tool::Curvature => "Click for curves, Alt+click for corners. Enter ends.",
                 Tool::Pencil => "Drag to draw freehand.",
+                Tool::Smooth => "Drag along a path to smooth it.",
+                Tool::PathEraser => "Drag along a path to rub that part out.",
                 Tool::Line => "Drag to draw a line. Shift for 45 degree steps.",
                 Tool::Polygon => "Drag to draw a polygon. Shift keeps it even.",
                 Tool::Star => "Drag to draw a star. Shift keeps it even.",
