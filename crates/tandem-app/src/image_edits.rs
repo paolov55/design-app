@@ -28,12 +28,13 @@ pub enum ImageOp {
     ResetAdjustments,
 }
 
-/// What a filter starts with when the catalog's own default would change nothing.
+/// What a filter or adjustment starts with when the catalog's own default would change nothing.
 fn starting_settings(filter: &str) -> serde_json::Value {
     match filter {
         "vignette" => json!({ "amount": -40 }),
         "shadows_highlights" => json!({ "shadows": 30 }),
         "clarity" => json!({ "amount": 30 }),
+        "gradient_map" => json!({ "stops": [[0.0, [30, 20, 70]], [1.0, [255, 226, 190]]] }),
         _ => serde_json::Value::Null,
     }
 }
@@ -190,7 +191,8 @@ impl Editor {
         }
     }
 
-    /// Puts a filter from the catalog on top of every selected picture's edits.
+    /// Puts a filter or adjustment from the catalog on top of every selected picture's
+    /// edits. An adjustment that is already there is left to be edited instead.
     pub fn add_filter(&mut self, filter: &str) {
         let Ok(step) = create_step(filter, &starting_settings(filter)) else {
             return;
@@ -200,9 +202,23 @@ impl Editor {
             self.say("Select a picture first.");
             return;
         }
-        let commands: Vec<_> = images
+        // Filters stack; an adjustment already applied to the same part is shown instead.
+        let mut missing = Vec::new();
+        for (id, props, _) in images {
+            let existing = matches!(step.op, Op::Adjust(_))
+                .then(|| panel_step(&props.edits, &step.op, self.area_of(id)))
+                .flatten();
+            match existing {
+                Some(found) => self.reveal = Some(found.id),
+                None => missing.push(id),
+            }
+        }
+        if missing.is_empty() {
+            return;
+        }
+        let commands: Vec<_> = missing
             .into_iter()
-            .map(|(id, ..)| Command::AddEdit {
+            .map(|id| Command::AddEdit {
                 id,
                 step: Box::new(Step {
                     mask: self.area_of(id).cloned(),
@@ -561,5 +577,33 @@ mod tests {
         assert_eq!(props(&editor, id).mask, None);
         editor.fade(true);
         assert!(props(&editor, id).mask.is_some());
+    }
+
+    #[test]
+    fn an_adjustment_is_added_once_and_filters_stack() {
+        let (mut editor, id) = editor_with_photo();
+        editor.add_filter("curves");
+        editor.add_filter("curves");
+        editor.commit();
+        assert_eq!(props(&editor, id).edits.steps.len(), 1);
+        assert_eq!(editor.reveal, Some(props(&editor, id).edits.steps[0].id));
+        editor.add_filter("gaussian_blur");
+        editor.add_filter("gaussian_blur");
+        assert_eq!(props(&editor, id).edits.steps.len(), 3);
+        // Every adjustment the menus offer can be added.
+        for tool in [
+            "levels",
+            "color_balance",
+            "photo_filter",
+            "channel_mixer",
+            "gradient_map",
+            "black_and_white",
+            "posterize",
+            "threshold",
+        ] {
+            let before = props(&editor, id).edits.steps.len();
+            editor.add_filter(tool);
+            assert_eq!(props(&editor, id).edits.steps.len(), before + 1, "{tool}");
+        }
     }
 }

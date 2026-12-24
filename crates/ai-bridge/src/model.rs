@@ -2,6 +2,7 @@
 //! the app converts its own types into these.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
@@ -321,6 +322,10 @@ pub struct PhotoPatch {
     pub focus: Option<[f32; 2]>,
     /// Put `focus` on what looks like the subject.
     pub focus_on_subject: bool,
+    /// Any other adjustment or filter of the app, by the id list_app_commands shows
+    /// under `photo_filters`, such as {"pixelate": {"size": 12}}. null removes one.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub filters: BTreeMap<String, Option<serde_json::Map<String, serde_json::Value>>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
