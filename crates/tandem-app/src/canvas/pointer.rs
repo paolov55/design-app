@@ -172,6 +172,10 @@ impl Canvas {
                 None => editor.say("Click a colour inside a format."),
             },
             Tool::Measure => self.begin_measure(editor, pos, under),
+            Tool::Scissors => {
+                let format = under.map_or(editor.active, |u| u.0);
+                self.scissors(editor, format, pos);
+            }
             Tool::Move | Tool::Image | Tool::Hand => self.begin_move(editor, pos, under, modifiers),
         }
     }

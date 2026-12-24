@@ -22,6 +22,7 @@ mod paint;
 mod pen;
 mod pointer;
 mod rulers;
+mod scissors;
 mod smart;
 mod text_edit;
 mod typing;

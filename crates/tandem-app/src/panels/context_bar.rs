@@ -102,6 +102,7 @@ pub fn context_bar(
                 Tool::Eraser => "Drag on a picture or across shapes. [ and ] change the size.",
                 Tool::Clone | Tool::Heal => "Drag on a picture. [ and ] change the size.",
                 Tool::Knife => "Drag across a shape to cut it. Shift for a straight cut.",
+                Tool::Scissors => "Click on an outline to cut it there.",
                 Tool::ShapeBuilder => "Drag across shapes to merge them. Alt erases.",
                 Tool::BlobBrush => "Drag to paint a filled shape.",
                 Tool::Measure => "Drag to measure. Shift keeps to 45 degree steps.",
