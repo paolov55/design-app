@@ -552,3 +552,71 @@ fn letter_spacing_is_kept() {
     let doc = &opened.document;
     assert_eq!(doc.layers[0].props(doc.formats[0].id).tracking, 100.0);
 }
+
+#[test]
+fn text_of_mixed_styles_becomes_a_layer_for_each() {
+    use design_import::{LayerKind as Kind, TextAlign, TextFrame, TextRun, TextStyle};
+    let mut source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">
+            <text x="500" y="200" font-size="50">x</text>
+        </svg>"##,
+    );
+    let style = |size: f64, color| TextStyle {
+        size,
+        color: Some(color),
+        ..TextStyle::default()
+    };
+    let white = design_import::Color::WHITE;
+    let black = design_import::Color::BLACK;
+    let Kind::Text(text) = &mut source.layers[0].kind else {
+        panic!("not text");
+    };
+    // A big line, then two small ones with a word in another color.
+    text.content = "SALE\nends friday\nfree delivery".into();
+    text.frame = TextFrame::Point;
+    text.align = TextAlign::Center;
+    text.line_height = None;
+    text.runs = [
+        (0, 5, 200.0, black),
+        (5, 10, 50.0, black),
+        (10, 16, 50.0, white),
+        (16, 30, 50.0, black),
+    ]
+    .map(|(start, end, size, color)| TextRun {
+        start,
+        end,
+        style: style(size, color),
+    })
+    .into();
+
+    let mut engine = TextEngine::bundled_only();
+    let doc = convert_document(&source, "x", &mut engine)
+        .unwrap()
+        .document;
+    let format = doc.formats[0].id;
+    let got: Vec<_> = doc
+        .layers
+        .iter()
+        .map(|l| {
+            let p = l.props(format);
+            // Layers keep sizes in design units; the placement scales them.
+            let size = (p.font_size * l.placements[&format].scale).round();
+            (p.text.clone(), size, p.fill[0])
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("SALE".to_string(), 200.0, 0),
+            ("ends".to_string(), 50.0, 0),
+            ("friday".to_string(), 50.0, 255),
+            ("free delivery".to_string(), 50.0, 0),
+        ]
+    );
+    let rect = |i: usize| doc.layers[i].placements[&format].rect;
+    // The colored word follows the one before it on the same line.
+    assert_eq!(rect(1).y, rect(2).y);
+    assert!(rect(2).x > rect(1).x + 80.0, "{:?} {:?}", rect(1), rect(2));
+    // Lines keep their own spacing: 1.2 times the size of each.
+    assert!((rect(3).y - rect(2).y - 60.0).abs() < 1.0);
+}
