@@ -5,7 +5,7 @@ mod common;
 use common::solid;
 use design_export::{
     Adjustment, Artboard, ExportRequest, LayeredImage, Output, OutputSpec, PsdAlign, PsdBlend,
-    PsdLayer, PsdMask, PsdSettings, PsdText, Raster, export, psd_can_adjust, to_psd,
+    PsdLayer, PsdMask, PsdSettings, PsdSpan, PsdText, Raster, export, psd_can_adjust, to_psd,
 };
 use design_import::{BlendMode, ImportOptions, LayerKind, import_bytes};
 use raster_tools::LevelsChannel;
@@ -176,6 +176,7 @@ fn text_comes_back_as_text_when_asked_for() {
         color: [10, 20, 30],
         align: PsdAlign::Center,
         transform: [1.0, 0.0, 0.0, 1.0, 20.0, 12.0],
+        spans: Vec::new(),
     });
     let mut image = sample([255, 255, 255, 255]);
     image.layers = vec![title];
@@ -357,4 +358,62 @@ fn adjustments_photoshop_cannot_hold_are_refused() {
         image.layers[0].adjustment = Some(adjustment);
         assert!(to_psd(&image, &PsdSettings::default()).is_err());
     }
+}
+
+#[test]
+fn words_with_their_own_font_and_color_come_back_as_runs() {
+    let span = |chars, font: &str, color| PsdSpan {
+        chars,
+        font: font.into(),
+        color,
+    };
+    let mut title = layer("Sale", Some(solid(10, 8, [0, 0, 0, 255])));
+    title.text = Some(PsdText {
+        content: "Big 🎉 sale\ntoday".into(),
+        font: "Inter-Regular".into(),
+        size: 24.0,
+        leading: 30.0,
+        tracking: 0.0,
+        underline: false,
+        strikethrough: false,
+        color: [10, 20, 30],
+        align: PsdAlign::Left,
+        transform: [1.0, 0.0, 0.0, 1.0, 0.0, 24.0],
+        // "Big ", "🎉 sale" in bold red, then the rest as the layer is.
+        spans: vec![
+            span(4, "Inter-Regular", [10, 20, 30]),
+            span(6, "Inter-Bold", [200, 0, 0]),
+        ],
+    });
+    let mut image = sample([255, 255, 255, 255]);
+    image.layers = vec![title];
+    let settings = PsdSettings {
+        editable_text: true,
+        ..PsdSettings::default()
+    };
+    let psd = to_psd(&image, &settings).unwrap();
+    let read = import_bytes(&psd.bytes, None, &ImportOptions::default()).unwrap();
+    let LayerKind::Text(text) = &read.layers[0].kind else {
+        panic!("editable text, not {:?}", read.layers[0].kind)
+    };
+    let runs: Vec<_> = text
+        .runs
+        .iter()
+        .map(|r| {
+            let color = r.style.color.unwrap();
+            (
+                &text.content[r.start..r.end],
+                r.style.postscript_name.as_deref().unwrap(),
+                [color.r, color.g, color.b],
+            )
+        })
+        .collect();
+    assert_eq!(
+        runs,
+        [
+            ("Big ", "Inter-Regular", [10, 20, 30]),
+            ("🎉 sale", "Inter-Bold", [200, 0, 0]),
+            ("\ntoday", "Inter-Regular", [10, 20, 30]),
+        ]
+    );
 }

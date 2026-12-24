@@ -27,7 +27,7 @@ pub use image_export::{EncodedImage, ImageFormat, ImageSettings, encode_image, h
 pub use pdf::{Pdf, PdfSettings, to_pdf};
 pub use psd::{LayeredImage, Psd, PsdBlend, PsdLayer, PsdMask, PsdSettings, to_psd};
 pub use psd_adjustment::psd_can_adjust;
-pub use psd_text::{PsdAlign, PsdText};
+pub use psd_text::{PsdAlign, PsdSpan, PsdText};
 pub use raster::{MAX_PIXELS, MAX_SIDE, Raster};
 pub use raster_tools::Adjustment;
 pub use report::{Note, NoteKind, Severity};
