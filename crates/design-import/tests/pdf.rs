@@ -1,0 +1,158 @@
+use design_import::*;
+
+/// A PDF made of the given objects, numbered from 1. Object 1 is the catalog.
+fn pdf(objects: &[String]) -> Vec<u8> {
+    let mut file = b"%PDF-1.7\n".to_vec();
+    let mut table = String::new();
+    for (i, body) in objects.iter().enumerate() {
+        table += &format!("{:010} 00000 n \n", file.len());
+        file.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", i + 1).as_bytes());
+    }
+    let start = file.len();
+    let size = objects.len() + 1;
+    file.extend_from_slice(
+        format!(
+            "xref\n0 {size}\n0000000000 65535 f \n{table}trailer\n\
+             << /Size {size} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n"
+        )
+        .as_bytes(),
+    );
+    file
+}
+
+fn stream(content: &str) -> String {
+    format!(
+        "<< /Length {} >>\nstream\n{content}\nendstream",
+        content.len() + 1
+    )
+}
+
+/// One 400×500 page per content stream, all with the same resources.
+fn document(contents: &[&str], resources: &str, catalog: &str, extra: &[&str]) -> Vec<u8> {
+    let pages = contents.len();
+    let kids: String = (0..pages).map(|i| format!("{} 0 R ", 3 + i * 2)).collect();
+    let mut objects = vec![
+        format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>"),
+        format!("<< /Type /Pages /Kids [{kids}] /Count {pages} >>"),
+    ];
+    for (i, content) in contents.iter().enumerate() {
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 500] \
+             /Resources << {resources} >> /Contents {} 0 R >>",
+            4 + i * 2
+        ));
+        objects.push(stream(content));
+    }
+    objects.extend(extra.iter().map(|e| e.to_string()));
+    pdf(&objects)
+}
+
+fn import(data: &[u8]) -> ImportedDocument {
+    import_bytes(data, Some("test"), &ImportOptions::default()).unwrap()
+}
+
+const FONTS: &str = "/Font << \
+    /R << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> \
+    /B << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >> >>";
+
+fn text(layer: &Layer) -> &Text {
+    match &layer.kind {
+        LayerKind::Text(t) => t,
+        other => panic!("not text: {other:?}"),
+    }
+}
+
+#[test]
+fn shapes_and_text_stay_editable() {
+    // PDF measures upwards, so y = 400 is 100 from the top.
+    let content = "1 0 0 rg 50 400 100 60 re f \
+        BT /B 40 Tf 0 g 50 300 Td (Big sale) Tj ET \
+        BT /R 20 Tf 50 240 Td (Every colour and) Tj 0 -26 Td (size) Tj ET";
+    let doc = import(&document(&[content], FONTS, "", &[]));
+    assert_eq!(doc.format, SourceFormat::Pdf);
+    assert_eq!((doc.width, doc.height), (400.0, 500.0));
+    assert_eq!(doc.layers.len(), 3);
+
+    let LayerKind::Shape(shape) = &doc.layers[0].kind else {
+        panic!("not a shape");
+    };
+    assert!(matches!(shape.geometry, Geometry::Rect { .. }));
+    assert_eq!(
+        doc.layers[0].bounds,
+        Some(Rect::new(50.0, 40.0, 100.0, 60.0))
+    );
+
+    let title = text(&doc.layers[1]);
+    assert_eq!(title.content, "Big sale");
+    let style = &title.runs[0].style;
+    assert_eq!((style.font_family.as_str(), style.weight), ("Arial", 700));
+    assert_eq!(style.size, 40.0);
+    assert_eq!(doc.layers[1].transform.f, 200.0);
+
+    // Two lines set one under the other are one paragraph.
+    let body = text(&doc.layers[2]);
+    assert_eq!(body.content, "Every colour and\nsize");
+    assert_eq!(body.align, TextAlign::Left);
+    assert_eq!(body.line_height, Some(26.0));
+}
+
+#[test]
+fn lines_that_share_a_right_edge_are_right_aligned() {
+    // Helvetica digits are all 0.556 wide, so both lines end at x = 300.
+    let content = "BT /R 20 Tf 1 0 0 1 255.52 300 Tm (1234) Tj \
+        1 0 0 1 277.76 276 Tm (56) Tj ET";
+    let doc = import(&document(&[content], FONTS, "", &[]));
+    let paragraph = text(&doc.layers[0]);
+    assert_eq!(paragraph.align, TextAlign::Right);
+    assert!((doc.layers[0].transform.e - 300.0).abs() < 0.1);
+}
+
+#[test]
+fn each_page_is_an_artboard() {
+    let content = "0 0 1 rg 0 0 400 500 re f";
+    let doc = import(&document(&[content, content], "", "", &[]));
+    assert_eq!((doc.width, doc.height), (900.0, 500.0));
+    let rects: Vec<_> = doc
+        .layers
+        .iter()
+        .map(|l| match &l.kind {
+            LayerKind::Group(g) => g.artboard.as_ref().expect("an artboard").rect,
+            other => panic!("not a group: {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        rects,
+        [
+            Rect::new(0.0, 0.0, 400.0, 500.0),
+            Rect::new(500.0, 0.0, 400.0, 500.0)
+        ]
+    );
+}
+
+#[test]
+fn layers_that_are_switched_off_come_in_hidden() {
+    let content = "/OC /L1 BDC 1 0 0 rg 0 0 50 50 re f EMC \
+        0 1 0 rg 60 0 50 50 re f";
+    let doc = import(&document(
+        &[content],
+        "/Properties << /L1 5 0 R >>",
+        "/OCProperties << /OCGs [5 0 R] /D << /OFF [5 0 R] >> >>",
+        &["<< /Type /OCG /Name (Draft stamp) >>"],
+    ));
+    let stamp = doc
+        .layers
+        .iter()
+        .find(|l| l.name == "Draft stamp")
+        .expect("the hidden layer");
+    assert!(!stamp.visible);
+    assert!(doc.layers.iter().any(|l| l.visible));
+}
+
+#[test]
+fn files_that_cannot_be_read_say_why() {
+    let options = ImportOptions::default();
+    let eps = import_bytes(b"%!PS-Adobe-3.0 EPSF-3.0\n", None, &options);
+    assert!(matches!(eps, Err(ImportError::Unsupported(m)) if m.contains("PostScript")));
+    let broken = import_bytes(b"%PDF-1.7\nnot really", None, &options);
+    assert!(matches!(broken, Err(ImportError::Malformed(_))));
+}

@@ -124,7 +124,11 @@ fn read(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument> {
         let mut builder = device::Builder::new(&mut shared, &mut report, area);
         interpret_page(page, &mut context, &mut builder);
         let layers = builder.finish();
-        boards.push((format!("Page {}", number + 1), Rect::new(x, 0.0, w, h), layers));
+        boards.push((
+            format!("Page {}", number + 1),
+            Rect::new(x, 0.0, w, h),
+            layers,
+        ));
         x += w + PAGE_GAP;
         height = height.max(h);
         if has_comments(page) {

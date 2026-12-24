@@ -190,7 +190,10 @@ impl Line {
         let (at, across) = self.measure(glyph.origin);
         let (previous, _) = self.measure(last.origin);
         // Fake bold and shadows draw a letter twice almost in the same place.
-        if glyph.letters == last.letters && (at - previous).abs() < 0.08 * size && across.abs() < 0.08 * size {
+        if glyph.letters == last.letters
+            && (at - previous).abs() < 0.08 * size
+            && across.abs() < 0.08 * size
+        {
             return None;
         }
         let gap = at - (previous + last.advance);
@@ -244,19 +247,25 @@ impl Block {
             return Some(line);
         }
         let (end, previous_end) = (start + line.end(), previous.end());
-        let slack = 0.3 * size;
-        let fits = [
-            (start.abs() < slack, TextAlign::Left),
-            ((start + end - previous_end).abs() < 2.0 * slack, TextAlign::Center),
-            ((end - previous_end).abs() < slack, TextAlign::Right),
-        ];
-        let align = fits
-            .iter()
-            .find(|(ok, align)| *ok && self.align.is_none_or(|a| a == *align));
-        let Some(&(_, align)) = align else {
+        // How far the two lines are from sharing a left edge, a middle or a
+        // right edge.
+        let misses = [
+            (TextAlign::Left, start.abs()),
+            (TextAlign::Center, (start + end - previous_end).abs() / 2.0),
+            (TextAlign::Right, (end - previous_end).abs()),
+        ]
+        .into_iter()
+        .filter(|(align, miss)| *miss < 0.3 * size && self.align.is_none_or(|a| a == *align));
+        let misses: Vec<_> = misses.collect();
+        let best = misses.iter().map(|m| m.1).reduce(f64::min);
+        let Some(best) = best else {
             return Some(line);
         };
-        self.align = Some(align);
+        // Lines of equal length fit every way, so a later one decides.
+        let mut closest = misses.iter().filter(|m| m.1 < best + 0.05 * size);
+        if let (Some(&(align, _)), None) = (closest.next(), closest.next()) {
+            self.align = Some(align);
+        }
         self.step = Some(down);
         self.lines.push(line);
         None
@@ -394,8 +403,13 @@ fn emit(builder: &mut Builder<'_, '_>, block: Block) {
 
     let lines = block.lines.len() as f64;
     let height = block.step.unwrap_or(0.0) * (lines - 1.0);
-    let corners = [(left, -0.8 * size), (right, -0.8 * size), (left, height + 0.25 * size), (right, height + 0.25 * size)]
-        .map(|(x, y)| first.origin + along * x + down * y);
+    let corners = [
+        (left, -0.8 * size),
+        (right, -0.8 * size),
+        (left, height + 0.25 * size),
+        (right, height + 0.25 * size),
+    ]
+    .map(|(x, y)| first.origin + along * x + down * y);
     let bounds = corners
         .iter()
         .map(|p| Rect::new(p.x, p.y, 0.0, 0.0))
@@ -415,20 +429,19 @@ fn emit(builder: &mut Builder<'_, '_>, block: Block) {
         .unwrap_or(255);
     // Opacity belongs to the layer.
     for run in &mut runs {
-        if let Some(color) = &mut run.style.color {
-            if color.a == alpha {
-                color.a = 255;
-            }
+        if let Some(color) = &mut run.style.color
+            && color.a == alpha
+        {
+            color.a = 255;
         }
-        if let Some(stroke) = &mut run.style.stroke {
-            if stroke.color.a == alpha {
-                stroke.color.a = 255;
-            }
+        if let Some(stroke) = &mut run.style.stroke
+            && stroke.color.a == alpha
+        {
+            stroke.color.a = 255;
         }
     }
-    let place = hayro_interpret::kurbo::Affine::new([
-        along.x, along.y, down.x, down.y, anchor.x, anchor.y,
-    ]);
+    let place =
+        hayro_interpret::kurbo::Affine::new([along.x, along.y, down.x, down.y, anchor.x, anchor.y]);
     let text = Text {
         content,
         runs,

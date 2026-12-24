@@ -7,7 +7,7 @@ use hayro_interpret::shading::ShadingType;
 use hayro_interpret::{BlendMode as PdfBlend, Paint as PdfPaint};
 
 use crate::types::{
-    BlendMode, Color, GradientStop, Geometry, Paint, PathSegment, Point, Rect, Spread, Transform,
+    BlendMode, Color, Geometry, GradientStop, Paint, PathSegment, Point, Rect, Spread, Transform,
 };
 
 pub(super) fn transform(a: Affine) -> Transform {
@@ -72,6 +72,9 @@ pub(super) fn convert(paint: &PdfPaint<'_>, to_local: Affine) -> Converted {
                         let sample = |t: f32| {
                             let mut out = [0.0f32; 32];
                             let n = usize::from(space.num_components()).min(out.len());
+                            // Just inside the ends: a stitched function can
+                            // hold a different color on the very boundary.
+                            let t = t.clamp(1e-4, 1.0 - 1e-4);
                             let at = domain[0] + (domain[1] - domain[0]) * t;
                             function.eval(&[at], &mut out[..n])?;
                             Some(solid(space.to_rgba(&out[..n], opacity).to_rgba8()))
@@ -90,25 +93,7 @@ pub(super) fn convert(paint: &PdfPaint<'_>, to_local: Affine) -> Converted {
                                 transform: matrix,
                             })
                         } else {
-                            // `x0 y0 r0 x1 y1 r1`. A starting circle with a
-                            // radius shifts the stops outwards.
-                            let (inner, outer) = (c[2], c[5].max(1e-6));
-                            let k = (inner / outer).clamp(0.0, 1.0) as f32;
-                            let stops = stops
-                                .into_iter()
-                                .map(|s| GradientStop {
-                                    offset: k + s.offset * (1.0 - k),
-                                    ..s
-                                })
-                                .collect();
-                            exact(Paint::RadialGradient {
-                                center: Point { x: c[3], y: c[4] },
-                                focal: Point { x: c[0], y: c[1] },
-                                radius: outer,
-                                stops,
-                                spread: Spread::Pad,
-                                transform: matrix,
-                            })
+                            radial(c, stops, matrix)
                         }
                     }
                     _ => flat(space, opacity),
@@ -127,6 +112,44 @@ pub(super) fn convert(paint: &PdfPaint<'_>, to_local: Affine) -> Converted {
     }
 }
 
+/// A PDF blends from one circle to another, `x0 y0 r0 x1 y1 r1`. The app's
+/// gradients run from a point, so the stops move out past the smaller circle.
+fn radial(c: [f64; 6], mut stops: Vec<GradientStop>, matrix: Transform) -> Converted {
+    let mut from = (c[0], c[1], c[2]);
+    let mut to = (c[3], c[4], c[5]);
+    // Running inwards is the same as running outwards with the stops reversed.
+    if from.2 > to.2 {
+        std::mem::swap(&mut from, &mut to);
+        stops.reverse();
+        for stop in &mut stops {
+            stop.offset = 1.0 - stop.offset;
+        }
+    }
+    let (inner, outer) = (from.2.max(0.0), to.2.max(1e-6));
+    let grows = outer - inner;
+    // Where the radius would reach zero: the point the colors spread from.
+    let back = if grows > 1e-6 { inner / grows } else { 0.0 };
+    let focal = Point {
+        x: from.0 - (to.0 - from.0) * back,
+        y: from.1 - (to.1 - from.1) * back,
+    };
+    let k = (inner / outer).clamp(0.0, 1.0) as f32;
+    for stop in &mut stops {
+        stop.offset = k + stop.offset * (1.0 - k);
+    }
+    Converted {
+        paint: Paint::RadialGradient {
+            center: Point { x: to.0, y: to.1 },
+            focal,
+            radius: outer,
+            stops,
+            spread: Spread::Pad,
+            transform: matrix,
+        },
+        lost: None,
+    }
+}
+
 fn flat(space: &ColorSpace, opacity: f32) -> Converted {
     let middle = vec![0.5; usize::from(space.num_components())];
     Converted {
@@ -137,7 +160,8 @@ fn flat(space: &ColorSpace, opacity: f32) -> Converted {
 
 /// Stops that reproduce a sampled gradient, keeping only the ones that matter.
 fn stops(sample: impl Fn(f32) -> Option<Color>) -> Option<Vec<GradientStop>> {
-    const STEPS: usize = 32;
+    // Fine enough for the hard edges of a repeating gradient.
+    const STEPS: usize = 256;
     let mut all = Vec::with_capacity(STEPS + 1);
     for i in 0..=STEPS {
         let offset = i as f32 / STEPS as f32;

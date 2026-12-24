@@ -30,8 +30,7 @@ fn catalog<'a>(pdf: &'a Pdf) -> Option<Dict<'a>> {
 
 /// Names of the layers that are switched off.
 pub(super) fn hidden(pdf: &Pdf) -> Vec<String> {
-    let Some(properties) =
-        catalog(pdf).and_then(|c| c.get::<Dict<'_>>(&b"OCProperties"[..]))
+    let Some(properties) = catalog(pdf).and_then(|c| c.get::<Dict<'_>>(&b"OCProperties"[..]))
     else {
         return Vec::new();
     };

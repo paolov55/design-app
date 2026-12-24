@@ -22,7 +22,8 @@ const FIRST: u32 = 8_000_000;
 const SPACING: f64 = 100.0;
 const MAX_FONTS: usize = 500;
 
-type Fonts = BTreeMap<(u32, i32), String>;
+/// What the probe's resources say about each font, and its name.
+type Fonts = BTreeMap<String, String>;
 
 /// The name of each font, by the key its glyphs carry.
 pub(super) fn names(data: &[u8], pdf: &Pdf, pages: usize) -> HashMap<u128, String> {
@@ -42,18 +43,33 @@ fn collect(
     fonts: &mut Fonts,
 ) {
     for key in resources.fonts.keys() {
-        let Some(id) = resources.fonts.get_ref(key.as_ref()) else {
+        let Some(font) = resources.fonts.get::<Dict<'_>>(key.as_ref()) else {
             continue;
         };
-        let base = resources
-            .fonts
-            .get::<Dict<'_>>(key.as_ref())
-            .and_then(|font| font.get::<Name<'_>>(&b"BaseFont"[..]));
-        if let Some(base) = base
-            && fonts.len() < MAX_FONTS
-        {
-            let name = String::from_utf8_lossy(base.as_ref()).into_owned();
-            fonts.insert((id.obj_number, id.gen_number), name);
+        let text = |entry: &[u8]| {
+            font.get::<Name<'_>>(entry)
+                .map(|name| String::from_utf8_lossy(name.as_ref()).into_owned())
+        };
+        let Some(name) = text(b"BaseFont") else {
+            continue;
+        };
+        let value = match resources.fonts.get_ref(key.as_ref()) {
+            Some(id) => format!("{} {} R", id.obj_number, id.gen_number),
+            // Written out in place. Without font data of its own, the name is
+            // all that is needed to build it again.
+            None => {
+                let plain = |s: &str| {
+                    s.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "-+,_".contains(c))
+                };
+                let Some(kind) = text(b"Subtype").filter(|kind| plain(kind) && plain(&name)) else {
+                    continue;
+                };
+                format!("<< /Type /Font /Subtype /{kind} /BaseFont /{name} >>")
+            }
+        };
+        if fonts.len() < MAX_FONTS {
+            fonts.insert(value, name);
         }
     }
     if depth >= 8 {
@@ -82,10 +98,10 @@ fn probe(data: &[u8], pdf: &Pdf, fonts: &Fonts) -> Option<HashMap<u128, String>>
         return None;
     }
     let (mut list, mut content) = (String::new(), String::new());
-    for (i, (number, generation)) in fonts.keys().enumerate() {
+    for (i, value) in fonts.keys().enumerate() {
         let x = i as f64 * SPACING + 10.0;
-        let _ = write!(list, "/F{i} {number} {generation} R ");
-        let _ = write!(content, "BT /F{i} 10 Tf 1 0 0 1 {x} 50 Tm (Aa) Tj ET\n");
+        let _ = write!(list, "/F{i} {value} ");
+        let _ = writeln!(content, "BT /F{i} 10 Tf 1 0 0 1 {x} 50 Tm (Aa) Tj ET");
     }
     let width = fonts.len() as f64 * SPACING;
     let (pages, page, stream) = (FIRST, FIRST + 1, FIRST + 2);

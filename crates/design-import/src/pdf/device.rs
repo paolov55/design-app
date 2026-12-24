@@ -4,7 +4,9 @@ use std::collections::HashSet;
 
 use hayro_interpret::font::GlyphRun;
 use hayro_interpret::hayro_syntax::object::Dict;
-use hayro_interpret::kurbo::{Affine, BezPath, Cap, Join, Point as KPoint, Rect as KRect, Shape as _};
+use hayro_interpret::kurbo::{
+    Affine, BezPath, Cap, Join, Point as KPoint, Rect as KRect, Shape as _,
+};
 use hayro_interpret::{
     ClipPath, Device, DrawMode, DrawProps, FillRule as PdfFillRule, Image, ImageData,
     ImageDrawProps, Paint as PdfPaint, SoftMask, StrokeProps,
@@ -234,32 +236,26 @@ impl<'b, 'o> Builder<'b, 'o> {
         match &self.containers[id] {
             Container::Named { name, hidden } => {
                 let (name, hidden) = (name.clone(), *hidden);
-                if let Some(mut layer) = self.layer(
-                    name,
-                    group(children, true),
-                    Transform::IDENTITY,
-                    bounds,
-                ) {
+                if let Some(mut layer) =
+                    self.layer(name, group(children, true), Transform::IDENTITY, bounds)
+                {
                     layer.visible = !hidden;
                     out.push(layer);
                 }
             }
             Container::Group { opacity, blend } => {
                 let (opacity, blend) = (*opacity, *blend);
-                if children.len() == 1 && (blend == BlendMode::Normal
-                    || children[0].blend_mode == BlendMode::Normal)
+                if children.len() == 1
+                    && (blend == BlendMode::Normal || children[0].blend_mode == BlendMode::Normal)
                 {
                     children[0].opacity *= opacity;
                     if blend != BlendMode::Normal {
                         children[0].blend_mode = blend;
                     }
                     out.extend(children);
-                } else if let Some(mut layer) = self.layer(
-                    "Group",
-                    group(children, false),
-                    Transform::IDENTITY,
-                    bounds,
-                ) {
+                } else if let Some(mut layer) =
+                    self.layer("Group", group(children, false), Transform::IDENTITY, bounds)
+                {
                     layer.opacity = opacity;
                     layer.blend_mode = blend;
                     out.push(layer);
@@ -291,7 +287,11 @@ impl<'b, 'o> Builder<'b, 'o> {
         if local.elements().len() < 2 {
             return;
         }
-        let inverse = if even { Affine::IDENTITY } else { place.inverse() };
+        let inverse = if even {
+            Affine::IDENTITY
+        } else {
+            place.inverse()
+        };
         let converted = paint::convert(&props.paint, inverse);
         if let Some(lost) = converted.lost {
             self.report.approximated("pdf.paint", None, lost);
@@ -386,7 +386,13 @@ impl<'b, 'o> Builder<'b, 'o> {
                 place = place * Affine::translate((w, 0.0)) * Affine::scale_non_uniform(-1.0, 1.0);
             }
             if d < 0.0 {
-                raster.rgba = raster.rgba.chunks_exact(width).rev().flatten().copied().collect();
+                raster.rgba = raster
+                    .rgba
+                    .chunks_exact(width)
+                    .rev()
+                    .flatten()
+                    .copied()
+                    .collect();
                 place = place * Affine::translate((0.0, h)) * Affine::scale_non_uniform(1.0, -1.0);
             }
         }
@@ -419,15 +425,18 @@ impl<'b, 'o> Builder<'b, 'o> {
 }
 
 /// Applies a clip to the layers drawn inside it.
-fn clip(builder: &mut Builder<'_, '_>, shape: ClipShape, mut children: Vec<Layer>, out: &mut Vec<Layer>) {
+fn clip(
+    builder: &mut Builder<'_, '_>,
+    shape: ClipShape,
+    mut children: Vec<Layer>,
+    out: &mut Vec<Layer>,
+) {
     let area = match &shape.geometry {
         Geometry::Rect { rect, .. } => *rect,
         Geometry::Ellipse { center, rx, ry } => {
             Rect::new(center.x - rx, center.y - ry, 2.0 * rx, 2.0 * ry)
         }
-        Geometry::Path(segments) => {
-            crate::svg::geometry::path_bounds(segments).unwrap_or_default()
-        }
+        Geometry::Path(segments) => crate::svg::geometry::path_bounds(segments).unwrap_or_default(),
     };
     let inside = |r: Rect| {
         const SLACK: f64 = 0.5;
@@ -632,7 +641,9 @@ impl<'a> Device<'a> for Builder<'_, '_> {
             let glyph = positioned.transform();
             let place = props.transform * glyph;
             let letters = match positioned.as_unicode_text() {
-                Some(letters) if writing == hayro_interpret::hayro_cmap::WritingMode::Horizontal => {
+                Some(letters)
+                    if writing == hayro_interpret::hayro_cmap::WritingMode::Horizontal =>
+                {
                     letters
                 }
                 _ => {
@@ -726,7 +737,14 @@ impl<'a> Device<'a> for Builder<'_, '_> {
                             });
                             rgba.extend([p[0], p[channels / 2], p[channels - 1], a]);
                         }
-                        decoded = Some((Raster { width, height, rgba }, factors));
+                        decoded = Some((
+                            Raster {
+                                width,
+                                height,
+                                rgba,
+                            },
+                            factors,
+                        ));
                     },
                     None,
                 );
@@ -771,8 +789,8 @@ impl<'a> Device<'a> for Builder<'_, '_> {
         }
         match decoded {
             Some((raster, (sx, sy))) => {
-                let place = props.transform
-                    * Affine::scale_non_uniform(f64::from(sx), f64::from(sy));
+                let place =
+                    props.transform * Affine::scale_non_uniform(f64::from(sx), f64::from(sy));
                 self.image(raster, place, mode);
             }
             None => self

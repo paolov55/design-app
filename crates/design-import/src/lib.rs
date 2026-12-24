@@ -58,7 +58,8 @@ impl Default for ImportOptions {
 
 /// File extensions worth offering in an "open" or "import" dialog.
 pub const EXTENSIONS: &[&str] = &[
-    "svg", "svgz", "psd", "psb", "pdf", "ai", "png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "bmp",
+    "svg", "svgz", "psd", "psb", "pdf", "ai", "png", "jpg", "jpeg", "gif", "webp", "tif", "tiff",
+    "bmp",
 ];
 
 /// Recognises the format from the file's contents.
