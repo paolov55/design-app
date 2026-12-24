@@ -262,3 +262,52 @@ fn shadow_filters_become_layer_effects() {
     assert_eq!(effects("Soft"), None);
     assert_eq!(codes(&doc), ["svg.filter"]);
 }
+
+/// Masks as Figma writes them.
+#[test]
+fn masks_of_solid_shapes_become_clips_and_stroke_sides() {
+    let doc = svg(
+        r##"<mask id="round" style="mask-type:alpha" maskUnits="userSpaceOnUse">
+            <circle cx="30" cy="30" r="20" fill="#D9D9D9"/>
+        </mask>
+        <g id="Masked" mask="url(#round)"><rect width="60" height="60" fill="red"/></g>
+        <mask id="in" fill="white"><path d="M10 10H90V50H10Z"/></mask>
+        <path id="Inside" d="M10 10H90V50H10Z" fill="none" stroke="black" stroke-width="8" mask="url(#in)"/>
+        <mask id="out" maskUnits="userSpaceOnUse" fill="black">
+            <rect fill="white" x="5" y="55" width="90" height="40"/>
+            <path d="M10 60H90V90H10Z"/>
+        </mask>
+        <path id="Outside" d="M10 60H90V90H10Z" fill="none" stroke="black" stroke-width="6" mask="url(#out)"/>"##,
+    );
+    assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+    let clip = find(&doc, "Masked").clip.as_ref().unwrap();
+    assert!(matches!(
+        clip.shapes[..],
+        [ClipShape {
+            geometry: Geometry::Ellipse { .. },
+            ..
+        }]
+    ));
+    for (name, align, width) in [
+        ("Inside", StrokeAlign::Inside, 4.0),
+        ("Outside", StrokeAlign::Outside, 3.0),
+    ] {
+        let layer = find(&doc, name);
+        let LayerKind::Shape(shape) = &layer.kind else {
+            panic!("{name} is not a shape");
+        };
+        let stroke = shape.stroke.as_ref().unwrap();
+        assert_eq!((stroke.align, stroke.width), (align, width), "{name}");
+        assert!(layer.clip.is_none());
+    }
+}
+
+#[test]
+fn soft_masks_are_still_reported() {
+    let doc = svg(
+        r##"<linearGradient id="g"><stop stop-color="white"/><stop offset="1" stop-color="black"/></linearGradient>
+        <mask id="fade"><rect width="100" height="100" fill="url(#g)"/></mask>
+        <rect width="50" height="50" mask="url(#fade)"/>"##,
+    );
+    assert!(codes(&doc).contains(&"svg.mask"), "{:?}", doc.warnings);
+}
