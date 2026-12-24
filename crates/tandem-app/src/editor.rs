@@ -203,6 +203,8 @@ pub struct Editor {
     pub brush: BrushSettings,
     /// Where the clone stamp and healing brush copy from.
     pub clone_from: Option<CloneSource>,
+    /// The layers last copied and their copies, for repeating how one moved.
+    copied: Option<(Vec<LayerId>, Vec<LayerId>)>,
     /// An edit whose settings the panel should open, once.
     pub reveal: Option<u64>,
     /// Distance for "offset path", in design units.
@@ -255,6 +257,7 @@ impl Editor {
             tolerance: 32,
             brush: BrushSettings::default(),
             clone_from: None,
+            copied: None,
             reveal: None,
             offset: 20.0,
             blend_steps: 5,
@@ -1394,15 +1397,59 @@ impl Editor {
         }]);
     }
 
+    /// Copies the selection. When the selection is a copy that has since been
+    /// moved, the next one goes the same step further, as Illustrator's
+    /// Transform Again does.
     pub fn duplicate(&mut self) {
-        if self.selection.is_empty() {
+        let ids = self.in_stack_order(&self.selection);
+        if ids.is_empty() {
             return;
         }
-        let ids = self.selection.clone();
-        self.selection = self.run_step([Command::Duplicate {
-            ids,
-            offset: PASTE_OFFSET,
-        }]);
+        let steps = self.copy_steps(&ids);
+        let offset = if steps.is_some() { 0.0 } else { PASTE_OFFSET };
+        self.commit();
+        let made = self.run(Command::Duplicate {
+            ids: ids.clone(),
+            offset,
+        });
+        for (&id, (dx, dy)) in made.iter().zip(steps.into_iter().flatten()) {
+            self.run(Command::Translate { id, dx, dy });
+        }
+        self.commit();
+        self.remember_copies(ids, made.clone());
+        self.selection = made;
+    }
+
+    /// `ids` from the bottom of the stack to the top, as copying orders them.
+    pub(crate) fn in_stack_order(&self, ids: &[LayerId]) -> Vec<LayerId> {
+        let layers = self.doc.layers.iter().map(|l| l.id);
+        layers.filter(|id| ids.contains(id)).collect()
+    }
+
+    /// Notes that `copies` were just made of `sources`, both in stack order.
+    pub(crate) fn remember_copies(&mut self, sources: Vec<LayerId>, copies: Vec<LayerId>) {
+        self.copied = Some((sources, copies));
+    }
+
+    /// How far each of `ids` has moved from the layer it was copied from, if
+    /// they are the last copies and have been moved without being resized.
+    fn copy_steps(&self, ids: &[LayerId]) -> Option<Vec<(f32, f32)>> {
+        let (sources, copies) = self.copied.as_ref()?;
+        if copies != ids || sources.len() != ids.len() {
+            return None;
+        }
+        let at = |id: LayerId| Some(self.doc.layer(id)?.placements.get(&self.active)?.rect);
+        let steps: Vec<(f32, f32)> = sources
+            .iter()
+            .zip(copies)
+            .map(|(&source, &copy)| {
+                let (from, to) = (at(source)?, at(copy)?);
+                let same = (from.w - to.w).abs() < 0.5 && (from.h - to.h).abs() < 0.5;
+                same.then_some((to.x - from.x, to.y - from.y))
+            })
+            .collect::<Option<_>>()?;
+        let moved = steps.iter().any(|(x, y)| x.abs() > 0.01 || y.abs() > 0.01);
+        moved.then_some(steps)
     }
 
     pub fn select_all(&mut self) {
@@ -1987,6 +2034,34 @@ mod tests {
         assert_eq!(e.doc.outline_in(id, feed).unwrap(), previewed);
         e.undo();
         assert_eq!(e.doc.outline_in(id, feed).unwrap(), plain);
+    }
+
+    #[test]
+    fn duplicating_a_moved_copy_repeats_the_step_in_every_format() {
+        let mut e = editor();
+        let id = rect(&mut e);
+        e.selection = vec![id];
+        e.commit();
+        let [feed, story] = [e.doc.formats[0].id, e.doc.formats[1].id];
+        e.active = feed;
+        let at = |e: &Editor, format| {
+            let r = e.doc.layer(e.selection[0]).unwrap().placements[&format].rect;
+            (r.x, r.y)
+        };
+        e.duplicate();
+        // Not moved by hand yet: the usual small offset, which then repeats.
+        e.nudge(276.0, -24.0);
+        e.commit();
+        let (first, first_story) = (at(&e, feed), at(&e, story));
+        e.duplicate();
+        assert_eq!(at(&e, feed), (first.0 + 300.0, first.1));
+        let step = at(&e, story).0 - first_story.0;
+        e.duplicate();
+        assert_eq!(at(&e, feed), (first.0 + 600.0, first.1));
+        assert!((at(&e, story).0 - first_story.0 - 2.0 * step).abs() < 0.01);
+        // One step of undo takes the copy and its move away together.
+        e.undo();
+        assert_eq!(e.doc.layers.len(), 3);
     }
 
     #[test]
