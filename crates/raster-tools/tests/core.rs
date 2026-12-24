@@ -745,3 +745,24 @@ fn quick_selection_takes_the_painted_colours_and_no_others() {
     assert_eq!((both.get(21, 16), both.get(59, 44)), (255, 255));
     assert_eq!((both.get(5, 5), both.get(70, 30)), (0, 0));
 }
+
+#[test]
+fn quick_selection_leaves_the_backdrop_even_when_the_subject_shares_a_little_of_it() {
+    // A brown subject on black, with a one-pixel black shadow down it.
+    let mut picture = Image::new(90, 60);
+    picture.for_each_pixel(|x, y, p| {
+        let inside = (20..70).contains(&x) && (15..45).contains(&y) && x != 40;
+        let v = if inside { [90, 60, 40] } else { [0, 0, 0] };
+        p.copy_from_slice(&[v[0], v[1], v[2], 255]);
+    });
+    let mut stroke = Stroke::new(Brush::default(), [(28.0, 30.0), (62.0, 30.0)]);
+    stroke.brush.size = 8.0;
+    let quick = MaskShape::Quick {
+        stroke,
+        tolerance: 16,
+    };
+    let mask = quick.render(&picture, 1.0);
+    assert_eq!((mask.get(21, 16), mask.get(68, 43)), (255, 255));
+    assert_eq!(mask.get(40, 30), 255);
+    assert_eq!((mask.get(5, 5), mask.get(80, 30)), (0, 0));
+}
