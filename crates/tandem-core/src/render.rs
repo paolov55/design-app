@@ -12,7 +12,9 @@ use crate::effects::draw_styled;
 use crate::geom::Rect;
 use crate::model::{Document, FormatId, Layer, LayerKind, Placement};
 use crate::photo;
-use crate::props::{Blend, Cap, FillStyle, Gradient, GradientKind, Join, LineStyle, Props, Rgba};
+use crate::props::{
+    Blend, Cap, FillStyle, Gradient, GradientKind, Join, LineStyle, PatternFill, Props, Rgba,
+};
 use crate::text::TextEngine;
 use raster_tools::blend::blend_at;
 use vector_tools::stroke::render_outline;
@@ -127,6 +129,66 @@ fn image_paint(pixels: &Pixmap, place: Transform, opacity: f32, mode: BlendMode)
         blend_mode: mode,
         ..Paint::default()
     }
+}
+
+/// The paint that tiles a picture of the design, starting at the top left
+/// corner of `area`. `scale` is the pixels in a design unit and `view` the
+/// transform the paint is drawn through.
+fn pattern_paint<'a>(
+    doc: &'a Document,
+    tile: &PatternFill,
+    area: Rect,
+    scale: f32,
+    view: Transform,
+    opacity: f32,
+    blend: BlendMode,
+) -> Option<Paint<'a>> {
+    let asset = doc.asset(tile.asset)?;
+    let size = tile.scale * scale;
+    if !(size > 0.0 && size.is_finite() && tile.angle.is_finite()) {
+        return None;
+    }
+    // Tiles drawn small are taken from a smaller copy, so they don't shimmer.
+    let on_target = size * (view.sx * view.sx + view.ky * view.ky).sqrt();
+    let mut level = 0;
+    while level + 1 < asset.mips.len() && on_target * (1 << (level + 1)) as f32 <= 1.0 {
+        level += 1;
+    }
+    let mip = &asset.mips[level];
+    let stretch = size * asset.width() as f32 / mip.width() as f32;
+    let place = Transform::from_translate(area.x, area.y)
+        .pre_concat(Transform::from_rotate(tile.angle))
+        .pre_scale(stretch, stretch);
+    Some(Paint {
+        shader: Pattern::new(
+            mip.as_ref(),
+            SpreadMode::Repeat,
+            FilterQuality::Bilinear,
+            opacity,
+            place,
+        ),
+        anti_alias: true,
+        blend_mode: blend,
+        ..Paint::default()
+    })
+}
+
+/// The tiles of a pattern fill over all of `area`, at `factor` pixels to one of
+/// the format's, for an exporter that clips them to the shape itself.
+pub fn pattern_tiles(
+    doc: &Document,
+    tile: &PatternFill,
+    area: Rect,
+    scale: f32,
+    factor: f32,
+) -> Option<Pixmap> {
+    let side = |length: f32| (length * factor).round().max(1.0) as u32;
+    let mut pixels = Pixmap::new(side(area.w), side(area.h))?;
+    let view = Transform::from_scale(factor, factor).pre_translate(-area.x, -area.y);
+    let paint = pattern_paint(doc, tile, area, scale, view, 1.0, BlendMode::SourceOver)?;
+    let all = SkRect::from_xywh(area.x, area.y, area.w, area.h)?;
+    pixels.as_mut().fill_rect(all, &paint, view, None);
+    Some(pixels)
 }
 
 /// A vector path in format pixels as a tiny-skia path.
@@ -494,18 +556,22 @@ pub(crate) fn draw_layer(
         blend_mode: mode,
         ..solid(c, props.opacity)
     };
-    // A gradient is laid over the layer's box; text is drawn from its corner.
+    // A gradient or pattern is laid over the layer's box; text is drawn from
+    // its corner.
     let area = if kind == LayerKind::Text && !props.is_on_path() {
         Rect::new(0.0, 0.0, rect.w, rect.h)
     } else {
         rect
     };
-    let gradient = match &props.fill_style {
+    let styled = match &props.fill_style {
         FillStyle::Gradient(g) => gradient_paint(g, area, props.opacity, mode),
+        FillStyle::Pattern(tile) => {
+            pattern_paint(doc, tile, area, scale, view, props.opacity, mode)
+        }
         FillStyle::Solid => None,
     };
-    let filled = gradient.is_some() || props.fill[3] > 0;
-    let fill_paint = gradient.unwrap_or_else(|| painted(props.fill));
+    let filled = styled.is_some() || props.fill[3] > 0;
+    let fill_paint = styled.unwrap_or_else(|| painted(props.fill));
     let stroke_paint = painted(props.stroke);
 
     if kind == LayerKind::Path {
@@ -662,6 +728,41 @@ mod tests {
         let mut png = std::io::Cursor::new(Vec::new());
         img.write_to(&mut png, image::ImageFormat::Png).unwrap();
         Asset::decode("two.png", png.into_inner()).unwrap()
+    }
+
+    #[test]
+    fn a_pattern_repeats_over_the_shape_in_every_format() {
+        let mut doc = Document::default();
+        let a = doc.add_format("A", 200, 200);
+        let b = doc.add_format("B", 400, 400);
+        let asset = doc.add_asset(two_colours());
+        doc.add_layer(
+            LayerKind::Rect,
+            a,
+            Rect::new(0.0, 0.0, 200.0, 200.0),
+            Props {
+                fill_style: FillStyle::Pattern(PatternFill::new(asset)),
+                ..Props::default()
+            },
+        );
+        let mut text = TextEngine::new();
+        for format in [a, b] {
+            let picture = render_format(&doc, format, &mut text, 1.0).unwrap();
+            let placed = &doc.layers[0].placements[&format];
+            let (rect, step) = (placed.rect, 40.0 * placed.scale);
+            let at = |x: f32| {
+                let p = picture
+                    .pixel((rect.x + x) as u32, (rect.y + 10.0 * placed.scale) as u32)
+                    .unwrap();
+                [p.red(), p.green(), p.blue()]
+            };
+            // Each tile is red then blue, and the next one starts over.
+            for tile in 0..3 {
+                let start = tile as f32 * step;
+                assert_eq!(at(start + step * 0.25), [255, 0, 0], "{format} {tile}");
+                assert_eq!(at(start + step * 0.75), [0, 0, 255], "{format} {tile}");
+            }
+        }
     }
 
     #[test]

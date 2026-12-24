@@ -37,6 +37,10 @@ is the same in every format.
 Unsaved work is copied aside every few seconds. If the app stops without closing,
 it offers that copy at the next start. Your own file is only written when you save.
 
+To start from designs made elsewhere, open a Photoshop, Illustrator, PDF or SVG file.
+Pick or drop several at once, such as a feed and a story version of one card, and they become
+one design with a format for each, sharing the layers they have in common.
+
 ## Pictures
 
 Select an image to crop it (**C**), rotate, flip, straighten and adjust its colours, from the
@@ -62,7 +66,8 @@ they cover the same things in every format.
 
 Paint on a picture with the **brush** (**B**) or **eraser** (**E**), copy one part over another
 with the **clone stamp** (**S**, Alt+click what to copy), or repair it with the **healing** tools
-(**J**): spot healing, healing, smudge and red eye. **[** and **]** change the brush size.
+(**J**): spot healing, healing, smudge and red eye. The same group has **dodge**, **burn** and
+**sponge**, which lighten, darken and take out or add colour where you brush. **[** and **]** change the brush size.
 To paint on the design itself, brush where there is no picture, or use **Object > New paint
 layer** (**Ctrl+Alt+Shift+N**): a see-through picture the size of the format.
 **Content-aware fill** removes what is selected. Strokes are edits like any other, so the
