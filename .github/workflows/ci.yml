@@ -1,0 +1,40 @@
+# Checks every pull request on Linux, the cheapest runner. Windows and macOS are
+# covered once a day by platforms.yml.
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push replaces the run in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_VERSION: "1.97"
+  CARGO_TERM_COLOR: always
+  # No debug symbols: builds and links noticeably faster.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  linux:
+    name: Linux checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install ${{ env.RUST_VERSION }} --profile minimal -c clippy -c rustfmt
+          rustup default ${{ env.RUST_VERSION }}
+          rustup target add aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The code that only exists on macOS, type-checked without a Mac.
+      - run: cargo clippy -p tandem-macos-open --all-targets --locked --target aarch64-apple-darwin -- -D warnings
+      - run: cargo test --workspace --locked

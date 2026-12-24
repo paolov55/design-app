@@ -78,17 +78,27 @@ fn window(open: Option<PathBuf>, sample: bool) -> ExitCode {
         .with_app_id("tandem")
         .with_inner_size([1440.0, 900.0])
         .with_min_inner_size([1100.0, 700.0]);
-    if let Ok(icon) = eframe::icon_data::from_png_bytes(tandem_icons::app::WINDOW_PNG) {
+    if cfg!(target_os = "macos") {
+        // An empty icon keeps the one in the app bundle. With none set, eframe
+        // would put its own logo in the Dock.
+        viewport = viewport.with_icon(egui::IconData::default());
+    } else if let Ok(icon) = eframe::icon_data::from_png_bytes(tandem_icons::app::WINDOW_PNG) {
         viewport = viewport.with_icon(icon);
     }
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()
     };
+    // Files double-clicked in Finder arrive this way, not as arguments.
+    tandem_macos_open::install();
     let result = eframe::run_native(
         "Tandem",
         options,
-        Box::new(move |cc| Ok(Box::new(app::TandemApp::new(cc, open, sample)))),
+        Box::new(move |cc| {
+            let ctx = cc.egui_ctx.clone();
+            tandem_macos_open::set_waker(move || ctx.request_repaint());
+            Ok(Box::new(app::TandemApp::new(cc, open, sample)))
+        }),
     );
     match result {
         Ok(()) => ExitCode::SUCCESS,

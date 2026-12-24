@@ -17,6 +17,10 @@ rfd.workspace = true
 tandem-icons = { path = "../tandem-icons", features = ["raster"] }
 serde.workspace = true
 serde_json.workspace = true
+tandem-macos-open = { path = "../tandem-macos-open" }
+
+[build-dependencies]
+winresource = "0.1"
 
 [dev-dependencies]
 png = "0.18"

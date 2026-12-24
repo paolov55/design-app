@@ -476,11 +476,9 @@ impl Canvas {
                 let area = Rect::from_two_pos(start, pos);
                 if area.width() < 8.0 || area.height() < 8.0 {
                     let factor = if modifiers.alt { 0.5 } else { 2.0 };
-                    self.zoom_about(factor, Some(pos));
+                    self.zoom_about(&editor.doc, factor, Some(pos));
                 } else {
-                    let target =
-                        Rect::from_two_pos(self.to_board(area.min), self.to_board(area.max));
-                    self.fit(target);
+                    self.fit_screen(&editor.doc, area);
                 }
             }
             Drag::Vector => self.end_vector(editor, pos, modifiers),
@@ -508,7 +506,7 @@ impl Canvas {
         let clicked = (end - start).length() < DRAG_START;
         let rect = if clicked {
             match tool {
-                Tool::Text => DocRect::new(a.0, a.1 - 40.0 * unit, 600.0 * unit, 80.0 * unit),
+                Tool::Text => point_text(a, size.0, unit),
                 _ => DocRect::new(
                     a.0 - 150.0 * unit,
                     a.1 - 150.0 * unit,
