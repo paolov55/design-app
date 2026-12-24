@@ -619,7 +619,12 @@ impl Canvas {
                     self.drawing = Some((from, to));
                 }
             }
-            Drag::Area { points, .. } => {
+            Drag::Area {
+                format,
+                id,
+                combine,
+                points,
+            } => {
                 // The lasso and the brush keep the whole path; the other shapes only
                 // where it began.
                 if matches!(
@@ -628,6 +633,9 @@ impl Canvas {
                 ) && points.last().is_none_or(|p| p.distance(pos) >= 3.0)
                 {
                     points.push(pos);
+                    if editor.area_shape != AreaShape::Lasso {
+                        self.update_brush_area(editor, *format, *id, *combine, points);
+                    }
                 }
             }
             Drag::Paint {
