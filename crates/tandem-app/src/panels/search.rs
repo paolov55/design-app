@@ -60,6 +60,12 @@ const ALSO: &[(&str, &str)] = &[
     ("Paste in place", "paste on top"),
     ("Duplicate", "copy layer layer via copy"),
     ("Deselect", "select none"),
+    ("Inverse", "invert selection"),
+    ("Increase size", "font size bigger larger text"),
+    ("Decrease size", "font size smaller text"),
+    ("Centre text", "center align paragraph"),
+    ("Align text left", "paragraph"),
+    ("Align text right", "paragraph"),
     ("Create outlines", "type outlines convert to shape"),
     ("Convert to path", "expand appearance convert to curves"),
     ("Unite", "merge shapes combine shapes union boolean"),
@@ -116,8 +122,15 @@ struct Line {
 /// Everything that can be searched: the menus as they are now, the tools and
 /// the align buttons.
 fn everything(commands: Vec<Command>, selected: bool) -> Vec<Line> {
+    // A command in two menus, such as Create outlines, is listed once.
+    let mut seen: Vec<(String, Action)> = Vec::new();
     let mut lines: Vec<Line> = commands
         .into_iter()
+        .filter(|c| {
+            let new = !seen.iter().any(|s| s.0 == c.name && s.1 == c.action);
+            seen.push((c.name.clone(), c.action));
+            new
+        })
         .map(|c| Line {
             place: c.menu,
             name: c.name,
