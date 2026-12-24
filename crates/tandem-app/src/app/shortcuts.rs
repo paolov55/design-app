@@ -107,6 +107,7 @@ const SECTIONS: &[Section] = &[
             ("Ctrl+Space click or drag", "Zoom in; with Alt, out"),
             ("Ctrl or Alt + wheel", "Zoom at the pointer"),
             ("Ctrl+0, Ctrl+1", "Fit all, actual size"),
+            ("Double-click Hand, Zoom", "Fit all, actual size"),
             ("Shift+2", "Fit selection"),
             ("Ctrl+R, Ctrl+;, Ctrl+'", "Rulers, guides, grid"),
             ("Ctrl+Shift+Y", "Outline view"),

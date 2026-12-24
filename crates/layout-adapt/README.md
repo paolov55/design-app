@@ -53,7 +53,7 @@ overrides.record(&presets::instagram_story(), element, story.placement(&element.
 | Words alone, a headline and plenty after it, on a landscape canvas | Headline in the left column, the rest in the right |
 | Two columns on a landscape canvas, moving to a taller one | The second column goes under the first |
 | Pictures tiled with thin gutters (a collage) | Stay one grid; its frame may be cropped to fit |
-| Shapes set close together about the middle (two buttons) | Stay close together |
+| Shapes of one height set close together (buttons, tags, a strip of partner logos) | Keep their arrangement and scale as one |
 | Accent bar beside a text | The text rewraps and the bar follows its height |
 | Small picture or badge with words beside it (speaker and name, number and list item) | Moves and scales as one, never stacked or pulled apart |
 | Pictures side by side with short lines under them (names under portraits) | Each moves and scales as one with its caption |

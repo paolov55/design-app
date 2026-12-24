@@ -15,7 +15,7 @@ pub const FORMATS: [(&str, u32, u32); 5] = [
     ("Link", 1200, 628),
 ];
 
-pub const NAMES: [&str; 19] = [
+pub const NAMES: [&str; 22] = [
     "sale",
     "event",
     "carousel",
@@ -35,6 +35,9 @@ pub const NAMES: [&str; 19] = [
     "team",
     "app",
     "recipe",
+    "partners",
+    "tags",
+    "badge",
 ];
 
 const W: f32 = 1080.0;
@@ -330,6 +333,154 @@ pub fn card(name: &str) -> Card {
                 Left,
                 false,
             );
+        }
+        "partners" => {
+            c = Card::new([250, 248, 244, 255]);
+            c.text(
+                "Title",
+                "Made with our friends",
+                [80.0, 320.0, 920.0],
+                72.0,
+                INK,
+                Center,
+                true,
+            );
+            c.text(
+                "Intro",
+                "Five studios, one weekend of workshops and open doors.",
+                [140.0, 450.0, 800.0],
+                36.0,
+                INK,
+                Center,
+                false,
+            );
+            for i in 0..5 {
+                let x = 80.0 + 190.0 * i as f32;
+                c.shape(
+                    &format!("Plate {i}"),
+                    Box,
+                    [x, 860.0, 160.0, 100.0],
+                    INK,
+                    16.0,
+                );
+                c.picture(
+                    &format!("Partner {i}"),
+                    logo(),
+                    [x + 16.0, 892.0, 128.0, 36.0],
+                    0.0,
+                );
+            }
+            c.text(
+                "Date",
+                "14 and 15 March",
+                [80.0, 1180.0, 920.0],
+                40.0,
+                RED,
+                Center,
+                true,
+            );
+        }
+        "tags" => {
+            c = Card::new([28, 58, 70, 255]);
+            c.text(
+                "Title",
+                "What are you into?",
+                [80.0, 220.0, 920.0],
+                80.0,
+                WHITE,
+                Left,
+                true,
+            );
+            let tags = [
+                ("Branding", 80.0, 420.0, 290.0),
+                ("Editorial", 390.0, 420.0, 280.0),
+                ("Motion", 690.0, 420.0, 240.0),
+                ("Type design", 80.0, 540.0, 340.0),
+                ("Packaging", 440.0, 540.0, 310.0),
+            ];
+            for (i, (label, x, y, w)) in tags.iter().enumerate() {
+                c.shape(&format!("Chip {i}"), Box, [*x, *y, *w, 96.0], GOLD, 48.0);
+                c.text(
+                    &format!("Tag {i}"),
+                    label,
+                    [*x, *y + 26.0, *w],
+                    38.0,
+                    INK,
+                    Center,
+                    true,
+                );
+            }
+            c.text(
+                "Ask",
+                "Tell us in the comments and we will plan the next talks around it.",
+                [80.0, 760.0, 760.0],
+                40.0,
+                WHITE,
+                Left,
+                false,
+            );
+            c.picture("Logo", logo(), [80.0, 1200.0, 216.0, 60.0], 0.0);
+        }
+        "badge" => {
+            c = Card::new([245, 240, 232, 255]);
+            c.text(
+                "Title",
+                "New in the shop",
+                [80.0, 90.0, 920.0],
+                76.0,
+                INK,
+                Left,
+                true,
+            );
+            c.picture(
+                "Product",
+                scene(900, 800),
+                [80.0, 240.0, 920.0, 700.0],
+                32.0,
+            );
+            let first = c.doc.layers.len();
+            c.shape("Seal", Ellipse, [770.0, 190.0, 260.0, 260.0], RED, 0.0);
+            c.text(
+                "From",
+                "from",
+                [770.0, 260.0, 260.0],
+                36.0,
+                WHITE,
+                Center,
+                false,
+            );
+            c.text(
+                "Price",
+                "R$ 49",
+                [770.0, 310.0, 260.0],
+                68.0,
+                WHITE,
+                Center,
+                true,
+            );
+            let seal: Vec<LayerId> = c.doc.layers[first..].iter().map(|l| l.id).collect();
+            c.doc.group_layers(&seal).expect("groups");
+            let first = c.doc.layers.len();
+            c.text(
+                "Name",
+                "Clay mug",
+                [80.0, 990.0, 700.0],
+                52.0,
+                INK,
+                Left,
+                true,
+            );
+            c.text(
+                "About",
+                "Thrown by hand and glazed in the back room. Each one comes out a little different.",
+                [80.0, 1070.0, 760.0],
+                34.0,
+                INK,
+                Left,
+                false,
+            );
+            let words: Vec<LayerId> = c.doc.layers[first..].iter().map(|l| l.id).collect();
+            c.doc.group_layers(&words).expect("groups");
         }
         "sale" => {
             c = Card::new([28, 58, 70, 255]);
@@ -1339,6 +1490,34 @@ pub fn problems(
                     && (now[j].x - r.right()).max(r.x - now[j].right()) > 0.07 * w.min(h)
                 {
                     out.push(format!("drifted apart: {name} and {}", other.name));
+                }
+            }
+        }
+        // Tags and plates set side by side stay that way.
+        if l.kind == LayerKind::Rect && was[i].w < 0.4 * sw {
+            for (j, other) in layers.iter().enumerate() {
+                let (a, b) = (was[i], was[j]);
+                if other.kind == LayerKind::Rect
+                    && b.w < 0.4 * sw
+                    && (a.y - b.y).abs() < 1.0
+                    && (0.0..=0.05 * sw).contains(&(b.x - a.right()))
+                    && ((r.y - now[j].y).abs() > 1.0 || now[j].x - r.right() < 0.005 * w.min(h))
+                {
+                    out.push(format!("set broke: {name} and {}", other.name));
+                }
+            }
+        }
+        // A headline and the line under it stay together.
+        if words && l.props(feed).font_size >= 0.06 * sw.min(sh) {
+            for (j, other) in layers.iter().enumerate() {
+                if other.kind == LayerKind::Text
+                    && other.props(feed).align == l.props(feed).align
+                    && was[j].x < was[i].right()
+                    && was[i].x < was[j].right()
+                    && (0.0..=0.8 * l.props(feed).font_size).contains(&(was[j].y - was[i].bottom()))
+                    && (now[j].y - r.bottom()).abs() > 0.15 * h
+                {
+                    out.push(format!("subtitle left: {name} and {}", other.name));
                 }
             }
         }

@@ -24,6 +24,7 @@ fn layer(name: &str, pixels: Option<Raster>) -> PsdLayer {
         text: None,
         adjustment: None,
         effects: Vec::new(),
+        shape: None,
         mask: None,
     }
 }
