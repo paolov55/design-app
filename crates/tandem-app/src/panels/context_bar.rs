@@ -122,6 +122,7 @@ pub fn context_bar(
         let props = layer.props(format);
         let scale = layer.placements.get(&format).map_or(1.0, |p| p.scale);
         let kind = layer.kind;
+        let props = editor.shown_style(props);
         // Pictures and adjustments have no fill of their own.
         let filled = !matches!(kind, LayerKind::Image | LayerKind::Adjustment);
         if filled && props.fill_style.asset().is_some() {

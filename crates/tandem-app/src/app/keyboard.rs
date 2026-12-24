@@ -301,6 +301,7 @@ impl TandemApp {
         else {
             return;
         };
+        let props = self.editor.shown_style(props);
         self.editor.set_selected(if bold {
             Value::Bold(!props.bold)
         } else {

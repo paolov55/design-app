@@ -1,5 +1,6 @@
 //! Editing state and commands, independent of the widgets that trigger them.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -8,6 +9,7 @@ use tandem_core::align::{AlignTo, AlignX, AlignY, Spread};
 use tandem_core::outline;
 use tandem_core::photo;
 use tandem_core::render::layer_rect;
+use tandem_core::runs;
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::vector_tools::paint::Color;
@@ -196,6 +198,9 @@ pub struct Editor {
     pub active: FormatId,
     pub scope: Scope,
     pub tool: Tool,
+    /// Characters selected while typing on the canvas. Bold, italic and fill
+    /// then change only those.
+    pub text_range: Option<(LayerId, Range<usize>)>,
     pub shape: ShapeSettings,
     /// The selected part of a picture, and how the next one is drawn.
     pub area: Option<Area>,
@@ -254,6 +259,7 @@ impl Editor {
             entered: None,
             active,
             scope: Scope::All,
+            text_range: None,
             tool: Tool::Move,
             shape: ShapeSettings::default(),
             area: None,
@@ -1393,12 +1399,71 @@ impl Editor {
 
     /// Sets a property on every selected layer, following the scope.
     pub fn set_selected(&mut self, value: Value) {
+        if self.style_range(&value) {
+            return;
+        }
         for id in self.selection.clone() {
             self.run(Command::Set {
                 id,
                 value: value.clone(),
             });
         }
+    }
+
+    /// The characters selected on the canvas, when they are in the one layer
+    /// that is selected.
+    fn selected_characters(&self) -> Option<(LayerId, Range<usize>)> {
+        self.text_range
+            .clone()
+            .filter(|(id, range)| self.selection == [*id] && !range.is_empty())
+    }
+
+    /// Applies bold, italic or a fill to the selected characters only. False
+    /// when none are selected or `value` is something else.
+    fn style_range(&mut self, value: &Value) -> bool {
+        let Some((id, range)) = self.selected_characters() else {
+            return false;
+        };
+        let Some(props) = self.doc.layer(id).map(|l| l.props(self.active)) else {
+            return false;
+        };
+        // What the layer has already needs no run.
+        let changed = |run: bool, layer: bool| (run != layer).then_some(run);
+        let runs = |change: &dyn Fn(&mut tandem_core::CharStyle)| {
+            runs::restyled(&props.runs, &props.text, range.start, range.end, change)
+        };
+        let runs = match *value {
+            Value::Bold(on) => runs(&|s| s.bold = changed(on, props.bold)),
+            Value::Italic(on) => runs(&|s| s.italic = changed(on, props.italic)),
+            Value::Fill(c) => runs(&|s| s.fill = (c != props.fill).then_some(c)),
+            // Choosing a colour asks for a plain fill first; the layer's
+            // gradient stays for the other words.
+            Value::FillStyle(FillStyle::Solid) => return true,
+            _ => return false,
+        };
+        if runs != props.runs {
+            self.run(Command::Set {
+                id,
+                value: Value::Runs(runs),
+            });
+        }
+        true
+    }
+
+    /// `props` with bold, italic and fill as the selected characters have them,
+    /// for the controls that show and toggle them.
+    pub fn shown_style(&self, mut props: Props) -> Props {
+        let Some((_, range)) = self.selected_characters() else {
+            return props;
+        };
+        let styles = runs::per_char(&props.runs, props.text.chars().count());
+        let Some(styles) = styles.get(range).filter(|s| !s.is_empty()) else {
+            return props;
+        };
+        props.bold = styles.iter().all(|s| s.bold.unwrap_or(props.bold));
+        props.italic = styles.iter().all(|s| s.italic.unwrap_or(props.italic));
+        props.fill = styles[0].fill.unwrap_or(props.fill);
+        props
     }
 
     /// Fills the selected shapes and text with a picture of the design,
@@ -2726,5 +2791,39 @@ mod tests {
         assert_eq!(e.ink_for(spot), [255, 255, 255, 255]);
         let below = Rect::new(100.0, 900.0, 300.0, 100.0);
         assert_eq!(e.ink_for(below), [20, 20, 20, 255]);
+    }
+
+    #[test]
+    fn bold_and_fill_reach_only_the_selected_characters() {
+        let mut e = editor();
+        let props = Props {
+            text: "Big sale".into(),
+            fill: [0, 0, 0, 255],
+            ..Props::default()
+        };
+        let area = Rect::new(100.0, 100.0, 800.0, 130.0);
+        let id = e.add_layer(LayerKind::Text, area, props).unwrap();
+        e.commit();
+        let look = |e: &Editor| e.doc.layer(id).unwrap().props(e.active);
+
+        e.text_range = Some((id, 4..8));
+        e.set_selected(Value::Bold(true));
+        e.set_selected(Value::FillStyle(FillStyle::Solid));
+        e.set_selected(Value::Fill([255, 0, 0, 255]));
+        assert!(!look(&e).bold);
+        assert_eq!(look(&e).fill, [0, 0, 0, 255]);
+        let shown = e.shown_style(look(&e));
+        assert!(shown.bold);
+        assert_eq!(shown.fill, [255, 0, 0, 255]);
+
+        // Toggling off what the controls show leaves no run behind.
+        e.set_selected(Value::Bold(!shown.bold));
+        e.set_selected(Value::Fill([0, 0, 0, 255]));
+        assert!(look(&e).runs.is_empty());
+
+        // With nothing selected inside the text, the layer changes as before.
+        e.text_range = None;
+        e.set_selected(Value::Bold(true));
+        assert!(look(&e).bold);
     }
 }
