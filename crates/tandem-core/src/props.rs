@@ -127,8 +127,10 @@ impl From<Vec<(f64, f64)>> for Widths {
         points.retain(|p| p.0.is_finite() && p.1.is_finite());
         points.sort_by(|a, b| a.0.total_cmp(&b.0));
         let len = points.len().min(WIDTH_POINTS);
-        let mut widths = Widths::default();
-        widths.len = len as u8;
+        let mut widths = Widths {
+            len: len as u8,
+            ..Widths::default()
+        };
         for (i, place) in widths.places.iter_mut().take(len).enumerate() {
             let (at, width) = points[i * (points.len() - 1) / (len - 1).max(1)];
             *place = (
