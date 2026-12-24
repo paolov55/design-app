@@ -9,7 +9,7 @@ use std::time::Duration;
 use design_export::{
     Artboard, ColorProfile, Control, ExportReport, ExportRequest, ImageFormat, ImageSettings,
     OnExisting, Outcome, Output, OutputSpec, PdfSettings, Progress, PsdSettings, Raster, Scale,
-    Severity, SvgSettings, TextMode, export, human_size, naming, plan,
+    Severity, SvgSettings, TextMode, export, human_size, naming, plan, slide_count,
 };
 use eframe::egui::{self, Color32, RichText, vec2};
 use tandem_core::render::render_format;
@@ -61,6 +61,11 @@ pub(crate) struct ExportOptions {
     pub(super) limit_kb: u32,
     /// Let a picture get smaller in pixels to meet the limit.
     pub(super) allow_smaller: bool,
+    /// Cut pictures of a format that is two or more `slide_width` wide into
+    /// that many files, side by side: the slides of a carousel.
+    pub(super) slides: bool,
+    /// Width of one slide in pixels of the design, 16 to 10000.
+    pub(super) slide_width: u32,
     #[serde(skip)]
     pub(super) color: ColorProfile,
     /// All formats as pages of one PDF.
@@ -106,6 +111,8 @@ impl Default for ExportOptions {
             limit_size: false,
             limit_kb: 500,
             allow_smaller: false,
+            slides: false,
+            slide_width: 1080,
             color: ColorProfile::Srgb,
             pdf_single_file: true,
             pdf_outlines: false,
@@ -204,7 +211,13 @@ impl ExportOptions {
         request.name_pattern = self.pattern.clone();
         request.on_existing = self.on_existing;
         request.date = today();
+        request.slide_width = self.cut_width();
         request
+    }
+
+    /// The width pictures are cut at, if they are.
+    pub(super) fn cut_width(&self) -> Option<u32> {
+        (self.slides && self.images()).then_some(self.slide_width)
     }
 }
 
@@ -257,8 +270,9 @@ pub(super) struct ExportWindow {
     stage: Stage,
     preset: PresetRow,
     sizes: Sizes,
-    /// Things to look at, and the revision and formats they were found for.
-    checked: Option<(u64, Vec<FormatId>)>,
+    /// Things to look at, and the revision, formats and slide width they were
+    /// found for.
+    checked: Option<(u64, Vec<FormatId>, Option<u32>)>,
     warnings: Vec<String>,
 }
 
@@ -372,11 +386,12 @@ pub(crate) fn export_for_ai(
         && (10..=100_000).contains(&options.limit_kb)
         && (36.0..=1200.0).contains(&options.pdf_dpi)
         && (36.0..=1200.0).contains(&options.tiff_dpi)
-        && (0.0..=25.0).contains(&options.pdf_bleed_mm);
+        && (0.0..=25.0).contains(&options.pdf_bleed_mm)
+        && (16..=10_000).contains(&options.slide_width);
     if !within {
         return Err(
-            "quality is 1 to 100, limit_kb 10 to 100000, pdf_dpi and tiff_dpi 36 to 1200 \
-             and pdf_bleed_mm 0 to 25."
+            "quality is 1 to 100, limit_kb 10 to 100000, pdf_dpi and tiff_dpi 36 to 1200, \
+             pdf_bleed_mm 0 to 25 and slide_width 16 to 10000."
                 .into(),
         );
     }
@@ -553,6 +568,7 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
             if o.limit_size {
                 ui.checkbox(&mut o.allow_smaller, "Make the picture smaller if needed");
             }
+            carousel(ui, doc, o, skipped);
         }
     }
 
@@ -725,6 +741,49 @@ fn limits(ui: &mut egui::Ui, doc: &Document, o: &ExportOptions) {
             (false, true) => "keeps layers, shapes and text.",
         },
     );
+}
+
+/// The choice to cut wide formats into slides, and which ones that cuts.
+fn carousel(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &[FormatId]) {
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut o.slides, "Cut into carousel slides");
+        ui.add_enabled(
+            o.slides,
+            egui::DragValue::new(&mut o.slide_width)
+                .range(16..=10_000)
+                .suffix(" px wide"),
+        );
+    });
+    if !o.slides {
+        return;
+    }
+    let cuts: Vec<String> = doc
+        .formats
+        .iter()
+        .filter(|f| !skipped.contains(&f.id))
+        .filter_map(|f| {
+            let count = slide_count(f.width, o.slide_width);
+            (count > 1).then(|| format!("{}: {count} slides", f.name))
+        })
+        .collect();
+    if cuts.is_empty() {
+        dim(
+            ui,
+            format!(
+                "Nothing to cut: no format is {} or {} px wide, or more.",
+                o.slide_width * 2,
+                o.slide_width * 3
+            ),
+        );
+    } else {
+        dim(ui, cuts.join(", "));
+    }
+    if o.pdf || o.svg || o.psd {
+        dim(
+            ui,
+            "PDF, SVG and PSD files keep the whole format.".to_string(),
+        );
+    }
 }
 
 /// The most warnings listed one by one.
@@ -913,10 +972,15 @@ impl TandemApp {
         let stem = self.editor.stem();
         let doc = &self.editor.doc;
         let revision = self.editor.revision;
-        let checked = Some((revision, window.skipped.clone()));
+        let cut = self.export_options.cut_width();
+        let checked = Some((revision, window.skipped.clone(), cut));
         if window.checked != checked {
-            window.warnings =
-                export_checks::warnings(&self.editor.doc, &window.skipped, &mut self.editor.text);
+            window.warnings = export_checks::warnings(
+                &self.editor.doc,
+                &window.skipped,
+                cut,
+                &mut self.editor.text,
+            );
             window.checked = checked;
         }
         let chosen = &mut self.export_options;
