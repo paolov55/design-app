@@ -78,6 +78,7 @@ pub enum HealKind {
     Sponge,
     Blur,
     Sharpen,
+    Liquify,
 }
 
 /// The place Alt+click chose to copy from.
@@ -395,6 +396,7 @@ impl Editor {
                 HealKind::Dodge => Retouch::Dodge { stroke },
                 HealKind::Blur => Retouch::BlurBrush { stroke },
                 HealKind::Sharpen => Retouch::SharpenBrush { stroke },
+                HealKind::Liquify => Retouch::Liquify { stroke },
                 HealKind::Burn => Retouch::Burn { stroke },
                 HealKind::Sponge => Retouch::Sponge {
                     stroke,
@@ -1106,6 +1108,7 @@ mod tests {
             HealKind::Sponge,
             HealKind::Blur,
             HealKind::Sharpen,
+            HealKind::Liquify,
         ] {
             editor.brush.heal = heal;
             assert!(

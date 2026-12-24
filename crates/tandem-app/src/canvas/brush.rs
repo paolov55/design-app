@@ -31,6 +31,7 @@ fn live(editor: &Editor) -> bool {
                 | HealKind::Sponge
                 | HealKind::Blur
                 | HealKind::Sharpen
+                | HealKind::Liquify
         ),
         _ => false,
     }
