@@ -15,6 +15,9 @@ pub struct Asset {
     pub data: Vec<u8>,
     /// Premultiplied pixels, then successively halved copies for zoomed out drawing.
     pub mips: Vec<Pixmap>,
+    /// No pixel lets anything show through, so the premultiplied pixels are
+    /// the straight ones too and tools can read them where they are.
+    pub opaque: bool,
 }
 
 impl std::fmt::Debug for Asset {
@@ -46,6 +49,7 @@ impl Asset {
 
         // `into` frees the decoded picture as soon as its copy is made.
         let mut mips = vec![premultiplied(img.into_rgba8())?];
+        let opaque = mips[0].data().chunks_exact(4).all(|p| p[3] == 255);
         while mips.len() < 6 {
             let last = mips.last().expect("not empty");
             if last.width() < 128 || last.height() < 128 {
@@ -58,6 +62,7 @@ impl Asset {
             name: name.to_string(),
             data,
             mips,
+            opaque,
         })
     }
 

@@ -160,6 +160,7 @@ impl TandemApp {
             }
             Action::TogglePanels => self.show_panels = !self.show_panels,
             Action::Shortcuts => self.shortcuts_open = true,
+            Action::SearchCommands => self.search = Some(panels::Search::default()),
             Action::Assistant => self.ai.open = !self.ai.open,
             Action::CustomFormat => {
                 self.custom_format = Some(CustomFormat {

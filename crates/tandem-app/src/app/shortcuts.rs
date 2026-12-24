@@ -48,6 +48,7 @@ const SECTIONS: &[Section] = &[
     (
         "Edit",
         &[
+            ("Ctrl+K", "Search tools and commands"),
             ("Ctrl+Z, Ctrl+Shift+Z", "Undo, redo"),
             ("Ctrl+C, X, V", "Copy, cut, paste"),
             ("Ctrl+Shift+V", "Paste in place"),
