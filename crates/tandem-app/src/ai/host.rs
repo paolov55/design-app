@@ -41,6 +41,8 @@ pub struct AiHistory {
     redo: Vec<String>,
     /// The editor revision right after the AI's last operation.
     revision: u64,
+    /// How often the person's own changes have cleared the names.
+    resets: u64,
 }
 
 impl AiHistory {
@@ -49,7 +51,28 @@ impl AiHistory {
             self.undo.clear();
             self.redo.clear();
             self.revision = editor.revision;
+            self.resets += 1;
         }
+    }
+
+    /// How many AI steps are on top of the history, and how often that count
+    /// has started again.
+    pub(super) fn position(&mut self, editor: &Editor) -> (usize, u64) {
+        self.sync(editor);
+        (self.undo.len(), self.resets)
+    }
+
+    /// Takes back up to `steps` of the AI's own steps.
+    pub(super) fn undo_last(&mut self, editor: &mut Editor, steps: usize) {
+        self.sync(editor);
+        for _ in 0..steps {
+            let Some(label) = self.undo.pop() else {
+                break;
+            };
+            editor.undo();
+            self.redo.push(label);
+        }
+        self.revision = editor.revision;
     }
 }
 
@@ -1452,6 +1475,40 @@ mod tests {
         host.apply(&[adjust(id, S::All, None, reset)], "AI: reset")
             .unwrap();
         assert!(editor.doc.layer(id).unwrap().props(feed).edits.is_empty());
+    }
+
+    #[test]
+    fn one_undo_takes_back_everything_a_request_changed() {
+        use super::super::review::{Baseline, Review};
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let feed = editor.doc.formats[0].id;
+        let mut rest = Rest::default();
+        let from = Baseline::take(&editor, &mut history);
+        let mut host = rest.host(&mut editor, &mut history);
+        let id = host
+            .apply(&[headline(feed)], "AI: add")
+            .unwrap()
+            .created_layers[0];
+        host.apply(&[fill(id, S::All, None, "#336699")], "AI: colour")
+            .unwrap();
+        let review = Review::new(&mut editor, &mut history, from).unwrap();
+        assert!(review.is_current(&editor));
+        review.undo(&mut editor, &mut history);
+        assert!(editor.doc.layers.is_empty());
+        // The assistant can still bring its steps back.
+        let mut host = rest.host(&mut editor, &mut history);
+        host.redo().unwrap();
+        assert_eq!(editor.doc.layers.len(), 1);
+
+        // Nothing to review when nothing changed, or when the person joined in.
+        let from = Baseline::take(&editor, &mut history);
+        assert!(Review::new(&mut editor, &mut history, from).is_none());
+        let from = Baseline::take(&editor, &mut history);
+        let mut host = rest.host(&mut editor, &mut history);
+        host.apply(&[headline(feed)], "AI: add").unwrap();
+        editor.undo();
+        assert!(Review::new(&mut editor, &mut history, from).is_none());
     }
 
     #[test]
