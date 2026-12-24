@@ -52,6 +52,8 @@ pub(crate) struct Ctx<'a> {
     pub measurer: &'a dyn TextMeasurer,
     /// Preferred factor from source pixels to target pixels.
     pub base: f32,
+    /// Laying out in the small window of a banner.
+    pub windowed: bool,
 }
 
 impl Ctx<'_> {
@@ -168,6 +170,7 @@ pub fn adapt_with(design: &Design, target: &Format, opts: Options<'_>) -> Adapta
     let source = &design.format;
     let n = design.elements.len();
     let ctx = Ctx {
+        windowed: false,
         design,
         target,
         measurer: opts.measurer,
@@ -311,10 +314,13 @@ fn windowed(
     let mut inner = target.clone();
     (inner.width, inner.height, inner.safe) = (window.w, window.h, Insets::ZERO);
     let within = Ctx {
+        windowed: true,
         design: ctx.design,
         target: &inner,
         measurer: ctx.measurer,
-        base: base_scale(&ctx.design.format, &inner),
+        // A strip is far wider than it is high, so its short side alone would
+        // leave everything smaller than the width has room for.
+        base: 1.5 * base_scale(&ctx.design.format, &inner),
     };
     let arrangement = layout(&within, visible, slots, warnings);
     // Pictures that carried on to the edges, as (element, before, after).
@@ -405,7 +411,12 @@ fn layout(
         .reduce(|a, b| a.union(&b));
     let need = content.map_or(0.0, |r| (r.h + 0.5 * margin.1) * ctx.base);
 
-    let tgt_margin = (margin.0 * ctx.base, margin.1 * ctx.base);
+    let mut tgt_margin = (margin.0 * ctx.base, margin.1 * ctx.base);
+    // A banner's window already has the whole banner around it.
+    if ctx.windowed {
+        let most = 0.05 * target.height;
+        tgt_margin = (tgt_margin.0.min(most), tgt_margin.1.min(most));
+    }
 
     // Panels (photo halves, header and footer bars) keep hugging an edge. The
     // content region is what they leave free.
@@ -862,7 +873,17 @@ fn place_markers(
     let marks: Vec<usize> = (0..ctx.design.elements.len())
         .filter(|&i| {
             let b = ctx.bounds(i);
-            matches!(ctx.el(i).kind, ElementKind::Shape)
+            // A shape with words on it is a chip or a button, not a mark.
+            let labelled = ctx.design.elements.iter().enumerate().any(|(j, e)| {
+                let t = ctx.bounds(j);
+                matches!(e.kind, ElementKind::Text(_))
+                    && t.cx() > b.x
+                    && t.cx() < b.right()
+                    && t.cy() > b.y
+                    && t.cy() < b.bottom()
+            });
+            !labelled
+                && matches!(ctx.el(i).kind, ElementKind::Shape)
                 && b.area() <= 0.02 * canvas
                 && b.x >= source.x + 0.05 * source.w
                 && b.right() <= source.right() - 0.05 * source.w

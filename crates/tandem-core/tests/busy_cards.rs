@@ -65,7 +65,16 @@ fn a_hand_placed_layer_stays_where_it_is() {
 fn a_channel_banner_is_laid_out_in_its_window() {
     let mut text = TextEngine::bundled_only();
     let window = Rect::new(507.0, 508.0, 1546.0, 424.0);
-    for name in ["sale", "event", "recipe", "location", "carousel", "prices"] {
+    for name in [
+        "sale",
+        "event",
+        "recipe",
+        "location",
+        "carousel",
+        "prices",
+        "app",
+        "wide event",
+    ] {
         let (mut card, _) = cards::adapted(name);
         let banner = card.doc.add_format("YouTube banner", 2560, 1440);
         for l in &card.doc.layers {
@@ -95,7 +104,11 @@ fn a_channel_banner_is_laid_out_in_its_window() {
         }
         let tiny: Vec<String> = cards::problems(&card.doc, &mut text, card.feed, banner)
             .into_iter()
-            .filter(|p| p.starts_with("tiny") || p.starts_with("lost its spot"))
+            .filter(|p| {
+                ["tiny", "lost its spot", "left its box"]
+                    .iter()
+                    .any(|k| p.starts_with(k))
+            })
             .collect();
         assert!(tiny.is_empty(), "{name}: {tiny:?}");
     }
