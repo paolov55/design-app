@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Color, FormatId, LayerId, LayerKind, Snapshot, StylePatch};
+use crate::model::{Color, FormatId, LayerId, LayerKind, PhotoPatch, Snapshot, StylePatch};
 
 pub const MAX_COMMANDS: usize = 200;
 pub const MIN_FORMAT_SIDE: u32 = 16;
@@ -193,6 +193,16 @@ pub enum EditCommand {
         scope: Scope,
         #[serde(default)]
         format: Option<FormatId>,
+    },
+    /// Adjust, crop, straighten or mirror the photo on an image layer. With scope
+    /// "one" the change shows only in `format`.
+    AdjustPhoto {
+        layer: LayerId,
+        #[serde(default)]
+        scope: Scope,
+        #[serde(default)]
+        format: Option<FormatId>,
+        photo: PhotoPatch,
     },
     /// Any other command of the app, such as gradients, path shapes or combining
     /// shapes: call list_app_commands for the forms `command` can take. It acts
@@ -486,6 +496,56 @@ pub fn validate(snapshot: &Snapshot, commands: &[EditCommand]) -> Result<(), Rej
                 }
                 picture_ok(*picture)?;
                 scoped(*scope, *format)?;
+            }
+            EditCommand::AdjustPhoto {
+                layer,
+                scope,
+                format,
+                photo,
+            } => {
+                let layer = layer_ok(*layer)?;
+                if !matches!(layer.kind, LayerKind::Image) {
+                    return fail(format!("layer {} is not an image layer", layer.id));
+                }
+                scoped(*scope, *format)?;
+                if *photo == PhotoPatch::default() {
+                    return fail("adjust_photo changes nothing".into());
+                }
+                for (name, value) in [
+                    ("brightness", photo.brightness),
+                    ("contrast", photo.contrast),
+                    ("saturation", photo.saturation),
+                    ("vibrance", photo.vibrance),
+                    ("temperature", photo.temperature),
+                    ("tint", photo.tint),
+                    ("vignette", photo.vignette),
+                ] {
+                    number(name, value, -100.0, 100.0)?;
+                }
+                number("exposure", photo.exposure, -5.0, 5.0)?;
+                number("hue", photo.hue, -180.0, 180.0)?;
+                number("sharpen", photo.sharpen, 0.0, 100.0)?;
+                number("blur", photo.blur, 0.0, 250.0)?;
+                number("straighten", photo.straighten, -45.0, 45.0)?;
+                if let Some([x, y, w, h]) = photo.crop {
+                    for value in [x, y] {
+                        number("crop", Some(value), 0.0, 1.0)?;
+                    }
+                    // A little slack for fractions that were rounded.
+                    number("crop width", Some(w), 0.01, 1.0)?;
+                    number("crop height", Some(h), 0.01, 1.0)?;
+                    number("crop left plus width", Some(x + w), 0.0, 1.001)?;
+                    number("crop top plus height", Some(y + h), 0.0, 1.001)?;
+                }
+                for value in photo.focus.into_iter().flatten() {
+                    number("focus", Some(value), 0.0, 1.0)?;
+                }
+                let mut budget = MAX_APP_VALUES;
+                for value in photo.filters.values().flatten().flat_map(|s| s.values()) {
+                    if let Err(reason) = app_values_ok(value, &mut budget) {
+                        return fail(reason);
+                    }
+                }
             }
             EditCommand::App {
                 format, command, ..

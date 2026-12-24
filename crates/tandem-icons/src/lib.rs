@@ -106,6 +106,7 @@ icons! {
     ResizeFormat => "resize-format",
     Rotation => "rotation",
     SafeZones => "safe-zones",
+    SelectArea => "select-area",
     Save => "save",
     SaveAs => "save-as",
     ScopeAll => "scope-all",

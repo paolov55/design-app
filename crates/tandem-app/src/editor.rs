@@ -11,8 +11,11 @@ use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::vector_tools::{self, Affine, Point, Rect as PathRect};
 use tandem_core::{
     Asset, Clip, Command, Document, FillStyle, FormatId, GroupId, History, LayerId, LayerKind,
-    PathOp, Pattern, Props, Rect, Rgba, Scope, Target, TextEngine, Value, command, io, turn,
+    PathOp, Pattern, Props, Rect, Rgba, Scope, Target, TextEngine, Value, Warp, WarpStyle, command,
+    io, turn,
 };
+
+use crate::image_edits::{Area, AreaShape};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -24,6 +27,8 @@ pub enum Tool {
     Image,
     /// Drags a new crop over a picture.
     Crop,
+    /// Selects part of a picture.
+    Area,
     /// Edits the anchors and handles of a path.
     Node,
     Pen,
@@ -82,10 +87,21 @@ pub struct Editor {
     pub scope: Scope,
     pub tool: Tool,
     pub shape: ShapeSettings,
+    /// The selected part of a picture, and how the next one is drawn.
+    pub area: Option<Area>,
+    pub area_shape: AreaShape,
+    /// How far from the clicked colour the magic wand reaches, 0 to 255.
+    pub tolerance: u8,
+    /// An edit whose settings the panel should open, once.
+    pub reveal: Option<u64>,
     /// Distance for "offset path", in design units.
     pub offset: f32,
     /// How many shapes "blend" adds.
     pub blend_steps: u32,
+    /// Radius for "round corners", in design units.
+    pub round: f32,
+    /// What "warp" does next: the envelope and its bend from -1 to 1.
+    pub warp: (Warp, f32),
     /// Columns, rows and gap for "repeat in a grid".
     pub repeat_grid: (u32, u32, f32),
     /// Copies and radius for "repeat around a circle".
@@ -121,8 +137,14 @@ impl Editor {
             scope: Scope::All,
             tool: Tool::Move,
             shape: ShapeSettings::default(),
+            area: None,
+            area_shape: AreaShape::default(),
+            tolerance: 32,
+            reveal: None,
             offset: 20.0,
             blend_steps: 5,
+            round: 24.0,
+            warp: (Warp::Arc, 0.3),
             repeat_grid: (3, 3, 24.0),
             repeat_radial: (8, 200.0),
             reach: 6.0,
@@ -710,16 +732,20 @@ impl Editor {
     /// Offsets, outlines, simplifies or distorts the selected shapes, as one
     /// undo step. The results become the selection.
     pub fn reshape_selected(&mut self, op: PathOp) {
-        let commands: Vec<Command> = self
-            .unlocked_selection()
-            .into_iter()
-            .filter(|id| {
-                self.doc
-                    .layer(*id)
-                    .is_some_and(|l| !matches!(l.kind, LayerKind::Text | LayerKind::Image))
-            })
-            .map(|id| Command::Reshape { id, op })
-            .collect();
+        // Text stays text: a warp bends it live and other operations skip it.
+        let mut commands = Vec::new();
+        for id in self.unlocked_selection() {
+            match self.doc.layer(id).map(|l| l.kind) {
+                None | Some(LayerKind::Image) => {}
+                Some(LayerKind::Text) => {
+                    if let PathOp::Warp { shape, bend } = op {
+                        let value = Value::Warp(WarpStyle { shape, bend });
+                        commands.push(Command::Set { id, value });
+                    }
+                }
+                Some(_) => commands.push(Command::Reshape { id, op }),
+            }
+        }
         if commands.is_empty() {
             self.say("Select a shape or path first.");
             return;
@@ -806,14 +832,11 @@ impl Editor {
 
     /// Makes the gaps between the selected layers equal; the outer two stay.
     pub fn distribute(&mut self, axis: Axis) {
-        let format = self.active;
-        let ids = self.unlocked_selection();
-        let shown: Vec<(LayerId, Rect)> = ids
-            .into_iter()
-            .filter_map(|id| Some((id, self.bounds(id, format)?)))
-            .collect();
+        let units = self.doc.units(&self.selection, self.entered);
+        let mut shown = self.unit_boxes(units);
+        shown.retain(|(unit, _)| !unit.is_empty());
         if shown.len() < 3 {
-            self.say("Select three or more layers to space them evenly.");
+            self.say("Select three or more layers or groups to space them evenly.");
             return;
         }
         let boxes: Vec<PathRect> = shown
@@ -831,10 +854,12 @@ impl Editor {
         let commands: Vec<Command> = shown
             .iter()
             .zip(moves)
-            .map(|((id, _), by)| Command::Translate {
-                id: *id,
-                dx: by.x as f32,
-                dy: by.y as f32,
+            .flat_map(|((unit, _), by)| {
+                unit.iter().map(move |id| Command::Translate {
+                    id: *id,
+                    dx: by.x as f32,
+                    dy: by.y as f32,
+                })
             })
             .collect();
         self.run_step(commands);
@@ -1079,13 +1104,33 @@ impl Editor {
         self.run_step(ids.into_iter().map(|id| Command::ApplyToAll { id }));
     }
 
-    /// Aligns to the format with one layer selected, else to the selection.
+    /// The box around each of `units` in the active format, with the layers of
+    /// it that may move. A unit that is locked throughout is left with none.
+    fn unit_boxes(&mut self, units: Vec<Vec<LayerId>>) -> Vec<(Vec<LayerId>, Rect)> {
+        let format = self.active;
+        let mut boxes = Vec::new();
+        for mut unit in units {
+            let shown = unit
+                .iter()
+                .filter_map(|id| self.bounds(*id, format))
+                .reduce(|a, b| a.union(&b));
+            unit.retain(|id| self.doc.layer(*id).is_some_and(|l| !l.locked));
+            if let Some(shown) = shown {
+                boxes.push((unit, shown));
+            }
+        }
+        boxes
+    }
+
+    /// Aligns to the format with one layer or group selected, else to the
+    /// selection. A group moves as one.
     pub fn align(&mut self, how: Align) {
         let format = self.active;
         let Some((fw, fh)) = self.doc.format(format).map(|f| f.size()) else {
             return;
         };
-        let target = if self.selection.len() > 1 {
+        let units = self.doc.units(&self.selection, self.entered);
+        let target = if units.len() > 1 {
             match self.selection_bounds(format) {
                 Some(r) => r,
                 None => return,
@@ -1094,10 +1139,7 @@ impl Editor {
             Rect::new(0.0, 0.0, fw, fh)
         };
         let mut commands = Vec::new();
-        for id in self.unlocked_selection() {
-            let Some(shown) = self.bounds(id, format) else {
-                continue;
-            };
+        for (unit, shown) in self.unit_boxes(units) {
             let (dx, dy) = match how {
                 Align::Left => (target.x - shown.x, 0.0),
                 Align::HCenter => (target.center().0 - shown.center().0, 0.0),
@@ -1106,7 +1148,7 @@ impl Editor {
                 Align::VCenter => (0.0, target.center().1 - shown.center().1),
                 Align::Bottom => (0.0, target.bottom() - shown.bottom()),
             };
-            commands.push(Command::Translate { id, dx, dy });
+            commands.extend(unit.into_iter().map(|id| Command::Translate { id, dx, dy }));
         }
         self.run_step(commands);
     }
@@ -1193,6 +1235,19 @@ fn covers(
             let size = props.font_size * layer.placements.get(&format).map_or(1.0, |p| p.scale);
             let around = Rect::new(r.x - size, r.y - size, r.w + size * 2.0, r.h + size * 2.0);
             return around.contains(x, y);
+        }
+    }
+    if layer.kind == LayerKind::Text {
+        let props = layer.props(format);
+        // Warped letters can stand outside the box too.
+        if props.is_warped()
+            && let Some(p) = layer.placements.get(&format)
+            && let Some(ink) = text.path(&props, props.font_size * p.scale, p.rect.w)
+        {
+            let b = ink.bounds();
+            if Rect::new(r.x + b.x(), r.y + b.y(), b.width(), b.height()).contains(x, y) {
+                return true;
+            }
         }
     }
     if !r.contains(x, y) {
@@ -1447,6 +1502,41 @@ mod tests {
         e.swap_fill_and_line();
         let back = e.doc.layer(id).unwrap().props(e.active);
         assert_eq!((back.fill, back.stroke_width), ([10, 20, 30, 255], 0.0));
+    }
+
+    #[test]
+    fn warped_text_stays_editable_and_bends_on_the_canvas() {
+        let mut e = editor();
+        let props = Props {
+            text: "SUMMER SALE".into(),
+            font_size: 100.0,
+            fill: [0, 0, 0, 255],
+            ..Props::default()
+        };
+        let id = e
+            .add_layer(
+                LayerKind::Text,
+                Rect::new(100.0, 500.0, 800.0, 130.0),
+                props,
+            )
+            .unwrap();
+        e.commit();
+        let straight = tandem_core::render::render_format(&e.doc, e.active, &mut e.text, 0.25);
+        // A point above the box, where only the arch reaches.
+        assert_eq!(e.hit(e.active, 500.0, 420.0), None);
+        e.reshape_selected(PathOp::Warp {
+            shape: Warp::Arc,
+            bend: 0.6,
+        });
+        let layer = e.doc.layer(id).unwrap();
+        assert_eq!(layer.kind, LayerKind::Text);
+        assert_eq!(layer.props(e.active).text, "SUMMER SALE");
+        assert!(layer.props(e.active).is_warped());
+        let bent = tandem_core::render::render_format(&e.doc, e.active, &mut e.text, 0.25);
+        assert_ne!(straight.unwrap().data(), bent.unwrap().data());
+        assert_eq!(e.hit(e.active, 500.0, 420.0), Some(id));
+        e.undo();
+        assert!(!e.doc.layer(id).unwrap().props(e.active).is_warped());
     }
 
     #[test]

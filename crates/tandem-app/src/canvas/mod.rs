@@ -8,6 +8,7 @@ use tandem_core::{Document, FormatId, LayerId, LayerKind, Rect as DocRect, turn}
 use crate::editor::{Editor, Tool};
 use crate::theme;
 
+mod area;
 mod crop;
 mod geometry;
 mod many;
@@ -100,6 +101,13 @@ pub(super) enum Drag {
         id: LayerId,
         start: Pos2,
     },
+    /// Drawing a selection on a picture; `points` are on screen.
+    Area {
+        format: FormatId,
+        id: LayerId,
+        combine: tandem_core::raster_tools::Combine,
+        points: Vec<Pos2>,
+    },
 }
 
 pub(super) struct TextEditing {
@@ -149,6 +157,9 @@ pub struct Canvas {
     drawing: Option<(Pos2, Pos2)>,
     area: Rect,
     vector: vector::VectorState,
+    /// The selection tint, and the mask it shows.
+    shade: Option<area::Shade>,
+    shaded: Option<std::sync::Arc<tandem_core::raster_tools::MaskSpec>>,
 }
 
 impl Default for Canvas {
@@ -175,6 +186,8 @@ impl Default for Canvas {
             drawing: None,
             area: Rect::ZERO,
             vector: vector::VectorState::default(),
+            shade: None,
+            shaded: None,
         }
     }
 }
@@ -367,6 +380,7 @@ impl Canvas {
         self.paint_formats(ui.ctx(), &painter, editor);
         self.paint_overlays(&painter, &response, editor);
         self.paint_crop(&painter, editor);
+        self.paint_area(&painter, editor);
         self.paint_rulers(&painter, editor);
         self.text_editor(ui.ctx(), editor);
     }

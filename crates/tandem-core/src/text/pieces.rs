@@ -11,6 +11,7 @@ use crate::props::Props;
 pub type FontId = fontdb::ID;
 
 /// A stretch of one line that uses a single font.
+#[derive(Clone)]
 pub struct TextPiece {
     pub text: String,
     /// Left edge, from the left of the text box.
@@ -140,6 +141,15 @@ impl TextEngine {
                     outline: outline.finish(),
                 });
             }
+        }
+        // Warped letters no longer sit on lines of type, so they go out as
+        // one shape.
+        if props.is_warped()
+            && let Some(mut whole) = pieces.first().cloned()
+        {
+            whole.text = props.text.clone();
+            whole.outline = self.path(props, size, width);
+            return vec![whole];
         }
         pieces
     }

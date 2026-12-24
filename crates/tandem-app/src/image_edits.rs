@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use serde_json::json;
 use tandem_core::raster_tools::{
-    Adjustment, EditStack, Filter, Framing, Kind, Op, Param, Rect, Step, auto_contrast, auto_tone,
-    catalog, create_step, suggest_focus,
+    Adjustment, Combine, EditStack, Filter, Framing, Kind, MaskPart, MaskShape, MaskSpec, Op,
+    Param, Rect, Step, auto_contrast, auto_tone, catalog, create_step, suggest_focus,
 };
 use tandem_core::{Asset, Command, LayerId, LayerKind, Props, Value, photo};
 
@@ -28,12 +28,13 @@ pub enum ImageOp {
     ResetAdjustments,
 }
 
-/// What a filter starts with when the catalog's own default would change nothing.
+/// What a filter or adjustment starts with when the catalog's own default would change nothing.
 fn starting_settings(filter: &str) -> serde_json::Value {
     match filter {
         "vignette" => json!({ "amount": -40 }),
         "shadows_highlights" => json!({ "shadows": 30 }),
         "clarity" => json!({ "amount": 30 }),
+        "gradient_map" => json!({ "stops": [[0.0, [30, 20, 70]], [1.0, [255, 226, 190]]] }),
         _ => serde_json::Value::Null,
     }
 }
@@ -74,6 +75,25 @@ pub fn with_setting(step: &Step, name: &str, value: serde_json::Value) -> Option
     })
 }
 
+/// The selected part of one picture, in the picture's own pixels, so it covers the
+/// same things in every format.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Area {
+    pub layer: LayerId,
+    pub mask: Arc<MaskSpec>,
+}
+
+/// What a drag with the selection tool draws.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AreaShape {
+    #[default]
+    Rectangle,
+    Ellipse,
+    Lasso,
+    /// Click: everything of a similar colour joined to that point.
+    Wand,
+}
+
 /// The degrees past the nearest quarter turn, -45..=45.
 pub fn straighten_of(angle: f32) -> f32 {
     angle - (angle / 90.0).round() * 90.0
@@ -89,13 +109,13 @@ fn same_tool(a: &Op, b: &Op) -> bool {
 }
 
 /// The edit that the panel's control for `op` changes: the first of that tool that
-/// applies to the whole picture.
-pub fn panel_step<'a>(edits: &'a EditStack, op: &Op) -> Option<&'a Step> {
+/// applies to `area`, or to the whole picture when nothing is selected.
+pub fn panel_step<'a>(edits: &'a EditStack, op: &Op, area: Option<&MaskSpec>) -> Option<&'a Step> {
     edits
         .steps
         .iter()
         .map(Arc::as_ref)
-        .find(|s| s.mask.is_none() && same_tool(&s.op, op))
+        .find(|s| s.mask.as_ref() == area && same_tool(&s.op, op))
 }
 
 fn turned(mut framing: Framing, mut focus: [f32; 2], clockwise: bool) -> (Framing, [f32; 2]) {
@@ -139,7 +159,8 @@ impl Editor {
     /// which is what a control does when it is back at its neutral value.
     pub fn set_adjustment(&mut self, tool: &Op, value: Option<Op>) {
         for (id, props, _) in self.selected_images() {
-            let existing = panel_step(&props.edits, tool);
+            let area = self.area_of(id).cloned();
+            let existing = panel_step(&props.edits, tool, area.as_ref());
             match (existing, &value) {
                 (Some(old), Some(op)) => {
                     let step = Step {
@@ -159,7 +180,10 @@ impl Editor {
                 (None, Some(op)) => {
                     self.run(Command::AddEdit {
                         id,
-                        step: Box::new(Step::new(op.clone())),
+                        step: Box::new(Step {
+                            mask: area,
+                            ..Step::new(op.clone())
+                        }),
                     });
                 }
                 (None, None) => {}
@@ -167,7 +191,8 @@ impl Editor {
         }
     }
 
-    /// Puts a filter from the catalog on top of every selected picture's edits.
+    /// Puts a filter or adjustment from the catalog on top of every selected picture's
+    /// edits. An adjustment that is already there is left to be edited instead.
     pub fn add_filter(&mut self, filter: &str) {
         let Ok(step) = create_step(filter, &starting_settings(filter)) else {
             return;
@@ -177,10 +202,109 @@ impl Editor {
             self.say("Select a picture first.");
             return;
         }
-        self.run_step(images.into_iter().map(|(id, ..)| Command::AddEdit {
+        // Filters stack; an adjustment already applied to the same part is shown instead.
+        let mut missing = Vec::new();
+        for (id, props, _) in images {
+            let existing = matches!(step.op, Op::Adjust(_))
+                .then(|| panel_step(&props.edits, &step.op, self.area_of(id)))
+                .flatten();
+            match existing {
+                Some(found) => self.reveal = Some(found.id),
+                None => missing.push(id),
+            }
+        }
+        if missing.is_empty() {
+            return;
+        }
+        let commands: Vec<_> = missing
+            .into_iter()
+            .map(|id| Command::AddEdit {
+                id,
+                step: Box::new(Step {
+                    mask: self.area_of(id).cloned(),
+                    ..step.clone()
+                }),
+            })
+            .collect();
+        self.run_step(commands);
+    }
+
+    // ----- selections and masks ------------------------------------------
+
+    /// What is selected of picture `id`, while that layer is selected.
+    pub fn area_of(&self, id: LayerId) -> Option<&MaskSpec> {
+        self.area
+            .as_ref()
+            .filter(|a| a.layer == id && self.selection.contains(&id))
+            .map(|a| &*a.mask)
+    }
+
+    /// Adds a shape to what is selected of `id`, takes it away, or starts afresh.
+    pub fn select_area(&mut self, id: LayerId, shape: MaskShape, combine: Combine) {
+        let mut mask = match combine {
+            Combine::Replace => MaskSpec::default(),
+            _ => self.area_of(id).cloned().unwrap_or_default(),
+        };
+        mask.parts.push(MaskPart { combine, shape });
+        self.area = Some(Area {
+            layer: id,
+            mask: Arc::new(mask),
+        });
+    }
+
+    pub fn invert_area(&mut self) {
+        if let Some(area) = &mut self.area {
+            let mask = Arc::make_mut(&mut area.mask);
+            mask.invert = !mask.invert;
+        }
+    }
+
+    /// Hides everything outside the selection, without deleting it.
+    pub fn mask_to_area(&mut self) {
+        let Some(area) = self.area.take() else {
+            return;
+        };
+        self.run_step([Command::Set {
+            id: area.layer,
+            value: Value::Mask(Some(area.mask)),
+        }]);
+    }
+
+    pub fn set_mask(&mut self, id: LayerId, mask: Option<MaskSpec>) {
+        self.run(Command::Set {
             id,
-            step: Box::new(step.clone()),
-        }));
+            value: Value::Mask(mask.map(Arc::new)),
+        });
+    }
+
+    /// A mask that fades the selected pictures out towards the bottom or the top.
+    pub fn fade(&mut self, downwards: bool) {
+        let images = self.selected_images();
+        let format = self.active;
+        let commands: Vec<_> = images
+            .into_iter()
+            .filter_map(|(id, props, asset)| {
+                let rect = self.rect(id, format)?;
+                let at = |v| photo::source_point(&asset, &props, rect.w / rect.h, 0.5, v);
+                let (from, to) = if downwards {
+                    (at(0.5), at(1.0))
+                } else {
+                    (at(0.5), at(0.0))
+                };
+                let mask = MaskSpec {
+                    parts: vec![MaskPart {
+                        combine: Combine::Replace,
+                        shape: MaskShape::LinearGradient { from, to },
+                    }],
+                    ..MaskSpec::default()
+                };
+                Some(Command::Set {
+                    id,
+                    value: Value::Mask(Some(Arc::new(mask))),
+                })
+            })
+            .collect();
+        self.run_step(commands);
     }
 
     pub fn set_framing(&mut self, id: LayerId, framing: Framing) {
@@ -215,12 +339,12 @@ impl Editor {
         match op {
             ImageOp::BlackAndWhite => {
                 let tool = Op::Adjust(black_and_white());
-                let on = panel_step(&images[0].1.edits, &tool).is_some();
+                let on = panel_step(&images[0].1.edits, &tool, self.area_of(images[0].0)).is_some();
                 self.set_adjustment(&tool, (!on).then(|| tool.clone()));
             }
             ImageOp::Invert => {
                 let tool = Op::Adjust(Adjustment::Invert);
-                let on = panel_step(&images[0].1.edits, &tool).is_some();
+                let on = panel_step(&images[0].1.edits, &tool, self.area_of(images[0].0)).is_some();
                 self.set_adjustment(&tool, (!on).then(|| tool.clone()));
             }
             _ => {
@@ -426,5 +550,60 @@ mod tests {
         let stronger = with_setting(blur, "radius", json!(20.0)).unwrap();
         assert_eq!(settings(&stronger.op).unwrap().1[0].1, json!(20.0));
         assert!(with_setting(blur, "radius", json!(-1.0)).is_none());
+    }
+
+    #[test]
+    fn edits_made_with_a_selection_stay_inside_it() {
+        let (mut editor, id) = editor_with_photo();
+        let rect = MaskShape::Rect {
+            rect: Rect::new(0.0, 0.0, 4.0, 4.0),
+        };
+        editor.select_area(id, rect, Combine::Replace);
+        let area = editor.area_of(id).cloned().unwrap();
+        editor.add_filter("gaussian_blur");
+        let tool = Op::Adjust(Adjustment::Invert);
+        editor.set_adjustment(&tool, Some(tool.clone()));
+        let edits = props(&editor, id).edits;
+        assert_eq!(edits.steps.len(), 2);
+        assert!(edits.steps.iter().all(|s| s.mask.as_ref() == Some(&area)));
+        // The panel's controls act on the selection's own edits, not the picture's.
+        assert!(panel_step(&edits, &tool, None).is_none());
+        assert!(panel_step(&edits, &tool, Some(&area)).is_some());
+
+        editor.mask_to_area();
+        assert_eq!(editor.area, None);
+        assert_eq!(props(&editor, id).mask.as_deref(), Some(&area));
+        editor.undo();
+        assert_eq!(props(&editor, id).mask, None);
+        editor.fade(true);
+        assert!(props(&editor, id).mask.is_some());
+    }
+
+    #[test]
+    fn an_adjustment_is_added_once_and_filters_stack() {
+        let (mut editor, id) = editor_with_photo();
+        editor.add_filter("curves");
+        editor.add_filter("curves");
+        editor.commit();
+        assert_eq!(props(&editor, id).edits.steps.len(), 1);
+        assert_eq!(editor.reveal, Some(props(&editor, id).edits.steps[0].id));
+        editor.add_filter("gaussian_blur");
+        editor.add_filter("gaussian_blur");
+        assert_eq!(props(&editor, id).edits.steps.len(), 3);
+        // Every adjustment the menus offer can be added.
+        for tool in [
+            "levels",
+            "color_balance",
+            "photo_filter",
+            "channel_mixer",
+            "gradient_map",
+            "black_and_white",
+            "posterize",
+            "threshold",
+        ] {
+            let before = props(&editor, id).edits.steps.len();
+            editor.add_filter(tool);
+            assert_eq!(props(&editor, id).edits.steps.len(), before + 1, "{tool}");
+        }
     }
 }

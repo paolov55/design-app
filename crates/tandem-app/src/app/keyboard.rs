@@ -75,6 +75,8 @@ impl TandemApp {
                 (command, Key::Num3, Action::Hide),
                 (command_shift, Key::L, Action::Lock),
                 (command, Key::Num2, Action::Lock),
+                (command, Key::L, Action::Filter("levels")),
+                (command, Key::M, Action::Filter("curves")),
                 (command_shift, Key::CloseBracket, Action::Front),
                 (command_shift, Key::OpenBracket, Action::Back),
                 (command, Key::CloseBracket, Action::Forward),
@@ -229,6 +231,7 @@ impl TandemApp {
         for (k, tool) in [
             (Key::V, Tool::Move),
             (Key::C, Tool::Crop),
+            (Key::W, Tool::Area),
             (Key::A, Tool::Node),
             (Key::L, Tool::Line),
             (Key::K, Tool::Knife),
@@ -252,7 +255,9 @@ impl TandemApp {
             self.next_format(if shift { -1 } else { 1 });
         }
         if pressed(Key::Escape) {
-            if self.editor.tool == Tool::Move {
+            if self.editor.area.take().is_some() {
+                // First the selection inside the picture, then the rest.
+            } else if self.editor.tool == Tool::Move {
                 self.editor.selection.clear();
             } else {
                 self.editor.tool = Tool::Move;

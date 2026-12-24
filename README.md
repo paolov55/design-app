@@ -31,7 +31,8 @@ keeps its distance to the same edge in every format. **View > Layout grid** adds
 and rows that scale with each format.
 
 Ctrl+G groups layers. A click takes the whole group, a double-click (or Enter) goes into
-it and Ctrl+click reaches a layer directly. Grouping is the same in every format.
+it and Ctrl+click reaches a layer directly. A group aligns and distributes as one. Grouping
+is the same in every format.
 
 Unsaved work is copied aside every few seconds. If the app stops without closing,
 it offers that copy at the next start. Your own file is only written when you save.
@@ -45,6 +46,15 @@ the same picture to its own shape; **Position** chooses which part stays in view
 The **Filter** menu blurs, sharpens, adds noise and more. Each filter stays in the panel's
 list, where its settings and strength can be changed or switched off later. Layers have all
 of Photoshop's blend modes.
+
+**Levels** (**Ctrl+L**) and **Curves** (**Ctrl+M**) work over the picture's histogram. **More**, or
+Image → Adjustments, has colour balance, photo filter, channel mixer, gradient map, black and
+white, posterize and threshold.
+
+The selection tool (**W**) picks part of a picture with a rectangle, ellipse, lasso or magic
+wand. Adjustments and filters then apply only there, or the rest can be masked away. **Fade
+bottom** and **Fade top** make a picture fade out behind text. Masks stick to the picture, so
+they cover the same things in every format.
 
 ## AI assistant
 
@@ -70,7 +80,7 @@ Each change made by the AI is one undo step.
 | `packaging` | Windows installer and macOS disk image |
 | `crates/tandem-templates` | Starter designs, each laid out in five formats |
 | `crates/layout-adapt` | Lays a design out in another format (no UI, no app types) |
-| `crates/design-export` | PNG, JPG, WebP, PDF and SVG export of every format at once |
+| `crates/design-export` | PNG, JPG, WebP, PDF, SVG and layered PSD export of every format at once |
 | `crates/raster-tools` | Photo editing: framing, adjustments, filters, masks, retouching, layer effects |
 | `crates/design-import` | Reads SVG, PSD, PDF, Illustrator and image files made in other software |
 | `crates/tandem-import` | Turns those files into Tandem designs, with artboards as formats |

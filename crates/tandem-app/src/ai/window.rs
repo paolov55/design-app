@@ -6,6 +6,8 @@ use eframe::egui::{self, Align2, Key, Modifiers, RichText, vec2};
 use super::{Ai, Line};
 use crate::theme;
 
+const KEYS_PAGE: &str = "https://platform.claude.com/keys/api-keys";
+
 impl Ai {
     pub fn window(&mut self, ctx: &egui::Context) {
         if !self.open {
@@ -59,11 +61,16 @@ impl Ai {
     }
 
     fn key_entry(&mut self, ui: &mut egui::Ui) {
-        ui.label("To edit with prompts, paste your own Anthropic API key.");
+        ui.label("To edit by writing what you want, Tandem needs an Anthropic API key.");
+        ui.label("1. Open the keys page and sign in.");
+        ui.hyperlink_to("Get a key", KEYS_PAGE);
+        ui.label("2. Choose Create key and copy it.");
+        ui.label("3. Paste it here.");
         ui.label(
             RichText::new(
-                "It is kept in your system's password store, and usage is billed to your account. \
-                 Your prompts and pictures of the design are sent to Anthropic.",
+                "Use is billed to that account, separately from a claude.ai subscription. The \
+                 key is kept in your system's password store. Your prompts and pictures of the \
+                 design are sent to Anthropic.",
             )
             .small()
             .color(theme::DIM),
@@ -79,10 +86,8 @@ impl Ai {
             let key = self.key_field.clone();
             self.set_key(&key);
         }
-        for line in &self.lines {
-            if let Line::Problem(problem) = line {
-                ui.colored_label(theme::LOCAL, problem);
-            }
+        if let Some(problem) = &self.key_problem {
+            ui.colored_label(theme::LOCAL, problem);
         }
     }
 
@@ -220,18 +225,37 @@ impl Ai {
             );
             return;
         };
-        ui.label(format!("Listening on {}", connection.url));
-        if ui.button("Copy command for Claude Code").clicked() {
-            ui.ctx().copy_text(connection.claude_code.clone());
+        let add = ui.button("Add to Claude Desktop").clicked();
+        match &self.desktop_note {
+            Some(Ok(())) => {
+                ui.label(
+                    "Added. Quit Claude Desktop completely, open it again and ask it to change \
+                     your design. Each time you open Tandem, turn on Allow AI connections.",
+                );
+            }
+            Some(Err(problem)) => {
+                ui.colored_label(theme::LOCAL, problem);
+            }
+            None => {}
         }
-        if ui.button("Copy settings for Claude Desktop").clicked() {
-            ui.ctx().copy_text(connection.claude_desktop.clone());
+        let mut new_token = false;
+        egui::CollapsingHeader::new("Other assistants").show(ui, |ui| {
+            ui.label(format!("Listening on {}", connection.url));
+            if ui.button("Copy command for Claude Code").clicked() {
+                ui.ctx().copy_text(connection.claude_code.clone());
+            }
+            if ui.button("Copy settings for Claude Desktop").clicked() {
+                ui.ctx().copy_text(connection.claude_desktop.clone());
+            }
+            new_token = ui
+                .button("New access token")
+                .on_hover_text("Assistants set up earlier can no longer connect")
+                .clicked();
+        });
+        if add {
+            self.add_to_claude_desktop();
         }
-        if ui
-            .button("New access token")
-            .on_hover_text("Assistants set up earlier can no longer connect")
-            .clicked()
-        {
+        if new_token {
             self.reset_token();
         }
     }

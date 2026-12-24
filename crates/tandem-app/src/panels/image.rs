@@ -1,9 +1,11 @@
 //! The inspector's controls for pictures: crop and transform, then adjustments.
 
+use std::sync::Arc;
+
 use eframe::egui::{self, RichText};
 use serde_json::json;
-use tandem_core::raster_tools::{Adjustment, Filter, Framing, Kind, Op, Step};
-use tandem_core::{Command, Prop, Props};
+use tandem_core::raster_tools::{Adjustment, Filter, Framing, Kind, MaskSpec, Op, Step};
+use tandem_core::{Asset, Command, LayerId, Prop, Props};
 
 use crate::editor::{Editor, Tool};
 use crate::image_edits::{
@@ -11,7 +13,19 @@ use crate::image_edits::{
 };
 use crate::theme;
 
+use super::tone::{adjustment_editor, has_editor};
 use super::*;
+
+/// Adjustments that have no slider of their own in the panel.
+pub(super) const MORE_ADJUSTMENTS: [(&str, &str); 7] = [
+    ("Color Balance", "color_balance"),
+    ("Photo Filter", "photo_filter"),
+    ("Channel Mixer", "channel_mixer"),
+    ("Gradient Map", "gradient_map"),
+    ("Black & White mix", "black_and_white"),
+    ("Posterize", "posterize"),
+    ("Threshold", "threshold"),
+];
 
 pub(super) fn image_section(
     ui: &mut egui::Ui,
@@ -21,9 +35,11 @@ pub(super) fn image_section(
     actions: &mut Vec<Action>,
 ) {
     let images = editor.selected_images();
-    let Some(id) = images.first().map(|i| i.0) else {
+    let Some((id, _, asset)) = images.into_iter().next() else {
         return;
     };
+
+    selection_section(ui, editor, id, props, overridden(Prop::Mask));
 
     ui.separator();
     subheading(
@@ -106,7 +122,25 @@ pub(super) fn image_section(
             actions.push(Action::Image(ImageOp::AutoContrast));
         }
     });
-    sliders(ui, editor, props);
+    ui.horizontal(|ui| {
+        for (label, tool, tip) in [
+            ("Levels", "levels", "Ctrl+L"),
+            ("Curves", "curves", "Ctrl+M"),
+        ] {
+            if ui.button(label).on_hover_text(tip).clicked() {
+                actions.push(Action::Filter(tool));
+            }
+        }
+        ui.menu_button("More", |ui| {
+            for (label, tool) in MORE_ADJUSTMENTS {
+                if ui.button(label).clicked() {
+                    actions.push(Action::Filter(tool));
+                    ui.close();
+                }
+            }
+        });
+    });
+    sliders(ui, editor, id, props);
     ui.horizontal(|ui| {
         for (label, tool, op) in [
             (
@@ -116,7 +150,7 @@ pub(super) fn image_section(
             ),
             ("Invert", Op::Adjust(Adjustment::Invert), ImageOp::Invert),
         ] {
-            let on = panel_step(&props.edits, &tool).is_some();
+            let on = panel_step(&props.edits, &tool, editor.area_of(id)).is_some();
             if ui.add(egui::Button::new(label).selected(on)).clicked() {
                 actions.push(Action::Image(op));
             }
@@ -130,7 +164,9 @@ pub(super) fn image_section(
         for step in &props.edits.steps {
             ui.horizontal(|ui| {
                 let mut enabled = step.enabled;
-                if ui.checkbox(&mut enabled, edit_name(&step.op)).changed() {
+                let part = if step.mask.is_some() { " (part)" } else { "" };
+                let name = format!("{}{part}", edit_name(&step.op));
+                if ui.checkbox(&mut enabled, name).changed() {
                     let mut changed = (**step).clone();
                     changed.enabled = enabled;
                     editor.run(Command::UpdateEdit {
@@ -142,13 +178,20 @@ pub(super) fn image_section(
                     editor.run(Command::RemoveEdit { id, step: step.id });
                 }
             });
-            if matches!(step.op, Op::Filter(_)) {
-                // Open for the filter that was just added.
+            let own = matches!(&step.op, Op::Adjust(a) if has_editor(a));
+            if own || settings(&step.op).is_some() {
+                // Open for what was just added from a menu, not for what a slider above made.
+                let open = newest == Some(step.id) && (own || matches!(step.op, Op::Filter(_)));
+                let reveal = editor.reveal == Some(step.id);
+                if reveal {
+                    editor.reveal = None;
+                }
                 egui::CollapsingHeader::new("Settings")
                     .id_salt(("edit", step.id))
-                    .default_open(newest == Some(step.id))
+                    .default_open(open)
+                    .open(reveal.then_some(true))
                     .show(ui, |ui| {
-                        if let Some(changed) = edit_settings(ui, step) {
+                        if let Some(changed) = edit_settings(ui, &asset, step) {
                             editor.run(Command::UpdateEdit {
                                 id,
                                 step: Box::new(changed),
@@ -163,10 +206,99 @@ pub(super) fn image_section(
     }
 }
 
-/// The controls of one edit. Returns the step as changed, if it was.
-fn edit_settings(ui: &mut egui::Ui, step: &Step) -> Option<Step> {
+/// What can be done with the selection, and the layer's mask.
+fn selection_section(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    id: LayerId,
+    props: &Props,
+    overridden: bool,
+) {
+    ui.separator();
+    subheading(ui, "Selection and mask", overridden);
+    if editor.area_of(id).is_some() {
+        ui.label(RichText::new("Adjustments and filters apply inside the selection.").small());
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .button("Mask to selection")
+                .on_hover_text("Hide the rest of the picture, without deleting it")
+                .clicked()
+            {
+                editor.mask_to_area();
+            }
+            if ui.button("Invert selection").clicked() {
+                editor.invert_area();
+            }
+            if ui.button("Deselect").on_hover_text("Esc").clicked() {
+                editor.area = None;
+            }
+        });
+    } else if ui.button("Select part…").on_hover_text("W").clicked() {
+        editor.tool = Tool::Area;
+    }
+    ui.horizontal(|ui| {
+        if ui.button("Fade bottom").clicked() {
+            editor.fade(true);
+        }
+        if ui.button("Fade top").clicked() {
+            editor.fade(false);
+        }
+    });
+    let Some(mask) = props.mask.as_deref() else {
+        return;
+    };
     let mut changed = None;
-    let settings = settings(&step.op).map(|s| s.1).unwrap_or_default();
+    let mut feather = mask.feather;
+    let slider = egui::Slider::new(&mut feather, 0.0..=300.0)
+        .text("Feather")
+        .logarithmic(true)
+        .max_decimals(0);
+    if ui.add(slider).changed() {
+        changed = Some(MaskSpec {
+            feather,
+            ..mask.clone()
+        });
+    }
+    let mut density = mask.density * 100.0;
+    let slider = egui::Slider::new(&mut density, 0.0..=100.0)
+        .text("Mask strength")
+        .suffix("%")
+        .max_decimals(0);
+    if ui.add(slider).changed() {
+        changed = Some(MaskSpec {
+            density: density / 100.0,
+            ..mask.clone()
+        });
+    }
+    let mut invert = mask.invert;
+    if ui.checkbox(&mut invert, "Invert mask").changed() {
+        changed = Some(MaskSpec {
+            invert,
+            ..mask.clone()
+        });
+    }
+    if let Some(mask) = changed {
+        editor.set_mask(id, Some(mask));
+    }
+    if ui.button("Remove mask").clicked() {
+        editor.set_mask(id, None);
+    }
+}
+
+/// The controls of one edit. Returns the step as changed, if it was.
+fn edit_settings(ui: &mut egui::Ui, asset: &Arc<Asset>, step: &Step) -> Option<Step> {
+    let mut changed = None;
+    let mut settings = settings(&step.op).map(|s| s.1).unwrap_or_default();
+    if let Op::Adjust(adjustment) = &step.op
+        && has_editor(adjustment)
+    {
+        let id = egui::Id::unique(("adjustment", step.id));
+        changed = adjustment_editor(ui, id, asset, adjustment).map(|a| Step {
+            op: Op::Adjust(a),
+            ..step.clone()
+        });
+        settings.clear();
+    }
     for (param, value) in settings {
         let new = match param.kind {
             Kind::Number { min, max, default } => {
@@ -207,7 +339,7 @@ fn edit_settings(ui: &mut egui::Ui, step: &Step) -> Option<Step> {
     if ui.add(slider).changed() {
         changed = Some(Step {
             opacity: opacity / 100.0,
-            ..step.clone()
+            ..changed.unwrap_or_else(|| step.clone())
         });
     }
     changed
@@ -236,8 +368,9 @@ fn slider(ui: &mut egui::Ui, label: &str, value: &mut f32, min: f32, max: f32) -
     response.changed()
 }
 
-fn sliders(ui: &mut egui::Ui, editor: &mut Editor, props: &Props) {
-    let current = |op: &Op| panel_step(&props.edits, op).map(|s| s.op.clone());
+fn sliders(ui: &mut egui::Ui, editor: &mut Editor, id: LayerId, props: &Props) {
+    let area = editor.area_of(id).cloned();
+    let current = |op: &Op| panel_step(&props.edits, op, area.as_ref()).map(|s| s.op.clone());
     let set = |editor: &mut Editor, op: Op, neutral: bool| {
         editor.set_adjustment(&op, (!neutral).then(|| op.clone()));
     };

@@ -724,10 +724,12 @@ impl Document {
             Scope::All => {
                 layer.shared.framing = plain.framing;
                 layer.shared.focus = plain.focus;
+                layer.shared.mask = None;
                 for (at, p) in &mut layer.placements {
                     if *at == format || p.overrides.asset.is_none() {
                         p.overrides.framing = None;
                         p.overrides.focus = None;
+                        p.overrides.mask = None;
                     }
                 }
             }
@@ -735,6 +737,7 @@ impl Document {
                 if let Some(p) = layer.placements.get_mut(&format) {
                     p.overrides.framing = Some(plain.framing);
                     p.overrides.focus = Some(plain.focus);
+                    p.overrides.mask = Some(None);
                 }
             }
         }

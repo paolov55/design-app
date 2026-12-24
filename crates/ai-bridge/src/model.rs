@@ -2,6 +2,7 @@
 //! the app converts its own types into these.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
@@ -260,6 +261,73 @@ impl StylePatch {
     }
 }
 
+/// Changes to how a photo looks and which part of it shows. Only what is given
+/// changes. Numbers are the values of the app's sliders: 0 takes an adjustment away.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct PhotoPatch {
+    /// First remove every adjustment, filter and crop.
+    pub reset: bool,
+    /// -100 to 100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brightness: Option<f32>,
+    /// -100 to 100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contrast: Option<f32>,
+    /// In stops, -5 to 5.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exposure: Option<f32>,
+    /// -100 to 100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saturation: Option<f32>,
+    /// Like saturation, but mostly for dull colours. -100 to 100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vibrance: Option<f32>,
+    /// Cooler below 0, warmer above. -100 to 100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f32>,
+    /// Greener below 0, more magenta above. -100 to 100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tint: Option<f32>,
+    /// Turns every colour around the colour wheel, -180 to 180.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hue: Option<f32>,
+    /// 0 to 100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sharpen: Option<f32>,
+    /// Gaussian blur radius in pixels of the picture, 0 to 250.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blur: Option<f32>,
+    /// Darker corners below 0, lighter above. -100 to 100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vignette: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub black_and_white: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invert: Option<bool>,
+    /// Levels a tilted horizon: degrees clockwise, -45 to 45.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub straighten: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flip_horizontal: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flip_vertical: Option<bool>,
+    /// [left, top, width, height] as fractions (0 to 1) of the picture as
+    /// view_picture shows it. A layer of another shape shows as much of this as fits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crop: Option<[f32; 4]>,
+    /// The point, as fractions across and down, that stays in view when a
+    /// format's box cannot show the whole picture.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub focus: Option<[f32; 2]>,
+    /// Put `focus` on what looks like the subject.
+    pub focus_on_subject: bool,
+    /// Any other adjustment or filter of the app, by the id list_app_commands shows
+    /// under `photo_filters`, such as {"pixelate": {"size": 12}}. null removes one.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub filters: BTreeMap<String, Option<serde_json::Map<String, serde_json::Value>>>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LayerKind {
@@ -354,6 +422,32 @@ pub struct FormatInfo {
     pub background: Color,
 }
 
+/// A ruler guide and where it falls.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GuideInfo {
+    pub id: u64,
+    /// A vertical guide has a position along x, a horizontal one along y.
+    pub vertical: bool,
+    /// One entry per format that shows the guide.
+    pub positions: Vec<GuidePosition>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GuidePosition {
+    pub format: FormatId,
+    /// Pixels of the format.
+    pub at: f32,
+}
+
+/// The layout grid, in design units (pixels of a 1080 px wide format).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GridInfo {
+    pub columns: u32,
+    pub rows: u32,
+    pub gutter: f32,
+    pub margin: f32,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     /// Goes up with every change to the document.
@@ -369,6 +463,10 @@ pub struct Snapshot {
     pub redo_label: Option<String>,
     #[serde(default)]
     pub pictures: Vec<PictureInfo>,
+    #[serde(default)]
+    pub guides: Vec<GuideInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<GridInfo>,
 }
 
 impl Snapshot {
