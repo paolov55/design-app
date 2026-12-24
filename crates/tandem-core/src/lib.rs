@@ -23,6 +23,7 @@ pub mod repeat;
 pub mod scale;
 pub mod text;
 pub mod textpath;
+pub mod trace;
 
 pub use align::{AlignTo, AlignX, AlignY, Alignment};
 pub use asset::Asset;
@@ -41,4 +42,5 @@ pub use raster_tools;
 pub use repeat::Pattern;
 pub use text::TextEngine;
 /// The vector library, for building paths to put in `Props::outline`.
+pub use trace::Trace;
 pub use vector_tools;
