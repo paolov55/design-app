@@ -14,7 +14,7 @@ use crate::paint::{Painter, View};
 use crate::shapes::{self, Frame, affine, gradient_of, local};
 use crate::styles;
 use crate::text::{Block, along, gradient_over, has_family, holds_all_styles, split_styles};
-use tandem_core::raster_tools::{Adjustment, EditStack, Step};
+use tandem_core::raster_tools::{Adjustment, EditStack, Filter, Step};
 
 /// Largest side of an image the app accepts.
 const MAX_SIDE: u32 = 12_000;
@@ -647,6 +647,9 @@ impl Converter<'_> {
         inherited: &Inherited,
         out: &mut Vec<Item>,
     ) {
+        if layer.blur > 0.0 && !matches!(layer.kind, di::LayerKind::Adjustment(_)) {
+            return self.blurred_picture(layer, area, inherited, out);
+        }
         if layer.style.as_ref().is_some_and(|s| !styles::stays_live(s))
             && !matches!(layer.kind, di::LayerKind::Group(_))
         {
@@ -1044,6 +1047,66 @@ impl Converter<'_> {
         item.props.effects = Vec::new();
         item.rect = local(rect, area);
         item.image = Some(Arc::new(png));
+        out.push(item);
+    }
+
+    /// A blurred layer: a picture of it, with room around for the blur, which
+    /// is a filter on the picture and stays adjustable.
+    fn blurred_picture(
+        &mut self,
+        layer: &di::Layer,
+        area: di::Rect,
+        inherited: &Inherited,
+        out: &mut Vec<Item>,
+    ) {
+        let mut alone = layer.clone();
+        alone.visible = true;
+        alone.opacity = 1.0;
+        alone.blend_mode = di::BlendMode::Normal;
+        alone.clipped = false;
+        alone.style = None;
+        alone.blur = 0.0;
+        for cut in inherited.cuts.iter().rev() {
+            alone = wrap(alone, cut);
+        }
+        // A clip or mask cuts the blurred drawing, so then the blur has to be
+        // part of the picture.
+        let cut = layer.clip.is_some() || layer.mask.is_some() || !inherited.cuts.is_empty();
+        let grown = |r: di::Rect, by: f64| {
+            di::Rect::new(r.x - by, r.y - by, r.width + 2.0 * by, r.height + 2.0 * by)
+        };
+        let pad = (3.0 * layer.blur).ceil() + 2.0;
+        // Not only the artboard: what is past its edge blurs into it.
+        let whole = grown(layer.bounds.unwrap_or(area), pad);
+        let Some((_, tight)) = self
+            .draw(std::slice::from_ref(&alone), whole)
+            .and_then(|(pixmap, origin)| trim(&pixmap, origin))
+        else {
+            return;
+        };
+        if cut {
+            alone.blur = layer.blur;
+        }
+        let room = grown(tight, pad);
+        let picture = self
+            .draw(&[alone], room)
+            .and_then(|(pixmap, origin)| Some((pixmap.encode_png().ok()?, pixmap, origin)));
+        let Some((png, pixmap, (x, y))) = picture else {
+            return;
+        };
+        let rect = di::Rect::new(x, y, pixmap.width().into(), pixmap.height().into());
+        self.notes.add(
+            "Blurred layers became pictures, with a blur you can still change",
+            &layer.name,
+        );
+        let mut item = self.item(layer, inherited, LayerKind::Image);
+        item.rect = local(rect, area);
+        item.image = Some(Arc::new(png));
+        if !cut {
+            item.props.edits.push(Step::from(Filter::GaussianBlur {
+                radius: layer.blur as f32,
+            }));
+        }
         out.push(item);
     }
 

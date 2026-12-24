@@ -86,6 +86,9 @@ data! {
         /// Shadows, glows and the other layer styles. `opacity` fades them
         /// along with the layer. Without them it is `None`.
         pub style: Option<LayerStyle>,
+        /// A blur of the layer itself, as a standard deviation in document
+        /// pixels; 0 for none.
+        pub blur: f64,
         pub kind: LayerKind,
     }
 }

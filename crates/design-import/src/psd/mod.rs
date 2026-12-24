@@ -503,6 +503,7 @@ fn blank_layer(id: u32, name: String) -> Layer {
         bounds: None,
         mask: None,
         soft_mask: None,
+        blur: 0.0,
         clip: None,
         preview: None,
         style: None,
