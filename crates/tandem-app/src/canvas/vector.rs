@@ -50,6 +50,11 @@ pub(super) enum Gesture {
         format: FormatId,
         start: Pos2,
     },
+    /// The eraser rubbing out parts of shapes.
+    Erase {
+        format: FormatId,
+        points: Vec<Point>,
+    },
     /// A Gradient tool drag.
     Gradient {
         format: FormatId,
@@ -123,6 +128,18 @@ impl Canvas {
             Tool::Pen => self.pen_press(editor, pos, modifiers),
             Tool::Node => self.node_press(editor, pos, modifiers),
             Tool::ShapeBuilder => self.build_press(editor, pos),
+            Tool::Eraser => {
+                // A stroke may start outside the format, to cut in from there.
+                let format = self
+                    .format_at(&editor.doc, pos)
+                    .map_or(editor.active, |(format, ..)| format);
+                editor.active = format;
+                self.vector.gesture = Gesture::Erase {
+                    format,
+                    points: vec![self.point_in(&editor.doc, format, pos)],
+                };
+                self.drag = Drag::Vector;
+            }
             Tool::Gradient => {
                 if editor.selection.is_empty() {
                     editor.say("Select a layer, then drag across it.");
@@ -275,7 +292,9 @@ impl Canvas {
             Gesture::Anchors { start, keep } => {
                 self.anchor_marquee(editor, *start, keep, pos);
             }
-            Gesture::Pencil { format, points } | Gesture::Knife { format, points } => {
+            Gesture::Pencil { format, points }
+            | Gesture::Knife { format, points }
+            | Gesture::Erase { format, points } => {
                 let p = self.point_in(&editor.doc, *format, pos);
                 let step = f64::from(1.0 / self.zoom);
                 if points.last().is_none_or(|last| last.distance(p) >= step) {
@@ -320,6 +339,11 @@ impl Canvas {
                     editor.add_path(&path, Props::default());
                     editor.tool = Tool::Move;
                 }
+            }
+            Gesture::Erase { format, points } => {
+                editor.active = format;
+                let points = points.iter().map(|p| (p.x as f32, p.y as f32));
+                editor.erase_shapes(points.collect());
             }
             // Applied as it was dragged.
             Gesture::Gradient { format, start } => {
@@ -510,6 +534,20 @@ impl Canvas {
                         .map(|p| self.point_on_screen(board, *p))
                         .collect();
                     painter.add(egui::Shape::line(line, Stroke::new(1.5, accent)));
+                }
+            }
+            Gesture::Erase { format, points } => {
+                if let Some(board) = self.board(&editor.doc, *format) {
+                    let line: Vec<Pos2> = points
+                        .iter()
+                        .map(|p| self.point_on_screen(board, *p))
+                        .collect();
+                    let radius = editor.brush.size * self.zoom / 2.0;
+                    let tint = Color32::from_white_alpha(90);
+                    for &end in [line.first(), line.last()].into_iter().flatten() {
+                        painter.circle_filled(end, radius, tint);
+                    }
+                    painter.add(egui::Shape::line(line, Stroke::new(radius * 2.0, tint)));
                 }
             }
             Gesture::Gradient { start, .. } => {
@@ -800,5 +838,22 @@ mod tests {
         assert_eq!(w.editor.selection, [w.editor.doc.layers[0].id]);
         w.editor.undo();
         assert_eq!(w.editor.doc.layers.len(), 2);
+    }
+
+    #[test]
+    fn the_eraser_takes_a_piece_out_of_a_selected_shape() {
+        let mut w = Window::new(Tool::Rect);
+        w.drag((200.0, 300.0), (600.0, 700.0));
+        w.editor.commit();
+        let id = w.editor.selection[0];
+        w.editor.tool = Tool::Eraser;
+        w.editor.brush.size = 60.0;
+        w.time += 1.0;
+        w.drag((400.0, 250.0), (400.0, 750.0));
+        let feed = w.editor.doc.formats[0].id;
+        let left = w.editor.doc.outline_in(id, feed).unwrap();
+        assert!(!left.contains(Point::new(400.0, 500.0)));
+        assert!(left.contains(Point::new(250.0, 500.0)));
+        assert_eq!(w.editor.selection, [id]);
     }
 }
