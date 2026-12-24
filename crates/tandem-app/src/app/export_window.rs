@@ -550,7 +550,7 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
             ui.horizontal(|ui| {
                 ui.label("TIFF print resolution");
                 ui.add(
-                    egui::DragValue::new(&mut o.tiff_dpi)
+                    crate::sums::drag(&mut o.tiff_dpi)
                         .range(36.0..=1200.0)
                         .suffix(" DPI"),
                 );
@@ -565,7 +565,7 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
                 ui.checkbox(&mut o.limit_size, "Keep each file under");
                 ui.add_enabled(
                     o.limit_size,
-                    egui::DragValue::new(&mut o.limit_kb)
+                    crate::sums::drag(&mut o.limit_kb)
                         .range(10..=100_000)
                         .suffix(" KB"),
                 );
@@ -628,7 +628,7 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
         ui.horizontal(|ui| {
             ui.label("Resolution");
             ui.add(
-                egui::DragValue::new(&mut o.pdf_dpi)
+                crate::sums::drag(&mut o.pdf_dpi)
                     .range(36.0..=1200.0)
                     .suffix(" DPI"),
             );
@@ -636,7 +636,7 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
         ui.horizontal(|ui| {
             ui.label("Bleed");
             ui.add(
-                egui::DragValue::new(&mut o.pdf_bleed_mm)
+                crate::sums::drag(&mut o.pdf_bleed_mm)
                     .range(0.0..=25.0)
                     .speed(0.1)
                     .suffix(" mm"),
@@ -758,7 +758,7 @@ fn carousel(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &
         ui.checkbox(&mut o.slides, "Cut into carousel slides");
         ui.add_enabled(
             o.slides,
-            egui::DragValue::new(&mut o.slide_width)
+            crate::sums::drag(&mut o.slide_width)
                 .range(16..=10_000)
                 .suffix(" px wide"),
         );

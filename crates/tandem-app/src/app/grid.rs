@@ -49,14 +49,14 @@ impl TandemApp {
                     for (label, value) in [("Columns", &mut grid.columns), ("Rows", &mut grid.rows)]
                     {
                         ui.label(label);
-                        ui.add(egui::DragValue::new(value).range(0..=GRID_LIMIT));
+                        ui.add(crate::sums::drag(value).range(0..=GRID_LIMIT));
                         ui.end_row();
                     }
                     for (label, value) in
                         [("Gutter", &mut grid.gutter), ("Margin", &mut grid.margin)]
                     {
                         ui.label(label);
-                        ui.add(egui::DragValue::new(value).range(0.0..=500.0).suffix(" px"));
+                        ui.add(crate::sums::drag(value).range(0.0..=500.0).suffix(" px"));
                         ui.end_row();
                     }
                 });

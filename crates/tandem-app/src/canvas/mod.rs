@@ -462,6 +462,9 @@ impl Canvas {
             Drag::Move { moved: true, .. } => CursorIcon::Move,
             _ if self.space_held || editor.tool == Tool::Hand => CursorIcon::Grab,
             _ if hover.is_some_and(|p| self.on_corner_dot(editor, p)) => CursorIcon::Grab,
+            _ if ui.input(|i| i.modifiers.command) && pointer::borrows_move(editor.tool) => {
+                CursorIcon::Move
+            }
             _ => match editor.tool {
                 Tool::Move => match hover.and_then(|p| self.handle_at(editor, p)) {
                     Some(handle) => {

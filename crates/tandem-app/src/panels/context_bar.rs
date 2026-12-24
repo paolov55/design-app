@@ -205,7 +205,7 @@ fn area_settings(ui: &mut egui::Ui, editor: &mut Editor) {
     }
     if editor.area_shape == AreaShape::Wand {
         ui.add(
-            egui::DragValue::new(&mut editor.tolerance)
+            crate::sums::drag(&mut editor.tolerance)
                 .range(0..=255)
                 .prefix("Tolerance  "),
         );
@@ -241,11 +241,14 @@ fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
         || tool == Tool::Eraser && !editor.reshapable_selection().is_empty();
     let copies = editor.copies();
     let brush = &mut editor.brush;
-    if tool == Tool::Brush {
-        ui.color_edit_button_srgb(&mut brush.color);
-    }
-    if tool == Tool::BlobBrush {
-        ui.color_edit_button_srgb(&mut brush.blob);
+    let paint = match tool {
+        Tool::Brush => Some(&mut brush.color),
+        Tool::BlobBrush => Some(&mut brush.blob),
+        _ => None,
+    };
+    if let Some(paint) = paint {
+        ui.color_edit_button_srgb(paint)
+            .on_hover_text("Alt+click on the canvas picks a colour");
     }
     number(ui, "Size", &mut brush.size, 1.0..=2000.0, 1.0, "");
     if shapes {
@@ -281,7 +284,7 @@ fn shape_settings(ui: &mut egui::Ui, editor: &mut Editor) {
     let shape = &mut editor.shape;
     let count = |ui: &mut egui::Ui, label: &str, value: &mut u32| {
         ui.add(
-            egui::DragValue::new(value)
+            crate::sums::drag(value)
                 .range(3..=60)
                 .speed(0.1)
                 .prefix(format!("{label}  ")),
@@ -311,7 +314,7 @@ fn number(
     suffix: &str,
 ) -> bool {
     ui.add(
-        egui::DragValue::new(value)
+        crate::sums::drag(value)
             .range(range)
             .speed(speed)
             .max_decimals(1)

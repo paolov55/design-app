@@ -10,6 +10,7 @@ mod image_edits;
 mod panels;
 mod sample;
 mod selection;
+mod sums;
 mod theme;
 
 use std::path::PathBuf;
