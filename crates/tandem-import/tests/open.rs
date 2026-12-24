@@ -584,7 +584,7 @@ fn a_gradient_mask_fades_what_it_covers() {
 }
 
 #[test]
-fn text_of_mixed_styles_becomes_a_layer_for_each() {
+fn text_of_mixed_sizes_becomes_a_layer_for_each() {
     use design_import::{LayerKind as Kind, TextAlign, TextFrame, TextRun, TextStyle};
     let mut source = import(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">
@@ -601,7 +601,8 @@ fn text_of_mixed_styles_becomes_a_layer_for_each() {
     let Kind::Text(text) = &mut source.layers[0].kind else {
         panic!("not text");
     };
-    // A big line, then two small ones with a word in another color.
+    // A big line, then two small ones with a word in another color, which
+    // their layer keeps as a word style.
     text.content = "SALE\nends friday\nfree delivery".into();
     text.frame = TextFrame::Point;
     text.align = TextAlign::Center;
@@ -638,17 +639,21 @@ fn text_of_mixed_styles_becomes_a_layer_for_each() {
         got,
         [
             ("SALE".to_string(), 200.0, 0),
-            ("ends".to_string(), 50.0, 0),
-            ("friday".to_string(), 50.0, 255),
-            ("free delivery".to_string(), 50.0, 0),
+            ("ends friday\nfree delivery".to_string(), 50.0, 0),
         ]
     );
+    let runs = doc.layers[1].props(format).runs;
+    assert_eq!(runs.len(), 1);
+    assert_eq!((runs[0].start, runs[0].end), (5, 11));
+    assert_eq!(runs[0].fill, Some([255, 255, 255, 255]));
     let rect = |i: usize| doc.layers[i].placements[&format].rect;
-    // The colored word follows the one before it on the same line.
-    assert_eq!(rect(1).y, rect(2).y);
-    assert!(rect(2).x > rect(1).x + 80.0, "{:?} {:?}", rect(1), rect(2));
-    // Lines keep their own spacing: 1.2 times the size of each.
-    assert!((rect(3).y - rect(2).y - 60.0).abs() < 1.0);
+    // Lines keep their own spacing: the small ones start below the big one.
+    assert!(
+        (rect(1).y - rect(0).y - 240.0).abs() < 100.0,
+        "{:?} {:?}",
+        rect(0),
+        rect(1)
+    );
 }
 
 #[test]
@@ -745,4 +750,60 @@ fn underline_and_strikethrough_are_kept() {
     assert_eq!(got, [(false, true), (true, false)]);
     let notes: Vec<_> = opened.notes.iter().map(|n| &n.message).collect();
     assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
+fn words_of_another_weight_or_colour_stay_in_one_layer() {
+    use design_import::{LayerKind as Kind, TextRun, TextStyle};
+    let mut source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">
+            <text x="100" y="500" font-family="Inter" font-size="80">x</text>
+        </svg>"##,
+    );
+    let Kind::Text(text) = &mut source.layers[0].kind else {
+        panic!("not text");
+    };
+    let style = |weight, strikethrough, color| TextStyle {
+        font_family: "Inter".into(),
+        size: 80.0,
+        weight,
+        strikethrough,
+        color: Some(color),
+        ..TextStyle::default()
+    };
+    let black = design_import::Color::BLACK;
+    let white = design_import::Color::WHITE;
+    // Windows line ends count as one character in the app.
+    text.content = "Só de 99\r\npor apenas 49".into();
+    let at = |word: &str| text.content.find(word).expect("there");
+    let (old, new) = (at("de 99"), at("49"));
+    text.runs = [
+        (0, old, style(400, false, black)),
+        (old, old + 5, style(400, true, black)),
+        (old + 5, new, style(400, false, black)),
+        (new, new + 2, style(700, false, white)),
+    ]
+    .map(|(start, end, style)| TextRun { start, end, style })
+    .into();
+
+    let mut engine = TextEngine::bundled_only();
+    let opened = convert_document(&source, "x", &mut engine).unwrap();
+    assert!(opened.notes.is_empty());
+    let doc = opened.document;
+    assert_eq!(doc.layers.len(), 1);
+    let props = doc.layers[0].props(doc.formats[0].id);
+    assert_eq!(props.text, "Só de 99\npor apenas 49");
+    assert!(!props.bold && !props.strikethrough);
+    let got: Vec<_> = props
+        .runs
+        .iter()
+        .map(|r| (r.start, r.end, r.bold, r.strikethrough, r.fill.is_some()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (3, 8, None, Some(true), false),
+            (20, 22, Some(true), None, true),
+        ]
+    );
 }
