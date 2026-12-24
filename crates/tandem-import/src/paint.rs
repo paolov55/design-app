@@ -321,8 +321,15 @@ impl Painter<'_> {
                         anti_alias: true,
                         ..Default::default()
                     };
+                    // A line on one side of the edge is one twice as wide
+                    // with the other half cut away.
+                    let width = if stroke.align == di::StrokeAlign::Center {
+                        stroke.width
+                    } else {
+                        stroke.width * 2.0
+                    };
                     let line = sk::Stroke {
-                        width: stroke.width as f32,
+                        width: width as f32,
                         miter_limit: stroke.miter_limit as f32,
                         line_cap: match stroke.cap {
                             di::LineCap::Butt => sk::LineCap::Butt,
@@ -339,7 +346,41 @@ impl Painter<'_> {
                             stroke.dash_offset as f32,
                         ),
                     };
-                    out.stroke_path(&path, &paint, &line, place, None);
+                    let keep = match stroke.align {
+                        di::StrokeAlign::Center => {
+                            out.stroke_path(&path, &paint, &line, place, None);
+                            return;
+                        }
+                        di::StrokeAlign::Inside => sk::BlendMode::DestinationIn,
+                        di::StrokeAlign::Outside => sk::BlendMode::DestinationOut,
+                    };
+                    let (w, h) = (out.width(), out.height());
+                    let (Some(mut ring), Some(mut inside)) =
+                        (sk::Pixmap::new(w, h), sk::Pixmap::new(w, h))
+                    else {
+                        return;
+                    };
+                    ring.stroke_path(&path, &paint, &line, place, None);
+                    let mut solid = sk::Paint {
+                        anti_alias: true,
+                        ..Default::default()
+                    };
+                    solid.set_color(sk::Color::BLACK);
+                    inside.fill_path(&path, &solid, rule(shape.fill_rule), place, None);
+                    let cut = sk::PixmapPaint {
+                        blend_mode: keep,
+                        ..Default::default()
+                    };
+                    let still = sk::Transform::identity();
+                    ring.draw_pixmap(0, 0, inside.as_ref(), &cut, still, None);
+                    out.draw_pixmap(
+                        0,
+                        0,
+                        ring.as_ref(),
+                        &sk::PixmapPaint::default(),
+                        still,
+                        None,
+                    );
                 }
             }
             di::LayerKind::Text(text) => {

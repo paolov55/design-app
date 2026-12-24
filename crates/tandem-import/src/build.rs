@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use tandem_core::vector_tools::{Path, Point};
 use tandem_core::{
     Asset, Command, Document, FormatId, LayerId, LayerKind, Prop, Scope, Target, Value,
 };
@@ -71,7 +72,8 @@ fn same_layer(a: &Item, b: &Item) -> bool {
     match a.kind {
         LayerKind::Text => a.props.text.trim() == b.props.text.trim(),
         LayerKind::Image => named || a.image == b.image,
-        LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path => named,
+        LayerKind::Rect | LayerKind::Ellipse => named,
+        LayerKind::Path => named || same_outline(&a.props.outline, &b.props.outline),
     }
 }
 
@@ -119,6 +121,15 @@ pub(crate) fn clips_hold(boards: &[Board]) -> bool {
 struct Builder {
     doc: Document,
     formats: Vec<FormatId>,
+    /// The layers of each group of the source file.
+    groups: Vec<SourceGroup>,
+}
+
+struct SourceGroup {
+    /// The ids of the groups from the outermost down to this one.
+    path: Vec<u32>,
+    name: String,
+    layers: Vec<LayerId>,
 }
 
 /// The item's picture, ready for the document.
@@ -149,23 +160,27 @@ impl Builder {
         let Some(scale) = layer.placements.get(&format).map(|p| p.scale) else {
             return Ok(());
         };
-        let shown = layer.props(format);
         let mut wanted = item.props.clone();
         // Lengths are stored in design units.
         wanted.font_size /= scale;
         wanted.stroke_width /= scale;
         wanted.corner_radius /= scale;
+        wanted.line.dash /= scale;
+        wanted.line.gap /= scale;
         for prop in Prop::ALL {
             // The picture is set when the layer is made; hiding comes last.
             if matches!(prop, Prop::Asset | Prop::Visible) {
                 continue;
             }
             let value = wanted.get(*prop);
-            if !close(&value, &shown.get(*prop)) {
+            // Read each time: setting a plain color also clears a gradient.
+            let shown = self.doc.layer(id).map(|l| l.props(format).get(*prop));
+            if shown.is_some_and(|shown| !close(&value, &shown)) {
                 self.run(format, scope, Command::Set { id, value })?;
             }
         }
-        if wanted.visible != shown.visible {
+        let visible = self.doc.layer(id).map(|l| l.props(format).visible);
+        if visible != Some(wanted.visible) {
             let value = Value::Visible(wanted.visible);
             self.run(format, scope, Command::Set { id, value })?;
         }
@@ -198,12 +213,29 @@ impl Builder {
         } else {
             Scope::Format
         };
+        // Turned first for every format, then each artboard sets its own.
+        if item.rotation != 0.0 {
+            let degrees = item.rotation;
+            let turn = Command::SetRotation { id, degrees };
+            self.run(format, Scope::All, turn)?;
+        }
         if item.clipped {
             let ids = vec![id];
             let clip = Command::SetClipped { ids, clipped: true };
             self.run(format, Scope::All, clip)?;
         }
         self.match_item(id, format, scope, item)?;
+        for depth in 1..=item.groups.len() {
+            let path: Vec<u32> = item.groups[..depth].iter().map(|g| g.0).collect();
+            match self.groups.iter_mut().find(|g| g.path == path) {
+                Some(group) => group.layers.push(id),
+                None => self.groups.push(SourceGroup {
+                    path,
+                    name: item.groups[depth - 1].1.clone(),
+                    layers: vec![id],
+                }),
+            }
+        }
         if item.locked {
             self.run(format, Scope::All, Command::SetLocked { id, locked: true })?;
         }
@@ -227,7 +259,40 @@ impl Builder {
             {
                 self.run(format, Scope::Format, Command::ReplaceImage { id, asset })?;
             }
+            if other.rotation != item.rotation {
+                let degrees = other.rotation;
+                self.run(format, Scope::Format, Command::SetRotation { id, degrees })?;
+            }
             self.match_item(id, format, Scope::Format, other)?;
+        }
+        Ok(())
+    }
+
+    /// Makes the source file's groups, innermost first. A group of one layer
+    /// is just a wrapper, and one whose layers ended up apart in the shared
+    /// stack is left out, since grouping would change what covers what.
+    fn group(&mut self) -> Result<(), String> {
+        let mut groups = std::mem::take(&mut self.groups);
+        groups.sort_by_key(|g| std::cmp::Reverse(g.path.len()));
+        let format = self.formats[0];
+        let mut made: Vec<Vec<LayerId>> = Vec::new();
+        for group in groups {
+            let at: Vec<usize> = group
+                .layers
+                .iter()
+                .filter_map(|id| self.doc.layers.iter().position(|l| l.id == *id))
+                .collect();
+            let (Some(low), Some(high)) = (at.iter().min(), at.iter().max()) else {
+                continue;
+            };
+            if at.len() < 2 || high - low + 1 != at.len() || made.contains(&group.layers) {
+                continue;
+            }
+            let ids = group.layers.clone();
+            let id = self.run(format, Scope::All, Command::Group { ids })?;
+            let name = group.name;
+            self.run(format, Scope::All, Command::RenameGroup { id, name })?;
+            made.push(group.layers);
         }
         Ok(())
     }
@@ -239,8 +304,32 @@ fn close(a: &Value, b: &Value) -> bool {
         | (Value::StrokeWidth(a), Value::StrokeWidth(b))
         | (Value::CornerRadius(a), Value::CornerRadius(b))
         | (Value::LineHeight(a), Value::LineHeight(b)) => (a - b).abs() < 0.05,
+        (Value::Outline(a), Value::Outline(b)) => same_outline(a, b),
         _ => a == b,
     }
+}
+
+/// The same path in unit boxes, give or take rounding.
+fn same_outline(a: &Option<Path>, b: &Option<Path>) -> bool {
+    let (Some(a), Some(b)) = (a, b) else {
+        return a.is_none() && b.is_none();
+    };
+    let near = |a: Point, b: Point| (a.x - b.x).abs() < 1e-3 && (a.y - b.y).abs() < 1e-3;
+    let handle = |a: Option<Point>, b: Option<Point>| match (a, b) {
+        (Some(a), Some(b)) => near(a, b),
+        (a, b) => a.is_none() && b.is_none(),
+    };
+    a.fill_rule == b.fill_rule
+        && a.subpaths.len() == b.subpaths.len()
+        && a.subpaths.iter().zip(&b.subpaths).all(|(a, b)| {
+            a.closed == b.closed
+                && a.anchors.len() == b.anchors.len()
+                && a.anchors.iter().zip(&b.anchors).all(|(a, b)| {
+                    near(a.pos, b.pos)
+                        && handle(a.handle_in, b.handle_in)
+                        && handle(a.handle_out, b.handle_out)
+                })
+        })
 }
 
 pub(crate) fn document(mut boards: Vec<Board>) -> Result<Document, String> {
@@ -268,9 +357,14 @@ pub(crate) fn document(mut boards: Vec<Board>) -> Result<Document, String> {
     if formats.is_empty() {
         return Err("There is nothing to open in this file.".into());
     }
-    let mut builder = Builder { doc, formats };
+    let mut builder = Builder {
+        doc,
+        formats,
+        groups: Vec::new(),
+    };
     for shared in merge(&mut boards) {
         builder.add(&shared)?;
     }
+    builder.group()?;
     Ok(builder.doc)
 }

@@ -442,6 +442,19 @@ data! {
         pub miter_limit: f64,
         pub dash: Vec<f64>,
         pub dash_offset: f64,
+        /// Where the width sits across the outline.
+        #[cfg_attr(feature = "serde", serde(default))]
+        pub align: StrokeAlign,
+    }
+}
+
+data! {
+    #[derive(Copy, Default, Eq)]
+    pub enum StrokeAlign {
+        #[default]
+        Center,
+        Inside,
+        Outside,
     }
 }
 
