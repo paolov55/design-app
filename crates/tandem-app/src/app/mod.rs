@@ -220,7 +220,13 @@ impl eframe::App for TandemApp {
             .exact_size(40.0)
             .frame(bar(theme::PANEL))
             .show(root, |ui| {
-                panels::context_bar(ui, &mut self.editor, &mut self.icons, &mut actions);
+                panels::context_bar(
+                    ui,
+                    &mut self.editor,
+                    &mut self.icons,
+                    &mut self.panels,
+                    &mut actions,
+                );
             });
         egui::Panel::bottom("status")
             .exact_size(28.0)
