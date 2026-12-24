@@ -122,6 +122,8 @@ pub enum Action {
     ShowAll,
     Group,
     Ungroup,
+    /// Keep the selected layers to use in other designs.
+    SaveToLibrary,
     ConvertToPath,
     Combine(BooleanOp),
     Reshape(PathOp),
@@ -206,6 +208,8 @@ pub struct PanelState {
     pub(super) recolour: Option<Recolour>,
     /// The saved colour being changed, and the design its drag started from.
     pub(super) swatch_drag: Option<(u64, Box<Document>)>,
+    /// The saved elements, read the first time they are asked for.
+    pub(super) library: inspector::Shelf,
 }
 
 pub(super) struct Recolour {
