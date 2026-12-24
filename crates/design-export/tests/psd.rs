@@ -4,10 +4,11 @@ mod common;
 
 use common::solid;
 use design_export::{
-    Artboard, ExportRequest, LayeredImage, Output, OutputSpec, PsdAlign, PsdBlend, PsdLayer,
-    PsdSettings, PsdText, Raster, export, to_psd,
+    Adjustment, Artboard, ExportRequest, LayeredImage, Output, OutputSpec, PsdAlign, PsdBlend,
+    PsdLayer, PsdMask, PsdSettings, PsdText, Raster, export, psd_can_adjust, to_psd,
 };
 use design_import::{BlendMode, ImportOptions, LayerKind, import_bytes};
+use raster_tools::LevelsChannel;
 
 fn layer(name: &str, pixels: Option<Raster>) -> PsdLayer {
     PsdLayer {
@@ -20,6 +21,8 @@ fn layer(name: &str, pixels: Option<Raster>) -> PsdLayer {
         visible: true,
         clipped: false,
         text: None,
+        adjustment: None,
+        mask: None,
     }
 }
 
@@ -197,4 +200,158 @@ fn text_comes_back_as_text_when_asked_for() {
     assert!((style.letter_spacing - 0.48).abs() < 1e-6);
     let color = style.color.unwrap();
     assert_eq!((color.r, color.g, color.b), (10, 20, 30));
+}
+
+#[test]
+fn adjustment_layers_come_back_with_their_settings_and_masks() {
+    let channel = |in_black, gamma| LevelsChannel {
+        in_black,
+        in_white: 240.0,
+        gamma,
+        out_black: 5.0,
+        out_white: 250.0,
+    };
+    let all = [
+        Adjustment::Invert,
+        Adjustment::BrightnessContrast {
+            brightness: -30.0,
+            contrast: 45.0,
+        },
+        Adjustment::Exposure {
+            exposure: 1.5,
+            offset: -0.125,
+            gamma: 0.75,
+        },
+        Adjustment::Levels {
+            rgb: channel(10.0, 1.25),
+            red: channel(20.0, 0.5),
+            green: channel(30.0, 2.0),
+            blue: channel(40.0, 1.0),
+        },
+        Adjustment::Curves {
+            rgb: vec![(0.0, 10.0), (128.0, 160.0), (255.0, 250.0)],
+            red: Vec::new(),
+            green: vec![(0.0, 0.0), (255.0, 200.0)],
+            blue: vec![(20.0, 0.0), (255.0, 255.0)],
+        },
+        Adjustment::HueSaturation {
+            hue: -40.0,
+            saturation: 25.0,
+            lightness: -10.0,
+            colorize: false,
+        },
+        Adjustment::HueSaturation {
+            hue: 40.0,
+            saturation: 60.0,
+            lightness: 5.0,
+            colorize: true,
+        },
+        Adjustment::Vibrance {
+            vibrance: 35.0,
+            saturation: -15.0,
+        },
+        Adjustment::ColorBalance {
+            shadows: [10.0, -20.0, 30.0],
+            midtones: [-40.0, 50.0, -60.0],
+            highlights: [70.0, -80.0, 90.0],
+            preserve_luminosity: false,
+        },
+        Adjustment::BlackAndWhite {
+            reds: 41.0,
+            yellows: 62.0,
+            greens: -13.0,
+            cyans: 64.0,
+            blues: 215.0,
+            magentas: 86.0,
+            tint: Some([200, 150, 100]),
+        },
+        Adjustment::PhotoFilter {
+            color: [236, 138, 0],
+            density: 35.0,
+            preserve_luminosity: true,
+        },
+        Adjustment::ChannelMixer {
+            red: [80.0, 30.0, -10.0, 5.0],
+            green: [0.0, 100.0, 0.0, -5.0],
+            blue: [10.0, -20.0, 110.0, 0.0],
+            monochrome: false,
+        },
+        Adjustment::ChannelMixer {
+            red: [40.0, 40.0, 20.0, 0.0],
+            green: [40.0, 40.0, 20.0, 0.0],
+            blue: [40.0, 40.0, 20.0, 0.0],
+            monochrome: true,
+        },
+        Adjustment::Posterize { levels: 5 },
+        Adjustment::Threshold { level: 99.0 },
+        Adjustment::GradientMap {
+            stops: vec![
+                (0.0, [10, 0, 60]),
+                (0.25, [200, 40, 90]),
+                (1.0, [255, 240, 200]),
+            ],
+            reverse: true,
+        },
+    ];
+    let mut image = sample([255, 255, 255, 255]);
+    image.layers.truncate(1);
+    for (i, adjustment) in all.iter().enumerate() {
+        assert!(psd_can_adjust(adjustment), "{adjustment:?}");
+        let mut added = layer(&format!("Adjustment {i}"), None);
+        added.adjustment = Some(adjustment.clone());
+        added.opacity = 0.6;
+        added.mask = Some(PsdMask {
+            left: 3,
+            top: 4,
+            width: 2,
+            height: 2,
+            values: vec![255, 128, 64, 0],
+        });
+        image.layers.push(added);
+    }
+    let psd = to_psd(&image, &PsdSettings::default()).unwrap();
+    let read = import_bytes(&psd.bytes, None, &ImportOptions::default()).unwrap();
+    assert_eq!(read.layers.len(), all.len() + 1);
+    for (got, want) in read.layers[1..].iter().zip(&all) {
+        let LayerKind::Adjustment(adjustment) = &got.kind else {
+            panic!("an adjustment layer for {want:?}, not {:?}", got.kind)
+        };
+        assert_eq!(adjustment, want);
+        assert!((got.opacity - 0.6).abs() < 0.01);
+        let mask = got.mask.as_ref().unwrap();
+        assert_eq!(mask.default_value, 0);
+        assert_eq!(mask.data, [255, 128, 64, 0]);
+        assert_eq!((mask.x, mask.y, mask.width, mask.height), (3, 4, 2, 2));
+    }
+}
+
+#[test]
+fn adjustments_photoshop_cannot_hold_are_refused() {
+    let none = [
+        Adjustment::Temperature {
+            temperature: 20.0,
+            tint: 0.0,
+        },
+        Adjustment::BrightnessContrast {
+            brightness: 0.0,
+            contrast: -80.0,
+        },
+        Adjustment::Curves {
+            rgb: vec![(128.0, 30.0)],
+            red: Vec::new(),
+            green: Vec::new(),
+            blue: Vec::new(),
+        },
+        Adjustment::Exposure {
+            exposure: f32::NAN,
+            offset: 0.0,
+            gamma: 1.0,
+        },
+    ];
+    for adjustment in none {
+        assert!(!psd_can_adjust(&adjustment), "{adjustment:?}");
+        let mut image = sample([255, 255, 255, 255]);
+        image.layers[0].adjustment = Some(adjustment);
+        assert!(to_psd(&image, &PsdSettings::default()).is_err());
+    }
 }

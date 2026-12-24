@@ -1267,6 +1267,7 @@ dependencies = [
  "libwebp-sys",
  "moxcms 0.9.3",
  "png",
+ "raster-tools",
  "ravif",
  "rgb",
  "rustybuzz",

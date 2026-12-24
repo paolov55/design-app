@@ -509,6 +509,37 @@ fn turned(
     }
 }
 
+/// How much of each pixel of `format` the adjustment layer `layer` changes,
+/// whether it is shown or not: its box and painted mask, 0 to 255, row by row
+/// over a picture of `width` by `height` at `scale`. Its opacity is not in it.
+pub fn adjustment_reach(
+    layer: &Layer,
+    format: FormatId,
+    text: &mut TextEngine,
+    width: u32,
+    height: u32,
+    scale: f32,
+) -> Vec<u8> {
+    let mut all = vec![0; width as usize * height as usize];
+    let Some(placement) = layer.placements.get(&format) else {
+        return all;
+    };
+    let props = layer.props(format);
+    let view = Transform::from_scale(scale, scale);
+    let view = turned(view, text, layer, format, placement);
+    let radius = props.corner_radius * placement.scale;
+    let reach = shape(layer.kind, placement.rect, radius)
+        .and_then(|path| adjustment::reach(&props, placement.rect, &path, view, width, height));
+    if let Some(reach) = reach {
+        let row = reach.amount.width as usize;
+        for (y, values) in reach.amount.data.chunks_exact(row).enumerate() {
+            let at = (reach.top as usize + y) * width as usize + reach.left as usize;
+            all[at..at + row].copy_from_slice(values);
+        }
+    }
+    all
+}
+
 /// A layer as `format` shows it, if it shows at all.
 fn shown(layer: &Layer, format: FormatId) -> Option<(Props, &Placement)> {
     let placement = layer.placements.get(&format)?;
