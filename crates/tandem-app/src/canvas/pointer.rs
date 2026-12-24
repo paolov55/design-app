@@ -219,6 +219,9 @@ impl Canvas {
         under: Option<(FormatId, f32, f32)>,
         modifiers: Modifiers,
     ) {
+        if modifiers.command && self.begin_distort(editor, pos) {
+            return;
+        }
         if let Some(handle) = self.handle_at(editor, pos)
             && let Some((id, _, shown)) = self.resizable(editor)
         {
@@ -532,6 +535,7 @@ impl Canvas {
                 editor.run(Command::SetRotation { id: *id, degrees });
             }
             Drag::Corner(corner) => self.update_corner(editor, corner, pos),
+            Drag::Distort(distort) => self.update_distort(editor, distort, pos),
             Drag::Measure => self.update_measure(&editor.doc, pos, modifiers),
             Drag::Marquee { start, keep } => {
                 let format = self

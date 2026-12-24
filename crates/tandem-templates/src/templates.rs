@@ -645,7 +645,7 @@ fn workshop() -> Template {
         background: paper,
         layers,
         // Two columns on the wide format: invitation left, agenda right.
-        tweaks: workshop_wide(),
+        tweaks: vec![],
     }
 }
 
@@ -677,40 +677,4 @@ fn quote_card() -> Template {
         ],
         tweaks: vec![],
     }
-}
-
-fn workshop_wide() -> Vec<Tweak> {
-    let mut out = vec![
-        at("link", "Button", 42.0, 340.0, 260.0, 64.0),
-        at("link", "Button text", 42.0, 357.0, 260.0, 0.0).size(22.0),
-        at("link", "Where", 42.0, 440.0, 380.0, 0.0),
-    ];
-    for i in 0..3 {
-        let y = 300.0 + i as f32 * 64.0;
-        let n = i + 1;
-        out.push(at("link", &format!("Slot {n} line"), 660.0, y, 490.0, 2.0));
-        out.push(
-            at(
-                "link",
-                &format!("Slot {n} time"),
-                660.0,
-                y + 16.0,
-                100.0,
-                0.0,
-            )
-            .size(30.0),
-        );
-        out.push(
-            at(
-                "link",
-                &format!("Slot {n} name"),
-                768.0,
-                y + 20.0,
-                382.0,
-                0.0,
-            )
-            .size(21.0),
-        );
-    }
-    out
 }

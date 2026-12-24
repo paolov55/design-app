@@ -15,6 +15,7 @@ use eframe::egui::{self, Color32, RichText, vec2};
 use tandem_core::render::render_format;
 use tandem_core::{Blend, Document, FormatId, TextEngine};
 
+use super::export_again::LastExport;
 use super::export_checks;
 use super::export_layers;
 use super::export_presets::{self, Presets};
@@ -461,33 +462,37 @@ fn preset_row(
     o: &mut ExportOptions,
 ) {
     section(ui, "PRESET");
-    let names: Vec<String> = presets.names().map(String::from).collect();
-    if !names.is_empty() {
-        ui.horizontal(|ui| {
-            let shown = row.picked.as_deref().unwrap_or("Choose…");
-            egui::ComboBox::from_id_salt("export-preset")
-                .width(220.0)
-                .selected_text(shown)
-                .show_ui(ui, |ui| {
-                    for name in &names {
-                        let on = row.picked.as_deref() == Some(name.as_str());
-                        if ui.selectable_label(on, name).clicked()
-                            && let Some(saved) = presets.options(name)
-                        {
-                            *o = saved;
-                            row.picked = Some(name.clone());
-                            row.name = name.clone();
-                        }
+    let names: Vec<String> = presets.offered().map(String::from).collect();
+    ui.horizontal(|ui| {
+        let shown = row.picked.as_deref().unwrap_or("Choose…");
+        egui::ComboBox::from_id_salt("export-preset")
+            .width(220.0)
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                for name in &names {
+                    let on = row.picked.as_deref() == Some(name.as_str());
+                    if ui.selectable_label(on, name).clicked()
+                        && let Some(saved) = presets.options(name, o)
+                    {
+                        *o = saved;
+                        row.picked = Some(name.clone());
+                        // Only one's own presets are there to be replaced.
+                        row.name = if presets.has(name) {
+                            name.clone()
+                        } else {
+                            String::new()
+                        };
                     }
-                });
-            if let Some(picked) = row.picked.clone()
-                && ui.button("Delete").clicked()
-            {
-                presets.remove(&picked);
-                row.picked = None;
-            }
-        });
-    }
+                }
+            });
+        if let Some(picked) = row.picked.clone()
+            && presets.has(&picked)
+            && ui.button("Delete").clicked()
+        {
+            presets.remove(&picked);
+            row.picked = None;
+        }
+    });
     ui.horizontal(|ui| {
         ui.add(
             egui::TextEdit::singleline(&mut row.name)
@@ -957,10 +962,10 @@ impl TandemApp {
     pub(super) fn export_preset(&mut self, ctx: &egui::Context, at: usize) {
         self.canvas.finish_text_editing(&mut self.editor);
         self.editor.commit();
-        let Some(name) = self.export_presets.names().nth(at).map(String::from) else {
+        let Some(name) = self.export_presets.offered().nth(at).map(String::from) else {
             return;
         };
-        let Some(mut options) = self.export_presets.options(&name) else {
+        let Some(mut options) = self.export_presets.options(&name, &self.export_options) else {
             return;
         };
         if !options.folder.as_ref().is_some_and(|f| f.is_dir()) {
@@ -976,11 +981,58 @@ impl TandemApp {
         window.preset.picked = Some(name);
         self.export_options = options;
         self.export_window = Some(window);
-        self.remember_export();
+        self.remember_export(&[]);
     }
 
-    /// Keeps the choices just exported with for the next run.
-    fn remember_export(&self) {
+    /// Runs the last export once more with what the design holds now: the same
+    /// choices and formats, into the same folder. Opens the window instead if
+    /// nothing was exported yet, or nothing is left to export.
+    pub(super) fn export_again(&mut self, ctx: &egui::Context) {
+        self.canvas.finish_text_editing(&mut self.editor);
+        self.editor.commit();
+        let Some(last) = &self.last_export else {
+            self.open_export(None);
+            return;
+        };
+        let mut options = last.options.clone();
+        let skipped = last.skipped_in(&self.editor.doc, self.editor.path.as_deref());
+        let mut doc = self.editor.doc.clone();
+        doc.formats.retain(|f| !skipped.contains(&f.id));
+        let request = options.request(&self.editor.stem());
+        if doc.formats.is_empty() || request.outputs.is_empty() {
+            self.open_export(None);
+            return;
+        }
+        // After a restart the folder is chosen as the window chooses it.
+        if options.folder.is_none() {
+            let beside = self.editor.path.as_ref().and_then(|p| p.parent());
+            options.folder = beside
+                .map(Path::to_path_buf)
+                .or_else(|| self.export_folder_before.clone());
+        }
+        if !options.folder.as_ref().is_some_and(|f| f.is_dir()) {
+            options.folder = pick_folder(None);
+        }
+        let Some(folder) = options.folder.clone() else {
+            return;
+        };
+        let mut window = ExportWindow::new(&self.editor.doc, None);
+        window.skipped.clone_from(&skipped);
+        window.stage = start_export(ctx, doc, request, folder);
+        self.export_options = options;
+        self.export_window = Some(window);
+        self.remember_export(&skipped);
+    }
+
+    /// Keeps the choices just exported with, to export again and for the next
+    /// run.
+    fn remember_export(&mut self, skipped: &[FormatId]) {
+        self.last_export = Some(LastExport::new(
+            &self.export_options,
+            &self.editor.doc,
+            self.editor.path.as_deref(),
+            skipped,
+        ));
         if let Some(path) = export_presets::last_path() {
             export_presets::remember(&path, &self.export_options);
         }
@@ -1213,7 +1265,7 @@ impl TandemApp {
                 let mut doc = self.editor.doc.clone();
                 doc.formats.retain(|f| !window.skipped.contains(&f.id));
                 window.stage = start_export(ctx, doc, self.export_options.request(&stem), folder);
-                self.remember_export();
+                self.remember_export(&window.skipped);
             }
         }
         if !close {

@@ -832,6 +832,21 @@ pub fn problems(
         .map(|l| ink(doc, text, l.id, format))
         .collect();
     let was: Vec<Rect> = layers.iter().map(|l| ink(doc, text, l.id, feed)).collect();
+    // A card of words alone uses both halves of a wide format.
+    let pictured = layers
+        .iter()
+        .any(|l| l.kind == LayerKind::Image && l.name != "Logo");
+    if w > 1.15 * h && !pictured {
+        let right = layers
+            .iter()
+            .zip(&now)
+            .filter(|(l, _)| l.kind == LayerKind::Text)
+            .map(|(_, r)| r.right())
+            .fold(0.0, f32::max);
+        if right < 0.65 * w {
+            out.push("half empty".into());
+        }
+    }
     for (i, l) in layers.iter().enumerate() {
         let (r, name) = (now[i], &l.name);
         let words = l.kind == LayerKind::Text;

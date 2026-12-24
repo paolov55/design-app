@@ -202,6 +202,8 @@ pub struct Editor {
     pub area_shape: AreaShape,
     /// How far from the clicked colour the magic wand reaches, 0 to 255.
     pub tolerance: u8,
+    /// Whether the magic wand keeps to what is joined to the click.
+    pub contiguous: bool,
     pub brush: BrushSettings,
     /// Where the clone stamp and healing brush copy from.
     pub clone_from: Option<CloneSource>,
@@ -257,6 +259,7 @@ impl Editor {
             area: None,
             area_shape: AreaShape::default(),
             tolerance: 32,
+            contiguous: true,
             brush: BrushSettings::default(),
             clone_from: None,
             copied: None,

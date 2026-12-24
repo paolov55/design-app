@@ -36,6 +36,7 @@ fn stretched(spec: &MaskSpec, width: f32, height: f32) -> MaskSpec {
             MaskShape::RadialGradient { center, radius, .. } => {
                 (*center, *radius) = (at(*center), *radius * sx);
             }
+            MaskShape::Nested { mask } => **mask = stretched(mask, width, height),
             MaskShape::Brush { stroke } => {
                 stroke.brush.size *= sx;
                 for p in &mut stroke.points {
