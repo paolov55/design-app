@@ -238,6 +238,12 @@ pub enum Command {
     SetBackground {
         color: Rgba,
     },
+    /// Replaces one colour wherever it is used: fills, lines, gradients and
+    /// backgrounds. Colours are compared without their opacity.
+    ReplaceColor {
+        from: Rgba,
+        to: Rgba,
+    },
     /// A ruler guide at `at` pixels of the target format. In `Scope::All`
     /// every format shows it.
     AddGuide {
@@ -612,6 +618,10 @@ impl Command {
             Command::ResizeFormat { id, width, height } => {
                 need_format(doc, *id)?;
                 doc.resize_format(*id, *width, *height);
+                Vec::new()
+            }
+            Command::ReplaceColor { from, to } => {
+                doc.replace_color(*from, *to, format, scope);
                 Vec::new()
             }
             Command::SetBackground { color } => {
