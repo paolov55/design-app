@@ -15,6 +15,7 @@ use eframe::egui::{self, Color32, RichText, vec2};
 use tandem_core::render::render_format;
 use tandem_core::{Blend, Document, FormatId, TextEngine};
 
+use super::export_checks;
 use super::export_layers;
 use super::export_presets::{self, Presets};
 use super::export_scene::SceneBuilder;
@@ -252,6 +253,9 @@ pub(super) struct ExportWindow {
     stage: Stage,
     preset: PresetRow,
     sizes: Sizes,
+    /// Things to look at, and the revision and formats they were found for.
+    checked: Option<(u64, Vec<FormatId>)>,
+    warnings: Vec<String>,
 }
 
 /// What the preset row of the window shows.
@@ -279,6 +283,8 @@ impl ExportWindow {
             stage: Stage::Choosing,
             preset: PresetRow::default(),
             sizes: Sizes::default(),
+            checked: None,
+            warnings: Vec::new(),
         }
     }
 }
@@ -710,6 +716,31 @@ fn limits(ui: &mut egui::Ui, doc: &Document, o: &ExportOptions) {
     );
 }
 
+/// The most warnings listed one by one.
+const WARNINGS_SHOWN: usize = 4;
+
+/// Roughly the room `warning_list` takes.
+fn warning_height(warnings: &[String]) -> f32 {
+    match warnings.len() {
+        0 => 0.0,
+        n => 30.0 + 18.0 * n.min(WARNINGS_SHOWN + 1) as f32,
+    }
+}
+
+/// Things worth a second look. They never stop an export.
+fn warning_list(ui: &mut egui::Ui, warnings: &[String]) {
+    if warnings.is_empty() {
+        return;
+    }
+    section(ui, "WORTH A SECOND LOOK");
+    for line in warnings.iter().take(WARNINGS_SHOWN) {
+        ui.label(RichText::new(line).size(11.0).color(theme::LOCAL));
+    }
+    if warnings.len() > WARNINGS_SHOWN {
+        dim(ui, format!("and {} more", warnings.len() - WARNINGS_SHOWN));
+    }
+}
+
 /// What a file in the list will weigh.
 fn file_size(ui: &mut egui::Ui, sizes: &Sizes, path: &str) {
     let Some(size) = sizes.of(path) else {
@@ -871,6 +902,12 @@ impl TandemApp {
         let stem = self.editor.stem();
         let doc = &self.editor.doc;
         let revision = self.editor.revision;
+        let checked = Some((revision, window.skipped.clone()));
+        if window.checked != checked {
+            window.warnings =
+                export_checks::warnings(&self.editor.doc, &window.skipped, &mut self.editor.text);
+            window.checked = checked;
+        }
         let chosen = &mut self.export_options;
         let presets = &mut self.export_presets;
         let modal = egui::Modal::new(egui::Id::unique("export")).show(ctx, |ui| {
@@ -931,10 +968,13 @@ impl TandemApp {
                                         Some(bytes) => format!(", {}", human_size(bytes)),
                                         None => String::new(),
                                     };
+                                    warning_list(ui, &window.warnings);
                                     section(ui, &format!("FILES ({count}{total})"));
                                     egui::ScrollArea::vertical()
                                         .id_salt("export-files")
-                                        .max_height(height - 130.0)
+                                        .max_height(
+                                            height - 130.0 - warning_height(&window.warnings),
+                                        )
                                         .show(ui, |ui| {
                                             for file in files {
                                                 ui.horizontal_wrapped(|ui| {
@@ -1002,7 +1042,10 @@ impl TandemApp {
                 Stage::Done(finished) => {
                     ui.set_width(560.0);
                     match finished {
-                        Ok(finished) => results(ui, finished),
+                        Ok(finished) => {
+                            results(ui, finished);
+                            warning_list(ui, &window.warnings);
+                        }
                         Err(why) => {
                             ui.label(RichText::new(why).color(DANGER));
                         }
