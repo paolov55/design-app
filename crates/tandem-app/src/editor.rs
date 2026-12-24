@@ -210,6 +210,8 @@ pub struct Editor {
     pub shape: ShapeSettings,
     /// The selected part of a picture, and how the next one is drawn.
     pub area: Option<Area>,
+    /// The part last let go of, for Reselect.
+    pub last_area: Option<Area>,
     pub area_shape: AreaShape,
     /// How far from the clicked colour the magic wand reaches, 0 to 255.
     pub tolerance: u8,
@@ -271,6 +273,7 @@ impl Editor {
             tool: Tool::Move,
             shape: ShapeSettings::default(),
             area: None,
+            last_area: None,
             area_shape: AreaShape::default(),
             tolerance: 32,
             contiguous: true,

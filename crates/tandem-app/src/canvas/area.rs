@@ -25,7 +25,7 @@ pub(super) struct Shade {
 impl Canvas {
     pub(super) fn begin_area(&mut self, editor: &mut Editor, pos: Pos2, modifiers: Modifiers) {
         let Some((format, id)) = self.picture_under(editor, pos) else {
-            editor.area = None;
+            editor.deselect_area();
             editor.say("Drag over a picture to select part of it.");
             return;
         };
@@ -104,7 +104,7 @@ impl Canvas {
         {
             // A click without dragging lets go of the selection.
             if combine == Combine::Replace {
-                editor.area = None;
+                editor.deselect_area();
             }
             return;
         }
