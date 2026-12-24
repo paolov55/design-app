@@ -718,8 +718,6 @@ impl Document {
         }
     }
 
-    /// Forgets the crop and position chosen for a picture that is being replaced.
-    /// Adjustments stay, and so does a format that shows a picture of its own.
     /// Adds a picture clipped to the shape at `index`, laid out like the shape
     /// in every format.
     pub(crate) fn fill_shape(&mut self, index: usize, asset: u64, name: Option<String>) -> LayerId {
@@ -757,6 +755,8 @@ impl Document {
         id
     }
 
+    /// Forgets the crop and position chosen for a picture that is being replaced.
+    /// Adjustments stay, and so does a format that shows a picture of its own.
     pub(crate) fn reset_framing(&mut self, id: LayerId, format: FormatId, scope: Scope) {
         let Some(layer) = self.layer_mut(id) else {
             return;
