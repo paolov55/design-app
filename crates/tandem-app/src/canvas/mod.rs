@@ -72,6 +72,8 @@ pub(super) enum Drag {
         duplicated: bool,
         /// A plain click on one layer of a multiple selection selects it alone.
         click_selects: Option<LayerId>,
+        /// The drag began on the pixel selection, so only that part moves.
+        lift: bool,
     },
     Resize {
         format: FormatId,

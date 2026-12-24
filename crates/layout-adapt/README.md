@@ -66,6 +66,7 @@ overrides.record(&presets::instagram_story(), element, story.placement(&element.
 | Logo at top or bottom, corner badge, fine print | Stays pinned |
 | Ornament bleeding off the canvas | Keeps its distance to the nearest edge |
 | Has constraints | Follows them |
+| A picture squeezed to fit a shorter format | Narrows as well once it would be 1.6 times as thin as designed, so it is not left as a strip |
 | Everything else | Flows: restacked in one column, or split into picture and copy on landscape canvases; text rewraps and shrinks, picture frames flex |
 
 `cargo run -p layout-adapt --example preview -- out` writes SVG sheets of two sample designs in

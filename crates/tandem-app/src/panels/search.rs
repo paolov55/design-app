@@ -1,0 +1,336 @@
+//! Finding a command by name, including the name Photoshop or Illustrator
+//! gives it.
+
+use eframe::egui::{self, Align2, Key, Modifiers, RichText, vec2};
+
+use crate::canvas::Canvas;
+use crate::editor::{Align, Editor, Tool};
+use crate::theme;
+
+use super::menu::{Command, commands};
+use super::*;
+
+/// The open search: what is typed and which result is marked.
+#[derive(Default)]
+pub struct Search {
+    query: String,
+    at: usize,
+}
+
+/// What a line of the results does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Found {
+    Run(Action),
+    Tool(Tool),
+}
+
+/// How the search ended.
+pub enum Outcome {
+    Stay,
+    Close,
+    Pick(Found),
+}
+
+/// Other names for commands and tools, mostly Adobe's. Keyed by ours.
+const ALSO: &[(&str, &str)] = &[
+    ("Move", "selection tool"),
+    ("Edit points", "direct selection tool anchor"),
+    ("Format", "artboard"),
+    (
+        "Select part of a picture",
+        "marquee lasso magic wand object selection",
+    ),
+    ("Healing", "spot healing remove tool"),
+    ("Clone stamp", "rubber stamp"),
+    ("Measure", "ruler tool"),
+    ("Hand", "pan"),
+    ("Crop image", "crop tool"),
+    ("Text", "type tool"),
+    ("Place image", "import place embedded"),
+    (
+        "Place image or design…",
+        "import open as layer place embedded",
+    ),
+    (
+        "Export all formats…",
+        "export as save for web export for screens",
+    ),
+    ("PNG…", "quick export"),
+    ("Copy format as picture", "copy merged"),
+    ("Paste in place", "paste on top"),
+    ("Duplicate", "copy layer layer via copy"),
+    ("Deselect", "select none"),
+    ("Create outlines", "type outlines convert to shape"),
+    ("Convert to path", "expand appearance convert to curves"),
+    ("Unite", "merge shapes combine shapes union boolean"),
+    ("Subtract front", "minus front boolean difference"),
+    ("Intersect", "boolean"),
+    ("Exclude overlap", "boolean xor"),
+    ("Colours", "live trace vectorize"),
+    ("Black and white", "live trace vectorize"),
+    ("Put text on path", "type on a path"),
+    ("Bring forward", "arrange order"),
+    ("Send backward", "arrange order"),
+    ("Bring to front", "arrange order"),
+    ("Send to back", "arrange order"),
+    ("Group", "group layers"),
+    ("Lock or unlock", "lock layer"),
+    ("Hide or show", "visibility"),
+    ("Black & White", "desaturate grayscale greyscale"),
+    ("Invert", "negative"),
+    ("Auto tone", "auto levels"),
+    ("Remove background", "cut out select subject"),
+    ("Levels", "tonal range"),
+    ("Hue/Saturation", "colorize recolor"),
+    ("Actual size", "100% actual pixels zoom"),
+    ("Fit all formats", "zoom to fit on screen"),
+    ("Fit selection", "zoom to selection"),
+    ("Outline view", "wireframe preview mode"),
+    ("Show or hide panels", "hide interface"),
+    ("Keyboard shortcuts", "hotkeys keys"),
+    ("AI assistant", "generative prompt firefly"),
+    ("Open sample", "example demo"),
+];
+
+fn also(name: &str) -> &'static str {
+    ALSO.iter().find(|a| a.0 == name).map_or("", |a| a.1)
+}
+
+const ALIGN: [(&str, Align); 6] = [
+    ("Align left", Align::Left),
+    ("Align horizontal centres", Align::HCenter),
+    ("Align right", Align::Right),
+    ("Align top", Align::Top),
+    ("Align vertical centres", Align::VCenter),
+    ("Align bottom", Align::Bottom),
+];
+
+struct Line {
+    place: String,
+    name: String,
+    keys: String,
+    enabled: bool,
+    found: Found,
+}
+
+/// Everything that can be searched: the menus as they are now, the tools and
+/// the align buttons.
+fn everything(commands: Vec<Command>, selected: bool) -> Vec<Line> {
+    let mut lines: Vec<Line> = commands
+        .into_iter()
+        .map(|c| Line {
+            place: c.menu,
+            name: c.name,
+            keys: c.keys,
+            enabled: c.enabled,
+            found: Found::Run(c.action),
+        })
+        .collect();
+    lines.extend(tool_rail::tools().map(|(tool, name, keys)| Line {
+        place: "Tool".into(),
+        name: name.into(),
+        keys: keys.into(),
+        enabled: true,
+        found: Found::Tool(tool),
+    }));
+    lines.extend(ALIGN.map(|(name, how)| Line {
+        place: "Align".into(),
+        name: name.into(),
+        keys: String::new(),
+        enabled: selected,
+        found: Found::Run(Action::Align(how)),
+    }));
+    lines
+}
+
+/// The lines that hold every word typed, the closest first.
+fn matching(lines: Vec<Line>, query: &str) -> Vec<Line> {
+    let query = query.trim().to_lowercase();
+    let mut ranked: Vec<_> = lines
+        .into_iter()
+        .filter_map(|line| {
+            let name = line.name.to_lowercase();
+            let other = also(&line.name);
+            let all = format!("{} {name} {other}", line.place.to_lowercase());
+            if !query.split_whitespace().all(|word| all.contains(word)) {
+                return None;
+            }
+            let rank = if name.starts_with(&query) {
+                0
+            } else if name.contains(&query) {
+                1
+            } else if other.contains(&query) {
+                2
+            } else {
+                3
+            };
+            let rank = if query.is_empty() { 0 } else { rank };
+            Some(((rank, !line.enabled && !query.is_empty()), line))
+        })
+        .collect();
+    ranked.sort_by_key(|r| r.0);
+    ranked.into_iter().map(|r| r.1).collect()
+}
+
+pub fn command_search(
+    ctx: &egui::Context,
+    search: &mut Search,
+    editor: &Editor,
+    canvas: &Canvas,
+    presets: &[&str],
+    recent: &[std::path::PathBuf],
+) -> Outcome {
+    let area = egui::Modal::default_area(egui::Id::unique("command-search"))
+        .anchor(Align2::CENTER_TOP, vec2(0.0, 72.0));
+    let modal = egui::Modal::new(egui::Id::unique("command-search"))
+        .area(area)
+        .show(ctx, |ui| {
+            ui.set_width(460.0);
+            let selected = !editor.selection.is_empty();
+            let listed = commands(ui, editor, canvas, presets, recent);
+            let lines = matching(everything(listed, selected), &search.query);
+            // Before the text field, which would move its caret with these.
+            let (down, up, enter) = ui.input_mut(|i| {
+                let mut pressed = |k| i.consume_key(Modifiers::NONE, k);
+                (
+                    pressed(Key::ArrowDown),
+                    pressed(Key::ArrowUp),
+                    pressed(Key::Enter),
+                )
+            });
+            let field = egui::TextEdit::singleline(&mut search.query)
+                .hint_text("Search tools and commands")
+                .desired_width(f32::INFINITY);
+            let response = ui.add(field);
+            response.request_focus();
+            if response.changed() {
+                search.at = 0;
+            }
+            let last = lines.len().saturating_sub(1);
+            search.at = (search.at + usize::from(down)).saturating_sub(usize::from(up));
+            search.at = search.at.min(last);
+
+            let mut picked = lines
+                .get(search.at)
+                .filter(|l| enter && l.enabled)
+                .map(|l| l.found);
+            let height = (ctx.content_rect().height() - 220.0).clamp(120.0, 420.0);
+            egui::ScrollArea::vertical()
+                .max_height(height)
+                .min_scrolled_height(height)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    for (at, line) in lines.iter().enumerate() {
+                        let row = row(ui, line, at == search.at);
+                        if at == search.at && (down || up) {
+                            row.scroll_to_me(None);
+                        }
+                        if row.clicked() && line.enabled {
+                            picked = Some(line.found);
+                        }
+                    }
+                    if lines.is_empty() {
+                        ui.label(RichText::new("Nothing has that name.").color(theme::DIM));
+                    }
+                });
+            picked
+        });
+    match modal.inner {
+        Some(found) => Outcome::Pick(found),
+        None if modal.should_close() => Outcome::Close,
+        None => Outcome::Stay,
+    }
+}
+
+/// One result: its name, where it lives, and its keys.
+fn row(ui: &mut egui::Ui, line: &Line, marked: bool) -> egui::Response {
+    let size = vec2(ui.available_width(), 28.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    if marked || response.hovered() {
+        ui.painter().rect_filled(rect, 4.0, theme::ROW_ACTIVE);
+    }
+    let color = if line.enabled {
+        theme::TEXT
+    } else {
+        theme::DIM
+    };
+    let font = egui::FontId::proportional(12.5);
+    let name = ui.painter().text(
+        rect.left_center() + vec2(8.0, 0.0),
+        Align2::LEFT_CENTER,
+        &line.name,
+        font,
+        color,
+    );
+    let small = egui::FontId::proportional(11.0);
+    ui.painter().text(
+        name.right_center() + vec2(10.0, 0.0),
+        Align2::LEFT_CENTER,
+        &line.place,
+        small.clone(),
+        theme::DIM,
+    );
+    let command = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
+    ui.painter().text(
+        rect.right_center() - vec2(8.0, 0.0),
+        Align2::RIGHT_CENTER,
+        line.keys.replace("Ctrl", command),
+        small,
+        theme::DIM,
+    );
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tandem_core::{Document, TextEngine};
+
+    fn lines() -> Vec<Line> {
+        let editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let canvas = Canvas::default();
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let mut listed = Vec::new();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            listed = commands(ui, &editor, &canvas, &[], &[]);
+        });
+        output.textures_delta.clear();
+        everything(listed, false)
+    }
+
+    fn first(query: &str) -> (String, String) {
+        let line = matching(lines(), query).swap_remove(0);
+        (line.place, line.name)
+    }
+
+    #[test]
+    fn menus_submenus_and_tools_are_found_by_either_name() {
+        let found = |place: &str, name: &str| (place.to_string(), name.to_string());
+        assert_eq!(first("unite"), found("Object › Pathfinder", "Unite"));
+        // With no picture picked, what can be used now comes first.
+        let layer = "Image › New adjustment layer";
+        assert_eq!(first("desaturate"), found(layer, "Black & White"));
+        assert_eq!(first("artboard"), found("Tool", "Format"));
+        assert_eq!(first("direct sel"), found("Tool", "Edit points"));
+        assert_eq!(first("gauss"), found("Filter › Blur", "Gaussian Blur"));
+        assert!(matching(lines(), "qqqq").is_empty());
+        // What needs a selection is listed all the same, greyed.
+        assert!(!matching(lines(), "align left")[0].enabled);
+    }
+
+    #[test]
+    fn every_other_name_belongs_to_something() {
+        let lines = lines();
+        // These need something selected to show under this name.
+        let conditional = ["Create outlines", "PNG…"];
+        for (name, _) in ALSO {
+            let there = lines.iter().any(|l| l.name == *name);
+            assert!(there || conditional.contains(name), "{name}");
+        }
+    }
+}

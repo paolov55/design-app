@@ -116,6 +116,12 @@ const SLOTS: &[&[Entry]] = &[
 /// How long a press takes to open the other tools of a button, in seconds.
 const HOLD: f64 = 0.3;
 
+/// Every tool with its name and keys, for the command search.
+pub(super) fn tools() -> impl Iterator<Item = (Tool, &'static str, &'static str)> {
+    let entries = SLOTS.iter().flat_map(|slot| slot.iter());
+    entries.map(|e| (e.tool, e.name, e.keys))
+}
+
 fn keys(entry: &Entry) -> String {
     if cfg!(target_os = "macos") {
         entry.keys.replace("Ctrl", "Cmd")

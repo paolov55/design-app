@@ -395,7 +395,11 @@ impl Canvas {
             painter.text(
                 pos2(self.area.center().x, self.area.bottom() - 24.0),
                 Align2::CENTER_CENTER,
-                "Press R, O or T to draw, drop an image on a format, or try File > New from template.",
+                if cfg!(target_os = "macos") {
+                    "Press R, O or T to draw, drop an image on a format, or press Cmd+K to find anything."
+                } else {
+                    "Press R, O or T to draw, drop an image on a format, or press Ctrl+K to find anything."
+                },
                 FontId::proportional(12.0),
                 theme::DIM,
             );

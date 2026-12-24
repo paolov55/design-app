@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use raster_tools::EditStack;
 use tiny_skia::Pixmap;
 
-use super::{CACHE, Cache, Key, Want, source_of};
+use super::{CACHE, Cache, Key, Want, source_id};
 use crate::asset::Asset;
 
 /// How long a new edit is waited for before an older picture is shown instead,
@@ -158,7 +158,7 @@ fn collect(cache: &mut Cache) {
             }
         });
         if let Some(pixels) = done.pixels {
-            let source = source_of(&done.asset).0;
+            let source = source_id(&done.asset);
             cache.insert(Key::new(source, &done.want), pixels);
         }
     }
@@ -169,7 +169,7 @@ fn collect(cache: &mut Cache) {
 pub(super) fn picture(asset: &Arc<Asset>, want: Want) -> Option<Arc<Pixmap>> {
     CACHE.with_borrow_mut(|cache| {
         collect(cache);
-        let source = source_of(asset).0;
+        let source = source_id(asset);
         let key = Key::new(source, &want);
         if let Some(ready) = cache.lookup(&key) {
             return Some(ready);
