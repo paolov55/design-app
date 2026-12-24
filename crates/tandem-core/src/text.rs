@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use cosmic_text::{
-    Align, Attrs, Buffer, CacheKeyFlags, Command, Family, FontSystem, Metrics, Shaping, Style,
-    SwashCache, Weight, fontdb,
+    Align, Attrs, Buffer, CacheKeyFlags, Command, Family, FeatureTag, FontFeatures, FontSystem,
+    Metrics, Shaping, Style, SwashCache, Weight, fontdb,
 };
 use tiny_skia::{Path, PathBuilder};
 
@@ -97,6 +97,19 @@ impl TextEngine {
             })
             // Hinting would make outlines change shape with the zoom level.
             .cache_key_flags(CacheKeyFlags::DISABLE_HINTING);
+        let tracking = props.tracking.clamp(-500.0, 2000.0);
+        let attrs = if tracking == 0.0 {
+            attrs
+        } else {
+            // Spaced letters must not be joined into one shape.
+            let mut features = FontFeatures::new();
+            features
+                .disable(FeatureTag::STANDARD_LIGATURES)
+                .disable(FeatureTag::CONTEXTUAL_LIGATURES);
+            attrs
+                .letter_spacing(tracking / 1000.0)
+                .font_features(features)
+        };
         let align = match props.align {
             TextAlign::Left => Align::Left,
             TextAlign::Center => Align::Center,

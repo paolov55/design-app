@@ -431,6 +431,7 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::Line => "Line style",
         Prop::FillStyle => "Gradient",
         Prop::LineHeight => "Line height",
+        Prop::Tracking => "Letter spacing",
     }
 }
 
@@ -875,6 +876,16 @@ fn text_section(
     }
     if set_leading {
         editor.set_selected(Value::LineHeight(leading));
+    }
+    let mut tracking = props.tracking;
+    let mut set_tracking = false;
+    pair(ui, |a, _| {
+        let range = -200.0..=1000.0;
+        let overridden = over(Prop::Tracking);
+        set_tracking = field(a, "Spacing", &mut tracking, range, overridden, "");
+    });
+    if set_tracking {
+        editor.set_selected(Value::Tracking(tracking));
     }
     ui.horizontal(|ui| {
         let bold = icons.button(ui, Icon::Bold, 28.0, props.bold, "Bold (Ctrl+B)");

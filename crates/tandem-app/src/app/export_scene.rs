@@ -653,7 +653,7 @@ impl SceneBuilder {
                     size: piece.size,
                     fill: paint.clone(),
                     stroke: stroke.clone(),
-                    letter_spacing: 0.0,
+                    letter_spacing: props.tracking / 1000.0 * piece.size,
                     underline: false,
                     strikethrough: false,
                 };

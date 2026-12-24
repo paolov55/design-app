@@ -187,7 +187,8 @@ macro_rules! properties {
 }
 
 // Lengths (stroke width, corner radius, font size) are design units. A format
-// multiplies them by its placement scale to get pixels.
+// multiplies them by its placement scale to get pixels. Tracking, the space
+// added between letters, is in thousandths of the font size.
 properties! {
     Visible => visible: bool,
     Text => text: String,
@@ -204,6 +205,7 @@ properties! {
     Italic => italic: bool,
     Align => align: TextAlign,
     LineHeight => line_height: f32,
+    Tracking => tracking: f32,
     Outline => outline: Option<Path>,
     // Image layers only. The picture itself is never changed: these say how it is
     // edited, which part shows and where it sits in a box of another shape.
@@ -248,6 +250,7 @@ impl Default for Props {
             italic: false,
             align: TextAlign::Left,
             line_height: 1.2,
+            tracking: 0.0,
             outline: None,
             edits: EditStack::default(),
             framing: Framing::default(),

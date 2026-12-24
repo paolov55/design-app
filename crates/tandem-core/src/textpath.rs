@@ -360,6 +360,33 @@ mod tests {
     }
 
     #[test]
+    fn letter_spacing_widens_straight_and_curved_text() {
+        for on_circle in [false, true] {
+            let (mut doc, words, circle) = setup();
+            if on_circle {
+                doc.text_on_path(words, circle).unwrap();
+            } else {
+                doc.remove_layers(&[circle]);
+            }
+            let feed = doc.formats[0].id;
+            // Wide enough that the spaced line does not wrap.
+            doc.set_rect(
+                words,
+                feed,
+                Scope::All,
+                Rect::new(0.0, 300.0, 1080.0, 600.0),
+            );
+            let (left, _, right, _) = ink(&doc);
+            doc.set_prop(words, feed, Scope::All, Value::Tracking(100.0));
+            let (wide_left, _, wide_right, _) = ink(&doc);
+            assert!(
+                wide_right - wide_left > right - left + 40,
+                "{on_circle}: {left}..{right} {wide_left}..{wide_right}"
+            );
+        }
+    }
+
+    #[test]
     fn only_text_can_follow_a_path() {
         let (mut doc, words, circle) = setup();
         assert!(doc.text_on_path(circle, words).is_err());
