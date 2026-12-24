@@ -83,8 +83,9 @@ and in 32 bit PSD files, are ignored.
 Satin and pattern effects, contours and noise in other effects, the old `lrFX`
 effects block, selective color and color lookup adjustments, adjustment layers
 in documents that are not RGB, smart object contents (pixels are kept), SVG
-filter effects other than shadows, SVG masks, SVG patterns other than a single
-image, text warp and text on a path, animation.
+filter effects other than shadows, SVG masks with gradients, grays or images (solid
+ones are read), SVG patterns other than a single image, text warp and text on a
+path, animation.
 
 From PDF and AI: soft masks, gradient meshes, repeating patterns, gradients on
 text, comments and form fields, and invisible text are reported. Horizontally
