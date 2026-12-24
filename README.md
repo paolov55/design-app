@@ -62,6 +62,9 @@ with the **clone stamp** (**S**, Alt+click what to copy), or repair it with the 
 **Content-aware fill** removes what is selected. Strokes are edits like any other, so the
 picture stays untouched and they appear in every format.
 
+Any layer can take **Effects**: drop shadow, glow, stroke, inner shadow, inner glow, colour and
+gradient overlays, and bevel. Their sizes follow each format's scale.
+
 ## AI assistant
 
 **Ask AI** (top right) opens the assistant.

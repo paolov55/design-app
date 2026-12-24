@@ -23,6 +23,8 @@ use super::*;
 
 use super::image;
 
+mod layer_styles;
+
 /// Marks a field whose value differs in this format.
 fn dot(ui: &egui::Ui, response: &egui::Response, on: bool) {
     if on {
@@ -1127,8 +1129,8 @@ fn text_section(
     });
 }
 
-/// Drop shadow and glow. Sizes are design units, so each format gets them at
-/// its own scale.
+/// Layer effects. Sizes are design units, so each format gets them at its own
+/// scale.
 fn effects_section(ui: &mut egui::Ui, editor: &mut Editor, props: &Props, overridden: bool) {
     ui.separator();
     heading(ui, "Effects");
@@ -1191,6 +1193,8 @@ fn effects_section(ui: &mut egui::Ui, editor: &mut Editor, props: &Props, overri
             field(b, "Size", &mut g.size, 0.0..=250.0, false, "");
         });
     }
+
+    layer_styles::more_effects(ui, &mut effects);
 
     if effects != props.effects {
         editor.set_selected(Value::Effects(effects));
