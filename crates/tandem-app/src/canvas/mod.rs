@@ -400,13 +400,19 @@ impl Canvas {
         if !response.contains_pointer() {
             return;
         }
-        let (zoom, scroll, hover) = ui.input(|i| {
+        let (mut zoom, mut scroll, hover, alt) = ui.input(|i| {
             (
                 i.zoom_delta(),
                 i.smooth_scroll_delta(),
                 i.pointer.hover_pos(),
+                i.modifiers.alt,
             )
         });
+        // Alt and the wheel zoom too, as in Photoshop and Illustrator.
+        if alt {
+            zoom *= ((scroll.x + scroll.y) / 200.0).exp();
+            scroll = egui::Vec2::ZERO;
+        }
         if zoom != 1.0 {
             self.zoom_about(doc, zoom, hover);
         }

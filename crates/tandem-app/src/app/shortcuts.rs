@@ -1,0 +1,125 @@
+//! The list under Help > Keyboard shortcuts.
+
+use eframe::egui;
+
+use crate::theme;
+
+type Section = (&'static str, &'static [(&'static str, &'static str)]);
+
+const SECTIONS: &[Section] = &[
+    (
+        "Formats",
+        &[
+            ("Q", "All formats / this format (hold to switch briefly)"),
+            ("N, Shift+N", "Next, previous format"),
+            ("F or Shift+O", "Format tool"),
+            ("Ctrl+Shift+E", "Export all formats"),
+        ],
+    ),
+    (
+        "Tools",
+        &[
+            ("V, A", "Move, edit points"),
+            ("T", "Text"),
+            ("P, Shift+P, L, K", "Pen, Pencil, Line, Knife"),
+            ("R, M or U", "Rectangle"),
+            ("O", "Ellipse"),
+            ("C, W", "Crop a picture, select part of it"),
+            ("B, E, S, J", "Brush, Eraser, Clone stamp, Healing"),
+            ("[, ]", "Smaller, larger brush"),
+            ("I, Alt+click", "Eyedropper, copy the whole style"),
+            ("H or Space, Z", "Pan, Zoom"),
+            ("Hold a tool button", "The other tools under it"),
+        ],
+    ),
+    (
+        "Edit",
+        &[
+            ("Ctrl+Z, Ctrl+Shift+Z", "Undo, redo"),
+            ("Ctrl+C, X, V", "Copy, cut, paste"),
+            ("Ctrl+Shift+V", "Paste in place"),
+            ("Ctrl+D or Ctrl+J", "Duplicate"),
+            ("Ctrl+Shift+C", "Copy the format as a picture"),
+            ("Alt+drag", "Drag a copy"),
+            ("Ctrl+A, Ctrl+Shift+A", "Select all, deselect"),
+            ("Arrows, Shift+arrows", "Move 1 px, 10 px"),
+            ("1 to 9, 0", "Opacity 10% to 100%"),
+            ("X or Shift+X", "Swap fill and line colours"),
+            ("Ctrl+L, Ctrl+M", "Levels, curves"),
+            ("Right click", "Commands for what is under the pointer"),
+        ],
+    ),
+    (
+        "Text",
+        &[
+            ("Enter", "Type in the selected text"),
+            ("Esc or Ctrl+Enter", "Finish typing"),
+            ("Ctrl+B, Ctrl+I", "Bold, italic"),
+            ("Ctrl+Shift+>, <", "Larger, smaller"),
+            ("Ctrl+Shift+O", "Create outlines from text or shapes"),
+        ],
+    ),
+    (
+        "Arrange",
+        &[
+            ("Ctrl+], Ctrl+[", "Forward, backward"),
+            ("], [", "To front, to back"),
+            ("Ctrl+G, Ctrl+Shift+G", "Group, ungroup"),
+            ("Enter, Shift+Enter", "Go into or out of a group"),
+            ("Ctrl+Shift+H or Ctrl+3", "Hide or show"),
+            ("Ctrl+Shift+L or Ctrl+2", "Lock or unlock"),
+            ("Ctrl+Alt+3, Ctrl+Alt+2", "Show all, unlock all"),
+            ("Ctrl+7, Ctrl+Alt+7", "Make or release a clipping mask"),
+        ],
+    ),
+    (
+        "View",
+        &[
+            ("Ctrl +, Ctrl -", "Zoom in, out"),
+            ("Ctrl or Alt + wheel", "Zoom at the pointer"),
+            ("Ctrl+0, Ctrl+1", "Fit all, actual size"),
+            ("Shift+2", "Fit selection"),
+            ("Ctrl+R, Ctrl+;, Ctrl+'", "Rulers, guides, grid"),
+            ("Alt over a layer", "Show distances"),
+            ("Tab", "Show or hide panels"),
+        ],
+    ),
+    (
+        "File",
+        &[
+            ("Ctrl+N, Ctrl+Shift+N", "New, new from template"),
+            ("Ctrl+O, Ctrl+S, Ctrl+Shift+S", "Open, save, save as"),
+            ("Ctrl+Shift+K or P", "Place an image or design"),
+        ],
+    ),
+];
+
+/// Draws the window. Returns true when it should close.
+pub(super) fn window(ctx: &egui::Context) -> bool {
+    let modal = egui::Modal::new(egui::Id::unique("shortcuts")).show(ctx, |ui| {
+        ui.set_width(440.0);
+        ui.label(egui::RichText::new("Keyboard shortcuts").font(theme::semibold(14.0)));
+        ui.label("Ctrl means Cmd on macOS.");
+        let height = (ctx.content_rect().height() - 160.0).max(200.0);
+        egui::ScrollArea::vertical()
+            .max_height(height)
+            .show(ui, |ui| {
+                for (title, keys) in SECTIONS {
+                    ui.add_space(8.0);
+                    ui.label(egui::RichText::new(*title).font(theme::semibold(12.0)));
+                    egui::Grid::new(title)
+                        .striped(true)
+                        .min_col_width(190.0)
+                        .show(ui, |ui| {
+                            for (key, what) in *keys {
+                                ui.label(*key);
+                                ui.label(*what);
+                                ui.end_row();
+                            }
+                        });
+                }
+            });
+        ui.button("Close").clicked()
+    });
+    modal.inner || modal.should_close()
+}

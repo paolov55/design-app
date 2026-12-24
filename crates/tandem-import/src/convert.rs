@@ -8,10 +8,12 @@ use tandem_core::{LayerKind, Props, Rect, TextEngine};
 use tiny_skia as sk;
 
 use crate::Notes;
+use crate::adjust;
 use crate::paint::{Painter, View};
 use crate::shapes::{self, Frame, affine, local};
 use crate::styles;
 use crate::text::{Block, has_family};
+use tandem_core::raster_tools::{Adjustment, EditStack, Step};
 
 /// Largest side of an image the app accepts.
 const MAX_SIDE: u32 = 12_000;
@@ -54,6 +56,10 @@ struct Inherited {
     /// Groups whose clip or mask cuts their children.
     cuts: Vec<Cut>,
     groups: Vec<(u32, String)>,
+    /// Where the items an adjustment layer here reaches begin.
+    scope: usize,
+    /// Whether it also reaches the artboard's background.
+    on_background: bool,
 }
 
 #[derive(Clone)]
@@ -67,6 +73,8 @@ pub(crate) struct Converter<'a> {
     pub notes: &'a mut Notes,
     /// Use the app's clipping masks instead of cutting clipped layers out.
     pub keep_clips: bool,
+    /// Adjustment layers that reach the current artboard's background.
+    pub background: Vec<Step>,
 }
 
 pub(crate) fn boards(
@@ -87,6 +95,8 @@ pub(crate) fn boards(
         blend: di::BlendMode::Normal,
         cuts: Vec::new(),
         groups: Vec::new(),
+        scope: 0,
+        on_background: true,
     };
     if !doc.layers.iter().any(|l| artboard(l).is_some()) {
         let area = di::Rect::new(0.0, 0.0, doc.width, doc.height);
@@ -122,12 +132,25 @@ pub(crate) fn boards(
         }
         let mut inner = start.clone();
         inner.visible = layer.visible;
+        // An artboard's adjustment layers leave loose layers alone.
+        inner.scope = items.len();
+        converter.background.clear();
         converter.siblings(&group.children, area, &inner, &mut items);
+        let background = board.background.map(|c| {
+            converter
+                .background
+                .iter()
+                .fold([c.r, c.g, c.b, c.a], |color, step| {
+                    let mut stack = EditStack::default();
+                    stack.push(step.clone());
+                    adjust::color(&stack, color)
+                })
+        });
         boards.push(Board {
             name: layer.name.clone(),
             width: side(area.width),
             height: side(area.height),
-            background: board.background.map(|c| [c.r, c.g, c.b, c.a]),
+            background,
             items,
         });
     }
@@ -293,6 +316,43 @@ pub(crate) fn blend(mode: di::BlendMode) -> Blend {
 }
 
 impl Converter<'_> {
+    /// The edit an adjustment layer stands for, unless it cannot be applied.
+    fn step(
+        &mut self,
+        layer: &di::Layer,
+        adjustment: &Adjustment,
+        inherited: &Inherited,
+    ) -> Option<Step> {
+        if !(layer.visible && inherited.visible) {
+            return None;
+        }
+        if adjust::masked(layer) {
+            self.notes
+                .add("Masked adjustment layers were not applied", &layer.name);
+            return None;
+        }
+        Some(adjust::step(adjustment, layer, inherited.opacity))
+    }
+
+    /// Applies an adjustment layer to everything it reaches.
+    fn adjust_below(
+        &mut self,
+        layer: &di::Layer,
+        adjustment: &Adjustment,
+        inherited: &Inherited,
+        out: &mut [Item],
+    ) {
+        let Some(step) = self.step(layer, adjustment, inherited) else {
+            return;
+        };
+        for item in out.iter_mut().skip(inherited.scope) {
+            adjust::item(&step, item);
+        }
+        if inherited.on_background {
+            self.background.push(step);
+        }
+    }
+
     fn siblings(
         &mut self,
         layers: &[di::Layer],
@@ -307,13 +367,52 @@ impl Converter<'_> {
             while j < layers.len() && layers[j].clipped {
                 j += 1;
             }
-            let (base, clipped) = (&layers[i], &layers[i + 1..j]);
-            if clipped.is_empty() {
+            let base = &layers[i];
+            if let di::LayerKind::Adjustment(adjustment) = &base.kind {
+                self.adjust_below(base, adjustment, inherited, out);
+                // Anything clipped to an adjustment layer draws as usual.
+                i += 1;
+                continue;
+            }
+            let j = adjust::run_end(layers, i);
+            // Adjustments clipped to the base change only the run; the others
+            // among them wait until it is complete.
+            let (adjustments, run): (Vec<_>, Vec<_>) = layers[i + 1..j]
+                .iter()
+                .partition(|l| adjust::is_adjustment(l));
+            let (within, after): (Vec<_>, Vec<_>) =
+                adjustments.into_iter().partition(|l| l.clipped);
+            let start = out.len();
+            if run.is_empty() {
                 self.layer(base, area, inherited, out);
-            } else if self.solid(base, area) {
-                self.clipping_run(base, clipped, area, inherited, out);
+            } else if self.solid(base, area) && adjust::separable(&run, &within) {
+                self.clipping_run(base, &run, area, inherited, out);
             } else {
-                self.group_of_clips(&layers[i..j], area, inherited, out);
+                // Painted as one picture, clipped adjustments included.
+                let whole: Vec<_> = layers[i..j]
+                    .iter()
+                    .filter(|l| l.clipped || !adjust::is_adjustment(l))
+                    .cloned()
+                    .collect();
+                self.group_of_clips(&whole, area, inherited, out);
+            }
+            // Painting the run as one picture has applied these already.
+            if run.is_empty() || out[start..].iter().any(|item| item.clipped) {
+                for layer in within {
+                    let di::LayerKind::Adjustment(adjustment) = &layer.kind else {
+                        continue;
+                    };
+                    if let Some(step) = self.step(layer, adjustment, inherited) {
+                        for item in &mut out[start..] {
+                            adjust::item(&step, item);
+                        }
+                    }
+                }
+            }
+            for layer in after {
+                if let di::LayerKind::Adjustment(adjustment) = &layer.kind {
+                    self.adjust_below(layer, adjustment, inherited, out);
+                }
             }
             i = j;
         }
@@ -324,7 +423,7 @@ impl Converter<'_> {
     fn clipping_run(
         &mut self,
         base: &di::Layer,
-        clipped: &[di::Layer],
+        clipped: &[&di::Layer],
         area: di::Rect,
         inherited: &Inherited,
         out: &mut Vec<Item>,
@@ -335,7 +434,7 @@ impl Converter<'_> {
         if self.keep_clips && out.len() == start + 1 && !out[start].clipped {
             let mut run = Vec::new();
             for layer in clipped {
-                let mut own = layer.clone();
+                let mut own = (*layer).clone();
                 own.clipped = false;
                 self.layer(&own, area, inherited, &mut run);
             }
@@ -386,8 +485,10 @@ impl Converter<'_> {
     ) {
         let base = &layers[0];
         let mut group = layers.to_vec();
-        // The base's effects go on the finished picture, as app effects.
-        group[0].style = None;
+        // The base's effects go on the finished picture, as app effects, except
+        // overlays, which the clipped layers cover.
+        let (inner, outer) = base.style.as_ref().map_or((None, None), styles::split);
+        group[0].style = inner;
         group[0].visible = true;
         group[0].opacity = 1.0;
         group[0].blend_mode = di::BlendMode::Normal;
@@ -404,6 +505,7 @@ impl Converter<'_> {
         let mut item = self.item(base, inherited, LayerKind::Image);
         item.rect = local(rect, area);
         item.image = Some(Arc::new(png));
+        item.props.effects = outer.as_ref().map(styles::effects).unwrap_or_default();
         out.push(item);
     }
 
@@ -466,6 +568,11 @@ impl Converter<'_> {
                         .add("Effects on layer groups were not carried over", &layer.name);
                 }
                 let mut inner = inherited.clone();
+                // A faded group keeps its adjustment layers to itself.
+                if !group.pass_through || layer.opacity < 1.0 {
+                    inner.scope = out.len();
+                    inner.on_background = false;
+                }
                 inner.groups.push((layer.id, layer.name.clone()));
                 inner.visible &= layer.visible;
                 inner.locked |= layer.locked;
@@ -497,6 +604,8 @@ impl Converter<'_> {
                 }
                 _ => self.rasterize(layer, area, inherited, out),
             },
+            // Handled where the layers under it are known.
+            di::LayerKind::Adjustment(_) => {}
             di::LayerKind::Image(raster) => {
                 if !self.image(layer, raster, area, inherited, out) {
                     self.rasterize(layer, area, inherited, out);
@@ -881,7 +990,7 @@ fn region(layer: &di::Layer, area: di::Rect) -> Option<di::Rect> {
         di::LayerKind::Text(_) => return None,
         // A group may hold strokes that reach past its bounds.
         di::LayerKind::Group(_) => area.width.max(area.height) * 0.05,
-        di::LayerKind::Image(_) => 2.0,
+        di::LayerKind::Image(_) | di::LayerKind::Adjustment(_) => 2.0,
     };
     Some(di::Rect::new(
         bounds.x - margin,

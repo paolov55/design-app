@@ -29,6 +29,7 @@ fn main() {
                     ),
                     None => "group".into(),
                 },
+                LayerKind::Adjustment(_) => "adjustment".into(),
                 LayerKind::Image(r) => format!("image {}×{}", r.width, r.height),
                 LayerKind::Text(t) => format!(
                     "text {:?} {} {}px w{}",

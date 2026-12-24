@@ -7,7 +7,7 @@ use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 
 use crate::canvas::Canvas;
-use crate::editor::Editor;
+use crate::editor::{Editor, Same};
 use crate::image_edits::ImageOp;
 use crate::theme;
 
@@ -92,6 +92,13 @@ pub fn menu_bar(
                 ui.separator();
                 act(ui, "Cut", "Ctrl+X", selected, Action::Cut);
                 act(ui, "Copy", "Ctrl+C", selected, Action::Copy);
+                act(
+                    ui,
+                    "Copy format as picture",
+                    "Ctrl+Shift+C",
+                    true,
+                    Action::CopyPicture,
+                );
                 act(ui, "Paste", "Ctrl+V", true, Action::Paste);
                 act(
                     ui,
@@ -105,6 +112,17 @@ pub fn menu_bar(
                 ui.separator();
                 act(ui, "Select all", "Ctrl+A", true, Action::SelectAll);
                 act(ui, "Deselect", "Esc", selected, Action::Deselect);
+                ui.menu_button("Select same", |ui| {
+                    for (label, what) in [
+                        ("Fill", Same::Fill),
+                        ("Line colour", Same::LineColour),
+                        ("Line width", Same::LineWidth),
+                        ("Appearance", Same::Appearance),
+                        ("Font", Same::Font),
+                    ] {
+                        act(ui, label, "", selected, Action::SelectSame(what));
+                    }
+                });
             });
             ui.menu_button("Object", |ui| {
                 act(ui, "Bring forward", "Ctrl+]", selected, Action::Forward);

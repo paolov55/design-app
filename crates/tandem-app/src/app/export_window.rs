@@ -48,6 +48,8 @@ pub(crate) struct ExportOptions {
     pub(super) svg: bool,
     /// Photoshop files with separate layers, at the chosen sizes.
     pub(super) psd: bool,
+    /// Keep plain text editable in PSD files; Photoshop needs the same fonts.
+    pub(super) psd_editable_text: bool,
     /// Also write pictures at half the size (PNG, JPG, WebP, PSD).
     pub(super) half_size: bool,
     pub(super) full_size: bool,
@@ -96,6 +98,7 @@ impl Default for ExportOptions {
             pdf: false,
             svg: false,
             psd: false,
+            psd_editable_text: false,
             half_size: false,
             full_size: true,
             double_size: false,
@@ -188,6 +191,7 @@ impl ExportOptions {
             outputs.push(OutputSpec {
                 output: Output::Psd(PsdSettings {
                     color: self.color.clone(),
+                    editable_text: self.psd_editable_text,
                     ..PsdSettings::default()
                 }),
                 scales: scales.iter().map(|s| Scale::Factor(*s)).collect(),
@@ -536,6 +540,9 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
                 );
             });
         }
+        if o.psd {
+            ui.checkbox(&mut o.psd_editable_text, "Editable text in PSD");
+        }
         // A size limit is for pictures; a PSD keeps every layer as it is.
         if o.images() {
             ui.horizontal(|ui| {
@@ -705,7 +712,11 @@ fn limits(ui: &mut egui::Ui, doc: &Document, o: &ExportOptions) {
     line(
         o.psd,
         "PSD",
-        "keeps layers, blend modes and masks; text and shapes become pixels.",
+        if o.psd_editable_text {
+            "plain text stays editable if Photoshop has the fonts; styled text becomes pixels."
+        } else {
+            "keeps layers, blend modes and masks; text and shapes become pixels."
+        },
     );
     let blended = doc.layers.iter().any(|l| l.shared.blend != Blend::Normal);
     line(

@@ -35,6 +35,8 @@ pub const FAKE_ITALIC_DEGREES: f32 = 14.0;
 /// A font face and the file it comes from.
 pub struct FontFile {
     pub family: String,
+    /// The name other software finds this face by, such as "Inter-Bold".
+    pub postscript_name: String,
     pub weight: u16,
     pub italic: bool,
     pub data: Vec<u8>,
@@ -70,9 +72,11 @@ impl TextEngine {
     pub fn font_file(&self, id: FontId) -> Option<FontFile> {
         let face = self.fonts.db().face(id)?;
         let family = face.families.first()?.0.clone();
+        let postscript_name = face.post_script_name.clone();
         let (weight, italic) = (face.weight.0, face.style != fontdb::Style::Normal);
         self.fonts.db().with_face_data(id, |data, index| FontFile {
             family,
+            postscript_name,
             weight,
             italic,
             data: data.to_vec(),

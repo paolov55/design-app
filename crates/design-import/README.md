@@ -57,6 +57,15 @@ in `Layer::style`, in document pixels and with the shared light angle already
 applied. When a style is present, `opacity` leaves out Fill, which is in
 `style.fill_opacity`.
 
+## Adjustment layers
+
+In RGB PSD files, brightness/contrast, levels, curves, exposure, hue/saturation,
+color balance, black and white, vibrance, photo filter, channel mixer, gradient
+map, invert, posterize and threshold come out as `LayerKind::Adjustment`. The
+app has no adjustment layers, so `tandem-import` applies each one to what lies
+under it: pictures get an editable photo step, plain colors are changed. Masked
+ones are only applied where the layers are painted into one picture.
+
 ## Color
 
 Everything comes out in sRGB. Embedded ICC profiles of PNG, JPEG (CMYK
@@ -68,8 +77,8 @@ and in 32 bit PSD files, are ignored.
 ## Not carried over (always reported in `warnings`)
 
 Satin and pattern effects, contours and noise in other effects, the old `lrFX`
-effects block, adjustment layers, smart object contents
-(pixels are kept), SVG filters and masks, SVG patterns other than a single
+effects block, selective color and color lookup adjustments, adjustment layers
+in documents that are not RGB, smart object contents (pixels are kept), SVG filters and masks, SVG patterns other than a single
 image, text warp and text on a path, animation.
 
 From PDF and AI: soft masks, gradient meshes, repeating patterns, gradients on

@@ -101,6 +101,9 @@ pub fn context_bar(
                 Tool::Clone | Tool::Heal => "Drag on a picture. [ and ] change the size.",
                 Tool::Knife => "Drag across a shape to cut it. Shift for a straight cut.",
                 Tool::ShapeBuilder => "Drag across shapes to merge them. Alt erases.",
+                Tool::Gradient => {
+                    "Select layers, then drag across them. Shift for 45 degree steps."
+                }
                 Tool::Eyedropper => {
                     "Select what to paint, then click a colour. Alt+click takes the whole style."
                 }
