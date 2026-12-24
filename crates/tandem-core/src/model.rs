@@ -1206,10 +1206,11 @@ mod tests {
             rect(&doc, cup, feed),
             rect(&doc, handle, feed),
         );
-        assert!((h.x - c.x - 310.0 * 1.25).abs() < 0.01, "{c:?} {h:?}");
-        assert!((g.x - c.x - 270.0 * 1.25).abs() < 0.01, "{c:?} {g:?}");
-        assert!((rect(&doc, badge, feed).right() - (3240.0 - 40.0 * 1.25)).abs() < 0.01);
-        assert!((rect(&doc, headline, feed).y - 110.0 * 1.25).abs() < 0.01);
+        // The canvas is no taller, so nothing on it grows.
+        assert!((h.x - c.x - 310.0).abs() < 0.01, "{c:?} {h:?}");
+        assert!((g.x - c.x - 270.0).abs() < 0.01, "{c:?} {g:?}");
+        assert!((rect(&doc, badge, feed).right() - (3240.0 - 40.0)).abs() < 0.01);
+        assert!((rect(&doc, headline, feed).y - 110.0).abs() < 0.01);
     }
 
     #[test]
