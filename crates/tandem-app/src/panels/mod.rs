@@ -201,6 +201,8 @@ pub struct PanelState {
     fonts: fonts::Fonts,
     /// The colour being changed everywhere, while its picker is open.
     pub(super) recolour: Option<Recolour>,
+    /// The saved colour being changed, and the design its drag started from.
+    pub(super) swatch_drag: Option<(u64, Box<Document>)>,
 }
 
 pub(super) struct Recolour {
