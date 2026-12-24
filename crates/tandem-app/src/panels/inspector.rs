@@ -1112,32 +1112,15 @@ fn text_section(
         editor.set_selected(Value::Text(text));
     }
 
-    let combo = egui::ComboBox::from_id_salt("font")
-        .selected_text(&props.font_family)
-        .width(ui.available_width() - 8.0)
-        .height(360.0)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .show_ui(ui, |ui| {
-            ui.add(egui::TextEdit::singleline(&mut state.font_filter).hint_text("Search fonts"));
-            let wanted = state.font_filter.to_lowercase();
-            let matches: Vec<String> = editor
-                .text
-                .families()
-                .iter()
-                .filter(|f| f.to_lowercase().contains(&wanted))
-                .cloned()
-                .collect();
-            for family in matches {
-                if ui
-                    .selectable_label(family == props.font_family, &family)
-                    .clicked()
-                {
-                    editor.set_selected(Value::FontFamily(family));
-                    ui.close();
-                }
-            }
-        });
-    dot(ui, &combo.response, over(Prop::FontFamily));
+    let width = ui.available_width() - 8.0;
+    let (combo, family) =
+        state
+            .fonts
+            .picker(ui, "font", width, &props.font_family, &mut editor.text);
+    dot(ui, &combo, over(Prop::FontFamily));
+    if let Some(family) = family {
+        editor.set_selected(Value::FontFamily(family));
+    }
 
     let mut size = props.font_size * scale;
     let mut leading = props.line_height;
