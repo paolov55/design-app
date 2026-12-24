@@ -70,8 +70,13 @@ impl TandemApp {
                     self.editor.step_font_size(step);
                 }
             }
+            // Bold for text, and otherwise Illustrator's Paste in Back.
             if key(command, Key::B) {
-                self.toggle_style(true);
+                if self.canvas.is_editing_text() || self.text_is_selected() {
+                    self.toggle_style(true);
+                } else {
+                    actions.push(Action::PasteBack);
+                }
             }
             if key(command, Key::I) {
                 self.toggle_style(false);
@@ -122,6 +127,7 @@ impl TandemApp {
                 (command, Key::Num3, Action::Hide),
                 (command_shift, Key::L, Action::Lock),
                 (command, Key::Num2, Action::Lock),
+                (command, Key::F, Action::PasteFront),
                 (command, Key::L, Action::Filter("levels")),
                 (command, Key::M, Action::Filter("curves")),
                 (command_shift, Key::CloseBracket, Action::Front),
@@ -282,6 +288,13 @@ impl TandemApp {
             Value::Italic(!props.italic)
         });
         self.editor.commit();
+    }
+
+    fn text_is_selected(&self) -> bool {
+        self.editor.selection.iter().any(|id| {
+            let layer = self.editor.doc.layer(*id);
+            layer.is_some_and(|l| l.kind == LayerKind::Text)
+        })
     }
 
     pub(super) fn single_keys(&mut self, ctx: &egui::Context) {

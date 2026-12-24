@@ -84,6 +84,8 @@ pub enum Action {
     /// Whatever is on the system clipboard, asked for from a menu.
     PasteClipboard,
     PasteInPlace,
+    PasteFront,
+    PasteBack,
     Duplicate,
     Delete,
     SelectAll,
