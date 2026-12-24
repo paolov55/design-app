@@ -124,15 +124,14 @@ impl TandemApp {
             ui.label(RichText::new("Change shortcuts").font(theme::semibold(14.0)));
             ui.horizontal(|ui| {
                 ui.label("Ready-made set");
-                let now = PRESETS.iter().find(|p| Keymap::preset(p) == self.keymap);
+                let now = PRESETS.iter().find(|p| self.keymap.is(p));
                 egui::ComboBox::from_id_salt("key-preset")
                     .selected_text(now.map_or("Your own", |p| p.name))
                     .show_ui(ui, |ui| {
                         for preset in &PRESETS {
-                            let map = Keymap::preset(preset);
-                            let on = map == self.keymap;
+                            let on = self.keymap.is(preset);
                             if ui.selectable_label(on, preset.name).clicked() {
-                                self.keymap = map;
+                                self.keymap = Keymap::preset(preset);
                                 window.note.clear();
                                 changed = true;
                             }

@@ -223,6 +223,11 @@ impl Keymap {
         map
     }
 
+    /// Whether these are the keys of `preset`, in whatever order.
+    pub fn is(&self, preset: &Preset) -> bool {
+        self.written() == Keymap::preset(preset).written()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.keys.is_empty()
     }
@@ -512,6 +517,8 @@ mod tests {
         map.save(Some(&path));
         let again = Keymap::load(Some(&path));
         assert_eq!(again.written(), map.written());
+        Keymap::preset(&PRESETS[2]).save(Some(&path));
+        assert!(Keymap::load(Some(&path)).is(&PRESETS[2]));
         fs::write(&path, "not json").unwrap();
         assert!(Keymap::load(Some(&path)).is_empty());
         let _ = fs::remove_dir_all(&folder);
