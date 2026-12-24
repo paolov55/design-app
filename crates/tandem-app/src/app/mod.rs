@@ -102,6 +102,8 @@ impl TandemApp {
             autosave,
             importing: None,
             import_notes: None,
+            ai: Ai::new(&cc.egui_ctx),
+            autosave,
         };
         if let Some(path) = foreign {
             app.import_design(&cc.egui_ctx, path);
@@ -114,8 +116,10 @@ impl eframe::App for TandemApp {
     // Also runs while the window is hidden, so assistants are served then too.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let dragging = ctx.input(|i| i.pointer.any_down()) || self.canvas.is_dragging();
+        // Edits also wait while a file is being opened, which would replace them.
+        let busy = dragging || self.importing.is_some();
         self.ai
-            .update(&mut self.editor, &mut self.canvas.fit_requested, dragging);
+            .update(&mut self.editor, &mut self.canvas.fit_requested, busy);
         self.autosave.update(ctx, &mut self.editor, dragging);
     }
 
@@ -218,9 +222,12 @@ impl eframe::App for TandemApp {
         }
         self.template_picker(&ctx);
         self.dialogs(&ctx);
-        self.recovery_dialog(&ctx);
-        self.ai.window(&ctx);
+        // Recovering waits for an import, which would replace what came back.
+        if self.importing.is_none() && self.import_notes.is_none() {
+            self.recovery_dialog(&ctx);
+        }
         self.import_dialogs(&ctx);
+        self.ai.window(&ctx);
 
         // An edit becomes one undo step when the mouse and text fields let go.
         let busy = ctx.input(|i| i.pointer.any_down())
