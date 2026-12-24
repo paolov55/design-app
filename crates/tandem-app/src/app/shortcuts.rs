@@ -49,6 +49,10 @@ const SECTIONS: &[Section] = &[
             ("Ctrl+J with a selection", "Copy it to a new layer"),
             ("Ctrl+Shift+C", "Copy the format as a picture"),
             ("Alt+drag", "Drag a copy"),
+            (
+                "Ctrl+drag a corner handle",
+                "Distort a shape by that corner",
+            ),
             ("Ctrl+A, Ctrl+Shift+A", "Select all, deselect"),
             ("Arrows, Shift+arrows", "Move 1 px, 10 px"),
             ("A sum in a number field", "1080/2, 90+15*3"),

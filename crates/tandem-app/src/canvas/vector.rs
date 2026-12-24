@@ -686,7 +686,7 @@ pub(super) mod tests {
         }
 
         /// A screen position from pixels of the first format.
-        fn at(&self, x: f32, y: f32) -> Pos2 {
+        pub(in crate::canvas) fn at(&self, x: f32, y: f32) -> Pos2 {
             let feed = self.editor.doc.formats[0].id;
             let board = self.canvas.board(&self.editor.doc, feed).unwrap();
             self.canvas.to_screen(board.min + vec2(x, y))
