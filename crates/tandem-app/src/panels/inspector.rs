@@ -9,7 +9,7 @@ use tandem_core::{
     StrokeAlign,
 };
 use tandem_core::{
-    Blend, Command, LayerKind, Prop, Rect as DocRect, Rgba, Scope, TextAlign, Value,
+    Blend, Command, LayerKind, Pattern, Prop, Rect as DocRect, Rgba, Scope, TextAlign, Value,
 };
 
 use crate::canvas::Canvas;
@@ -935,6 +935,58 @@ fn layer_inspector(
             actions.push(Action::ReplaceImage);
         }
         image::image_section(ui, editor, &props, over, actions);
+    }
+    repeat_section(ui, editor, actions);
+}
+
+/// Copies of the selection in a grid or around a circle.
+fn repeat_section(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Action>) {
+    ui.separator();
+    heading(ui, "Repeat");
+    let number = |value, prefix| {
+        egui::DragValue::new(value)
+            .range(1..=20)
+            .speed(0.1)
+            .prefix(prefix)
+    };
+    let (columns, rows, gap) = &mut editor.repeat_grid;
+    ui.horizontal(|ui| {
+        ui.add(number(columns, "Columns  "));
+        ui.add(number(rows, "Rows  "));
+    });
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::DragValue::new(gap)
+                .range(-200.0..=1000.0)
+                .prefix("Gap  "),
+        );
+        if ui.button("Grid").clicked() {
+            actions.push(Action::Repeat(Pattern::Grid {
+                columns: *columns,
+                rows: *rows,
+                gap: *gap,
+            }));
+        }
+    });
+    let (count, radius) = &mut editor.repeat_radial;
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::DragValue::new(count)
+                .range(2..=72)
+                .speed(0.1)
+                .prefix("Copies  "),
+        );
+        ui.add(
+            egui::DragValue::new(radius)
+                .range(1.0..=4000.0)
+                .prefix("Radius  "),
+        );
+    });
+    if ui.button("Radial").clicked() {
+        actions.push(Action::Repeat(Pattern::Radial {
+            count: *count,
+            radius: *radius,
+        }));
     }
 }
 

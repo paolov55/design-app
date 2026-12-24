@@ -11,8 +11,8 @@ use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::vector_tools::{self, Affine, Point, Rect as PathRect};
 use tandem_core::{
     Asset, Clip, Command, Document, FillStyle, FormatId, GroupId, History, LayerId, LayerKind,
-    PathOp, Props, Rect, Rgba, Scope, Target, TextEngine, Value, Warp, WarpStyle, command, io,
-    turn,
+    PathOp, Pattern, Props, Rect, Rgba, Scope, Target, TextEngine, Value, Warp, WarpStyle, command,
+    io, turn,
 };
 
 use crate::image_edits::{Area, AreaShape};
@@ -102,6 +102,10 @@ pub struct Editor {
     pub round: f32,
     /// What "warp" does next: the envelope and its bend from -1 to 1.
     pub warp: (Warp, f32),
+    /// Columns, rows and gap for "repeat in a grid".
+    pub repeat_grid: (u32, u32, f32),
+    /// Copies and radius for "repeat around a circle".
+    pub repeat_radial: (u32, f32),
     /// How close to a thin path a click has to be, in format pixels.
     pub reach: f32,
     pub path: Option<PathBuf>,
@@ -141,6 +145,8 @@ impl Editor {
             blend_steps: 5,
             round: 24.0,
             warp: (Warp::Arc, 0.3),
+            repeat_grid: (3, 3, 24.0),
+            repeat_radial: (8, 200.0),
             reach: 6.0,
             path: None,
             name: None,
@@ -774,6 +780,17 @@ impl Editor {
         if !made.is_empty() {
             self.selection = made;
         }
+    }
+
+    /// Repeats the selection; the originals and the copies end up selected.
+    pub fn repeat_selected(&mut self, pattern: Pattern) {
+        if self.selection.is_empty() {
+            self.say("Select something to repeat.");
+            return;
+        }
+        let ids = self.selection.clone();
+        let made = self.run_step([Command::Repeat { ids, pattern }]);
+        self.selection.extend(made);
     }
 
     /// Cuts the selected shapes along `blade`, or with nothing selected every

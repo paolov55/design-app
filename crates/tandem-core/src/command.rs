@@ -123,6 +123,12 @@ pub enum Command {
         to: LayerId,
         steps: u32,
     },
+    /// Repeats layers in a grid or around a circle, in every format, keeping
+    /// their arrangement. Returns the copies.
+    Repeat {
+        ids: Vec<LayerId>,
+        pattern: crate::repeat::Pattern,
+    },
     /// Makes or releases clipping masks. Clipping one layer clips it to the
     /// layer below; clipping several makes the top one the mask of the rest.
     /// Applies to every format.
@@ -483,6 +489,12 @@ impl Command {
                 need(doc, *from)?;
                 need(doc, *to)?;
                 doc.blend(*from, *to, *steps, format, scope)?
+            }
+            Command::Repeat { ids, pattern } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                crate::adapt::with_text(|text| doc.repeat(ids, *pattern, format, scope, text))?
             }
             Command::SetClipped { ids, clipped } => {
                 for id in ids {

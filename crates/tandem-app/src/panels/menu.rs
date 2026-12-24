@@ -149,6 +149,14 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                 });
                 let blend = editor.blend_ends().is_some();
                 act(ui, "Blend", "", blend, Action::Blend);
+                ui.menu_button("Repeat", |ui| {
+                    let (columns, rows, gap) = editor.repeat_grid;
+                    let grid = Pattern::Grid { columns, rows, gap };
+                    act(ui, "Grid", "", selected, Action::Repeat(grid));
+                    let (count, radius) = editor.repeat_radial;
+                    let ring = Pattern::Radial { count, radius };
+                    act(ui, "Radial", "", selected, Action::Repeat(ring));
+                });
                 ui.menu_button("Path", |ui| {
                     let offset = editor.offset;
                     for (label, op) in [
