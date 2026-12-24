@@ -219,6 +219,7 @@ impl Canvas {
         };
         let (id, format) = (editing.layer, editing.format);
         let tool = *editing.tool.get_or_insert(editor.tool);
+        let selected = !editing.typing.selected().is_empty();
         // Choosing something else, anywhere in the window, finishes.
         let left = editor.active != format || editor.tool != tool || editor.selection != [id];
         let Some(shown) = self.shown_text(editor, id, format).filter(|_| !left) else {
@@ -230,8 +231,11 @@ impl Canvas {
         }
         let focus = typing_id();
         if ui.memory(|m| m.focused()).is_some_and(|f| f != focus) {
-            // A field in a panel has the keyboard now.
-            self.finish_text_editing(editor);
+            // A field in a panel has the keyboard now. With words selected it
+            // is styling them, such as the font search, so typing waits.
+            if !selected {
+                self.finish_text_editing(editor);
+            }
             return;
         }
         ui.interact(

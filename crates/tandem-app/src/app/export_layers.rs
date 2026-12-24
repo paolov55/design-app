@@ -79,7 +79,11 @@ fn editable_text(
     let size = props.font_size * placement.scale;
     let pieces = text.pieces(&props, size, placement.rect.w);
     let first = pieces.first()?;
-    if pieces.iter().any(|p| p.fake_italic || p.outline.is_some()) {
+    // PSD text here has one size, so words of another size stay as pixels.
+    if pieces
+        .iter()
+        .any(|p| p.size != first.size || p.fake_italic || p.outline.is_some())
+    {
         return None;
     }
     // One style of lines for the whole text.

@@ -108,10 +108,13 @@ impl TextEngine {
         if segments.is_empty() {
             segments.push(("", CharStyle::default()));
         }
+        // Once one word has its own size, every span says its own, so that each
+        // line is as tall as its largest letters.
+        let sized = segments.iter().any(|(_, style)| style.scale.is_some());
         let mut spans: Vec<(&str, Attrs)> = segments
             .iter()
             .enumerate()
-            .map(|(i, &(text, style))| {
+            .map(|(i, (text, style))| {
                 let bold = style.bold.unwrap_or(props.bold);
                 let italic = style.italic.unwrap_or(props.italic);
                 let attrs = base
@@ -119,11 +122,21 @@ impl TextEngine {
                     .weight(if bold { Weight::BOLD } else { Weight::NORMAL })
                     .style(if italic { Style::Italic } else { Style::Normal })
                     .metadata(i);
+                let attrs = match &style.font {
+                    Some(font) => attrs.family(Family::Name(font)),
+                    None => attrs,
+                };
+                let attrs = if sized {
+                    let k = style.scale.unwrap_or(1.0).clamp(0.05, 20.0);
+                    attrs.metrics(Metrics::new(size * k, (line * k).max(1.0)))
+                } else {
+                    attrs
+                };
                 let attrs = match style.fill {
                     Some([r, g, b, a]) => attrs.color(Color::rgba(r, g, b, a)),
                     None => attrs,
                 };
-                (text, attrs)
+                (*text, attrs)
             })
             .collect();
         let align = match props.align {
@@ -132,7 +145,7 @@ impl TextEngine {
             TextAlign::Right => Align::Right,
         };
         self.shape(&mut buffer, &spans, align);
-        let lighter = self.nearest_weights(&buffer, &props.font_family, &spans);
+        let lighter = self.nearest_weights(&buffer, &spans);
         if !lighter.is_empty() {
             for (i, weight) in lighter {
                 spans[i].1 = spans[i].1.clone().weight(weight);
@@ -155,24 +168,24 @@ impl TextEngine {
         buffer.shape_until_scroll(&mut self.fonts, false);
     }
 
-    /// The weight to ask for instead for each span whose `family` has no face of
+    /// The weight to ask for instead for each span whose family has no face of
     /// the weight wanted, which would otherwise set it in another font
     /// altogether. None for a span `buffer` already sets in the family, or if it
     /// is not installed. An italic that is missing needs no help: the font is
     /// slanted instead.
-    fn nearest_weights(
-        &self,
-        buffer: &Buffer,
-        family: &str,
-        spans: &[(&str, Attrs)],
-    ) -> Vec<(usize, Weight)> {
+    fn nearest_weights(&self, buffer: &Buffer, spans: &[(&str, Attrs)]) -> Vec<(usize, Weight)> {
         let db = self.fonts.db();
-        let of_family =
-            |face: &fontdb::FaceInfo| face.families.iter().any(|(name, _)| name == family);
+        let of_family = |face: &fontdb::FaceInfo, wanted: &Attrs| {
+            let Family::Name(family) = wanted.family else {
+                return false;
+            };
+            face.families.iter().any(|(name, _)| name == family)
+        };
         let mut found = vec![false; spans.len()];
         for glyph in buffer.layout_runs().flat_map(|run| run.glyphs) {
-            if let Some(found) = found.get_mut(glyph.metadata) {
-                *found |= db.face(glyph.font_id).is_some_and(of_family);
+            if let Some((_, wanted)) = spans.get(glyph.metadata) {
+                let face = db.face(glyph.font_id);
+                found[glyph.metadata] |= face.is_some_and(|face| of_family(face, wanted));
             }
         }
         spans
@@ -183,7 +196,7 @@ impl TextEngine {
             .filter_map(|(i, ((_, wanted), _))| {
                 let nearest = db
                     .faces()
-                    .filter(|face| of_family(face))
+                    .filter(|face| of_family(face, wanted))
                     .min_by_key(|face| {
                         (
                             face.style != wanted.style,
@@ -198,9 +211,8 @@ impl TextEngine {
     /// Height of the wrapped text. `size` is the font size in pixels.
     pub fn height(&mut self, props: &Props, size: f32, width: f32) -> f32 {
         let buffer = self.layout(props, size, width);
-        let line = buffer.metrics().line_height;
-        let lines = buffer.layout_runs().count().max(1);
-        lines as f32 * line
+        let total: f32 = buffer.layout_runs().map(|run| run.line_height).sum();
+        total.max(buffer.metrics().line_height)
     }
 
     /// The text as one line of separate glyphs: each one's advance width and
@@ -315,7 +327,8 @@ impl TextEngine {
 
     /// The underlines and strikethroughs of laid out text, each with the
     /// colour of the words it belongs to. A line of type is marked from its
-    /// first visible letter to its last, placed as that letter's font asks.
+    /// first visible letter to its last, each stretch of one size as its first
+    /// letter's font asks.
     fn bars(&mut self, buffer: &Buffer, props: &Props) -> Vec<(Option<Rgba>, Bar)> {
         let marks = marks(props);
         let mut bars = Vec::new();
@@ -334,35 +347,34 @@ impl TextEngine {
                 continue;
             };
             let glyphs = &run.glyphs[first..=last];
-            let (size, id, weight) = (
-                glyphs[0].font_size,
-                glyphs[0].font_id,
-                glyphs[0].font_weight,
-            );
-            let font = self.fonts.get_font(id, weight);
-            let metrics = font.as_ref().map(|f| f.metrics());
-            let scale = metrics.map_or(0.0, |m| size / f32::from(m.units_per_em.max(1)));
-            let under = metrics
-                .and_then(|m| m.underline)
-                .map(|d| (d.offset, d.thickness));
-            let through = metrics
-                .and_then(|m| m.strikeout)
-                .map(|d| (d.offset, d.thickness));
-            for (through, line, fallback) in [(false, under, -0.1), (true, through, 0.3)] {
-                // The offset is from the baseline up to the top of the line.
-                let (offset, height) = line
-                    .filter(|(_, thickness)| *thickness > 0.0)
-                    .map_or((fallback * size, size / 16.0), |(offset, thickness)| {
-                        (offset * scale, thickness * scale)
-                    });
+            for through in [false, true] {
                 let wanted = |g: &LayoutGlyph| {
                     let (under, struck) = marks.get(g.metadata).copied().unwrap_or_default();
                     if through { struck } else { under }
                 };
                 let alike = |a: &LayoutGlyph, b: &LayoutGlyph| {
-                    wanted(a) == wanted(b) && a.color_opt == b.color_opt
+                    wanted(a) == wanted(b)
+                        && a.color_opt == b.color_opt
+                        && a.font_size == b.font_size
                 };
                 for words in glyphs.chunk_by(alike).filter(|w| wanted(&w[0])) {
+                    let size = words[0].font_size;
+                    let font = self.fonts.get_font(words[0].font_id, words[0].font_weight);
+                    let metrics = font.as_ref().map(|f| f.metrics());
+                    let scale = metrics.map_or(0.0, |m| size / f32::from(m.units_per_em.max(1)));
+                    let line = if through {
+                        metrics.and_then(|m| m.strikeout)
+                    } else {
+                        metrics.and_then(|m| m.underline)
+                    };
+                    let fallback = if through { 0.3 } else { -0.1 };
+                    // The offset is from the baseline up to the top of the line.
+                    let (offset, height) = line
+                        .map(|d| (d.offset, d.thickness))
+                        .filter(|(_, thickness)| *thickness > 0.0)
+                        .map_or((fallback * size, size / 16.0), |(offset, thickness)| {
+                            (offset * scale, thickness * scale)
+                        });
                     let left = words.iter().map(|g| g.x).fold(f32::INFINITY, f32::min);
                     let right = words.iter().map(|g| g.x + g.w);
                     let width = right.fold(f32::NEG_INFINITY, f32::max) - left;
@@ -672,5 +684,34 @@ mod tests {
         assert_ne!(styled[4..], plain[4..]);
         // A font with no bold keeps the word in itself.
         assert_eq!(width("Anton", 4, 7), width("Anton", 0, 0));
+    }
+
+    #[test]
+    fn a_word_takes_its_own_size_and_font() {
+        let mut engine = TextEngine::bundled_only();
+        let run = |font: Option<&str>, scale: Option<f32>| crate::StyleRun {
+            start: 4,
+            end: 7,
+            font: font.map(str::to_string),
+            scale,
+            ..Default::default()
+        };
+        let mut props = Props {
+            text: "one\ntwo".into(),
+            ..Props::default()
+        };
+        let plain = engine.height(&props, 100.0, 4000.0);
+        let plain_ink = engine.path(&props, 100.0, 4000.0).unwrap().bounds();
+        // Only the line with the big word grows.
+        props.runs = vec![run(None, Some(2.0))];
+        let tall = engine.height(&props, 100.0, 4000.0);
+        assert!((tall - plain * 1.5).abs() < 1.0, "{plain} {tall}");
+        let pieces = engine.pieces(&props, 100.0, 4000.0);
+        assert_eq!((pieces[0].size, pieces[1].size), (100.0, 200.0));
+        props.runs = vec![run(Some("Anton"), None)];
+        let other = engine.path(&props, 100.0, 4000.0).unwrap().bounds();
+        assert_ne!(other, plain_ink);
+        let pieces = engine.pieces(&props, 100.0, 4000.0);
+        assert_ne!(pieces[0].font, pieces[1].font);
     }
 }
