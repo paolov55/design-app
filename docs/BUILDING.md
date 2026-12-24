@@ -56,20 +56,25 @@ Until the signing in [SIGNING.md](SIGNING.md) is set up:
 
 | Workflow | Runs on | Does |
 |---|---|---|
-| `ci.yml` | pull requests, manual | format, lint and test on Linux |
-| `platforms.yml` | once a day if `main` changed, tags `v*`, manual | tests on Windows and macOS, builds and tries both installers |
+| `ci.yml` | pull requests, `main`, manual | format, lint and test on Linux; test on Windows and macOS |
+| `platforms.yml` | pull requests that touch packaging, once a day if `main` changed, tags `v*`, manual | builds and tries both installers |
 | `release.yml` | a tag `v*` | builds both installers into a draft release |
 
-To try a branch on Windows and macOS before merging it, or to get fresh
-installers: *Actions → Windows and macOS → Run workflow*. Installers from these
-runs are kept for 7 days.
+To get fresh installers, or to try a branch's: *Actions → Installers → Run
+workflow*. They are kept for 7 days.
 
 To release: set `version` in `Cargo.toml`, commit, then
 `git tag v0.1.0 && git push origin v0.1.0`. Check the draft on the repository's
 Releases page and publish it there.
 
-On a private repository the free Actions allowance is limited. A Windows minute
-costs about 1.7 times a Linux minute and a Mac minute about 10 times.
+Standard runners are free while the repository is public. If it becomes private
+again they use a limited allowance, and a Mac minute costs about ten times a
+Linux one.
+
+Because it is public, pull requests from strangers run `ci.yml` and
+`platforms.yml` with their code, without secrets and with a read-only token.
+Keep *Settings → Actions → General → Require approval for first-time
+contributors* switched on.
 
 ## Not built
 

@@ -1,18 +1,24 @@
-# Checks every pull request on Linux, the cheapest runner. Windows and macOS are
-# covered once a day by platforms.yml.
+# Format, lint and tests on every pull request and on main.
+#
+# Anyone can open a pull request on a public repository, and these jobs run its
+# code. So: no secrets, a read-only token, and only GitHub's own throwaway
+# machines. Keep it that way, and never switch to `pull_request_target`.
 name: CI
 
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A newer push replaces the run in progress.
+# A newer push replaces a pull request's run. Runs on main finish, so that they
+# fill the build cache that pull requests start from.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   RUST_VERSION: "1.97"
@@ -27,14 +33,35 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Install Rust
         run: |
           rustup toolchain install ${{ env.RUST_VERSION }} --profile minimal -c clippy -c rustfmt
           rustup default ${{ env.RUST_VERSION }}
           rustup target add aarch64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # The code that only exists on macOS, type-checked without a Mac.
       - run: cargo clippy -p tandem-macos-open --all-targets --locked --target aarch64-apple-darwin -- -D warnings
+      - run: cargo test --workspace --locked
+
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install ${{ env.RUST_VERSION }} --profile minimal
+          rustup default ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo test --workspace --locked

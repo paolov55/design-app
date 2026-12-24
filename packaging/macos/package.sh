@@ -24,7 +24,10 @@ target_dir=$(cargo metadata --no-deps --format-version 1 |
 
 binaries=()
 for target in "${targets[@]}"; do
-  cargo build --release --locked --target "$target" -p tandem-app
+  # SKIP_BUILD=1 packages what is already built (the release workflow does this).
+  if [[ -z ${SKIP_BUILD:-} ]]; then
+    cargo build --release --locked --target "$target" -p tandem-app
+  fi
   binaries+=("$target_dir/$target/release/tandem")
 done
 
