@@ -22,7 +22,8 @@ pub fn edits(id: LayerId, props: &Props, patch: &PhotoPatch) -> Vec<Command> {
                 .map(|step| Command::RemoveEdit { id, step: step.id }),
         );
     }
-    let existing = |tool: &Op| panel_step(&props.edits, tool).filter(|_| !patch.reset);
+    // The AI changes the whole picture, so steps limited to a selection stay as they are.
+    let existing = |tool: &Op| panel_step(&props.edits, tool, None).filter(|_| !patch.reset);
     // Sets the step of one tool, or takes it away when it would do nothing.
     let mut set = |op: Op, neutral: bool| match (existing(&op), neutral) {
         (Some(old), false) => commands.push(Command::UpdateEdit {
