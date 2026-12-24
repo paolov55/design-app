@@ -424,16 +424,24 @@ fn recolour_section(ui: &mut egui::Ui, editor: &mut Editor, state: &mut PanelSta
     let note = "Change a colour here to change it everywhere it is used.";
     ui.label(RichText::new(note).small().color(theme::DIM));
     let mut picked = None;
-    ui.horizontal_wrapped(|ui| {
-        for (index, &[r, g, b, _]) in shown.iter().enumerate() {
-            let mut rgb = [r, g, b];
-            ui.push_id(("recolour", index), |ui| {
-                if ui.color_edit_button_srgb(&mut rgb).changed() {
-                    picked = Some((index, [rgb[0], rgb[1], rgb[2], 255]));
-                }
-            });
-        }
-    });
+    // Rows are cut by hand: each button has its own id, which egui's own
+    // wrapping does not see past.
+    let step = ui.spacing().interact_size.x + ui.spacing().item_spacing.x;
+    let per_row = ((ui.available_width() + ui.spacing().item_spacing.x) / step) as usize;
+    let per_row = per_row.max(1);
+    for (row, colors) in shown.chunks(per_row).enumerate() {
+        ui.horizontal(|ui| {
+            for (column, &[r, g, b, _]) in colors.iter().enumerate() {
+                let index = row * per_row + column;
+                let mut rgb = [r, g, b];
+                ui.push_id(("recolour", index), |ui| {
+                    if ui.color_edit_button_srgb(&mut rgb).changed() {
+                        picked = Some((index, [rgb[0], rgb[1], rgb[2], 255]));
+                    }
+                });
+            }
+        });
+    }
     if !ui.input(|i| i.pointer.any_down())
         && let Some(r) = &mut state.recolour
     {
@@ -1096,6 +1104,37 @@ fn text_section(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod recolour_tests {
+    use super::*;
+    use tandem_core::{LayerKind, Props, Rect, TextEngine};
+
+    #[test]
+    fn many_design_colours_wrap_inside_the_panel() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        for shade in 0..20 {
+            let props = Props {
+                fill: [shade * 12, 40, 90, 255],
+                ..Props::default()
+            };
+            editor.add_layer(LayerKind::Rect, Rect::new(0.0, 0.0, 9.0, 9.0), props);
+        }
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let mut state = PanelState::default();
+        let mut used = egui::Vec2::ZERO;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.allocate_ui(egui::vec2(256.0, 600.0), |ui| {
+                ui.set_max_width(256.0);
+                recolour_section(ui, &mut editor, &mut state);
+                used = ui.min_rect().size();
+            });
+        });
+        output.textures_delta.clear();
+        assert!(used.x <= 256.0, "{} wide", used.x);
+    }
 }
 
 #[cfg(test)]
