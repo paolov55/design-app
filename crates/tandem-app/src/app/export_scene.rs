@@ -314,6 +314,18 @@ impl SceneBuilder {
                 )
             };
             if let Some(mut node) = node {
+                // The canvas turns a layer about the middle of the box it fills.
+                if placement.rotation != 0.0
+                    && let Some(rect) = layer_rect(text, layer, format.id)
+                {
+                    let (cx, cy) = rect.center();
+                    let turn = Transform::rotate_about(placement.rotation, cx, cy);
+                    // Fills that are already transformed keep theirs inside.
+                    if !node.transform.is_identity() {
+                        node = Node::new(layer.name.clone(), Content::Group(vec![node]));
+                    }
+                    node.transform = turn;
+                }
                 node.blend = blend(props.blend);
                 scene.nodes.push(node);
             }
@@ -739,6 +751,18 @@ mod tests {
                     layer.shared.outline = Some(star.to_path());
                 }
                 _ => {}
+            }
+        }
+        for layer in &mut doc.layers {
+            let angle = match layer.name.as_str() {
+                "Headline" => -8.0,
+                "Button" | "Button label" => 12.0,
+                "Coffee" => 25.0,
+                "Steam left" => 45.0,
+                _ => continue,
+            };
+            for placement in layer.placements.values_mut() {
+                placement.rotation = angle;
             }
         }
         let mut builder = SceneBuilder::default();
