@@ -39,7 +39,7 @@ const SECTIONS: &[Section] = &[
             ("Ctrl+Z, Ctrl+Shift+Z", "Undo, redo"),
             ("Ctrl+C, X, V", "Copy, cut, paste"),
             ("Ctrl+Shift+V", "Paste in place"),
-            ("Ctrl+D or Ctrl+J", "Duplicate"),
+            ("Ctrl+D or Ctrl+J", "Duplicate; repeats a moved copy's step"),
             ("Ctrl+Shift+C", "Copy the format as a picture"),
             ("Alt+drag", "Drag a copy"),
             ("Ctrl+A, Ctrl+Shift+A", "Select all, deselect"),
