@@ -61,7 +61,7 @@ bottom, or be limited to the layer under it. With one selected, the eraser keeps
 brush over and the brush brings it back.
 
 The selection tool (**W**) picks part of a picture with a rectangle, ellipse, lasso, magic
-wand or by painting over it, and **Expand** and **Soft edge** in the panel move or soften its edge. Adjustments and
+wand, by painting over it or by colour range, and **Expand** and **Soft edge** in the panel move or soften its edge. Adjustments and
 filters then apply only there, or the rest can be masked away. **Ctrl+J** copies what is selected
 to a new layer, with the picture left as it was, and
 **Ctrl+Shift+J** cuts it out into one. **Fade bottom** and **Fade top** make a picture

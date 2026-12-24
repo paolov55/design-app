@@ -25,7 +25,7 @@ pub(super) struct Shade {
 impl Canvas {
     pub(super) fn begin_area(&mut self, editor: &mut Editor, pos: Pos2, modifiers: Modifiers) {
         let Some((format, id)) = self.picture_under(editor, pos) else {
-            editor.area = None;
+            editor.deselect_area();
             editor.say("Drag over a picture to select part of it.");
             return;
         };
@@ -40,6 +40,18 @@ impl Canvas {
                     contiguous: editor.contiguous,
                 };
                 editor.select_area(id, wand, combine);
+            }
+            return;
+        }
+        if editor.area_shape == AreaShape::ColorRange {
+            if let Some(at) = self.in_picture(editor, format, id, pos)
+                && let Some(color) = colour_at(editor, id, format, at)
+            {
+                let range = MaskShape::ColorRange {
+                    color,
+                    fuzziness: editor.fuzziness,
+                };
+                editor.select_area(id, range, combine);
             }
             return;
         }
@@ -104,7 +116,7 @@ impl Canvas {
         {
             // A click without dragging lets go of the selection.
             if combine == Combine::Replace {
-                editor.area = None;
+                editor.deselect_area();
             }
             return;
         }
@@ -258,6 +270,17 @@ impl Canvas {
     }
 }
 
+/// The colour of the picture itself at `at`, in its own pixels.
+fn colour_at(editor: &Editor, id: LayerId, format: FormatId, at: Point) -> Option<[u8; 3]> {
+    let props = editor.doc.layer(id)?.props(format);
+    let picture = photo::source(editor.doc.asset(props.asset?)?);
+    if at.x < 0.0 || at.y < 0.0 || at.x >= picture.width as f32 || at.y >= picture.height as f32 {
+        return None;
+    }
+    let [r, g, b, _] = picture.pixel(at.x as u32, at.y as u32);
+    Some([r, g, b])
+}
+
 /// A texture that is coloured where the selection is, the more the stronger.
 fn tint(
     painter: &Painter,
@@ -299,7 +322,9 @@ fn outline(shape: AreaShape, points: &[Pos2]) -> Vec<Pos2> {
     };
     let area = eframe::egui::Rect::from_two_pos(a, b);
     match shape {
-        AreaShape::Lasso | AreaShape::Wand | AreaShape::Brush => points.to_vec(),
+        AreaShape::Lasso | AreaShape::Wand | AreaShape::Brush | AreaShape::ColorRange => {
+            points.to_vec()
+        }
         AreaShape::Rectangle => vec![
             area.left_top(),
             area.right_top(),

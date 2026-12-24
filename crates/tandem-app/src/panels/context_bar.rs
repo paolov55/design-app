@@ -103,6 +103,10 @@ pub fn context_bar(
                 Tool::Line => "Drag to draw a line. Shift for 45 degree steps.",
                 Tool::Polygon => "Drag to draw a polygon. Shift keeps it even.",
                 Tool::Star => "Drag to draw a star. Shift keeps it even.",
+                Tool::Arc => "Drag to draw a quarter curve. Shift keeps it even.",
+                Tool::Spiral => "Drag out from the centre. Up and down change the turns.",
+                Tool::Grid => "Drag to draw a grid. Arrow keys change rows and columns.",
+                Tool::PolarGrid => "Drag to draw rings and spokes. Arrow keys change them.",
                 Tool::Crop => "Drag over a picture to keep only that part.",
                 Tool::Area => "Drag on a picture to select part of it.",
                 Tool::Brush => "Drag on a picture. [ and ] change the size.",
@@ -234,8 +238,15 @@ fn area_settings(ui: &mut egui::Ui, editor: &mut Editor) {
         (AreaShape::Lasso, "Lasso"),
         (AreaShape::Wand, "Magic wand"),
         (AreaShape::Brush, "Paint"),
+        (AreaShape::ColorRange, "Colour range"),
     ] {
         ui.selectable_value(&mut editor.area_shape, shape, label);
+    }
+    if editor.area_shape == AreaShape::ColorRange {
+        let mut fuzziness = editor.fuzziness;
+        if number(ui, "Fuzziness", &mut fuzziness, 1.0..=200.0, 1.0, "") {
+            editor.set_fuzziness(fuzziness);
+        }
     }
     if editor.area_shape == AreaShape::Brush {
         number(ui, "Size", &mut editor.brush.size, 1.0..=2000.0, 1.0, "");
@@ -325,18 +336,33 @@ fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
 /// What the polygon and star tools will draw.
 fn shape_settings(ui: &mut egui::Ui, editor: &mut Editor) {
     let shape = &mut editor.shape;
-    let count = |ui: &mut egui::Ui, label: &str, value: &mut u32| {
+    let ranged = |ui: &mut egui::Ui, label: &str, value: &mut u32, least: u32| {
         ui.add(
             crate::sums::drag(value)
-                .range(3..=60)
+                .range(least..=60)
                 .speed(0.1)
                 .prefix(format!("{label}  ")),
         );
     };
     match editor.tool {
-        Tool::Polygon => count(ui, "Sides", &mut shape.sides),
+        Tool::Polygon => ranged(ui, "Sides", &mut shape.sides, 3),
+        Tool::Grid => {
+            ranged(ui, "Columns", &mut shape.columns, 1);
+            ranged(ui, "Rows", &mut shape.rows, 1);
+        }
+        Tool::PolarGrid => {
+            ranged(ui, "Rings", &mut shape.rings, 1);
+            ranged(ui, "Spokes", &mut shape.spokes, 0);
+        }
+        Tool::Spiral => {
+            number(ui, "Turns", &mut shape.turns, 0.25..=20.0, 0.05, "");
+            let mut decay = shape.decay * 100.0;
+            if number(ui, "Decay", &mut decay, 50.0..=99.0, 0.5, "%") {
+                shape.decay = decay / 100.0;
+            }
+        }
         Tool::Star => {
-            count(ui, "Points", &mut shape.points);
+            ranged(ui, "Points", &mut shape.points, 3);
             let mut inner = shape.inner * 100.0;
             if number(ui, "Inner", &mut inner, 5.0..=95.0, 1.0, "%") {
                 shape.inner = inner / 100.0;

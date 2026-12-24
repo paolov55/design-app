@@ -191,7 +191,7 @@ fn primitive(
     }
 }
 
-fn outline_of(geometry: &di::Geometry) -> BezPath {
+pub(crate) fn outline_of(geometry: &di::Geometry) -> BezPath {
     let mut path = BezPath::new();
     let point = |p: &di::Point| Point::new(p.x, p.y);
     match geometry {
@@ -337,7 +337,7 @@ fn miter_matters(path: &BezPath, limit: f64) -> bool {
 }
 
 /// The app's gradients are laid over the layer's box and do not repeat.
-fn gradient_of(paint: &di::Paint, to_box: Affine) -> Option<Gradient> {
+pub(crate) fn gradient_of(paint: &di::Paint, to_box: Affine) -> Option<Gradient> {
     let stops = |stops: &[di::GradientStop]| -> Option<Vec<Stop>> {
         let mut out: Vec<Stop> = stops
             .iter()

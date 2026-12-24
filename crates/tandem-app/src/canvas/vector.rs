@@ -13,6 +13,7 @@ use tandem_core::{Document, FormatId, LayerId, Props};
 use crate::editor::{Editor, Tool};
 
 use super::curvature::Curve;
+use super::line_shapes::{is_line_shape, line_shape, step_counts};
 use super::nodes::NodeDrag;
 use super::pen::Drawing;
 use super::*;
@@ -379,7 +380,12 @@ impl Canvas {
             }
             Gesture::Shape { format, start } => {
                 if let Some(path) = self.shape(editor, format, start, pos, modifiers) {
-                    editor.add_path(&path, Props::default());
+                    let size = editor.doc.format(format).map(|f| f.size());
+                    let props = match size {
+                        Some(size) if is_line_shape(editor.tool) => drawn_props(size, false),
+                        _ => Props::default(),
+                    };
+                    editor.add_path(&path, props);
                     editor.tool = Tool::Move;
                 }
             }
@@ -457,6 +463,11 @@ impl Canvas {
         let size = editor.doc.format(format)?.size();
         let a = self.point_in(&editor.doc, format, start);
         let b = self.point_in(&editor.doc, format, end);
+        if is_line_shape(editor.tool) {
+            let clicked = (end - start).length() < DRAG_START;
+            let half = f64::from(150.0 * tandem_core::adapt::unit(size));
+            return line_shape(editor.tool, (a, b), clicked, half, modifiers, editor.shape);
+        }
         let target = if (end - start).length() < DRAG_START {
             let half = f64::from(150.0 * tandem_core::adapt::unit(size));
             PathRect::new(a.x - half, a.y - half, a.x + half, a.y + half)
@@ -527,6 +538,19 @@ impl Canvas {
                 }
                 self.drag = Drag::None;
                 self.vector.gesture = Gesture::Idle;
+            }
+            return;
+        }
+        if self.drawing_shape() {
+            for (arrow, up, right) in [
+                (Key::ArrowUp, 1, 0),
+                (Key::ArrowDown, -1, 0),
+                (Key::ArrowRight, 0, 1),
+                (Key::ArrowLeft, 0, -1),
+            ] {
+                if key(Modifiers::NONE, arrow) {
+                    step_counts(editor.tool, &mut editor.shape, up, right);
+                }
             }
             return;
         }
@@ -733,6 +757,12 @@ pub(super) mod tests {
                 pressed,
                 modifiers: Modifiers::NONE,
             }
+        }
+
+        /// Moves to a screen position and holds the button down there.
+        pub(in crate::canvas) fn press(&mut self, at: Pos2) {
+            self.frame(vec![Event::PointerMoved(at)]);
+            self.frame(vec![Self::button(at, true)]);
         }
 
         pub(in crate::canvas) fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {

@@ -35,6 +35,7 @@ const SECTIONS: &[Section] = &[
             ("Shift+I", "Measure"),
             ("Shift+K", "Scissors"),
             ("Shift+R", "Rotate about a centre"),
+            ("Arrows while drawing", "Sides, rows, columns, turns"),
             ("Shift+`", "Curvature"),
             ("H or Space, Z", "Pan, Zoom"),
             ("Hold Ctrl", "Move layers, from most tools"),
@@ -57,6 +58,11 @@ const SECTIONS: &[Section] = &[
             ),
             ("Ctrl+J with a selection", "Copy it to a new layer"),
             ("Ctrl+Shift+J with a selection", "Cut it to a new layer"),
+            (
+                "Ctrl+D with a selection, Ctrl+Shift+D",
+                "Deselect, reselect",
+            ),
+            ("Ctrl+Shift+I with a selection", "Select the rest instead"),
             ("Ctrl+Shift+C", "Copy the format as a picture"),
             ("Alt+drag", "Drag a copy"),
             (

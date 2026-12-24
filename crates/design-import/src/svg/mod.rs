@@ -110,7 +110,7 @@ fn xml_depth(text: &str) -> usize {
     max
 }
 
-fn href<'a>(node: Node<'a, '_>) -> Option<&'a str> {
+pub(super) fn href<'a>(node: Node<'a, '_>) -> Option<&'a str> {
     // `attribute("href")` would also match `xlink:href`, and plain `href` wins.
     node.attributes()
         .find(|a| a.name() == "href" && a.namespace().is_none())

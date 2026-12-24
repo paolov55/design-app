@@ -55,6 +55,13 @@ pub enum Tool {
     Curvature,
     Polygon,
     Star,
+    /// A quarter of an ellipse.
+    Arc,
+    Spiral,
+    /// A rectangle divided into cells.
+    Grid,
+    /// Rings and spokes.
+    PolarGrid,
     /// Cuts shapes along a drawn line.
     Knife,
     /// Cuts a path where its outline is clicked.
@@ -179,6 +186,15 @@ pub struct ShapeSettings {
     pub points: u32,
     /// Inner radius of a star as a fraction of the outer one.
     pub inner: f32,
+    /// Cells of a rectangular grid.
+    pub columns: u32,
+    pub rows: u32,
+    /// Circles and dividing lines of a polar grid.
+    pub rings: u32,
+    pub spokes: u32,
+    pub turns: f32,
+    /// How much closer a spiral is to its centre after each quarter turn.
+    pub decay: f32,
 }
 
 impl Default for ShapeSettings {
@@ -187,6 +203,12 @@ impl Default for ShapeSettings {
             sides: 6,
             points: 5,
             inner: 0.5,
+            columns: 4,
+            rows: 4,
+            rings: 4,
+            spokes: 8,
+            turns: 3.0,
+            decay: 0.8,
         }
     }
 }
@@ -210,11 +232,15 @@ pub struct Editor {
     pub shape: ShapeSettings,
     /// The selected part of a picture, and how the next one is drawn.
     pub area: Option<Area>,
+    /// The part last let go of, for Reselect.
+    pub last_area: Option<Area>,
     pub area_shape: AreaShape,
     /// How far from the clicked colour the magic wand reaches, 0 to 255.
     pub tolerance: u8,
     /// Whether the magic wand keeps to what is joined to the click.
     pub contiguous: bool,
+    /// How far from the clicked colour Colour range still selects.
+    pub fuzziness: f32,
     /// The picture whose mask the brush and eraser paint, instead of the picture.
     pub masking: Option<LayerId>,
     pub brush: BrushSettings,
@@ -271,9 +297,11 @@ impl Editor {
             tool: Tool::Move,
             shape: ShapeSettings::default(),
             area: None,
+            last_area: None,
             area_shape: AreaShape::default(),
             tolerance: 32,
             contiguous: true,
+            fuzziness: 40.0,
             masking: None,
             brush: BrushSettings::default(),
             clone_from: None,

@@ -622,6 +622,34 @@ data! {
         pub line_height: Option<f64>,
         /// Letters bent as a whole, such as along an arch.
         pub warp: Option<Warp>,
+        /// A gradient that fills all the letters. The runs' colour is then
+        /// its first stop, for when the gradient cannot be drawn.
+        pub gradient: Option<TextGradient>,
+        /// A line the text runs along, in one line of its own.
+        pub path: Option<TextOnPath>,
+    }
+}
+
+data! {
+    pub struct TextOnPath {
+        /// The line under the letters, which `transform` puts in local units.
+        pub geometry: Geometry,
+        pub transform: Transform,
+        /// Where along the line the text is anchored, as `Text::align` says.
+        pub offset: f64,
+        /// `offset` is a fraction of the line's length, not local units.
+        pub relative: bool,
+        /// The letters stand on the other side and run the other way.
+        pub flip: bool,
+    }
+}
+
+data! {
+    pub struct TextGradient {
+        pub paint: Paint,
+        /// Its coordinates are fractions of the box around the letters,
+        /// rather than the text's local units.
+        pub boxed: bool,
     }
 }
 
