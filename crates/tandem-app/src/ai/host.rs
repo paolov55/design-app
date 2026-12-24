@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use ai_bridge::model::{
-    BlendMode, FormatInfo, LayerInfo, LayerKind as AiKind, Paint, PictureInfo, PictureSource,
-    PlacementInfo, Snapshot, Style, StylePatch, TextAlign as AiAlign,
+    BlendMode, FormatInfo, GroupInfo, LayerInfo, LayerKind as AiKind, Paint, PictureInfo,
+    PictureSource, PlacementInfo, Snapshot, Style, StylePatch, TextAlign as AiAlign,
 };
 use ai_bridge::{
     ApplyReport, Color, DesignHost, EditCommand, Exported, HostError, Rendered, Scope as AiScope,
@@ -586,8 +586,14 @@ impl Batch<'_> {
                 {
                     self.note_kept_positions(ids, *format);
                 }
+                let grouping = matches!(command, Command::Group { .. });
                 let created = self.push(*format, to_core(*scope), command)?;
-                if adds_formats {
+                if grouping {
+                    // What comes back is the group, not a new layer.
+                    for id in created {
+                        self.note(format!("Made group {id}."));
+                    }
+                } else if adds_formats {
                     self.report.created_formats.extend(created);
                 } else {
                     self.report.created_layers.extend(created);
@@ -764,6 +770,16 @@ impl DesignHost for EditorHost<'_> {
                 locked: layer.locked,
                 style,
                 placements,
+                groups: editor
+                    .doc
+                    .group_chain(layer.group)
+                    .into_iter()
+                    .filter_map(|id| editor.doc.group(id))
+                    .map(|g| GroupInfo {
+                        id: g.id,
+                        name: g.name.clone(),
+                    })
+                    .collect(),
                 picture: layer
                     .shared
                     .asset
@@ -1382,6 +1398,27 @@ mod tests {
                 .join("\n")
                 .contains("overlaps the text \"Headline\"")
         );
+    }
+
+    #[test]
+    fn the_ai_can_group_layers_and_sees_the_groups() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let feed = editor.doc.formats[0].id;
+        let mut rest = Rest::default();
+        let mut host = rest.host(&mut editor, &mut history);
+        let ids = host
+            .apply(&[headline(feed), headline(feed)], "AI: add")
+            .unwrap()
+            .created_layers;
+        let group = json!({"command": "group", "ids": ids});
+        let report = host.apply(&[app(feed, group)], "AI: group").unwrap();
+        assert!(report.created_layers.is_empty());
+        assert!(report.notes.iter().any(|n| n.starts_with("Made group")));
+        let snapshot = host.snapshot();
+        let of = |id| snapshot.layer(id).unwrap().groups.clone();
+        assert_eq!(of(ids[0]).len(), 1);
+        assert_eq!(of(ids[0]), of(ids[1]));
     }
 
     #[test]

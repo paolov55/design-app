@@ -74,7 +74,8 @@ pub enum Command {
     /// Centres layers or places them against an edge, in every format by that
     /// format's own size (with scope "one", in the target format only). Use it
     /// rather than working out coordinates. It moves layer boxes: to centre the
-    /// words inside a text box, also set the text's own alignment.
+    /// words inside a text box, also set the text's own alignment. Name every
+    /// layer of a group to move the group as one.
     Align {
         ids: Vec<LayerId>,
         #[serde(default)]

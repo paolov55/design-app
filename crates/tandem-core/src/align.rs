@@ -1,10 +1,13 @@
 //! Placing layers against the frame, its safe area or each other, format by
 //! format.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::adapt::unit;
 use crate::geom::Rect;
+use crate::groups::GroupId;
 use crate::model::{Document, FormatId, LayerId, Scope};
 use crate::presets::safe_insets;
 
@@ -73,7 +76,7 @@ impl Alignment {
 impl Document {
     /// Aligns layers in `format`, or with `Scope::All` in every format by that
     /// format's own size. Other formats where a layer was placed by hand keep
-    /// it there.
+    /// it there. A group named in full moves as one, keeping its arrangement.
     pub fn align(
         &mut self,
         ids: &[LayerId],
@@ -87,6 +90,12 @@ impl Document {
         if !how.margin.is_finite() {
             return Err("The margin is not a number.".into());
         }
+        // Which whole group, if any, each named layer moves with.
+        let groups = self.whole_groups(ids);
+        let unit_of: BTreeMap<LayerId, GroupId> = groups
+            .iter()
+            .flat_map(|g| self.group_members(*g).into_iter().map(|id| (id, *g)))
+            .collect();
         let formats: Vec<_> = self
             .formats
             .iter()
@@ -95,21 +104,28 @@ impl Document {
             .collect();
         for (at, name, width, height, size) in formats {
             let moves = |custom: bool| at == format || !custom;
-            // Every named layer this format shows, and whether it may move.
-            let boxes: Vec<(usize, Rect, bool, bool)> = ids
+            // Every named layer this format shows, its group and whether it may move.
+            let boxes: Vec<(usize, Rect, bool, bool, Option<GroupId>)> = ids
                 .iter()
                 .filter_map(|id| {
                     let index = self.layer_index(*id)?;
                     let layer = &self.layers[index];
                     let p = layer.placements.get(&at)?;
                     let shown = p.rect.turned_bounds(p.rotation);
-                    Some((index, shown, layer.props(at).visible, moves(p.custom)))
+                    let group = unit_of.get(id).copied();
+                    Some((
+                        index,
+                        shown,
+                        layer.props(at).visible,
+                        moves(p.custom),
+                        group,
+                    ))
                 })
                 .collect();
             let around = |only_moving: bool| {
                 boxes
                     .iter()
-                    .filter(|(_, _, visible, free)| *visible && (*free || !only_moving))
+                    .filter(|(_, _, visible, free, _)| *visible && (*free || !only_moving))
                     .map(|b| b.1)
                     .reduce(|a, b| a.union(&b))
             };
@@ -139,11 +155,25 @@ impl Document {
                 .then(|| around(true))
                 .flatten()
                 .map(|shown| how.offset(shown, area));
-            for (index, shown, _, free) in boxes {
+            // One offset for each group, from the box around what moves in it.
+            let in_group: BTreeMap<GroupId, (f32, f32)> = groups
+                .iter()
+                .filter_map(|group| {
+                    let shown = boxes
+                        .iter()
+                        .filter(|b| b.4 == Some(*group) && b.2 && b.3)
+                        .map(|b| b.1)
+                        .reduce(|a, b| a.union(&b))?;
+                    Some((*group, how.offset(shown, area)))
+                })
+                .collect();
+            for &(index, shown, _, free, group) in &boxes {
                 if !free {
                     continue;
                 }
-                let (dx, dy) = block.unwrap_or_else(|| how.offset(shown, area));
+                let (dx, dy) = block
+                    .or_else(|| group.and_then(|g| in_group.get(&g).copied()))
+                    .unwrap_or_else(|| how.offset(shown, area));
                 if (dx, dy) == (0.0, 0.0) {
                     continue;
                 }
@@ -249,6 +279,21 @@ mod tests {
         assert_eq!(b.y - a.y, 100.0);
         let height = doc.format(feed).unwrap().size().1;
         assert!(((a.y + b.bottom()) / 2.0 - height / 2.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_whole_group_moves_as_one() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let a = add(&mut doc, Rect::new(100.0, 100.0, 200.0, 50.0));
+        let b = add(&mut doc, Rect::new(160.0, 200.0, 400.0, 50.0));
+        let lone = add(&mut doc, Rect::new(300.0, 400.0, 100.0, 50.0));
+        doc.group_layers(&[a, b]).unwrap();
+        let left = how(Some(AlignX::Left), None);
+        doc.align(&[a, b, lone], feed, Scope::Format, left).unwrap();
+        assert_eq!(shown(&doc, a, feed).x, 0.0);
+        assert_eq!(shown(&doc, b, feed).x, 60.0);
+        assert_eq!(shown(&doc, lone, feed).x, 0.0);
     }
 
     #[test]

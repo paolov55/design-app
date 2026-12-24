@@ -275,6 +275,7 @@ impl StubDocument {
                     locked: false,
                     style: shared,
                     placements,
+                    groups: Vec::new(),
                     picture: None,
                 });
                 report.created_layers.push(id);
