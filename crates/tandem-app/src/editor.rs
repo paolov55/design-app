@@ -29,6 +29,8 @@ pub enum Tool {
     Rotate,
     /// Resizes the selection about a chosen centre.
     Scale,
+    /// Mirrors the selection across a chosen line.
+    Reflect,
     Format,
     Text,
     Rect,
@@ -1731,6 +1733,59 @@ impl Editor {
                 degrees: turned,
             });
             let (dx, dy) = (to.0 - at.0, to.1 - at.1);
+            self.run(Command::Translate { id, dx, dy });
+        }
+    }
+
+    /// Mirrors layers across a line through `about` at `axis` degrees, in the
+    /// active format, without finishing the undo step. Shapes and paths are
+    /// flipped; text and pictures move to the mirrored place and stay readable.
+    pub(crate) fn reflect_layers(&mut self, ids: &[LayerId], about: (f32, f32), axis: f32) {
+        let format = self.active;
+        for &id in ids {
+            let (Some(rect), Some(layer)) = (self.rect(id, format), self.doc.layer(id)) else {
+                continue;
+            };
+            let kind = layer.kind;
+            let at = rect.center();
+            let across = turn((at.0, 2.0 * about.1 - at.1), about, 2.0 * axis);
+            let degrees = self.rotation(id, format);
+            let turned = match kind {
+                LayerKind::Path | LayerKind::Rect | LayerKind::Ellipse => {
+                    // Flipping top to bottom or side to side gives turns half a
+                    // circle apart: take whichever leaves the shape more upright.
+                    let by_top = wrap_degrees(2.0 * axis - degrees);
+                    let sideways = by_top.abs() > 90.0;
+                    if let Some(path) = self.placed_path(id, format)
+                        && let Some(bounds) = path.bounds()
+                    {
+                        let middle = bounds.center().to_vec2();
+                        let flip = if sideways {
+                            Affine::scale_non_uniform(-1.0, 1.0)
+                        } else {
+                            Affine::scale_non_uniform(1.0, -1.0)
+                        };
+                        let about = Affine::translate(middle) * flip * Affine::translate(-middle);
+                        self.run(Command::SetOutline {
+                            id,
+                            path: Box::new(path.transformed(about)),
+                        });
+                    }
+                    if sideways {
+                        wrap_degrees(by_top - 180.0)
+                    } else {
+                        by_top
+                    }
+                }
+                _ => wrap_degrees(-degrees),
+            };
+            if turned != degrees {
+                self.run(Command::SetRotation {
+                    id,
+                    degrees: turned,
+                });
+            }
+            let (dx, dy) = (across.0 - at.0, across.1 - at.1);
             self.run(Command::Translate { id, dx, dy });
         }
     }

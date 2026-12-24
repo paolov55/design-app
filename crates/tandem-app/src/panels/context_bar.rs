@@ -64,12 +64,15 @@ pub fn context_bar(
             .on_hover_text("Tap Q to switch, or hold it to switch while held");
         ui.separator();
 
-        if matches!(editor.tool, Tool::Rotate | Tool::Scale) && !editor.selection.is_empty() {
-            let hint = if editor.tool == Tool::Rotate {
-                "Drag to rotate, Alt for a copy. Click to move the centre."
-            } else {
+        let hint = match editor.tool {
+            Tool::Rotate => "Drag to rotate, Alt for a copy. Click to move the centre.",
+            Tool::Scale => {
                 "Drag to scale, Shift keeps proportions, Alt for a copy. Click to move the centre."
-            };
+            }
+            Tool::Reflect => "Click to place the mirror line, drag to angle it. Alt for a copy.",
+            _ => "",
+        };
+        if !hint.is_empty() && !editor.selection.is_empty() {
             ui.label(RichText::new(hint).color(theme::DIM));
             return;
         }
@@ -94,6 +97,7 @@ pub fn context_bar(
             let hint = match editor.tool {
                 Tool::Rotate => "Click a layer to rotate it.",
                 Tool::Scale => "Click a layer to scale it.",
+                Tool::Reflect => "Click a layer to mirror it.",
                 Tool::Rect => "Drag to draw a rectangle. Shift for a square, Alt from the centre.",
                 Tool::Ellipse => {
                     "Drag to draw an ellipse. Shift for a circle, Alt from the centre."
