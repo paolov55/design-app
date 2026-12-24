@@ -57,7 +57,8 @@ pub fn build(
             }
         };
         let home = &laid[0].placed[i];
-        let layer = doc.add_layer(
+        // Every placement is set below, so nothing else may be rearranged.
+        let layer = doc.add_layer_here(
             kind,
             ids[0],
             Rect::new(home.x, home.y, home.w, home.h),

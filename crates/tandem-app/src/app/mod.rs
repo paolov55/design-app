@@ -6,6 +6,7 @@ use std::time::Instant;
 use eframe::egui::{self};
 use tandem_core::{Document, TextEngine};
 
+use crate::ai::Ai;
 use crate::canvas::Canvas;
 use crate::editor::Editor;
 use crate::icons::Icons;
@@ -59,6 +60,7 @@ pub struct TandemApp {
     title: String,
     importing: Option<import::Importing>,
     import_notes: Option<import::ImportNotes>,
+    ai: Ai,
 }
 
 impl TandemApp {
@@ -95,6 +97,7 @@ impl TandemApp {
             title: String::new(),
             importing: None,
             import_notes: None,
+            ai: Ai::new(&cc.egui_ctx),
         };
         if let Some(path) = foreign {
             app.import_design(&cc.egui_ctx, path);
@@ -104,6 +107,14 @@ impl TandemApp {
 }
 
 impl eframe::App for TandemApp {
+    // Also runs while the window is hidden, so assistants are served then too.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let dragging = ctx.input(|i| i.pointer.any_down()) || self.canvas.is_dragging();
+        // Edits also wait while a file is being opened, which would replace them.
+        let busy = dragging || self.importing.is_some();
+        self.ai.update(&mut self.editor, busy);
+    }
+
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = root.ctx().clone();
         self.editor.validate();
@@ -198,6 +209,7 @@ impl eframe::App for TandemApp {
         self.template_picker(&ctx);
         self.dialogs(&ctx);
         self.import_dialogs(&ctx);
+        self.ai.window(&ctx);
 
         // An edit becomes one undo step when the mouse and text fields let go.
         let busy = ctx.input(|i| i.pointer.any_down())

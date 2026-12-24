@@ -11,6 +11,7 @@ path = "src/main.rs"
 tandem-core = { path = "../tandem-core" }
 tandem-import = { path = "../tandem-import" }
 tandem-templates = { path = "../tandem-templates" }
+ai-bridge = { path = "../ai-bridge" }
 eframe.workspace = true
 tiny-skia.workspace = true
 rfd.workspace = true
