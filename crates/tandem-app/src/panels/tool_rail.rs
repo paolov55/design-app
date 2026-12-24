@@ -347,7 +347,7 @@ mod tests {
         for (at, tool) in listed.iter().enumerate() {
             assert!(!listed[at + 1..].contains(tool), "{tool:?}");
         }
-        assert_eq!(listed.len(), 40);
+        assert_eq!(listed.len(), 41);
     }
 
     #[test]
