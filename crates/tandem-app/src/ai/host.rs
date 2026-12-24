@@ -236,6 +236,22 @@ impl Batch<'_> {
         }
     }
 
+    /// Says which other formats an all-formats move leaves alone.
+    fn note_kept_positions(&mut self, layers: &[LayerId], from: FormatId) {
+        let kept: Vec<FormatId> = layers
+            .iter()
+            .filter_map(|id| self.doc.layer(*id))
+            .flat_map(|l| &l.placements)
+            .filter(|(f, p)| **f != from && p.custom)
+            .map(|(f, _)| *f)
+            .collect();
+        for other in kept {
+            if let Some(f) = self.doc.format(other) {
+                self.note(format!("{} kept its own position.", f.name));
+            }
+        }
+    }
+
     fn add(&mut self, command: &EditCommand) -> Result<(), String> {
         match command {
             EditCommand::SetGeometry {
@@ -260,19 +276,7 @@ impl Batch<'_> {
                     height.unwrap_or(old.h),
                 );
                 if *scope == AiScope::All {
-                    let kept: Vec<FormatId> = self
-                        .doc
-                        .layer(*layer)
-                        .into_iter()
-                        .flat_map(|l| &l.placements)
-                        .filter(|(f, p)| *f != format && p.custom)
-                        .map(|(f, _)| *f)
-                        .collect();
-                    for other in kept {
-                        if let Some(f) = self.doc.format(other) {
-                            self.note(format!("{} kept its own position.", f.name));
-                        }
-                    }
+                    self.note_kept_positions(&[*layer], *format);
                 }
                 let scope = to_core(*scope);
                 self.push(*format, scope, Command::SetRect { id: *layer, rect })?;
@@ -536,6 +540,11 @@ impl Batch<'_> {
                     command,
                     Command::AddFormat { .. } | Command::DuplicateFormat { .. }
                 );
+                if let Command::Align { ids, .. } = &command
+                    && *scope == AiScope::All
+                {
+                    self.note_kept_positions(ids, *format);
+                }
                 let created = self.push(*format, to_core(*scope), command)?;
                 if adds_formats {
                     self.report.created_formats.extend(created);
@@ -1225,6 +1234,28 @@ mod tests {
         host.apply(&[app(feed, turn)], "AI: c").unwrap();
         let turned = host.snapshot();
         assert_eq!(turned.layer(path).unwrap().placements[0].rotation, 30.0);
+    }
+
+    #[test]
+    fn one_align_command_centres_a_layer_in_every_format() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let (feed, story) = (editor.doc.formats[0].id, editor.doc.formats[1].id);
+        let mut rest = Rest::default();
+        let mut host = rest.host(&mut editor, &mut history);
+        let id = host
+            .apply(&[headline(feed)], "AI: add")
+            .unwrap()
+            .created_layers[0];
+        let right = json!({"command": "align", "ids": [id], "horizontal": "right"});
+        host.apply(&[app(story, right)], "AI: right").unwrap();
+        let centre = json!({"command": "align", "ids": [id], "horizontal": "center"});
+        host.apply(&[app(feed, centre)], "AI: centre").unwrap();
+        for format in [feed, story] {
+            let width = editor.doc.format(format).unwrap().size().0;
+            let rect = editor.doc.layer(id).unwrap().placements[&format].rect;
+            assert!((rect.center().0 - width / 2.0).abs() < 0.01);
+        }
     }
 
     #[test]

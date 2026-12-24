@@ -30,6 +30,10 @@ the named format. Send all the changes of one request in a single edit_design ca
 can undo them in one step. After editing, call render_design and check every format: text that \
 overflows or is cut off, overlaps, poor contrast, and in tall story formats anything in the top 14% \
 or bottom 20%, which the platform covers. Fix what you find with scope \"one\". \
+To centre layers or put them against an edge, do not work out coordinates: send \
+{\"op\": \"app\", \"format\": id, \"command\": {\"command\": \"align\", \"ids\": [..], \
+\"horizontal\": \"left\"|\"center\"|\"right\", \"vertical\": \"top\"|\"middle\"|\"bottom\"}}, which places \
+them in every format at once; list_app_commands shows its margin, safe area and other options. \
 For gradients, path shapes, combining shapes and anything else edit_design has no operation \
 for, read list_app_commands and send those with the \"app\" operation. Pictures can only come \
 from the `pictures` list; if the one needed is not there, ask the person to add it in Tandem's \
