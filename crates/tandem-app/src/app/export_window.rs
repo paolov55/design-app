@@ -461,33 +461,37 @@ fn preset_row(
     o: &mut ExportOptions,
 ) {
     section(ui, "PRESET");
-    let names: Vec<String> = presets.names().map(String::from).collect();
-    if !names.is_empty() {
-        ui.horizontal(|ui| {
-            let shown = row.picked.as_deref().unwrap_or("Choose…");
-            egui::ComboBox::from_id_salt("export-preset")
-                .width(220.0)
-                .selected_text(shown)
-                .show_ui(ui, |ui| {
-                    for name in &names {
-                        let on = row.picked.as_deref() == Some(name.as_str());
-                        if ui.selectable_label(on, name).clicked()
-                            && let Some(saved) = presets.options(name)
-                        {
-                            *o = saved;
-                            row.picked = Some(name.clone());
-                            row.name = name.clone();
-                        }
+    let names: Vec<String> = presets.offered().map(String::from).collect();
+    ui.horizontal(|ui| {
+        let shown = row.picked.as_deref().unwrap_or("Choose…");
+        egui::ComboBox::from_id_salt("export-preset")
+            .width(220.0)
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                for name in &names {
+                    let on = row.picked.as_deref() == Some(name.as_str());
+                    if ui.selectable_label(on, name).clicked()
+                        && let Some(saved) = presets.options(name, o)
+                    {
+                        *o = saved;
+                        row.picked = Some(name.clone());
+                        // Only one's own presets are there to be replaced.
+                        row.name = if presets.has(name) {
+                            name.clone()
+                        } else {
+                            String::new()
+                        };
                     }
-                });
-            if let Some(picked) = row.picked.clone()
-                && ui.button("Delete").clicked()
-            {
-                presets.remove(&picked);
-                row.picked = None;
-            }
-        });
-    }
+                }
+            });
+        if let Some(picked) = row.picked.clone()
+            && presets.has(&picked)
+            && ui.button("Delete").clicked()
+        {
+            presets.remove(&picked);
+            row.picked = None;
+        }
+    });
     ui.horizontal(|ui| {
         ui.add(
             egui::TextEdit::singleline(&mut row.name)
@@ -957,10 +961,10 @@ impl TandemApp {
     pub(super) fn export_preset(&mut self, ctx: &egui::Context, at: usize) {
         self.canvas.finish_text_editing(&mut self.editor);
         self.editor.commit();
-        let Some(name) = self.export_presets.names().nth(at).map(String::from) else {
+        let Some(name) = self.export_presets.offered().nth(at).map(String::from) else {
             return;
         };
-        let Some(mut options) = self.export_presets.options(&name) else {
+        let Some(mut options) = self.export_presets.options(&name, &self.export_options) else {
             return;
         };
         if !options.folder.as_ref().is_some_and(|f| f.is_dir()) {

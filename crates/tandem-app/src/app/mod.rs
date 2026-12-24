@@ -209,7 +209,7 @@ impl eframe::App for TandemApp {
             .exact_size(40.0)
             .frame(bar(theme::PANEL))
             .show(root, |ui| {
-                let presets: Vec<&str> = self.export_presets.names().collect();
+                let presets: Vec<&str> = self.export_presets.offered().collect();
                 let recent = self.recent.files();
                 panels::menu_bar(
                     ui,
