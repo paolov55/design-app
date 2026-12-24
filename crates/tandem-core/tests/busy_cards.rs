@@ -4,7 +4,7 @@
 
 mod cards;
 
-use tandem_core::{Command, Rect, Scope, Target, TextEngine};
+use tandem_core::{Command, LayerKind, Rect, Scope, Target, TextEngine};
 
 #[test]
 fn busy_cards_adapt_without_problems() {
@@ -57,4 +57,46 @@ fn a_hand_placed_layer_stays_where_it_is() {
         doc.layer(speaker).expect("speaker").placements[&story].rect,
         moved
     );
+}
+
+/// Every platform shows a different part of a channel banner, and only the
+/// middle of it on all of them.
+#[test]
+fn a_channel_banner_is_laid_out_in_its_window() {
+    let mut text = TextEngine::bundled_only();
+    let window = Rect::new(507.0, 508.0, 1546.0, 424.0);
+    for name in ["sale", "event", "recipe", "location", "carousel", "prices"] {
+        let (mut card, _) = cards::adapted(name);
+        let banner = card.doc.add_format("YouTube banner", 2560, 1440);
+        for l in &card.doc.layers {
+            let (Some(feed), Some(p)) = (l.placements.get(&card.feed), l.placements.get(&banner))
+            else {
+                continue;
+            };
+            let r = p.rect;
+            if matches!(l.kind, LayerKind::Text) {
+                assert!(
+                    r.x >= window.x - 1.0
+                        && r.right() <= window.right() + 1.0
+                        && r.y >= window.y - 1.0
+                        && r.bottom() <= window.bottom() + 1.0,
+                    "{name}: {} at {r:?}",
+                    l.name
+                );
+            }
+            // What covered the whole card covers the whole banner.
+            if feed.rect.w >= 1080.0 && feed.rect.h >= 1350.0 {
+                assert!(
+                    r.w >= 2560.0 && r.h >= 1440.0,
+                    "{name}: {} at {r:?}",
+                    l.name
+                );
+            }
+        }
+        let tiny: Vec<String> = cards::problems(&card.doc, &mut text, card.feed, banner)
+            .into_iter()
+            .filter(|p| p.starts_with("tiny") || p.starts_with("lost its spot"))
+            .collect();
+        assert!(tiny.is_empty(), "{name}: {tiny:?}");
+    }
 }

@@ -192,7 +192,7 @@ pub fn adapt_with(design: &Design, target: &Format, opts: Options<'_>) -> Adapta
         }
         Arrangement::Original
     } else {
-        layout(&ctx, &visible, &mut slots, &mut warnings)
+        windowed(&ctx, &visible, &mut slots, &mut warnings)
     };
 
     let mut placements = Vec::with_capacity(n);
@@ -292,6 +292,68 @@ fn cover_crop(img: &ImageSpec, source_frame: Rect, frame: Rect) -> Rect {
     let x = (img.focal.0 - w / 2.0).clamp(0.0, (1.0 - w).max(0.0));
     let y = (img.focal.1 - h / 2.0).clamp(0.0, (1.0 - h).max(0.0));
     Rect::new(x, y, w, h)
+}
+
+/// Where a platform leaves only a small window of the canvas to write in (a
+/// channel banner), the design is laid out in the window, and whatever filled
+/// a side of it carries on to the edge of the canvas.
+fn windowed(
+    ctx: &Ctx<'_>,
+    visible: &[bool],
+    slots: &mut [Option<Slot>],
+    warnings: &mut Vec<Warning>,
+) -> Arrangement {
+    let target = ctx.target;
+    let window = target.safe_rect();
+    if window.area() >= 0.3 * target.width * target.height {
+        return layout(ctx, visible, slots, warnings);
+    }
+    let mut inner = target.clone();
+    (inner.width, inner.height, inner.safe) = (window.w, window.h, Insets::ZERO);
+    let within = Ctx {
+        design: ctx.design,
+        target: &inner,
+        measurer: ctx.measurer,
+        base: base_scale(&ctx.design.format, &inner),
+    };
+    let arrangement = layout(&within, visible, slots, warnings);
+    // Pictures that carried on to the edges, as (element, before, after).
+    let mut grown: Vec<(usize, Rect, Rect)> = Vec::new();
+    for (i, slot) in slots.iter_mut().enumerate() {
+        let Some(slot) = slot else { continue };
+        let r = slot.rect;
+        let (mut left, mut top) = (r.x + window.x, r.y + window.y);
+        let (mut right, mut bottom) = (left + r.w, top + r.h);
+        let before = Rect::new(left, top, r.w, r.h);
+        // Only what ran edge to edge in the source, and fills a side here.
+        let source = ctx.bounds(i);
+        let format = &ctx.design.format;
+        let bled = matches!(ctx.el(i).kind, ElementKind::Image(_) | ElementKind::Shape)
+            && (source.w >= 0.98 * format.width || source.h >= 0.98 * format.height);
+        let (wide, tall) = (r.w >= 0.98 * window.w, r.h >= 0.98 * window.h);
+        if bled && (wide || tall) {
+            if r.x <= 1.0 {
+                left = left.min(0.0);
+            }
+            if r.right() >= window.w - 1.0 {
+                right = right.max(target.width);
+            }
+            if r.y <= 1.0 {
+                top = top.min(0.0);
+            }
+            if r.bottom() >= window.h - 1.0 {
+                bottom = bottom.max(target.height);
+            }
+        }
+        slot.rect = Rect::new(left, top, right - left, bottom - top);
+        if matches!(ctx.el(i).kind, ElementKind::Image(_)) && slot.rect != before {
+            grown.push((i, before, slot.rect));
+        }
+    }
+    for (picture, before, after) in grown {
+        place_markers(ctx, picture, before, after, slots);
+    }
+    arrangement
 }
 
 fn layout(
@@ -434,7 +496,7 @@ fn layout(
             .filter(|&i| classes[i] == Class::PanelChild(p))
             .collect();
         place_in_panel(ctx, panel.source, panel.placed, &children, slots);
-        place_markers(ctx, panel, &children, slots);
+        place_markers(ctx, panel.element, panel.source, panel.placed, slots);
         if crowded(ctx, panel, &children, slots) {
             restack_in_panel(ctx, panel, &children, slots, warnings);
         }
@@ -778,48 +840,67 @@ fn place_in_panel(
 }
 
 /// Small wordless shapes inside a photo mark something in it (a pin on a map),
-/// so they follow that part of the picture through the new crop.
-fn place_markers(ctx: &Ctx<'_>, panel: &Panel, children: &[usize], slots: &mut [Option<Slot>]) {
-    let ElementKind::Image(img) = &ctx.el(panel.element).kind else {
+/// so they follow that part of the picture from the frame `was_at`, where
+/// they are placed now, to the frame `now_at`.
+fn place_markers(
+    ctx: &Ctx<'_>,
+    picture: usize,
+    was_at: Rect,
+    now_at: Rect,
+    slots: &mut [Option<Slot>],
+) {
+    let ElementKind::Image(img) = &ctx.el(picture).kind else {
         return;
     };
     if img.fit != ImageFit::Cover {
         return;
     }
-    let (from, to) = (panel.source, panel.placed);
-    let was = cover_crop(img, from, from);
-    let now = cover_crop(img, from, to);
+    let source = ctx.el(picture).rect;
+    let was = cover_crop(img, source, was_at);
+    let now = cover_crop(img, source, now_at);
     let canvas = ctx.design.format.width * ctx.design.format.height;
-    for cluster in classify::cluster(ctx.design, children) {
-        let Some(b) = cluster
+    let marks: Vec<usize> = (0..ctx.design.elements.len())
+        .filter(|&i| {
+            let b = ctx.bounds(i);
+            matches!(ctx.el(i).kind, ElementKind::Shape)
+                && b.area() <= 0.02 * canvas
+                && b.x >= source.x + 0.05 * source.w
+                && b.right() <= source.right() - 0.05 * source.w
+                && b.y >= source.y + 0.05 * source.h
+                && b.bottom() <= source.bottom() - 0.05 * source.h
+        })
+        .collect();
+    for cluster in classify::cluster(ctx.design, &marks) {
+        let Some((from, at)) = cluster
             .iter()
-            .map(|&i| ctx.bounds(i))
-            .reduce(|a, b| a.union(&b))
+            .filter_map(|&i| slots[i].map(|s| (ctx.bounds(i), s.rect)))
+            .reduce(|a, b| (a.0.union(&b.0), a.1.union(&b.1)))
         else {
             continue;
         };
-        let inside = b.x >= from.x + 0.05 * from.w
-            && b.right() <= from.right() - 0.05 * from.w
-            && b.y >= from.y + 0.05 * from.h
-            && b.bottom() <= from.bottom() - 0.05 * from.h;
-        let wordless = cluster
-            .iter()
-            .all(|&i| matches!(ctx.el(i).kind, ElementKind::Shape));
-        if !inside || !wordless || b.area() > 0.02 * canvas {
-            continue;
-        }
-        let u = was.x + (b.cx() - from.x) / from.w * was.w;
-        let v = was.y + (b.cy() - from.y) / from.h * was.h;
-        // Where the new crop shows that point, kept on the panel.
-        let cx = (to.x + (u - now.x) / now.w * to.w).clamp(to.x, to.right());
-        let cy = (to.y + (v - now.y) / now.h * to.h).clamp(to.y, to.bottom());
+        // The point of the picture under the mark: from where the mark sits in
+        // the source when it has not been placed against this frame.
+        let (px, py) = if was_at == source {
+            (
+                (from.cx() - source.x) / source.w,
+                (from.cy() - source.y) / source.h,
+            )
+        } else {
+            (
+                (at.cx() - was_at.x) / was_at.w,
+                (at.cy() - was_at.y) / was_at.h,
+            )
+        };
+        let (u, v) = (was.x + px * was.w, was.y + py * was.h);
+        // Where the new crop shows that point, kept on the frame.
+        let cx = (now_at.x + (u - now.x) / now.w * now_at.w).clamp(now_at.x, now_at.right());
+        let cy = (now_at.y + (v - now.y) / now.h * now_at.h).clamp(now_at.y, now_at.bottom());
         for i in cluster {
             let Some(slot) = slots[i] else { continue };
-            let e = ctx.el(i).rect;
             slots[i] = Some(ctx.uniform_slot(
                 i,
-                cx + (e.cx() - b.cx()) * slot.scale,
-                cy + (e.cy() - b.cy()) * slot.scale,
+                slot.rect.cx() + (cx - at.cx()),
+                slot.rect.cy() + (cy - at.cy()),
                 slot.scale,
             ));
         }
