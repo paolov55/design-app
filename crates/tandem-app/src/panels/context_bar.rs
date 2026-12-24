@@ -76,6 +76,14 @@ pub fn context_bar(
             ui.label(RichText::new(hint).color(theme::DIM));
             return;
         }
+        if matches!(editor.tool, Tool::Lasso | Tool::MagicWand) && !editor.selection.is_empty() {
+            let hint = if editor.tool == Tool::Lasso {
+                "Shift adds to the selection."
+            } else {
+                "Shift adds, Alt takes away."
+            };
+            ui.label(RichText::new(hint).color(theme::DIM));
+        }
         shape_settings(ui, editor);
         area_settings(ui, editor);
         brush_settings(ui, editor);
@@ -109,6 +117,8 @@ pub fn context_bar(
                 Tool::Pen => "Click for corners, drag for curves. Enter ends an open path.",
                 Tool::Curvature => "Click for curves, Alt+click for corners. Enter ends.",
                 Tool::Pencil => "Drag to draw freehand.",
+                Tool::Lasso => "Drag a loop round layers, or round points of a selected path.",
+                Tool::MagicWand => "Click to select everything of that colour.",
                 Tool::Smooth => "Drag along a path to smooth it.",
                 Tool::PathEraser => "Drag along a path to rub that part out.",
                 Tool::Line => "Drag to draw a line. Shift for 45 degree steps.",

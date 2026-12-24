@@ -163,7 +163,9 @@ impl Canvas {
                 }
             }
             Tool::Rect | Tool::Ellipse => self.begin_create(editor, pos, under),
+            Tool::MagicWand => self.magic_wand(editor, under, modifiers),
             Tool::Node
+            | Tool::Lasso
             | Tool::Pen
             | Tool::Curvature
             | Tool::Line
