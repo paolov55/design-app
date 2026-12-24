@@ -17,7 +17,10 @@ mod actions;
 mod dialogs;
 mod export_scene;
 mod export_window;
+
+pub(crate) use export_window::{ExportOptions, export_for_ai};
 mod files;
+mod grid;
 mod import;
 mod keyboard;
 mod recovery;
@@ -59,6 +62,7 @@ pub struct TandemApp {
     templates: Option<templates::Picker>,
     chosen_template: Option<Document>,
     shortcuts_open: bool,
+    grid_open: bool,
     export_window: Option<export_window::ExportWindow>,
     export_options: export_window::ExportOptions,
     q_down_since: Option<Instant>,
@@ -100,6 +104,7 @@ impl TandemApp {
             templates: None,
             chosen_template: None,
             shortcuts_open: false,
+            grid_open: false,
             export_window: None,
             export_options: Default::default(),
             q_down_since: None,
@@ -226,6 +231,7 @@ impl eframe::App for TandemApp {
         }
         self.template_picker(&ctx);
         self.dialogs(&ctx);
+        self.grid_dialog(&ctx);
         self.export_dialog(&ctx);
         // Recovering waits for an import, which would replace what came back.
         if self.importing.is_none() && self.import_notes.is_none() {

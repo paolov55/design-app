@@ -5,7 +5,8 @@ edition.workspace = true
 description = "Non-destructive, Photoshop-style photo editing: framing, adjustments, filters, selections, masks, brushes, retouching and layer effects."
 
 [dependencies]
-serde.workspace = true
+# "rc" keeps steps behind Arc, so document snapshots do not copy strokes and masks.
+serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
 base64.workspace = true
 rayon = "1"

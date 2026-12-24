@@ -16,7 +16,7 @@ use tandem_core::vector_tools::stroke::{Arrowhead, StrokeStyle, render_outline};
 use tandem_core::vector_tools::{Path as VectorPath, PathEl};
 use tandem_core::{
     Asset, Blend, Cap, Document, FillStyle, Format, Gradient, GradientKind, Join, Layer, LayerKind,
-    LineStyle, Props, Rect, Rgba, StrokeAlign, TextAlign, TextEngine, outline, turn,
+    LineStyle, Props, Rect, Rgba, StrokeAlign, TextAlign, TextEngine, outline, photo, turn,
 };
 
 /// Builds scenes, sharing fonts and images between formats.
@@ -371,6 +371,19 @@ fn image_data(asset: &Asset) -> Option<ImageData> {
         .ok()?;
         Some(ImageData::Pixels(Arc::new(raster)))
     }
+}
+
+/// A cropped or edited picture, as it fills a `w` by `h` box, with as many pixels
+/// as the source can give it.
+fn edited_data(asset: &Arc<Asset>, props: &Props, w: f32, h: f32) -> Option<ImageData> {
+    let k = (asset.width() as f32 / w)
+        .max(asset.height() as f32 / h)
+        .max(1.0);
+    let pixels = photo::picture(asset, props, w * k, h * k)?;
+    let raster =
+        Raster::from_premultiplied_rgba8(pixels.width(), pixels.height(), pixels.data().to_vec())
+            .ok()?;
+    Some(ImageData::Pixels(Arc::new(raster)))
 }
 
 fn path_commands(path: &tiny_skia::Path, dx: f32, dy: f32) -> Vec<PathCmd> {
@@ -766,25 +779,35 @@ impl SceneBuilder {
 
         let asset = props.asset.and_then(|id| doc.asset(id));
         let inside = if let (LayerKind::Image, Some(asset)) = (kind, asset) {
-            let data = match self.images.get(&asset.id) {
-                Some(data) => data.clone(),
-                None => {
-                    let data = image_data(asset)?;
-                    self.images.insert(asset.id, data.clone());
-                    data
-                }
+            let (data, at) = if photo::is_plain(props) {
+                let data = match self.images.get(&asset.id) {
+                    Some(data) => data.clone(),
+                    None => {
+                        let data = image_data(asset)?;
+                        self.images.insert(asset.id, data.clone());
+                        data
+                    }
+                };
+                // Cover the box, cropping what does not fit.
+                let (iw, ih) = (asset.width() as f32, asset.height() as f32);
+                let cover = (w / iw).max(h / ih);
+                let (cw, ch) = (iw * cover, ih * cover);
+                (
+                    data,
+                    Rect::new(x + (w - cw) / 2.0, y + (h - ch) / 2.0, cw, ch),
+                )
+            } else {
+                // The processed picture fills the box exactly.
+                (edited_data(asset, props, w, h)?, rect)
             };
-            // Cover the box, cropping what does not fit.
-            let (iw, ih) = (asset.width() as f32, asset.height() as f32);
-            let cover = (w / iw).max(h / ih);
             let mut image = Node::new(
                 name,
                 Content::Image(ImageBox {
                     data,
-                    x: x + (w - iw * cover) / 2.0,
-                    y: y + (h - ih * cover) / 2.0,
-                    w: iw * cover,
-                    h: ih * cover,
+                    x: at.x,
+                    y: at.y,
+                    w: at.w,
+                    h: at.h,
                 }),
             );
             image.clip = Some(shape.clone());
@@ -991,6 +1014,33 @@ mod tests {
                 assert!(note.severity != Severity::Lost, "{}", note.message);
             }
         }
+    }
+
+    #[test]
+    fn a_cropped_picture_reaches_the_files_as_it_looks() {
+        let mut png = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png, 40, 20);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(&[90u8; 40 * 20 * 4])
+                .unwrap();
+        }
+        let mut editor =
+            crate::editor::Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let id = editor.add_image("photo.png", png, None).unwrap();
+        editor.image_op(crate::image_edits::ImageOp::Invert);
+        let format = &editor.doc.formats[0].clone();
+        let scene = SceneBuilder::default().scene(&editor.doc, format, &mut editor.text);
+        let placed = editor.doc.layer(id).unwrap().placements[&format.id].rect;
+        let Content::Image(image) = &scene.nodes[0].content else {
+            panic!("expected a picture");
+        };
+        assert!(matches!(image.data, ImageData::Pixels(_)));
+        assert_eq!((image.w, image.h), (placed.w, placed.h));
     }
 
     #[test]
