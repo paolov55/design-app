@@ -5,6 +5,8 @@
 
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 use crate::asset::Asset;
 use crate::geom::Rect;
 use crate::model::{Clip, Document, FormatId, LayerId, LayerKind, Scope};
@@ -16,24 +18,33 @@ pub struct Target {
     pub scope: Scope,
 }
 
-#[derive(Clone, Debug)]
+/// Also the form in which AI clients send commands, such as
+/// `{"command": "rename", "id": 4, "name": "Logo"}`. The doc comments here are
+/// what they are told, so a new command reaches them without further work.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "command", rename_all = "snake_case")]
 pub enum Command {
     /// `rect` and the lengths in `props` are pixels of the target format. In
     /// `Scope::Format` the layer is hidden in every other format.
     AddLayer {
         kind: LayerKind,
         rect: Rect,
+        #[serde(default)]
         props: Box<Props>,
+        #[serde(default)]
         name: Option<String>,
     },
     /// Stores the picture in the document and shows it on a new layer at
     /// `rect`, scoped like `AddLayer`.
+    #[serde(skip)]
     AddImage {
         asset: Arc<Asset>,
         rect: Rect,
         name: Option<String>,
     },
     /// Swaps the picture of an image layer.
+    #[serde(skip)]
     ReplaceImage {
         id: LayerId,
         asset: Arc<Asset>,
@@ -135,6 +146,7 @@ pub enum Command {
         id: LayerId,
         to: usize,
     },
+    #[serde(skip)]
     Paste {
         clip: Box<Clip>,
         offset: f32,
@@ -177,6 +189,12 @@ pub enum Command {
     SetBackground {
         color: Rgba,
     },
+}
+
+/// The JSON schema of every command an AI client can send.
+#[cfg(feature = "schema")]
+pub fn schema() -> serde_json::Value {
+    schemars::schema_for!(Command).to_value()
 }
 
 /// Adds a layer drawn in the target format. In `Scope::Format` it is hidden

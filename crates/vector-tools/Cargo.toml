@@ -8,10 +8,13 @@ description = "UI-free vector editing: shapes, pen and node editing, boolean ops
 [features]
 default = ["serde"]
 serde = ["dep:serde", "kurbo/serde"]
+# Describes the types as JSON schema, for AI clients.
+schema = ["serde", "dep:schemars"]
 
 [dependencies]
 kurbo = "0.13"
 linesweeper = "0.5"
+schemars = { version = "1.2", optional = true }
 serde = { workspace = true, optional = true }
 
 [dev-dependencies]

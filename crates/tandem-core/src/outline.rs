@@ -93,6 +93,7 @@ pub(crate) fn differs(a: &Path, b: &Path) -> bool {
 /// Something done to the geometry of a shape or path. Lengths are design
 /// units, so each format gets them at its own size.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum PathOp {
     /// A new shape `distance` outside the old one (inside if negative).
     Offset {

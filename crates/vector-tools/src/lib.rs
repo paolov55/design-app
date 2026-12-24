@@ -28,6 +28,8 @@ pub mod offset;
 pub mod paint;
 pub mod path;
 pub mod pen;
+#[cfg(feature = "schema")]
+mod schema;
 pub mod shapes;
 pub mod simplify;
 pub mod stroke;

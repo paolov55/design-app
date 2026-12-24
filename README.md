@@ -36,6 +36,9 @@ it offers that copy at the next start. Your own file is only written when you sa
 * **Allow AI connections** lets an assistant on the same computer, such as Claude, edit
   the open design over MCP. It is off each time Tandem starts.
 
+Under **Pictures and export** the person adds pictures the AI may place and chooses a folder
+it may export to. It cannot open or write any other file.
+
 Each change made by the AI is one undo step.
 
 ## Layout

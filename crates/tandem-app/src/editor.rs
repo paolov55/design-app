@@ -183,6 +183,14 @@ impl Editor {
         Ok(created)
     }
 
+    /// Swaps in another document's content as one step that can be undone.
+    pub fn replace_in_one_step(&mut self, doc: Document) {
+        self.commit();
+        self.history.push(std::mem::replace(&mut self.doc, doc));
+        self.touched();
+        self.validate();
+    }
+
     /// Replaces the document as part of the edit in progress.
     pub fn replace(&mut self, doc: Document) {
         if self.pending.is_none() {

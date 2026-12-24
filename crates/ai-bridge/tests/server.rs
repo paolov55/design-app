@@ -35,7 +35,13 @@ async fn an_mcp_client_reads_edits_and_sees_the_design() {
             "render_design",
             "edit_design",
             "undo_ai_edit",
-            "redo_ai_edit"
+            "redo_ai_edit",
+            "list_app_commands",
+            "get_layer",
+            "view_picture",
+            "export_design",
+            "list_templates",
+            "start_from_template"
         ]
     );
 

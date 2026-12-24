@@ -22,7 +22,7 @@ mod templates;
 
 /// Put on the system clipboard so that paste events arrive for copied layers.
 pub(super) const CLIPBOARD_MARKER: &str = "tandem:layers";
-pub(super) const IMAGE_TYPES: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
+pub(crate) const IMAGE_TYPES: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
 /// Q held longer than this switches the scope only while held.
 pub(super) const SPRING_AFTER_MS: u128 = 300;
 
@@ -101,7 +101,8 @@ impl eframe::App for TandemApp {
     // Also runs while the window is hidden, so assistants are served then too.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let dragging = ctx.input(|i| i.pointer.any_down()) || self.canvas.is_dragging();
-        self.ai.update(&mut self.editor, dragging);
+        self.ai
+            .update(&mut self.editor, &mut self.canvas.fit_requested, dragging);
         self.autosave.update(ctx, &mut self.editor, dragging);
     }
 

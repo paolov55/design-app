@@ -4,11 +4,16 @@ use ai_bridge::agent::{MODELS, PromptEvent, PromptSettings};
 use ai_bridge::server::DEFAULT_PORT;
 use ai_bridge::{AiService, Connection, ServiceEvent};
 use eframe::egui;
+use tandem_templates::Library;
 
+use crate::app::IMAGE_TYPES;
 use crate::editor::Editor;
 use host::{AiHistory, EditorHost};
+use shares::Shares;
 
+mod guard;
 mod host;
+mod shares;
 mod window;
 
 /// One line of the conversation shown in the window.
@@ -35,6 +40,9 @@ pub struct Ai {
     has_key: Option<bool>,
     connection: Option<Connection>,
     connection_problem: Option<String>,
+    shares: Shares,
+    share_problem: Option<String>,
+    templates: Option<Library>,
 }
 
 impl Ai {
@@ -52,12 +60,16 @@ impl Ai {
             has_key: None,
             connection: None,
             connection_problem: None,
+            shares: Shares::default(),
+            share_problem: None,
+            templates: None,
         }
     }
 
     /// Carries out what the AI asked for. Waits while the person is in the middle
-    /// of a drag, which would otherwise overwrite the AI's edit.
-    pub fn update(&mut self, editor: &mut Editor, busy: bool) {
+    /// of a drag, which would otherwise overwrite the AI's edit. `fit` is set when
+    /// the canvas should show the whole design again.
+    pub fn update(&mut self, editor: &mut Editor, fit: &mut bool, busy: bool) {
         let Some(service) = &mut self.service else {
             return;
         };
@@ -73,6 +85,9 @@ impl Ai {
             service.pump(&mut EditorHost {
                 editor,
                 history: &mut self.history,
+                shares: &self.shares,
+                templates: &mut self.templates,
+                fit,
             });
         }
         for event in service.poll() {
@@ -146,6 +161,38 @@ impl Ai {
             Err(problem) => self.lines.push(Line::Problem(problem)),
         }
         self.key_field.clear();
+    }
+
+    /// Lets the person pick pictures the AI may place.
+    fn share_pictures(&mut self) {
+        let Some(paths) = rfd::FileDialog::new()
+            .set_title("Pictures the AI may use")
+            .add_filter("Images", &IMAGE_TYPES)
+            .pick_files()
+        else {
+            return;
+        };
+        self.share_problem = None;
+        for path in paths {
+            let name = path
+                .file_name()
+                .map_or_else(|| "picture".into(), |n| n.to_string_lossy().into_owned());
+            let added = std::fs::read(&path)
+                .map_err(|e| format!("{name}: {e}"))
+                .and_then(|data| self.shares.add_picture(&name, data));
+            if let Err(problem) = added {
+                self.share_problem = Some(problem);
+            }
+        }
+    }
+
+    fn choose_export_folder(&mut self) {
+        let folder = rfd::FileDialog::new()
+            .set_title("Folder the AI may export to")
+            .pick_folder();
+        if folder.is_some() {
+            self.shares.export_folder = folder;
+        }
     }
 
     fn model_name(&self) -> &'static str {

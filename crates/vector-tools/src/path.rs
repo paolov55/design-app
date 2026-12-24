@@ -13,6 +13,7 @@ pub(crate) const ACCURACY: f64 = 1e-4;
 /// How the two handles of an anchor move together.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum AnchorKind {
     /// Handles are independent.
     #[default]
@@ -26,11 +27,15 @@ pub enum AnchorKind {
 /// A point on the path, with optional direction handles (absolute positions).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Anchor {
+    #[cfg_attr(feature = "schema", schemars(with = "crate::schema::Xy"))]
     pub pos: Point,
     /// Handle of the segment arriving at this anchor.
+    #[cfg_attr(feature = "schema", schemars(with = "Option<crate::schema::Xy>"))]
     pub handle_in: Option<Point>,
     /// Handle of the segment leaving this anchor.
+    #[cfg_attr(feature = "schema", schemars(with = "Option<crate::schema::Xy>"))]
     pub handle_out: Option<Point>,
     pub kind: AnchorKind,
 }
@@ -101,6 +106,7 @@ impl Anchor {
 /// One continuous run of anchors, open or closed.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Subpath {
     pub anchors: Vec<Anchor>,
     pub closed: bool,
@@ -190,6 +196,7 @@ pub(crate) fn segment_between(a: &Anchor, b: &Anchor) -> PathSeg {
 /// Which areas of a path are filled.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum FillRule {
     #[default]
     NonZero,
@@ -199,6 +206,7 @@ pub enum FillRule {
 /// A vector object: one or more subpaths filled together (a compound path).
 #[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Path {
     pub subpaths: Vec<Subpath>,
     pub fill_rule: FillRule,
