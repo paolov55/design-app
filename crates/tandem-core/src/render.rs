@@ -630,17 +630,14 @@ pub(crate) fn draw_layer(
     if kind == LayerKind::Text {
         let size = props.font_size * scale;
         // Text on a path is built in format pixels, other text from its box.
-        let (path, at) = if props.is_on_path() {
+        let (paths, at) = if props.is_on_path() {
             (
-                crate::textpath::glyphs_on_path(text, props, size, rect),
+                crate::textpath::coloured_on_path(text, props, size, rect),
                 view,
             )
         } else {
             let at = view.pre_translate(rect.x, rect.y);
-            (text.path(props, size, rect.w), at)
-        };
-        let Some(path) = path else {
-            return;
+            (text.coloured_paths(props, size, rect.w), at)
         };
         // Outline behind the fill, so it does not eat into the letters.
         if stroked {
@@ -649,9 +646,16 @@ pub(crate) fn draw_layer(
                 line_join: tiny_skia::LineJoin::Round,
                 ..stroke
             };
-            target.stroke_path(&path, &stroke_paint, &outline, at, None);
+            for (_, path) in &paths {
+                target.stroke_path(path, &stroke_paint, &outline, at, None);
+            }
         }
-        target.fill_path(&path, &fill_paint, FillRule::Winding, at, None);
+        for (colour, path) in &paths {
+            // A word with a colour of its own keeps it over the layer's fill.
+            let own = colour.map(&painted);
+            let paint = own.as_ref().unwrap_or(&fill_paint);
+            target.fill_path(path, paint, FillRule::Winding, at, None);
+        }
         return;
     }
 

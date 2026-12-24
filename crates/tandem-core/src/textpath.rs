@@ -10,9 +10,9 @@ use vector_tools::text_path::{TextAlign as RunAlign, TextPathOptions, distance_a
 use vector_tools::{Path, Point, Subpath};
 
 use crate::geom::Rect;
-use crate::model::{Document, FormatId, LayerId, LayerKind};
+use crate::model::{Document, FormatId, Layer, LayerId, LayerKind};
 use crate::outline::{differs, place, split};
-use crate::props::{LineStyle, OnPath, Prop, Props, TextAlign, Value, WarpStyle};
+use crate::props::{FillStyle, LineStyle, OnPath, Prop, Props, Rgba, TextAlign, Value, WarpStyle};
 use crate::render::layer_rect;
 use crate::text::TextEngine;
 
@@ -23,9 +23,26 @@ pub fn glyphs_on_path(
     size: f32,
     rect: Rect,
 ) -> Option<SkPath> {
+    let mut whole = PathBuilder::new();
+    for (_, path) in coloured_on_path(text, props, size, rect) {
+        whole.push_path(&path);
+    }
+    whole.finish()
+}
+
+/// `glyphs_on_path` cut by colour, as `TextEngine::coloured_paths` cuts text in
+/// a box.
+pub fn coloured_on_path(
+    text: &mut TextEngine,
+    props: &Props,
+    size: f32,
+    rect: Rect,
+) -> Vec<(Option<Rgba>, SkPath)> {
     let placed = place(&props.on_path.path, rect);
-    let line = placed.subpaths.first()?;
-    let glyphs = text.glyphs(props, size);
+    let Some(line) = placed.subpaths.first() else {
+        return Vec::new();
+    };
+    let glyphs = text.coloured_glyphs(props, size);
     let advances: Vec<f64> = glyphs.iter().map(|g| f64::from(g.0)).collect();
 
     let flip = props.on_path.flip;
@@ -48,17 +65,31 @@ pub fn glyphs_on_path(
         ..TextPathOptions::default()
     };
 
-    let mut path = PathBuilder::new();
+    let mut groups: Vec<(Option<Rgba>, PathBuilder)> = Vec::new();
     for glyph in layout(line, &advances, options) {
-        let Some(outline) = glyphs.get(glyph.index).and_then(|g| g.1.clone()) else {
+        let Some((_, Some(outline), colour)) = glyphs.get(glyph.index) else {
             continue;
         };
         let [a, b, c, d, e, f] = glyph.transform.as_coeffs().map(|v| v as f32);
-        if let Some(moved) = outline.transform(Transform::from_row(a, b, c, d, e, f)) {
-            path.push_path(&moved);
-        }
+        let Some(moved) = outline
+            .clone()
+            .transform(Transform::from_row(a, b, c, d, e, f))
+        else {
+            continue;
+        };
+        let i = groups
+            .iter()
+            .position(|g| g.0 == *colour)
+            .unwrap_or_else(|| {
+                groups.push((*colour, PathBuilder::new()));
+                groups.len() - 1
+            });
+        groups[i].1.push_path(&moved);
     }
-    path.finish()
+    groups
+        .into_iter()
+        .filter_map(|(colour, path)| Some((colour, path.finish()?)))
+        .collect()
 }
 
 /// How far along the line, in the direction the text runs, its highest point is
@@ -78,6 +109,25 @@ fn top_of(line: &Subpath, flip: bool) -> f64 {
 /// In one format: its letters as a shape and box, and the box the layer was
 /// turning about.
 type Outlined = (FormatId, Option<(Path, Rect)>, Rect);
+
+/// The letters of a text layer in one format, cut by colour: in format pixels
+/// on a path, otherwise from the corner of the box.
+fn text_groups(
+    text: &mut TextEngine,
+    layer: &Layer,
+    format: FormatId,
+) -> Vec<(Option<Rgba>, SkPath)> {
+    let Some(p) = layer.placements.get(&format) else {
+        return Vec::new();
+    };
+    let props = layer.props(format);
+    let size = props.font_size * p.scale;
+    if props.is_on_path() {
+        coloured_on_path(text, &props, size, p.rect)
+    } else {
+        text.coloured_paths(&props, size, p.rect.w)
+    }
+}
 
 /// A drawn path as an editable one.
 pub(crate) fn editable(path: &SkPath) -> Path {
@@ -122,12 +172,94 @@ impl Document {
         if layer.locked {
             return Err(format!("{} is locked.", layer.name));
         }
+        let looks: Vec<Props> = layer.placements.keys().map(|&f| layer.props(f)).collect();
+        let mut colours: Vec<Rgba> = Vec::new();
+        for colour in looks.iter().flat_map(|p| &p.runs).filter_map(|r| r.fill) {
+            if !colours.contains(&colour) {
+                colours.push(colour);
+            }
+        }
+        if colours.is_empty() {
+            return self.outline_letters(id, text, None);
+        }
+        // A shape has one colour, so words with their own get their own shape.
+        let plain_letters = layer.placements.keys().any(|&format| {
+            let groups = text_groups(text, layer, format);
+            groups.iter().any(|g| g.0.is_none())
+        });
+        let mut made = Vec::new();
+        for colour in colours {
+            let copy = self.duplicate_layers(&[id], 0.0);
+            let Some(&copy) = copy.first() else {
+                continue;
+            };
+            // A colour no letter shows, such as on a space, makes no shape.
+            if self
+                .outline_letters(copy, text, Some(Some(colour)))
+                .is_err()
+            {
+                self.remove_layers(&[copy]);
+                continue;
+            }
+            if let Some(layer) = self.layer_mut(copy) {
+                layer.shared.fill = colour;
+                layer.shared.fill_style = FillStyle::Solid;
+                for p in layer.placements.values_mut() {
+                    p.overrides.clear(Prop::Fill);
+                    p.overrides.clear(Prop::FillStyle);
+                }
+            }
+            made.push(copy);
+        }
+        if plain_letters {
+            self.outline_letters(id, text, Some(None))?;
+            made.push(id);
+        } else {
+            self.remove_layers(&[id]);
+        }
+        if made.len() > 1 {
+            self.group_layers(&made)?;
+        }
+        Ok(())
+    }
+
+    /// Turns the letters of a text layer into its shape: all of them, or only
+    /// those of one colour (`Some(None)` for those that follow the layer).
+    fn outline_letters(
+        &mut self,
+        id: LayerId,
+        text: &mut TextEngine,
+        only: Option<Option<Rgba>>,
+    ) -> Result<(), String> {
+        let layer = self.layer(id).ok_or("The layer disappeared")?;
         let home = layer.home;
         let letters: Vec<Outlined> = layer
             .placements
             .iter()
-            .filter_map(|(&format, _)| {
-                let shape = self.lettering(id, format, text).and_then(|d| split(&d));
+            .filter_map(|(&format, p)| {
+                let props = layer.props(format);
+                let size = props.font_size * p.scale;
+                let drawn = match only {
+                    Some(colour) => {
+                        let mut wanted = PathBuilder::new();
+                        for (_, path) in text_groups(text, layer, format)
+                            .into_iter()
+                            .filter(|g| g.0 == colour)
+                        {
+                            wanted.push_path(&path);
+                        }
+                        wanted.finish()
+                    }
+                    None if props.is_on_path() => glyphs_on_path(text, &props, size, p.rect),
+                    None => text.path(&props, size, p.rect.w),
+                };
+                let drawn = if props.is_on_path() {
+                    drawn
+                } else {
+                    let place = Transform::from_translate(p.rect.x, p.rect.y);
+                    drawn.and_then(|glyphs| glyphs.transform(place))
+                };
+                let shape = drawn.and_then(|d| split(&editable(&d)));
                 Some((format, shape, layer_rect(text, layer, format)?))
             })
             .collect();
@@ -144,6 +276,7 @@ impl Document {
         layer.shared.outline = Some(shared.clone());
         layer.shared.on_path = OnPath::default();
         layer.shared.warp = WarpStyle::default();
+        layer.shared.runs.clear();
         // A line around text shows only outside the letters.
         layer.shared.line = LineStyle {
             join: Join::Round,
@@ -154,7 +287,13 @@ impl Document {
             let Some(p) = layer.placements.get_mut(&format) else {
                 continue;
             };
-            for prop in [Prop::Outline, Prop::OnPath, Prop::Warp, Prop::Line] {
+            for prop in [
+                Prop::Outline,
+                Prop::OnPath,
+                Prop::Warp,
+                Prop::Line,
+                Prop::Runs,
+            ] {
                 p.overrides.clear(prop);
             }
             match shape {

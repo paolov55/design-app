@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use tandem_core::presets::safe_insets;
 use tandem_core::render::layer_rect;
+use tandem_core::runs;
 use tandem_core::{Document, FormatId, Layer, LayerId, LayerKind, Rect, TextEngine};
 
 /// Problems with each visible text, by layer and format.
@@ -89,6 +90,10 @@ pub fn text_problems(doc: &Document, engine: &mut TextEngine) -> Problems {
                 .any(|word| {
                     let mut alone = props.clone();
                     alone.text = word.to_string();
+                    // The word keeps the styles it has where it stands.
+                    let from = word.as_ptr() as usize - props.text.as_ptr() as usize;
+                    let from = props.text[..from].chars().count();
+                    alone.runs = runs::slice(&props.runs, from, word.chars().count());
                     let wide: f32 = engine.glyphs(&alone, size).iter().map(|g| g.0).sum();
                     wide > area.w + SLACK
                 });

@@ -1,16 +1,16 @@
 //! The same layout the canvas draws, as lines of text with their fonts, for
 //! file types that keep text editable.
 
-use cosmic_text::{CacheKeyFlags, Command, fontdb};
+use cosmic_text::{CacheKeyFlags, Command, LayoutGlyph, fontdb};
 use tiny_skia::{Path, PathBuilder};
 
 use super::TextEngine;
-use crate::props::Props;
+use crate::props::{Props, Rgba};
 
 /// Names one font face. Only meaningful to the engine that returned it.
 pub type FontId = fontdb::ID;
 
-/// A stretch of one line that uses a single font.
+/// A stretch of one line that uses a single font and colour.
 #[derive(Clone)]
 pub struct TextPiece {
     pub text: String,
@@ -25,6 +25,8 @@ pub struct TextPiece {
     /// The font has no italic, so the glyphs are slanted by
     /// [`FAKE_ITALIC_DEGREES`].
     pub fake_italic: bool,
+    /// The colour of a word that has its own; the others follow the layer.
+    pub color: Option<Rgba>,
     /// The glyph shapes, for variable fonts, whose weight a plain copy of the
     /// font file would not carry.
     pub outline: Option<Path>,
@@ -90,7 +92,10 @@ impl TextEngine {
         let buffer = self.layout(props, size, width);
         let mut pieces = Vec::new();
         for run in buffer.layout_runs() {
-            for glyphs in run.glyphs.chunk_by(|a, b| a.font_id == b.font_id) {
+            let alike = |a: &LayoutGlyph, b: &LayoutGlyph| {
+                a.font_id == b.font_id && a.color_opt == b.color_opt
+            };
+            for glyphs in run.glyphs.chunk_by(alike) {
                 // Right-to-left glyphs come in visual order, so take the extremes.
                 let start = glyphs.iter().map(|g| g.start).min().unwrap_or(0);
                 let end = glyphs.iter().map(|g| g.end).max().unwrap_or(0);
@@ -142,18 +147,26 @@ impl TextEngine {
                     size: first.font_size,
                     font: first.font_id,
                     fake_italic: first.cache_key_flags.contains(CacheKeyFlags::FAKE_ITALIC),
+                    color: first.color_opt.map(super::rgba),
                     outline: outline.finish(),
                 });
             }
         }
         // Warped letters no longer sit on lines of type, so they go out as
-        // one shape.
+        // one shape for each colour.
         if props.is_warped()
             && let Some(mut whole) = pieces.first().cloned()
         {
             whole.text = props.text.clone();
-            whole.outline = self.path(props, size, width);
-            return vec![whole];
+            let shapes = self.coloured_paths(props, size, width);
+            return shapes
+                .into_iter()
+                .map(|(color, outline)| TextPiece {
+                    color,
+                    outline: Some(outline),
+                    ..whole.clone()
+                })
+                .collect();
         }
         pieces
     }

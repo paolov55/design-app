@@ -539,6 +539,7 @@ fn prop_name(prop: Prop) -> &'static str {
     match prop {
         Prop::Visible => "Visibility",
         Prop::Text => "Text",
+        Prop::Runs => "Word styles",
         Prop::Asset => "Image",
         Prop::Fill => "Fill",
         Prop::Stroke | Prop::StrokeWidth => "Stroke",

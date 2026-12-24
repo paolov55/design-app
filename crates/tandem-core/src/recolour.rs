@@ -24,10 +24,18 @@ fn swapped_fill(style: &FillStyle, from: Rgba, to: Rgba) -> Option<FillStyle> {
 
 /// The properties of `props` that the change touches, with their new values.
 fn changes(props: &Props, from: Rgba, to: Rgba) -> impl Iterator<Item = Value> + use<> {
+    let fill = swapped(props.fill, from, to);
+    let mut runs = props.runs.clone();
+    for run in &mut runs {
+        run.fill = run.fill.map(|c| swapped(c, from, to).unwrap_or(c));
+    }
+    // Setting the fill clears the colours of single words, so they follow it.
+    let runs = (runs != props.runs || fill.is_some() && !runs.is_empty()).then_some(runs);
     [
-        swapped(props.fill, from, to).map(Value::Fill),
+        fill.map(Value::Fill),
         swapped(props.stroke, from, to).map(Value::Stroke),
         swapped_fill(&props.fill_style, from, to).map(Value::FillStyle),
+        runs.map(Value::Runs),
     ]
     .into_iter()
     .flatten()

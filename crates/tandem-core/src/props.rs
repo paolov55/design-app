@@ -1,5 +1,6 @@
 //! Layer properties that are shared by every format unless a format overrides them.
 
+use crate::runs::StyleRun;
 use raster_tools::{BlendMode, EditStack, Effect, Framing, MaskSpec};
 use std::sync::Arc;
 
@@ -377,6 +378,11 @@ properties! {
     FillStyle => fill_style: FillStyle,
     OnPath => on_path: OnPath,
     Warp => warp: WarpStyle,
+    /// Bold, italic or colour for some characters of a text, such as one word
+    /// in a headline: `[{"start": 0, "end": 4, "bold": true}]`. `start` and
+    /// `end` count characters. Setting Bold, Italic or Fill on the layer takes
+    /// that setting out of every run.
+    Runs => runs: Vec<StyleRun>,
     /// Drop shadow, glow and other layer styles, drawn from the layer's shape.
     /// Sizes are design units; an empty list draws none. Each one is an object
     /// with `type`, such as
@@ -430,6 +436,7 @@ impl Default for Props {
             effects: Vec::new(),
             line: LineStyle::default(),
             fill_style: FillStyle::Solid,
+            runs: Vec::new(),
             on_path: OnPath::default(),
             warp: WarpStyle::default(),
         }
