@@ -131,6 +131,7 @@ impl TandemApp {
             Action::ShowAll => self.editor.show_all(),
             Action::Group => self.editor.group_selected(),
             Action::SaveToLibrary => self.panels.library.save_selection(&mut self.editor),
+            Action::MakeSymbol => self.editor.make_symbol(),
             Action::Ungroup => self.editor.ungroup_selected(),
             Action::ConvertToPath => self.editor.convert_selected_to_path(),
             Action::Distort(op) => self.open_distort(op),

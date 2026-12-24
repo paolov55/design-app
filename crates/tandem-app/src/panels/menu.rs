@@ -280,6 +280,7 @@ pub fn menu_bar(
                 act(ui, "Group", "Ctrl+G", selected, Action::Group);
                 let grouped = !editor.doc.whole_groups(&editor.selection).is_empty();
                 act(ui, "Ungroup", "Ctrl+Shift+G", grouped, Action::Ungroup);
+                act(ui, "Make symbol", "", selected, Action::MakeSymbol);
                 act(ui, "Save to library", "", selected, Action::SaveToLibrary);
                 ui.separator();
                 act(

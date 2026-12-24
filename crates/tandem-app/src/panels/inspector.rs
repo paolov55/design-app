@@ -617,6 +617,7 @@ fn layer_inspector(
         layer.name.clone()
     };
     ui.label(RichText::new(title).font(theme::semibold(13.0)));
+    saved::symbol_row(ui, editor, id);
 
     if count == 1 && layer.is_custom(format) {
         let mut what: Vec<&str> = Vec::new();

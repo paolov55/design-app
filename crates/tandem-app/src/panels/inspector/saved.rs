@@ -1,4 +1,4 @@
-//! Colours and text styles saved by name in the design.
+//! Colours, text styles and symbols saved by name in the design.
 
 use eframe::egui::{self, Align, Layout, RichText};
 use tandem_core::{Command, LayerId, LayerKind, Props, Rgba, Swatch, TextStyle};
@@ -35,6 +35,7 @@ pub(super) fn section(ui: &mut egui::Ui, editor: &mut Editor, state: &mut PanelS
         }]);
     }
     style_list(ui, editor);
+    symbol_list(ui, editor);
 }
 
 fn row(ui: &mut egui::Ui, editor: &mut Editor, state: &mut PanelState, swatch: &Swatch) {
@@ -114,6 +115,92 @@ fn style_list(ui: &mut egui::Ui, editor: &mut Editor) {
             let about = format!("{} {}", style.font_family, style.font_size);
             ui.label(RichText::new(about).small().color(theme::DIM));
         });
+    }
+}
+
+/// Copies placed from the panel sit a little away from where the symbol was
+/// saved, so that they can be seen.
+const PLACED_OFFSET: f32 = 40.0;
+
+/// The symbols of the design, to place, rename or forget.
+fn symbol_list(ui: &mut egui::Ui, editor: &mut Editor) {
+    let symbols: Vec<(u64, String)> = (editor.doc.symbols.iter())
+        .map(|s| (s.id, s.name.clone()))
+        .collect();
+    if symbols.is_empty() {
+        return;
+    }
+    ui.add_space(8.0);
+    heading(ui, "Symbols");
+    for (symbol, current) in symbols {
+        ui.push_id(("symbol", symbol), |ui| {
+            ui.horizontal(|ui| {
+                if ui
+                    .small_button("Place")
+                    .on_hover_text("Add a linked copy to this design")
+                    .clicked()
+                {
+                    editor.selection = editor.run_step([Command::PlaceSymbol {
+                        symbol,
+                        offset: PLACED_OFFSET,
+                    }]);
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .small_button("✖")
+                        .on_hover_text("Forget this symbol. Its copies stay as ordinary layers.")
+                        .clicked()
+                    {
+                        editor.run_step([Command::DeleteSymbol { symbol }]);
+                    }
+                    if let Some(name) = name_field(ui, &current) {
+                        editor.run_step([Command::RenameSymbol { symbol, name }]);
+                    }
+                });
+            });
+        });
+    }
+}
+
+/// What the selected layer's symbol is, and what can be done with it.
+pub(super) fn symbol_row(ui: &mut egui::Ui, editor: &mut Editor, layer: LayerId) {
+    let link = editor.doc.layer(layer).and_then(|l| l.link);
+    let Some(symbol) = link.and_then(|k| editor.doc.symbol(k.symbol)) else {
+        return;
+    };
+    let (id, name) = (symbol.id, symbol.name.clone());
+    ui.label(RichText::new(format!("Symbol: {name}")).color(theme::DIM));
+    let mut swap = None;
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .button("Update all copies")
+            .on_hover_text(
+                "Make every copy of the symbol look like this one. \
+                 Each keeps its place and size.",
+            )
+            .clicked()
+        {
+            editor.run_step([Command::UpdateSymbol { layer }]);
+        }
+        if ui
+            .button("Break link")
+            .on_hover_text("Make this copy ordinary layers")
+            .clicked()
+        {
+            editor.run_step([Command::DetachSymbol { ids: vec![layer] }]);
+        }
+        if editor.doc.symbols.len() > 1 {
+            ui.menu_button("Replace with", |ui| {
+                for other in editor.doc.symbols.iter().filter(|s| s.id != id) {
+                    if ui.button(&other.name).clicked() {
+                        swap = Some(other.id);
+                    }
+                }
+            });
+        }
+    });
+    if let Some(symbol) = swap {
+        editor.selection = editor.run_step([Command::SwapSymbol { layer, symbol }]);
     }
 }
 
