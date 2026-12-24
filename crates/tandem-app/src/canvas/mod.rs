@@ -10,6 +10,7 @@ use crate::theme;
 
 mod area;
 mod brush;
+mod corners;
 mod crop;
 mod geometry;
 mod many;
@@ -99,6 +100,8 @@ pub(super) enum Drag {
     Guide(Box<rulers::GuideDrag>),
     /// Resizing several layers at once.
     ResizeMany(Box<many::ManyDrag>),
+    /// Rounding the corners of a box by one of its dots.
+    Corner(Box<corners::CornerDrag>),
     Crop {
         format: FormatId,
         id: LayerId,
@@ -449,9 +452,13 @@ impl Canvas {
             Drag::Resize { handle, id, .. } => {
                 handle_cursor(*handle, editor.rotation(*id, editor.active))
             }
-            Drag::Rotate { .. } => CursorIcon::Grabbing,
+            Drag::Rotate { .. } | Drag::Corner(_) => CursorIcon::Grabbing,
             Drag::Move { moved: true, .. } => CursorIcon::Move,
             _ if self.space_held || editor.tool == Tool::Hand => CursorIcon::Grab,
+            _ if hover.is_some_and(|p| self.on_corner_dot(editor, p)) => CursorIcon::Grab,
+            _ if ui.input(|i| i.modifiers.command) && pointer::borrows_move(editor.tool) => {
+                CursorIcon::Move
+            }
             _ => match editor.tool {
                 Tool::Move => match hover.and_then(|p| self.handle_at(editor, p)) {
                     Some(handle) => {

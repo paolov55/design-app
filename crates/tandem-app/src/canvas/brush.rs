@@ -3,7 +3,8 @@
 //! the same things in every format.
 
 use eframe::egui::{self, Color32, Modifiers, Painter, Pos2, Shape, Stroke, vec2};
-use tandem_core::raster_tools::Point;
+use tandem_core::adjustment::MASK_SIDE;
+use tandem_core::raster_tools::{self, Brush, Combine, MaskPart, MaskShape, MaskSpec, Point};
 use tandem_core::{FormatId, LayerId};
 
 use crate::editor::{Editor, Tool};
@@ -50,6 +51,10 @@ impl Canvas {
     }
 
     pub(super) fn begin_paint(&mut self, editor: &mut Editor, pos: Pos2, modifiers: Modifiers) {
+        if let Some(id) = editor.painted_mask() {
+            self.begin_mask(editor, id, pos);
+            return;
+        }
         // The brush makes its own layer where there is no picture to paint on.
         let found = self.picture_under(editor, pos).or_else(|| {
             if editor.tool != Tool::Brush {
@@ -111,6 +116,78 @@ impl Canvas {
         };
     }
 
+    /// Starts a stroke on the mask of an adjustment layer: the eraser keeps the
+    /// adjustment off what it covers, and the brush brings it back.
+    fn begin_mask(&mut self, editor: &mut Editor, id: LayerId, pos: Pos2) {
+        let Some((format, ..)) = self.format_at(&editor.doc, pos) else {
+            return;
+        };
+        editor.active = format;
+        let masked = (editor.doc.layer(id)).is_some_and(|l| l.props(format).mask.is_some());
+        if editor.tool == Tool::Brush && !masked {
+            editor.say("It applies everywhere in its box. The eraser keeps it off parts.");
+            return;
+        }
+        let points = vec![pos];
+        let step = self.put_mask(editor, format, id, &points, None);
+        self.drag = Drag::Paint {
+            format,
+            id,
+            points,
+            step,
+        };
+    }
+
+    /// Writes the stroke through `points` into the layer's mask. `step` is where
+    /// among the mask's parts the stroke already is, while it is being drawn.
+    fn put_mask(
+        &self,
+        editor: &mut Editor,
+        format: FormatId,
+        id: LayerId,
+        points: &[Pos2],
+        step: Option<u64>,
+    ) -> Option<u64> {
+        let rect = editor.rect(id, format)?;
+        let degrees = editor.rotation(id, format);
+        // A mask runs 0 to `side` across the layer's box.
+        let side = MASK_SIDE as f32;
+        let spots = points.iter().map(|&p| {
+            let at = turn(
+                self.in_format(&editor.doc, format, p),
+                rect.center(),
+                -degrees,
+            );
+            (
+                (at.0 - rect.x) / rect.w.max(1.0) * side,
+                (at.1 - rect.y) / rect.h.max(1.0) * side,
+            )
+        });
+        let brush = Brush {
+            size: editor.brush.size / rect.w.max(1.0) * side,
+            hardness: editor.brush.hardness,
+            opacity: editor.brush.opacity,
+            ..Brush::default()
+        };
+        let stroke = raster_tools::Stroke::new(brush, spots);
+        let mut mask = (editor.doc.layer(id)?.props(format).mask)
+            .map_or_else(MaskSpec::default, |m| (*m).clone());
+        let at = step.map_or(mask.parts.len(), |s| s as usize);
+        mask.parts.truncate(at);
+        // On an inverted mask, taking away is adding to what gets inverted.
+        let combine = if (editor.tool == Tool::Eraser) != mask.invert {
+            Combine::Subtract
+        } else {
+            Combine::Add
+        };
+        mask.parts.push(MaskPart {
+            combine,
+            shape: MaskShape::Brush { stroke },
+        });
+        editor.set_mask(id, Some(mask));
+        Some(at as u64)
+    }
+
     pub(super) fn update_paint(
         &self,
         editor: &mut Editor,
@@ -155,6 +232,9 @@ impl Canvas {
         points: &[Pos2],
         step: Option<u64>,
     ) -> Option<u64> {
+        if editor.doc.layer(id)?.kind == LayerKind::Adjustment {
+            return self.put_mask(editor, format, id, points, step);
+        }
         let first = *points.first()?;
         // The brush's size is in pixels of the design; find what that is in the
         // picture's pixels here.

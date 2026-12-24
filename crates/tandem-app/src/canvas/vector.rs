@@ -639,21 +639,21 @@ impl Canvas {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use egui::{Event, PointerButton};
     use tandem_core::{LayerKind, TextEngine};
 
     /// The canvas driven by synthetic input, without a window.
-    struct Window {
+    pub(in crate::canvas) struct Window {
         ctx: egui::Context,
-        canvas: Canvas,
-        editor: Editor,
+        pub(in crate::canvas) canvas: Canvas,
+        pub(in crate::canvas) editor: Editor,
         time: f64,
     }
 
     impl Window {
-        fn new(tool: Tool) -> Self {
+        pub(in crate::canvas) fn new(tool: Tool) -> Self {
             let ctx = egui::Context::default();
             crate::theme::apply(&ctx);
             let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
@@ -670,7 +670,7 @@ mod tests {
             window
         }
 
-        fn frame(&mut self, events: Vec<Event>) {
+        pub(in crate::canvas) fn frame(&mut self, events: Vec<Event>) {
             self.time += 0.05;
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0))),
@@ -701,7 +701,7 @@ mod tests {
             }
         }
 
-        fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+        pub(in crate::canvas) fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
             let (a, b) = (self.at(from.0, from.1), self.at(to.0, to.1));
             self.frame(vec![Event::PointerMoved(a)]);
             self.frame(vec![Self::button(a, true)]);
@@ -958,5 +958,45 @@ mod tests {
         assert!(!left.contains(Point::new(400.0, 500.0)));
         assert!(left.contains(Point::new(250.0, 500.0)));
         assert_eq!(w.editor.selection, [id]);
+    }
+
+    #[test]
+    fn ctrl_borrows_the_move_tool_while_drawing() {
+        let mut w = Window::new(Tool::Rect);
+        w.drag((100.0, 100.0), (400.0, 400.0));
+        let id = w.editor.selection[0];
+        let feed = w.editor.doc.formats[0].id;
+        let before = w.editor.rect(id, feed).unwrap();
+        let layers = w.editor.doc.layers.len();
+
+        w.editor.tool = Tool::Rect;
+        w.frame(vec![Event::ModifiersChanged(Modifiers::COMMAND)]);
+        w.drag((200.0, 200.0), (300.0, 250.0));
+        let after = w.editor.rect(id, feed).unwrap();
+        assert_eq!(w.editor.doc.layers.len(), layers, "nothing new is drawn");
+        assert!(after.x > before.x && after.y > before.y);
+        assert_eq!(w.editor.tool, Tool::Rect, "the tool stays in hand");
+    }
+
+    #[test]
+    fn alt_click_with_the_brush_picks_up_a_colour() {
+        let mut w = Window::new(Tool::Rect);
+        w.drag((100.0, 100.0), (400.0, 400.0));
+        let feed = w.editor.doc.formats[0].id;
+        let fill = w
+            .editor
+            .doc
+            .layer(w.editor.selection[0])
+            .unwrap()
+            .props(feed)
+            .fill;
+        let layers = w.editor.doc.layers.len();
+
+        w.editor.tool = Tool::Brush;
+        w.editor.brush.color = [1, 2, 3];
+        w.frame(vec![Event::ModifiersChanged(Modifiers::ALT)]);
+        w.drag((200.0, 200.0), (200.0, 200.0));
+        assert_eq!(w.editor.brush.color, [fill[0], fill[1], fill[2]]);
+        assert_eq!(w.editor.doc.layers.len(), layers, "nothing is painted");
     }
 }

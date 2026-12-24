@@ -12,7 +12,7 @@ use crate::adjust;
 use crate::paint::{Painter, View};
 use crate::shapes::{self, Frame, affine, local};
 use crate::styles;
-use crate::text::{Block, has_family};
+use crate::text::{Block, has_family, split_styles};
 use tandem_core::raster_tools::{Adjustment, EditStack, Step};
 
 /// Largest side of an image the app accepts.
@@ -740,6 +740,26 @@ impl Converter<'_> {
         inherited: &Inherited,
         out: &mut Vec<Item>,
     ) -> bool {
+        if let Some(pieces) = split_styles(self.text, text) {
+            let start = out.len();
+            for (piece, x, y) in &pieces {
+                let mut own = layer.clone();
+                own.transform = own.transform.then_inner(&di::Transform::translate(*x, *y));
+                own.name = piece.content.lines().next().unwrap_or_default().into();
+                if !self.editable_text(&own, piece, area, inherited, out) {
+                    out.truncate(start);
+                    return false;
+                }
+            }
+            if out.len() == start {
+                return false;
+            }
+            self.notes.add(
+                "Text with mixed styles became a layer for each style",
+                &layer.name,
+            );
+            return true;
+        }
         let t = &layer.transform;
         let Some(frame) = Frame::of(affine(t)) else {
             return false;
@@ -776,7 +796,7 @@ impl Converter<'_> {
                 &layer.name,
             );
         }
-        if text.runs.len() > 1 {
+        if text.runs.iter().any(|r| r.style != text.runs[0].style) {
             self.notes.add(
                 "Text with mixed styles uses the most common one",
                 &layer.name,

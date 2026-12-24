@@ -1,7 +1,7 @@
 //! The scope switch and quick properties.
 
 use eframe::egui::{self, Rect, RichText, Sense, Stroke, StrokeKind, pos2, vec2};
-use tandem_core::{FillStyle, LayerKind, Scope, Value};
+use tandem_core::{FillStyle, LayerKind, Props, Scope, TextAlign, Value};
 
 use crate::editor::{Editor, Tool};
 use crate::icons::{Icon, Icons};
@@ -15,6 +15,7 @@ pub fn context_bar(
     ui: &mut egui::Ui,
     editor: &mut Editor,
     icons: &mut Icons,
+    state: &mut PanelState,
     actions: &mut Vec<Action>,
 ) {
     ui.horizontal_centered(|ui| {
@@ -134,10 +135,18 @@ pub fn context_bar(
             }
         }
         if kind == LayerKind::Text {
+            let (_, family) =
+                state
+                    .fonts
+                    .picker(ui, "bar-font", 150.0, &props.font_family, &mut editor.text);
+            if let Some(family) = family {
+                editor.set_selected(Value::FontFamily(family));
+            }
             let mut size = props.font_size * scale;
             if number(ui, "Size", &mut size, 1.0..=2000.0, 1.0, "") {
                 editor.set_selected(Value::FontSize(size / scale));
             }
+            text_style(ui, editor, icons, &props);
         }
         if matches!(kind, LayerKind::Rect | LayerKind::Image) {
             let mut radius = props.corner_radius * scale;
@@ -150,6 +159,34 @@ pub fn context_bar(
             editor.set_selected(Value::Opacity(opacity / 100.0));
         }
     });
+}
+
+/// Bold, italic and alignment, where other editors keep them.
+fn text_style(ui: &mut egui::Ui, editor: &mut Editor, icons: &mut Icons, props: &Props) {
+    if icons
+        .button(ui, Icon::Bold, 26.0, props.bold, "Bold (Ctrl+B)")
+        .clicked()
+    {
+        editor.set_selected(Value::Bold(!props.bold));
+    }
+    if icons
+        .button(ui, Icon::Italic, 26.0, props.italic, "Italic (Ctrl+I)")
+        .clicked()
+    {
+        editor.set_selected(Value::Italic(!props.italic));
+    }
+    for (align, icon, tip) in [
+        (TextAlign::Left, Icon::TextAlignLeft, "Align text left"),
+        (TextAlign::Center, Icon::TextAlignCenter, "Centre text"),
+        (TextAlign::Right, Icon::TextAlignRight, "Align text right"),
+    ] {
+        if icons
+            .button(ui, icon, 26.0, props.align == align, tip)
+            .clicked()
+        {
+            editor.set_selected(Value::Align(align));
+        }
+    }
 }
 
 /// What the selection tool draws.
@@ -203,11 +240,14 @@ fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
         || tool == Tool::Eraser && !editor.reshapable_selection().is_empty();
     let copies = editor.copies();
     let brush = &mut editor.brush;
-    if tool == Tool::Brush {
-        ui.color_edit_button_srgb(&mut brush.color);
-    }
-    if tool == Tool::BlobBrush {
-        ui.color_edit_button_srgb(&mut brush.blob);
+    let paint = match tool {
+        Tool::Brush => Some(&mut brush.color),
+        Tool::BlobBrush => Some(&mut brush.blob),
+        _ => None,
+    };
+    if let Some(paint) = paint {
+        ui.color_edit_button_srgb(paint)
+            .on_hover_text("Alt+click on the canvas picks a colour");
     }
     number(ui, "Size", &mut brush.size, 1.0..=2000.0, 1.0, "");
     if shapes {

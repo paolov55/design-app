@@ -525,6 +525,15 @@ impl Editor {
         Some([c.red(), c.green(), c.blue(), 255])
     }
 
+    /// Alt+click with the Brush: paints from now on with the colour at a point of
+    /// `format`.
+    pub fn pick_paint(&mut self, format: FormatId, x: f32, y: f32) {
+        let Some([r, g, b, _]) = self.color_at(format, x, y) else {
+            return;
+        };
+        self.brush.color = [r, g, b];
+    }
+
     /// The eyedropper: paints the selection with the colour at a point of
     /// `format`, or with `style` copies the whole look of the layer there.
     pub fn eyedrop(&mut self, format: FormatId, x: f32, y: f32, style: bool) {
@@ -904,7 +913,10 @@ impl Editor {
         let mut ids = self.unlocked_selection();
         ids.retain(|id| {
             let kind = self.doc.layer(*id).map(|l| l.kind);
-            !matches!(kind, None | Some(LayerKind::Text | LayerKind::Image))
+            !matches!(
+                kind,
+                None | Some(LayerKind::Text | LayerKind::Image | LayerKind::Adjustment)
+            )
         });
         ids
     }
@@ -1049,14 +1061,13 @@ impl Editor {
             width: self.brush.size,
             color: [r, g, b, 255],
         }]);
-        // With nothing selected it stays so, for the next stroke to join any.
-        if selected {
+        // With nothing selected it stays so, for the next stroke to join any. A
+        // selection the paint did not merge with is let go, so that the next
+        // fill or Delete cannot hit it by surprise.
+        if made.iter().any(|id| self.selection.contains(id)) {
             self.selection.retain(|id| self.doc.layer(*id).is_some());
-            for id in made {
-                if !self.selection.contains(&id) {
-                    self.selection.push(id);
-                }
-            }
+        } else if !made.is_empty() {
+            self.selection.clear();
         }
     }
 
@@ -1277,6 +1288,16 @@ impl Editor {
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned());
         self.place_picture(asset, rect, title)
+    }
+
+    /// The adjustment layer whose mask the brush and eraser paint: the only one selected.
+    pub fn painted_mask(&self) -> Option<LayerId> {
+        let [id] = self.selection[..] else {
+            return None;
+        };
+        let paints = matches!(self.tool, Tool::Brush | Tool::Eraser);
+        let layer = self.doc.layer(id).filter(|_| paints)?;
+        (layer.kind == LayerKind::Adjustment && !layer.locked).then_some(id)
     }
 
     /// Adds a see-through picture that covers the active format, to paint on.
@@ -1953,6 +1974,24 @@ fn path_hit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_blob_stroke_lets_go_of_a_selection_it_did_not_join() {
+        let mut e = editor();
+        let rect = Rect::new(20.0, 20.0, 80.0, 80.0);
+        let button = e
+            .add_layer(LayerKind::Rect, rect, Props::default())
+            .unwrap();
+        e.selection = vec![button];
+        e.blob(vec![(300.0, 300.0), (400.0, 300.0)]);
+        assert!(e.selection.is_empty());
+        let painted = e.doc.layers.last().unwrap().id;
+        assert_ne!(painted, button);
+        // A stroke that runs into selected paint keeps it selected.
+        e.selection = vec![painted];
+        e.blob(vec![(380.0, 300.0), (480.0, 300.0)]);
+        assert_eq!(e.selection, vec![painted]);
+    }
 
     #[test]
     fn a_pasted_design_lands_centred_in_the_active_format() {

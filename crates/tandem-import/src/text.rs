@@ -40,8 +40,7 @@ impl Block {
             bold: style.weight >= 600,
             italic: style.italic,
             align,
-            // Thousandths of the font size, so it follows the text when resized.
-            tracking: (style.letter_spacing / style.size * 1000.0).clamp(-500.0, 2000.0) as f32,
+            tracking: tracking(style),
             line_height: text
                 .line_height
                 .map_or(1.2, |h| (h as f32 / size).clamp(0.5, 4.0)),
@@ -81,6 +80,157 @@ impl Block {
         };
         Some(block)
     }
+}
+
+/// Splits point text that mixes styles, which one layer cannot hold, into
+/// pieces of one style each, placed as they were. Each piece comes with its
+/// offset from the text's origin. `None` when there is nothing to split.
+pub(crate) fn split_styles(
+    engine: &mut TextEngine,
+    text: &di::Text,
+) -> Option<Vec<(di::Text, f64, f64)>> {
+    // Wrapped text would need the source program's line breaks.
+    if !matches!(text.frame, di::TextFrame::Point) {
+        return None;
+    }
+    let first = &text.runs.first()?.style;
+    if text.runs.iter().all(|r| looks_like(&r.style, first)) {
+        return None;
+    }
+    let piece = |content: &str, style: &di::TextStyle, align, line_height| di::Text {
+        content: content.to_string(),
+        runs: vec![di::TextRun {
+            start: 0,
+            end: content.len(),
+            style: style.clone(),
+        }],
+        align,
+        frame: di::TextFrame::Point,
+        line_height,
+    };
+
+    let mut pieces: Vec<(di::Text, f64, f64)> = Vec::new();
+    // Where the last piece can still take another line of its style.
+    let mut open = false;
+    let (mut start, mut baseline, mut size) = (0, 0.0, first.size);
+    for (number, line) in text.content.split('\n').enumerate() {
+        let end = start + line.len();
+        // The line's stretches of one look.
+        let mut parts: Vec<(usize, usize, &di::TextStyle)> = Vec::new();
+        for run in &text.runs {
+            let (from, to) = (run.start.max(start), run.end.min(end));
+            if from >= to {
+                continue;
+            }
+            match parts.last_mut() {
+                Some(last) if looks_like(last.2, &run.style) => last.1 = to,
+                _ => parts.push((from, to, &run.style)),
+            }
+        }
+        start = end + 1;
+        size = parts
+            .iter()
+            .map(|p| p.2.size)
+            .reduce(f64::max)
+            .unwrap_or(size);
+        let leading = text.line_height.unwrap_or(size * 1.2);
+        if number > 0 {
+            baseline += leading;
+        }
+        match parts[..] {
+            [] => open = false,
+            [(from, to, style)] => {
+                let words = &text.content[from..to];
+                match pieces.last_mut() {
+                    Some((last, _, _))
+                        if open
+                            && looks_like(&last.runs[0].style, style)
+                            && last.line_height == Some(leading) =>
+                    {
+                        last.content.push('\n');
+                        last.content.push_str(words);
+                        last.runs[0].end = last.content.len();
+                    }
+                    _ if !words.trim().is_empty() => {
+                        let own = piece(words, style, text.align, Some(leading));
+                        pieces.push((own, 0.0, baseline));
+                        open = true;
+                    }
+                    _ => open = false,
+                }
+            }
+            _ => {
+                open = false;
+                let widths: Vec<f64> = parts
+                    .iter()
+                    .map(|&(from, to, style)| {
+                        advance(
+                            engine,
+                            &piece(&text.content[from..to], style, text.align, None),
+                        )
+                    })
+                    .collect();
+                let total: f64 = widths.iter().sum();
+                let mut x = match text.align {
+                    di::TextAlign::Center => -total / 2.0,
+                    di::TextAlign::Right => -total,
+                    _ => 0.0,
+                };
+                for (&(from, to, style), width) in parts.iter().zip(widths) {
+                    let words = &text.content[from..to];
+                    let trimmed = words.trim_start();
+                    if !trimmed.is_empty() {
+                        let spaces = &words[..words.len() - trimmed.len()];
+                        let lead = advance(engine, &piece(spaces, style, text.align, None));
+                        let own = piece(
+                            trimmed.trim_end(),
+                            style,
+                            di::TextAlign::Left,
+                            Some(leading),
+                        );
+                        pieces.push((own, x + lead, baseline));
+                    }
+                    x += width;
+                }
+            }
+        }
+    }
+    Some(pieces)
+}
+
+/// Whether two styles look the same in the app.
+fn looks_like(a: &di::TextStyle, b: &di::TextStyle) -> bool {
+    a.size == b.size
+        && a.font_family == b.font_family
+        && (a.weight >= 600) == (b.weight >= 600)
+        && a.italic == b.italic
+        && a.color == b.color
+        && a.stroke == b.stroke
+        && a.letter_spacing == b.letter_spacing
+}
+
+/// How far a line of one style moves the pen.
+fn advance(engine: &mut TextEngine, text: &di::Text) -> f64 {
+    let style = &text.runs[0].style;
+    let size = style.size as f32;
+    let props = Props {
+        text: text.content.clone(),
+        font_family: family(engine, &style.font_family),
+        bold: style.weight >= 600,
+        italic: style.italic,
+        tracking: tracking(style),
+        ..Props::default()
+    };
+    engine
+        .glyphs(&props, size)
+        .iter()
+        .map(|(width, _)| f64::from(*width))
+        .sum()
+}
+
+/// Thousandths of the font size, so it follows the text when resized.
+fn tracking(style: &di::TextStyle) -> f32 {
+    (style.letter_spacing / style.size * 1000.0).clamp(-500.0, 2000.0) as f32
 }
 
 /// The installed family with this name, so that spelling differences such as

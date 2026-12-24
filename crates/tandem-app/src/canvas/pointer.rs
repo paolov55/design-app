@@ -9,6 +9,15 @@ use crate::image_edits::AreaShape;
 
 use super::*;
 
+/// Tools that Ctrl (Cmd on macOS) turns into the Move tool while it is held.
+/// The others give the key a meaning of their own or already move things.
+pub(super) fn borrows_move(tool: Tool) -> bool {
+    !matches!(
+        tool,
+        Tool::Move | Tool::Image | Tool::Hand | Tool::Node | Tool::Pen | Tool::Format
+    )
+}
+
 impl Canvas {
     pub(super) fn pointer(
         &mut self,
@@ -113,10 +122,20 @@ impl Canvas {
             return;
         }
         let under = self.format_at(&editor.doc, pos);
+        // Ctrl (Cmd on macOS) borrows the Move tool, as in Photoshop.
+        if modifiers.command && borrows_move(editor.tool) {
+            self.drag_layers(editor, pos, under, modifiers, false);
+            return;
+        }
         match editor.tool {
             Tool::Zoom => self.drag = Drag::ZoomBox { start: pos },
             Tool::Crop => self.begin_crop(editor, pos),
             Tool::Area => self.begin_area(editor, pos, modifiers),
+            // Alt+click with the Brush picks up a colour, as in Photoshop.
+            Tool::Brush if modifiers.alt => match under {
+                Some((format, x, y)) => editor.pick_paint(format, x, y),
+                None => editor.say("Alt+click a colour inside a format."),
+            },
             Tool::Brush | Tool::Eraser | Tool::Clone | Tool::Heal => {
                 // On shapes the eraser takes away parts of them, not pixels.
                 if editor.tool == Tool::Eraser && self.erases_shapes(editor, pos) {
@@ -216,7 +235,7 @@ impl Canvas {
                 return;
             }
         }
-        if self.begin_many(editor, pos) {
+        if self.begin_corner(editor, pos) || self.begin_many(editor, pos) {
             return;
         }
         if let Some((id, center)) = self.rotate_zone(editor, pos) {
@@ -229,6 +248,21 @@ impl Canvas {
             };
             return;
         }
+        // Ctrl (Cmd on macOS) reaches the layer inside its groups.
+        let deep = modifiers.command && !modifiers.shift;
+        self.drag_layers(editor, pos, under, modifiers, deep);
+    }
+
+    /// Selects what is under the pointer and starts moving it, or starts a
+    /// selection box on bare canvas.
+    fn drag_layers(
+        &mut self,
+        editor: &mut Editor,
+        pos: Pos2,
+        under: Option<(FormatId, f32, f32)>,
+        modifiers: Modifiers,
+        deep: bool,
+    ) {
         let additive = modifiers.shift;
         let Some((format, x, y)) = under else {
             if let Some(format) = self.label_at(&editor.doc, pos) {
@@ -256,8 +290,6 @@ impl Canvas {
             self.drag = Drag::Marquee { start: pos, keep };
             return;
         };
-        // Ctrl (Cmd on macOS) reaches the layer inside its groups.
-        let deep = modifiers.command && !additive;
         let picked = editor.pick(id, deep);
         let held = picked.iter().all(|p| editor.selection.contains(p));
         let mut click_selects = None;
@@ -493,6 +525,7 @@ impl Canvas {
                 }
                 editor.run(Command::SetRotation { id: *id, degrees });
             }
+            Drag::Corner(corner) => self.update_corner(editor, corner, pos),
             Drag::Marquee { start, keep } => {
                 let format = self
                     .format_at(&editor.doc, *start)

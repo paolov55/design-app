@@ -8,7 +8,7 @@ use tiny_skia as sk;
 
 use crate::adjust;
 use crate::styles;
-use crate::text::Block;
+use crate::text::{Block, split_styles};
 use tandem_core::raster_tools::Adjustment;
 
 /// Maps document coordinates to the pixels of the pixmap being drawn.
@@ -440,32 +440,42 @@ impl Painter<'_> {
                     );
                 }
             }
-            di::LayerKind::Text(text) => {
-                let Some(block) = Block::new(self.text, text) else {
-                    return;
-                };
-                let Some(outline) = self.text.path(&block.props, block.size, block.width) else {
-                    return;
-                };
-                let at = place.pre_translate(block.x, block.y);
-                let paint = |c: [u8; 4]| {
-                    let mut paint = sk::Paint::default();
-                    paint.set_color_rgba8(c[0], c[1], c[2], c[3]);
-                    paint.anti_alias = true;
-                    paint
-                };
-                if block.props.stroke_width > 0.0 {
-                    let line = sk::Stroke {
-                        width: block.props.stroke_width * 2.0,
-                        line_join: sk::LineJoin::Round,
-                        ..Default::default()
-                    };
-                    out.stroke_path(&outline, &paint(block.props.stroke), &line, at, None);
+            di::LayerKind::Text(text) => match split_styles(self.text, text) {
+                Some(pieces) => {
+                    for (piece, x, y) in &pieces {
+                        self.words(piece, place.pre_translate(*x as f32, *y as f32), out);
+                    }
                 }
-                let fill = paint(block.props.fill);
-                out.fill_path(&outline, &fill, sk::FillRule::Winding, at, None);
-            }
+                None => self.words(text, place, out),
+            },
         }
+    }
+
+    /// Text of one style.
+    fn words(&mut self, text: &di::Text, place: sk::Transform, out: &mut sk::Pixmap) {
+        let Some(block) = Block::new(self.text, text) else {
+            return;
+        };
+        let Some(outline) = self.text.path(&block.props, block.size, block.width) else {
+            return;
+        };
+        let at = place.pre_translate(block.x, block.y);
+        let paint = |c: [u8; 4]| {
+            let mut paint = sk::Paint::default();
+            paint.set_color_rgba8(c[0], c[1], c[2], c[3]);
+            paint.anti_alias = true;
+            paint
+        };
+        if block.props.stroke_width > 0.0 {
+            let line = sk::Stroke {
+                width: block.props.stroke_width * 2.0,
+                line_join: sk::LineJoin::Round,
+                ..Default::default()
+            };
+            out.stroke_path(&outline, &paint(block.props.stroke), &line, at, None);
+        }
+        let fill = paint(block.props.fill);
+        out.fill_path(&outline, &fill, sk::FillRule::Winding, at, None);
     }
 }
 
