@@ -1819,6 +1819,13 @@ pub fn problems(
         {
             out.push(format!("squashed: {name} {:.0} by {:.0}", r.w, r.h));
         }
+        // A photo is not cut down to a strip of itself.
+        if l.kind == LayerKind::Image && !logo {
+            let (before, after) = (was[i].w / was[i].h, r.w / r.h);
+            if after > 2.0 && after > 1.7 * before {
+                out.push(format!("cut to a strip: {name} {:.0} by {:.0}", r.w, r.h));
+            }
+        }
         // Margins that lined up still do, or are clearly apart.
         for (j, other) in layers.iter().enumerate().skip(i + 1) {
             if words
