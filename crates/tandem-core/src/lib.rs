@@ -24,6 +24,7 @@ pub mod repeat;
 pub mod runs;
 pub mod scale;
 pub mod shapebuild;
+pub mod styles;
 pub mod swatches;
 pub mod text;
 pub mod textpath;
@@ -46,6 +47,7 @@ pub use props::{
 pub use raster_tools;
 pub use repeat::Pattern;
 pub use runs::{CharStyle, StyleRun};
+pub use styles::{STYLE_PROPS, TextStyle};
 pub use swatches::Swatch;
 pub use text::TextEngine;
 /// The vector library, for building paths to put in `Props::outline`.
