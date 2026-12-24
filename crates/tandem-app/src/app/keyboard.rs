@@ -347,6 +347,9 @@ impl TandemApp {
         if shift && pressed(Key::K) {
             self.editor.tool = Tool::Scissors;
         }
+        if shift && pressed(Key::Backtick) {
+            self.editor.tool = Tool::Curvature;
+        }
         if shift && pressed(Key::M) {
             self.editor.tool = Tool::ShapeBuilder;
         }
