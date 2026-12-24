@@ -28,6 +28,7 @@ impl TandemApp {
         if closes_a_menu(ctx) {
             return;
         }
+        ctx.input_mut(|i| number_row(&mut i.events));
         let mut actions = Vec::new();
         let command = Modifiers::COMMAND;
         let shift = Modifiers::SHIFT;
@@ -116,6 +117,14 @@ impl TandemApp {
                 if key(command_shift, k) {
                     self.editor.step_font_size(step);
                 }
+            }
+            // French and German keyboards type < and > on one key of its
+            // own: with Ctrl alone it makes text smaller, with Shift larger.
+            if key(command_shift, Key::IntlBackslash) {
+                self.editor.step_font_size(2.0);
+            }
+            if key(command, Key::IntlBackslash) {
+                self.editor.step_font_size(-2.0);
             }
             // Bold for text, and otherwise Illustrator's Paste in Back.
             if key(command, Key::B) {
@@ -559,6 +568,43 @@ fn closes_a_menu(ctx: &egui::Context) -> bool {
     egui::Popup::is_any_open(ctx) && ctx.input(|i| i.key_pressed(Key::Escape))
 }
 
+/// Makes a plain press on the number row count as its number. Unshifted,
+/// French keyboards type punctuation there, and two of those characters have
+/// shortcuts of their own, which only count with Ctrl.
+fn number_row(events: &mut [Event]) {
+    for event in events {
+        if let Event::Key {
+            key,
+            physical_key: Some(place),
+            modifiers,
+            ..
+        } = event
+            && !modifiers.command
+            && !modifiers.alt
+            && matches!(*key, Key::Quote | Key::Minus)
+            && is_digit(*place)
+        {
+            *key = *place;
+        }
+    }
+}
+
+fn is_digit(key: Key) -> bool {
+    matches!(
+        key,
+        Key::Num0
+            | Key::Num1
+            | Key::Num2
+            | Key::Num3
+            | Key::Num4
+            | Key::Num5
+            | Key::Num6
+            | Key::Num7
+            | Key::Num8
+            | Key::Num9
+    )
+}
+
 /// The name a key goes by while Shift is held, where egui has a separate one
 /// for the character it then types, on US and Brazilian keyboards alike.
 fn shifted(key: Key) -> Option<Key> {
@@ -624,6 +670,34 @@ mod tests {
             Modifiers::NONE,
             Key::Num1
         ));
+    }
+
+    #[test]
+    fn the_french_number_row_types_numbers_without_ctrl() {
+        let press = |key, place, modifiers| Event::Key {
+            key,
+            physical_key: Some(place),
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let mut events = vec![
+            // The 4 and 6 keys, then the same 4 key with Ctrl for the grid.
+            press(Key::Quote, Key::Num4, Modifiers::NONE),
+            press(Key::Minus, Key::Num6, Modifiers::NONE),
+            press(Key::Quote, Key::Num4, Modifiers::COMMAND),
+            // The quote key of other keyboards.
+            press(Key::Quote, Key::Backtick, Modifiers::NONE),
+        ];
+        number_row(&mut events);
+        let keys: Vec<Key> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Key { key, .. } => Some(*key),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(keys, [Key::Num4, Key::Num6, Key::Quote, Key::Quote]);
     }
 
     #[test]
