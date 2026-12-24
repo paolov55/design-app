@@ -188,14 +188,14 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                         seed: 1,
                     };
                     for (label, op) in [
-                        ("Zig-zag", zig(false)),
-                        ("Wave", zig(true)),
-                        ("Roughen", rough),
-                        ("Pucker", PathOp::PuckerBloat { amount: -0.3 }),
-                        ("Bloat", PathOp::PuckerBloat { amount: 0.3 }),
-                        ("Twirl", PathOp::Twirl { degrees: 45.0 }),
+                        ("Zig-zag…", zig(false)),
+                        ("Wave…", zig(true)),
+                        ("Roughen…", rough),
+                        ("Pucker…", PathOp::PuckerBloat { amount: -0.3 }),
+                        ("Bloat…", PathOp::PuckerBloat { amount: 0.3 }),
+                        ("Twirl…", PathOp::Twirl { degrees: 45.0 }),
                     ] {
-                        act(ui, label, "", selected, Action::Reshape(op));
+                        act(ui, label, "", selected, Action::Distort(op));
                     }
                 });
                 ui.menu_button("Warp", |ui| {

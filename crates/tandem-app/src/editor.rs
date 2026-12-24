@@ -770,6 +770,25 @@ impl Editor {
         }
     }
 
+    /// The selected shapes and paths that an effect can change.
+    pub fn reshapable_selection(&self) -> Vec<LayerId> {
+        let mut ids = self.unlocked_selection();
+        ids.retain(|id| {
+            let kind = self.doc.layer(*id).map(|l| l.kind);
+            !matches!(kind, None | Some(LayerKind::Text | LayerKind::Image))
+        });
+        ids
+    }
+
+    /// Reshapes layers without finishing the undo step, replacing the preview
+    /// before it. `commit` keeps the result and `cancel` drops it.
+    pub fn preview_reshape(&mut self, ids: &[LayerId], op: PathOp) {
+        self.cancel();
+        for &id in ids {
+            self.run(Command::Reshape { id, op });
+        }
+    }
+
     /// The two selected shapes, bottom first, if a blend can join them.
     pub fn blend_ends(&self) -> Option<(LayerId, LayerId)> {
         if self.selection.len() != 2 || !self.can_combine() {
@@ -1365,6 +1384,30 @@ mod tests {
         assert_eq!(e.doc.layers.len(), 2);
         e.undo();
         assert_eq!(e.doc.layers.len(), 4);
+    }
+
+    #[test]
+    fn previewing_an_effect_replaces_the_preview_before_it() {
+        let mut e = editor();
+        let id = rect(&mut e);
+        e.selection = vec![id];
+        let feed = e.doc.formats[0].id;
+        let plain = e.doc.outline_in(id, feed).unwrap();
+        let ids = e.reshapable_selection();
+        assert_eq!(ids, [id]);
+        e.commit();
+
+        e.preview_reshape(&ids, PathOp::Twirl { degrees: 30.0 });
+        e.preview_reshape(&ids, PathOp::Twirl { degrees: 60.0 });
+        let previewed = e.doc.outline_in(id, feed).unwrap();
+        e.cancel();
+        assert_eq!(e.doc.outline_in(id, feed).unwrap(), plain);
+
+        e.preview_reshape(&ids, PathOp::Twirl { degrees: 60.0 });
+        e.commit();
+        assert_eq!(e.doc.outline_in(id, feed).unwrap(), previewed);
+        e.undo();
+        assert_eq!(e.doc.outline_in(id, feed).unwrap(), plain);
     }
 
     #[test]
