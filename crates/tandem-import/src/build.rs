@@ -64,7 +64,7 @@ fn generic(name: &str) -> bool {
 }
 
 fn same_layer(a: &Item, b: &Item) -> bool {
-    if a.kind != b.kind {
+    if a.kind != b.kind || a.clipped != b.clipped {
         return false;
     }
     let named = a.name.eq_ignore_ascii_case(&b.name) && !generic(&a.name);
@@ -97,6 +97,23 @@ fn merge(boards: &mut [Board]) -> Vec<Shared> {
         }
     }
     stack
+}
+
+/// Whether every clipped layer still has its own mask below it, on every board,
+/// once the boards share one stack.
+pub(crate) fn clips_hold(boards: &[Board]) -> bool {
+    let stack = merge(&mut boards.to_vec());
+    let mut mask: Option<&Shared> = None;
+    stack.iter().all(|layer| {
+        if !layer.first().1.clipped {
+            mask = Some(layer);
+            return true;
+        }
+        mask.is_some_and(|mask| {
+            let mut pairs = layer.boards.iter().zip(&mask.boards);
+            pairs.all(|(layer, mask)| layer.is_none() || mask.is_some())
+        })
+    })
 }
 
 struct Builder {
@@ -159,12 +176,6 @@ impl Builder {
         let single_board = self.formats.len() == 1;
         let (home, item) = shared.first();
         let format = self.formats[home];
-        // A layer of one artboard is hidden in the other formats.
-        let scope = if single_board || shared.count() > 1 {
-            Scope::All
-        } else {
-            Scope::Format
-        };
         let rect = item.rect;
         let name = Some(item.name.clone());
         let add = match asset(item)? {
@@ -176,7 +187,22 @@ impl Builder {
                 name,
             },
         };
-        let id: LayerId = self.run(format, scope, add)?;
+        // Added for its own format only, so that nothing placed before it is
+        // laid out again to make room.
+        let id: LayerId = self.run(format, Scope::Format, add)?;
+        // A layer of one artboard stays hidden in the other formats.
+        let scope = if single_board || shared.count() > 1 {
+            let value = Value::Visible(true);
+            self.run(format, Scope::All, Command::Set { id, value })?;
+            Scope::All
+        } else {
+            Scope::Format
+        };
+        if item.clipped {
+            let ids = vec![id];
+            let clip = Command::SetClipped { ids, clipped: true };
+            self.run(format, Scope::All, clip)?;
+        }
         self.match_item(id, format, scope, item)?;
         if item.locked {
             self.run(format, Scope::All, Command::SetLocked { id, locked: true })?;

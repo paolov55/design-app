@@ -89,12 +89,20 @@ pub fn convert_document(
     name: &str,
     text: &mut TextEngine,
 ) -> Result<Opened, String> {
-    let mut notes = Notes::from_import(doc);
-    let mut converter = convert::Converter {
-        text,
-        notes: &mut notes,
+    let mut read = |keep_clips| {
+        let mut notes = Notes::from_import(doc);
+        let mut converter = convert::Converter {
+            text: &mut *text,
+            notes: &mut notes,
+            keep_clips,
+        };
+        (convert::boards(doc, name, &mut converter), notes)
     };
-    let boards = convert::boards(doc, name, &mut converter);
+    let (mut boards, mut notes) = read(true);
+    // Artboards that stack their clipping masks differently cannot share them.
+    if !build::clips_hold(&boards) {
+        (boards, notes) = read(false);
+    }
     Ok(Opened {
         document: build::document(boards)?,
         notes: notes.0,
