@@ -64,6 +64,12 @@ pub(super) fn adjustment_layer_section(
     ui.separator();
     heading(ui, "Adjustment");
     ui.label(RichText::new("Changes everything below this layer, inside its box.").small());
+    ui.label(
+        RichText::new(
+            "The eraser (E) keeps it off what you brush over, the brush (B) brings it back.",
+        )
+        .small(),
+    );
     let mut clipped = editor.doc.layer(id).is_some_and(|l| l.clipped);
     if ui.checkbox(&mut clipped, "Only the layer below").changed() {
         actions.push(if clipped {
