@@ -34,6 +34,7 @@ const SECTIONS: &[Section] = &[
             ("I, Alt+click", "Eyedropper, copy the whole style"),
             ("Shift+I", "Measure"),
             ("Shift+K", "Scissors"),
+            ("Shift+`", "Curvature"),
             ("H or Space, Z", "Pan, Zoom"),
             ("Hold Ctrl", "Move layers, from most tools"),
             ("Hold a tool button", "The other tools under it"),

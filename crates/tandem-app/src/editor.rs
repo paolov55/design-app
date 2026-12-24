@@ -49,6 +49,8 @@ pub enum Tool {
     Pen,
     Line,
     Pencil,
+    /// Draws a smooth curve through clicked points.
+    Curvature,
     Polygon,
     Star,
     /// Cuts shapes along a drawn line.
