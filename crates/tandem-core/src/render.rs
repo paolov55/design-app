@@ -7,6 +7,7 @@ use tiny_skia::{
     Transform,
 };
 
+use crate::effects::draw_styled;
 use crate::geom::Rect;
 use crate::model::{Document, FormatId, Layer, LayerKind, Placement};
 use crate::photo;
@@ -339,6 +340,10 @@ fn paint_layer(
     target: &mut PixmapMut<'_>,
     view: Transform,
 ) {
+    if !props.effects.is_empty() {
+        draw_styled(doc, kind, props, rect, scale, text, target, view, 1.0);
+        return;
+    }
     let own = blend_mode(props.blend)
         .is_none()
         .then(|| Pixmap::new(target.width(), target.height()))
@@ -390,12 +395,24 @@ fn blend_over(target: &mut [u8], layer: &Pixmap, blend: Blend) {
     }
 }
 
+/// What of a layer to draw by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// The layer and its effects.
+    Styled,
+    /// The layer alone, as a clipping mask sees it.
+    Shape,
+    /// Its shadows and glows without the layer.
+    Effects,
+}
+
 /// Draws one layer by itself, placed as `format` has it and without its blend
 /// mode, for an exporter that needs the pixels of a single layer.
 pub fn render_layer(
     doc: &Document,
     layer: &Layer,
     format: FormatId,
+    part: Part,
     text: &mut TextEngine,
     target: &mut PixmapMut<'_>,
     view: Transform,
@@ -408,15 +425,16 @@ pub fn render_layer(
         blend: Blend::Normal,
         ..props
     };
-    draw_layer(
-        doc,
-        layer.kind,
-        &plain,
-        placement.rect,
-        placement.scale,
-        text,
-        target,
-        view,
+    let (rect, scale) = (placement.rect, placement.scale);
+    if part == Part::Shape || plain.effects.is_empty() {
+        if part != Part::Effects {
+            draw_layer(doc, layer.kind, &plain, rect, scale, text, target, view);
+        }
+        return;
+    }
+    let fill = if part == Part::Effects { 0.0 } else { 1.0 };
+    draw_styled(
+        doc, layer.kind, &plain, rect, scale, text, target, view, fill,
     );
 }
 
@@ -463,7 +481,7 @@ fn through_mask(target: &mut [u8], inside: &[u8], mask: &[u8]) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_layer(
+pub(crate) fn draw_layer(
     doc: &Document,
     kind: LayerKind,
     props: &Props,

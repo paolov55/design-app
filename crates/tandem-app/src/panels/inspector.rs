@@ -2,6 +2,8 @@
 
 use eframe::egui::{self, Align, Layout, RichText, vec2};
 use tandem_core::presets::PRESETS;
+use tandem_core::raster_tools::Effect;
+use tandem_core::raster_tools::effects::{Glow, Shadow};
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::{
@@ -485,6 +487,7 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::Line => "Line style",
         Prop::FillStyle => "Gradient",
         Prop::LineHeight => "Line height",
+        Prop::Effects => "Effects",
         Prop::Tracking => "Letter spacing",
     }
 }
@@ -828,6 +831,8 @@ fn layer_inspector(
         });
     }
 
+    effects_section(ui, editor, &props, over(Prop::Effects));
+
     if layer.kind == LayerKind::Text && !props.is_on_path() {
         ui.separator();
         heading(ui, "Warp");
@@ -1043,6 +1048,83 @@ fn text_section(
                 editor.set_selected(Value::Align(align));
             }
         }
+    });
+}
+
+/// Drop shadow and glow. Sizes are design units, so each format gets them at
+/// its own scale.
+fn effects_section(ui: &mut egui::Ui, editor: &mut Editor, props: &Props, overridden: bool) {
+    ui.separator();
+    heading(ui, "Effects");
+    let mut effects = props.effects.clone();
+
+    let shadow = effects
+        .iter()
+        .position(|e| matches!(e, Effect::DropShadow(_)));
+    let mut on = shadow.is_some();
+    let toggle = ui.checkbox(&mut on, "Drop shadow");
+    dot(ui, &toggle, overridden);
+    if toggle.changed() {
+        match shadow {
+            Some(i) => {
+                effects.remove(i);
+            }
+            None => effects.push(Effect::DropShadow(Shadow {
+                opacity: 0.35,
+                distance: 12.0,
+                size: 24.0,
+                ..Shadow::default()
+            })),
+        }
+    } else if let Some(Effect::DropShadow(s)) = shadow.and_then(|i| effects.get_mut(i)) {
+        effect_color(ui, "shadow", &mut s.color);
+        let mut percent = s.opacity * 100.0;
+        pair(ui, |a, b| {
+            if field(a, "Opacity", &mut percent, 0.0..=100.0, false, "%") {
+                s.opacity = percent / 100.0;
+            }
+            field(b, "Angle", &mut s.angle, -180.0..=180.0, false, "°");
+        });
+        pair(ui, |a, b| {
+            field(a, "Distance", &mut s.distance, 0.0..=1000.0, false, "");
+            field(b, "Blur", &mut s.size, 0.0..=250.0, false, "");
+        });
+    }
+
+    let glow = effects
+        .iter()
+        .position(|e| matches!(e, Effect::OuterGlow(_)));
+    let mut on = glow.is_some();
+    if ui.checkbox(&mut on, "Glow").changed() {
+        match glow {
+            Some(i) => {
+                effects.remove(i);
+            }
+            None => effects.push(Effect::OuterGlow(Glow {
+                size: 30.0,
+                ..Glow::default()
+            })),
+        }
+    } else if let Some(Effect::OuterGlow(g)) = glow.and_then(|i| effects.get_mut(i)) {
+        effect_color(ui, "glow", &mut g.color);
+        let mut percent = g.opacity * 100.0;
+        pair(ui, |a, b| {
+            if field(a, "Opacity", &mut percent, 0.0..=100.0, false, "%") {
+                g.opacity = percent / 100.0;
+            }
+            field(b, "Size", &mut g.size, 0.0..=250.0, false, "");
+        });
+    }
+
+    if effects != props.effects {
+        editor.set_selected(Value::Effects(effects));
+    }
+}
+
+fn effect_color(ui: &mut egui::Ui, id: &str, color: &mut [u8; 3]) {
+    ui.horizontal(|ui| {
+        ui.push_id(id, |ui| ui.color_edit_button_srgb(color));
+        ui.label("Color");
     });
 }
 
