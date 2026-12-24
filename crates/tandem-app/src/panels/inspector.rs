@@ -3,7 +3,6 @@
 use eframe::egui::{self, Align, Layout, RichText, vec2};
 use tandem_core::presets::PRESETS;
 use tandem_core::raster_tools::Effect;
-use tandem_core::raster_tools::effects::{Glow, Shadow};
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::{
@@ -23,7 +22,11 @@ use super::*;
 
 use super::image;
 
+mod appearance;
 mod layer_styles;
+pub use layer_styles::{EFFECTS, has_effect, toggle_effect};
+mod library;
+pub use library::Shelf;
 mod saved;
 
 /// Marks a field whose value differs in this format.
@@ -417,6 +420,7 @@ pub fn inspector(
                 format_inspector(ui, editor, canvas);
                 saved::section(ui, editor, state);
                 recolour_section(ui, editor, state);
+                library::section(ui, editor, &mut state.library);
             } else {
                 state.recolour = None;
                 layer_inspector(ui, editor, icons, state, actions);
@@ -560,6 +564,7 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::Strikethrough => "Strikethrough",
         Prop::Align => "Alignment",
         Prop::Outline => "Shape",
+        Prop::Appearance => "Extra fills and lines",
         Prop::Edits => "Adjustments",
         Prop::Framing => "Crop",
         Prop::Focus => "Picture position",
@@ -920,6 +925,8 @@ fn layer_inspector(
         });
     }
 
+    appearance::section(ui, editor, &props, scale, over(Prop::Appearance));
+
     effects_section(ui, editor, &props, over(Prop::Effects));
 
     if layer.kind == LayerKind::Text && !props.is_on_path() {
@@ -1233,12 +1240,7 @@ fn effects_section(ui: &mut egui::Ui, editor: &mut Editor, props: &Props, overri
             Some(i) => {
                 effects.remove(i);
             }
-            None => effects.push(Effect::DropShadow(Shadow {
-                opacity: 0.35,
-                distance: 12.0,
-                size: 24.0,
-                ..Shadow::default()
-            })),
+            None => effects.push(layer_styles::new_effect(0)),
         }
     } else if let Some(Effect::DropShadow(s)) = shadow.and_then(|i| effects.get_mut(i)) {
         effect_color(ui, "shadow", &mut s.color);
@@ -1264,10 +1266,7 @@ fn effects_section(ui: &mut egui::Ui, editor: &mut Editor, props: &Props, overri
             Some(i) => {
                 effects.remove(i);
             }
-            None => effects.push(Effect::OuterGlow(Glow {
-                size: 30.0,
-                ..Glow::default()
-            })),
+            None => effects.push(layer_styles::new_effect(1)),
         }
     } else if let Some(Effect::OuterGlow(g)) = glow.and_then(|i| effects.get_mut(i)) {
         effect_color(ui, "glow", &mut g.color);

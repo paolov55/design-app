@@ -9,6 +9,7 @@ use design_export::scene::{
     Align, Blend as SceneBlend, Content, FontFace, ImageBox, ImageData, LineCap, LineJoin, Node,
     Paint, PathCmd, Scene, Shape, Stop, Stroke, Text, TextRun, Transform,
 };
+use tandem_core::appearance::{self, Painted};
 use tandem_core::raster_tools::Effect;
 use tandem_core::render::{Part, layer_rect, pattern_tiles, render_format, render_layer};
 use tandem_core::text::{FAKE_ITALIC_DEGREES, FontId, TextPiece};
@@ -99,7 +100,7 @@ fn mask_of(doc: &Document, format: &Format, layer: &Layer, text: &mut TextEngine
     };
     let props = layer.props(format.id);
     let (rect, scale) = (placement.rect, placement.scale);
-    if props.stroke_width * scale > 0.0 && props.stroke[3] > 0 {
+    if props.stroke_width * scale > 0.0 && props.stroke[3] > 0 || !props.appearance.is_empty() {
         return Mask::Pixels;
     }
     // Words of another colour may be seen through by another amount.
@@ -362,6 +363,28 @@ fn filled(name: &str, shape: Shape, even_odd: bool, fill: Fill, area: Rect) -> N
     );
     node.transform = transform;
     node
+}
+
+/// `node` with the layer's extra fills and lines under and over it.
+fn with_extras(name: &str, node: Option<Node>, extras: Vec<Painted>, opacity: f32) -> Option<Node> {
+    if extras.is_empty() {
+        return node;
+    }
+    let shape = |extra: &Painted| {
+        Node::new(
+            format!("{name} paint"),
+            Content::Shape {
+                shape: Shape::Path(vector_commands(&extra.path)),
+                fill: Some(Paint::Solid(with_opacity(extra.color, opacity))),
+                even_odd: extra.even_odd,
+                stroke: None,
+            },
+        )
+    };
+    let mut parts: Vec<Node> = extras.iter().filter(|e| e.behind).map(shape).collect();
+    parts.extend(node);
+    parts.extend(extras.iter().filter(|e| !e.behind).map(shape));
+    Some(Node::new(name.to_owned(), Content::Group(parts)))
 }
 
 fn with_opacity(c: Rgba, opacity: f32) -> Rgba {
@@ -635,7 +658,8 @@ impl SceneBuilder {
                 used,
             )
         };
-        let mut node = node?;
+        let extras = appearance::extras(layer.kind, &props, placement.rect, placement.scale, text);
+        let mut node = with_extras(&layer.name, node, extras, props.opacity)?;
         // The canvas turns a layer about the middle of the box it fills.
         if placement.rotation != 0.0
             && let Some(rect) = layer_rect(text, layer, format.id)

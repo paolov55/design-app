@@ -35,6 +35,7 @@ use widgets::*;
 pub use context_bar::context_bar;
 pub use context_menu::context_menu;
 pub use inspector::inspector;
+pub use inspector::{EFFECTS, has_effect, toggle_effect};
 pub use menu::menu_bar;
 pub use search::{Found, Outcome, Search, command_search};
 pub use status::status_bar;
@@ -121,6 +122,8 @@ pub enum Action {
     ShowAll,
     Group,
     Ungroup,
+    /// Keep the selected layers to use in other designs.
+    SaveToLibrary,
     ConvertToPath,
     Combine(BooleanOp),
     Reshape(PathOp),
@@ -175,6 +178,8 @@ pub enum Action {
     /// Brings back the part of a picture last let go of.
     Reselect,
     SelectInverse,
+    /// Adds or removes a layer effect, by its place in `EFFECTS`.
+    Effect(usize),
     /// Selects the next layer up or down.
     SelectStep {
         up: bool,
@@ -203,6 +208,8 @@ pub struct PanelState {
     pub(super) recolour: Option<Recolour>,
     /// The saved colour being changed, and the design its drag started from.
     pub(super) swatch_drag: Option<(u64, Box<Document>)>,
+    /// The saved elements, read the first time they are asked for.
+    pub(super) library: inspector::Shelf,
 }
 
 pub(super) struct Recolour {

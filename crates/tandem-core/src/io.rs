@@ -12,9 +12,10 @@ use crate::text::TextEngine;
 
 pub const EXTENSION: &str = "tandem";
 // 2 added image edits, which older builds would silently drop. 3 added line
-// widths set by hand, and only designs that have one are saved as 3, so that
-// older builds can still open the rest.
-const VERSION: u32 = 3;
+// widths set by hand, and 4 extra fills and lines, which older builds would
+// drop. A design is saved with the lowest version that holds what is in it, so
+// that older builds can still open the rest.
+const VERSION: u32 = 4;
 
 fn version_of(doc: &Document) -> u32 {
     let custom = |line: LineStyle| matches!(line.profile, LineProfile::Custom(_));
@@ -25,7 +26,20 @@ fn version_of(doc: &Document) -> u32 {
                 .values()
                 .any(|p| p.overrides.line.is_some_and(custom))
     });
-    if needs_3 { 3 } else { 2 }
+    let needs_4 = doc.layers.iter().any(|layer| {
+        !layer.shared.appearance.is_empty()
+            || layer.placements.values().any(|p| {
+                p.overrides
+                    .appearance
+                    .as_ref()
+                    .is_some_and(|a| !a.is_empty())
+            })
+    });
+    match (needs_4, needs_3) {
+        (true, _) => 4,
+        (false, true) => 3,
+        (false, false) => 2,
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -143,6 +157,12 @@ mod tests {
         let json = to_json(&doc).unwrap();
         assert!(json.starts_with("{\"version\":3,"));
         assert!(json.contains("{\"Custom\":[[0.0,2.5],[1.0,0.0]]}"));
+        assert_eq!(from_json(&json).unwrap().layers, doc.layers);
+        // Extra fills and lines need the version after.
+        let layer = doc.layers.iter_mut().find(|l| l.id == id).unwrap();
+        layer.shared.appearance = vec![Default::default()];
+        let json = to_json(&doc).unwrap();
+        assert!(json.starts_with("{\"version\":4,"));
         assert_eq!(from_json(&json).unwrap().layers, doc.layers);
     }
 }
