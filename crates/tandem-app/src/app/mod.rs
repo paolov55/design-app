@@ -230,7 +230,10 @@ impl eframe::App for TandemApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::CANVAS))
             .show(root, |ui| {
-                self.canvas.show(ui, &mut self.editor);
+                let canvas = self.canvas.show(ui, &mut self.editor);
+                canvas.context_menu(|ui| {
+                    panels::context_menu(ui, &self.editor, &mut actions);
+                });
             });
 
         for action in actions {

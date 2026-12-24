@@ -1170,9 +1170,10 @@ impl DesignHost for EditorHost<'_> {
             ));
         }
         let library = self.templates.get_or_insert_with(Library::new);
-        let doc = library
+        let mut doc = library
             .document(template)
             .ok_or_else(|| HostError::Rejected(format!("there is no template {template:?}")))?;
+        doc.brand = self.editor.doc.brand.clone();
         self.editor.replace_in_one_step(doc);
         self.editor.say(label);
         *self.fit = true;
@@ -1937,6 +1938,9 @@ mod tests {
     #[test]
     fn a_template_fills_an_empty_design_as_one_step() {
         let mut editor = editor();
+        editor.run_step([Command::SetBrand {
+            brand: Some("Acme".into()),
+        }]);
         let mut history = AiHistory::default();
         let mut rest = Rest::default();
         let mut host = rest.host(&mut editor, &mut history);
@@ -1944,6 +1948,7 @@ mod tests {
         host.start_from_template(&name, "AI: new from template")
             .unwrap();
         assert!(!host.editor.doc.layers.is_empty());
+        assert_eq!(host.editor.doc.brand.as_deref(), Some("Acme"));
         assert!(host.start_from_template(&name, "AI: again").is_err());
         host.undo().unwrap();
         assert!(host.editor.doc.layers.is_empty());

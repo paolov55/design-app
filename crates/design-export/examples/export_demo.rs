@@ -305,6 +305,8 @@ fn main() {
             text: TextMode::Outlines,
             dpi: 300.0,
             combine: true,
+            bleed_mm: 3.0,
+            crop_marks: true,
         })));
     }
     let mut request = ExportRequest::new("Summer campaign", outputs);

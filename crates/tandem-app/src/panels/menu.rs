@@ -14,7 +14,7 @@ use crate::theme;
 use super::image::MORE_ADJUSTMENTS;
 use super::*;
 
-fn item(ui: &mut egui::Ui, label: &str, keys: &str, enabled: bool) -> bool {
+pub(super) fn item(ui: &mut egui::Ui, label: &str, keys: &str, enabled: bool) -> bool {
     let command = if cfg!(target_os = "macos") {
         "Cmd"
     } else {
@@ -101,6 +101,9 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                 ui.separator();
                 act(ui, "Hide or show", "Ctrl+Shift+H", selected, Action::Hide);
                 act(ui, "Lock or unlock", "Ctrl+Shift+L", selected, Action::Lock);
+                let (locked, hidden) = (editor.any_locked(), editor.any_hidden());
+                act(ui, "Unlock all", "Ctrl+Alt+2", locked, Action::UnlockAll);
+                act(ui, "Show all", "Ctrl+Alt+3", hidden, Action::ShowAll);
                 ui.separator();
                 act(ui, "Group", "Ctrl+G", selected, Action::Group);
                 let grouped = !editor.doc.whole_groups(&editor.selection).is_empty();
@@ -149,6 +152,14 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                 });
                 let blend = editor.blend_ends().is_some();
                 act(ui, "Blend", "", blend, Action::Blend);
+                ui.menu_button("Image trace", |ui| {
+                    let on = !editor.selected_images().is_empty();
+                    let count = editor.trace_colors;
+                    let colors = Action::Trace(Trace::Colors { count });
+                    act(ui, "Colours", "", on, colors);
+                    let trace = Trace::BlackAndWhite { threshold: 128 };
+                    act(ui, "Black and white", "", on, Action::Trace(trace));
+                });
                 ui.menu_button("Repeat", |ui| {
                     let (columns, rows, gap) = editor.repeat_grid;
                     let grid = Pattern::Grid { columns, rows, gap };
@@ -158,6 +169,10 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                     act(ui, "Radial", "", selected, Action::Repeat(ring));
                 });
                 ui.menu_button("Path", |ui| {
+                    act(ui, "Join ends", "", selected, Action::Join);
+                    let points = editor.tool == crate::editor::Tool::Node;
+                    act(ui, "Cut at selected points", "", points, Action::CutPoints);
+                    ui.separator();
                     let offset = editor.offset;
                     for (label, op) in [
                         ("Offset outward", PathOp::Offset { distance: offset }),

@@ -284,3 +284,40 @@ fn tiny_images_survive_impossible_size_targets() {
         }
     }
 }
+
+#[test]
+fn tiff_keeps_every_pixel() {
+    let settings = ImageSettings {
+        format: ImageFormat::Tiff,
+        dpi: Some(300.0),
+        ..ImageSettings::default()
+    };
+    for alpha in [255, 90] {
+        let raster = common::solid(37, 21, [200, 40, 90, alpha]);
+        let file = encode_image(&raster, &settings).unwrap();
+        let read = image::load_from_memory_with_format(&file.bytes, image::ImageFormat::Tiff)
+            .unwrap()
+            .to_rgba8();
+        assert_eq!(read.dimensions(), (37, 21));
+        assert_eq!(read.get_pixel(36, 20).0, [200, 40, 90, alpha]);
+        assert!(file.notes.iter().all(|n| n.severity != Severity::Lost));
+    }
+}
+
+#[test]
+fn cmyk_tiff_says_when_transparency_is_filled() {
+    // Needs a CMYK profile at hand, which not every machine has.
+    let Ok(icc) = std::fs::read("/usr/share/color/icc/ghostscript/default_cmyk.icc") else {
+        return;
+    };
+    let settings = ImageSettings {
+        format: ImageFormat::Tiff,
+        color: ColorProfile::Custom {
+            name: "CMYK".into(),
+            icc,
+        },
+        ..ImageSettings::default()
+    };
+    let file = encode_image(&common::solid(8, 8, [200, 40, 90, 90]), &settings).unwrap();
+    assert!(file.notes.iter().any(|n| n.severity == Severity::Lost));
+}

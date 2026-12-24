@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use krilla::blend::BlendMode;
 use krilla::color::{cmyk, rgb};
-use krilla::geom::{Path, PathBuilder, Point, Size, Transform as PdfTransform};
+use krilla::geom::{Path, PathBuilder, Point, Rect, Size, Transform as PdfTransform};
 use krilla::image::{BitsPerComponent, CustomImage, Image, ImageColorspace};
 use krilla::metadata::Metadata;
 use krilla::num::NormalizedF32;
@@ -42,6 +42,10 @@ pub struct PdfSettings {
     pub dpi: f32,
     /// One document with a page per format instead of one file each.
     pub combine: bool,
+    /// Millimetres added around each page for the printer to cut into.
+    pub bleed_mm: f32,
+    /// Draw lines that show where to cut.
+    pub crop_marks: bool,
 }
 
 impl Default for PdfSettings {
@@ -51,6 +55,8 @@ impl Default for PdfSettings {
             text: TextMode::Editable,
             dpi: 72.0,
             combine: false,
+            bleed_mm: 0.0,
+            crop_marks: false,
         }
     }
 }
@@ -72,6 +78,9 @@ pub fn to_pdf(scenes: &[&Scene], title: &str, settings: &PdfSettings) -> Result<
     }
     if !(settings.dpi.is_finite() && settings.dpi >= 1.0) {
         return Err(ExportError::Invalid("DPI must be at least 1".into()));
+    }
+    if !(settings.bleed_mm.is_finite() && (0.0..=100.0).contains(&settings.bleed_mm)) {
+        return Err(ExportError::Invalid("bleed is 0 to 100 mm".into()));
     }
     let mut notes = Notes::default();
     let mut serialize = SerializeSettings {
@@ -118,11 +127,44 @@ pub fn to_pdf(scenes: &[&Scene], title: &str, settings: &PdfSettings) -> Result<
     let mut document = Document::new_with(serialize);
     document.set_metadata(Metadata::new().title(title.to_owned()));
     let points = 72.0 / settings.dpi;
+    // All in points. Crop marks sit beyond the bleed, at least 2 mm from the
+    // cut, so that they are trimmed away with the rest.
+    const POINTS_PER_MM: f32 = 72.0 / 25.4;
+    let bleed = settings.bleed_mm * POINTS_PER_MM;
+    let mark_from = bleed.max(2.0 * POINTS_PER_MM);
+    let mark_length = 5.0 * POINTS_PER_MM;
+    let margin = if settings.crop_marks {
+        mark_from + mark_length
+    } else {
+        bleed
+    };
+    if bleed > 0.0 {
+        notes.info(
+            NoteKind::Layers,
+            None,
+            "the bleed is filled by the background and whatever reaches past the edges; \
+             pictures that stop at the edge need to be made larger",
+        );
+    }
 
     for scene in scenes {
         vector::check_scene(scene)?;
-        let size = PageSettings::from_wh(scene.width * points, scene.height * points)
-            .ok_or_else(|| ExportError::Invalid("the page size is not valid".into()))?;
+        let (trim_w, trim_h) = (scene.width * points, scene.height * points);
+        let invalid = || ExportError::Invalid("the page size is not valid".into());
+        let mut size = PageSettings::from_wh(trim_w + 2.0 * margin, trim_h + 2.0 * margin)
+            .ok_or_else(invalid)?;
+        if margin > 0.0 {
+            // Where to cut, and how far the artwork goes, for the printer.
+            let boxed = |out: f32| {
+                Rect::from_xywh(
+                    margin - out,
+                    margin - out,
+                    trim_w + 2.0 * out,
+                    trim_h + 2.0 * out,
+                )
+            };
+            size = size.with_trim_box(boxed(0.0)).with_bleed_box(boxed(bleed));
+        }
         let fonts = scene
             .fonts
             .iter()
@@ -141,21 +183,48 @@ pub fn to_pdf(scenes: &[&Scene], title: &str, settings: &PdfSettings) -> Result<
         };
         let mut page = document.start_page_with(size);
         let mut surface = page.surface();
+        surface.push_transform(&PdfTransform::from_translate(margin, margin));
         surface.push_transform(&PdfTransform::from_scale(points, points));
+        let out = bleed / points;
+        let art = Shape::Rect {
+            x: -out,
+            y: -out,
+            w: scene.width + 2.0 * out,
+            h: scene.height + 2.0 * out,
+            radius: 0.0,
+        };
+        // With a margin, artwork past the bleed must not run into the marks.
+        let clip = (margin > 0.0).then(|| path(&art.to_path())).flatten();
+        if let Some(clip) = &clip {
+            surface.push_clip_path(clip, &FillRule::NonZero);
+        }
         if let Some(background) = scene.background {
-            let rect = Shape::Rect {
-                x: 0.0,
-                y: 0.0,
-                w: scene.width,
-                h: scene.height,
-                radius: 0.0,
-            };
-            writer.draw_shape(&mut surface, &rect, Some(&background.into()), false, None)?;
+            writer.draw_shape(&mut surface, &art, Some(&background.into()), false, None)?;
         }
         for node in &scene.nodes {
             writer.draw_node(&mut surface, node)?;
         }
+        if clip.is_some() {
+            surface.pop();
+        }
         surface.pop();
+        surface.pop();
+        if settings.crop_marks {
+            let line = Stroke::new([0, 0, 0, 255], 0.25);
+            let (near, far) = (mark_from, mark_from + mark_length);
+            // Two marks at each corner, in line with the cuts.
+            for (x, dx) in [(margin, -1.0), (margin + trim_w, 1.0)] {
+                for (y, dy) in [(margin, -1.0), (margin + trim_h, 1.0)] {
+                    for (from, to) in [
+                        ((x + dx * near, y), (x + dx * far, y)),
+                        ((x, y + dy * near), (x, y + dy * far)),
+                    ] {
+                        let mark = [PathCmd::MoveTo(from.0, from.1), PathCmd::LineTo(to.0, to.1)];
+                        writer.draw_cmds(&mut surface, &mark, None, false, Some(&line))?;
+                    }
+                }
+            }
+        }
         surface.finish();
         page.finish();
     }

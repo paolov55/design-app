@@ -234,7 +234,7 @@ pub fn catalogue() -> Vec<ToolSpec> {
         ToolSpec {
             name: "export_design",
             title: "Export the design",
-            description: "Saves formats as files (PNG, JPG, WebP, PDF, SVG or layered PSD) in a new folder \
+            description: "Saves formats as files (PNG, JPG, WebP, TIFF, PDF, SVG or layered PSD) in a new folder \
                           inside the one the person chose for the AI. Only when the person \
                           asks for files.",
             input_schema: schema::<ExportInput>(),

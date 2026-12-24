@@ -84,6 +84,8 @@ impl TandemApp {
                 (command | Modifiers::ALT, Key::Num7, Action::ReleaseMask),
                 (command, Key::Num7, Action::ClipMask),
                 (command | Modifiers::ALT, Key::G, Action::ToggleMask),
+                (command | Modifiers::ALT, Key::Num2, Action::UnlockAll),
+                (command | Modifiers::ALT, Key::Num3, Action::ShowAll),
                 (command_shift, Key::H, Action::Hide),
                 (command, Key::Num3, Action::Hide),
                 (command_shift, Key::L, Action::Lock),

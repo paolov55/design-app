@@ -120,6 +120,7 @@ pub(super) fn layers(
     editor: &mut Editor,
     icons: &mut Icons,
     state: &mut PanelState,
+    actions: &mut Vec<Action>,
 ) {
     heading(ui, "Layers");
     let list = lines(editor, state);
@@ -217,6 +218,18 @@ pub(super) fn layers(
                         if response.double_clicked() {
                             state.renaming = Some((Renamed::Layer(id), name.clone(), true));
                         }
+                        if response.secondary_clicked() && !editor.selection.contains(&id) {
+                            editor.entered = line.path.last().copied();
+                            editor.selection = vec![id];
+                        }
+                        response.context_menu(|ui| {
+                            if ui.button("Rename").clicked() {
+                                state.renaming = Some((Renamed::Layer(id), name.clone(), true));
+                                ui.close();
+                            }
+                            ui.separator();
+                            context_menu(ui, editor, actions);
+                        });
                         if response.drag_started() {
                             state.dragged_layer = Some(id);
                         }
@@ -301,6 +314,18 @@ pub(super) fn layers(
                         if response.double_clicked() {
                             state.renaming = Some((Renamed::Group(id), name.clone(), true));
                         }
+                        if response.secondary_clicked() && !selected {
+                            editor.entered = line.path.last().copied();
+                            editor.selection = members.clone();
+                        }
+                        response.context_menu(|ui| {
+                            if ui.button("Rename").clicked() {
+                                state.renaming = Some((Renamed::Group(id), name.clone(), true));
+                                ui.close();
+                            }
+                            ui.separator();
+                            context_menu(ui, editor, actions);
+                        });
                         if response.drag_started() {
                             state.dragged_group = Some(id);
                         }
