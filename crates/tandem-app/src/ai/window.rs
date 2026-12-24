@@ -96,7 +96,7 @@ impl Ai {
         let mut picked = None;
         let busy = self.service.as_ref().is_some_and(|s| s.is_busy());
         egui::ScrollArea::vertical()
-            .max_height(280.0)
+            .max_height(if self.review.is_some() { 360.0 } else { 280.0 })
             .auto_shrink([false, true])
             .stick_to_bottom(true)
             .show(ui, |ui| {
@@ -127,7 +127,16 @@ impl Ai {
                         }
                     }
                 }
+                if let Some(review) = &mut self.review {
+                    ui.add_space(6.0);
+                    review.show(ui);
+                }
             });
+        // Outside the scrolling part, so it stays in sight however many formats changed.
+        if self.review.is_some() && ui.button("Undo all of these changes").clicked() {
+            self.undo_review = true;
+            ui.ctx().request_repaint();
+        }
         // Enter sends; Shift+Enter starts a new line.
         let id = egui::Id::unique("ai-prompt");
         let send_key = ui.memory(|m| m.has_focus(id))
@@ -157,6 +166,7 @@ impl Ai {
                             service.new_conversation();
                         }
                         self.lines.clear();
+                        self.review = None;
                     }
                     ui.menu_button("Ideas", |ui| picked = ideas::buttons(ui, format));
                 }

@@ -9,6 +9,7 @@ use tandem_templates::Library;
 use crate::app::IMAGE_TYPES;
 use crate::editor::Editor;
 use host::{AiHistory, EditorHost};
+use review::{Baseline, Review};
 use shares::Shares;
 
 mod checks;
@@ -16,6 +17,7 @@ mod guard;
 mod host;
 mod ideas;
 mod photo;
+mod review;
 mod shares;
 mod window;
 
@@ -49,6 +51,11 @@ pub struct Ai {
     shares: Shares,
     share_problem: Option<String>,
     templates: Option<Library>,
+    /// The design as the running request found it.
+    baseline: Option<Baseline>,
+    /// What the last request changed.
+    review: Option<Review>,
+    undo_review: bool,
 }
 
 impl Ai {
@@ -71,6 +78,9 @@ impl Ai {
             shares: Shares::default(),
             share_problem: None,
             templates: None,
+            baseline: None,
+            review: None,
+            undo_review: false,
         }
     }
 
@@ -88,8 +98,19 @@ impl Ai {
             service.new_conversation();
             service.poll();
             self.lines.clear();
+            self.baseline = None;
+            self.review = None;
+            self.undo_review = false;
         }
         if !busy {
+            if service.is_busy() && self.baseline.is_none() {
+                self.baseline = Some(Baseline::take(editor, &mut self.history));
+            }
+            if std::mem::take(&mut self.undo_review)
+                && let Some(review) = self.review.take()
+            {
+                review.undo(editor, &mut self.history);
+            }
             service.pump(&mut EditorHost {
                 editor,
                 history: &mut self.history,
@@ -107,9 +128,20 @@ impl Ai {
                 ServiceEvent::Progress(PromptEvent::Said(text)) => {
                     self.lines.push(Line::Assistant(text));
                 }
-                ServiceEvent::Finished(Ok(())) => {}
-                ServiceEvent::Finished(Err(problem)) => self.lines.push(Line::Problem(problem)),
+                ServiceEvent::Finished(result) => {
+                    if let Err(problem) = result {
+                        self.lines.push(Line::Problem(problem));
+                    }
+                    self.review = self
+                        .baseline
+                        .take()
+                        .and_then(|from| Review::new(editor, &mut self.history, from));
+                }
             }
+        }
+        // Changed since, by the person or a connected assistant: no longer offered.
+        if self.review.as_ref().is_some_and(|r| !r.is_current(editor)) {
+            self.review = None;
         }
     }
 
@@ -125,6 +157,8 @@ impl Ai {
             Ok(()) => {
                 self.lines.push(Line::Person(prompt));
                 self.prompt.clear();
+                self.baseline = None;
+                self.review = None;
             }
             Err(problem) => self.lines.push(Line::Problem(problem)),
         }
