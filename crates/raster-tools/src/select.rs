@@ -168,6 +168,144 @@ pub fn magic_wand(image: &Image, x: u32, y: u32, tolerance: u8, contiguous: bool
     m
 }
 
+/// Quick Selection: the colours under `seeds`, followed as far as they stay joined to
+/// them. A colour is taken when it is within `tolerance` (0..255, per channel) of one of
+/// the colours that make up most of the seeds, so a few stray pixels of another colour
+/// under the brush do not let it in.
+pub fn quick(image: &Image, seeds: &Mask, tolerance: u8) -> Mask {
+    // Colours are sorted into cubes four levels wide.
+    const SIDE: usize = 64;
+    let bin = |p: &[u8]| {
+        (p[0] as usize / 4) * SIDE * SIDE + (p[1] as usize / 4) * SIDE + p[2] as usize / 4
+    };
+    let (w, h) = (image.width as usize, image.height as usize);
+    let mut m = Mask::new(image.width, image.height);
+    let mut counts = vec![[0u64; 4]; SIDE * SIDE * SIDE];
+    let mut stack = Vec::new();
+    for (i, (p, &seed)) in image.data.chunks_exact(4).zip(&seeds.data).enumerate() {
+        if seed >= 128 && p[3] > 0 {
+            let [n, sum @ ..] = &mut counts[bin(p)];
+            *n += 1;
+            for (sum, &v) in sum.iter_mut().zip(p) {
+                *sum += u64::from(v);
+            }
+            stack.push(i);
+        }
+    }
+    // The commonest colours, up to nearly all of what was painted.
+    let mut colours: Vec<[u64; 4]> = counts.into_iter().filter(|c| c[0] > 0).collect();
+    colours.sort_unstable_by(|a, b| b.cmp(a));
+    let mut left = stack.len() as u64 * 19 / 20;
+    let mut taken = vec![false; SIDE * SIDE * SIDE];
+    for [n, sum @ ..] in colours {
+        // Every cube within reach of this colour.
+        let [r, g, b] = sum.map(|s| {
+            let mean = (s / n) as u8;
+            let [low, high] = [
+                mean.saturating_sub(tolerance),
+                mean.saturating_add(tolerance),
+            ];
+            usize::from(low / 4)..=usize::from(high / 4)
+        });
+        for r in r {
+            for g in g.clone() {
+                for b in b.clone() {
+                    taken[r * SIDE * SIDE + g * SIDE + b] = true;
+                }
+            }
+        }
+        left = left.saturating_sub(n);
+        if left == 0 {
+            break;
+        }
+    }
+    let matches = |i: usize| {
+        let p = &image.data[i * 4..i * 4 + 4];
+        p[3] > 0 && taken[bin(p)]
+    };
+    stack.retain(|&i| matches(i));
+    for &i in &stack {
+        m.data[i] = 255;
+    }
+    while let Some(i) = stack.pop() {
+        let (px, py) = (i % w, i / w);
+        let mut visit = |j: usize| {
+            if m.data[j] == 0 && matches(j) {
+                m.data[j] = 255;
+                stack.push(j);
+            }
+        };
+        if px > 0 {
+            visit(i - 1);
+        }
+        if px + 1 < w {
+            visit(i + 1);
+        }
+        if py > 0 {
+            visit(i - w);
+        }
+        if py + 1 < h {
+            visit(i + w);
+        }
+    }
+    m
+}
+
+/// Fills gaps up to twice `gap` pixels wide in a hard-edged selection, then widens it
+/// by `spread` pixels. Square corners, and quick enough for a whole photo.
+pub fn close(mask: &mut Mask, gap: usize, spread: usize) {
+    let (w, h) = (mask.width as usize, mask.height as usize);
+    reach(&mut mask.data, w, h, 255, gap + spread);
+    reach(&mut mask.data, w, h, 0, gap);
+}
+
+/// Gives `value` to every pixel within `radius` across and down of one that has it.
+fn reach(data: &mut [u8], w: usize, h: usize, value: u8, radius: usize) {
+    if w == 0 || h == 0 {
+        return;
+    }
+    let before = data.to_vec();
+    for (row, from) in data.chunks_exact_mut(w).zip(before.chunks_exact(w)) {
+        let mut since = usize::MAX;
+        for x in 0..w {
+            since = if from[x] == value { 0 } else { since.saturating_add(1) };
+            if since <= radius {
+                row[x] = value;
+            }
+        }
+        since = usize::MAX;
+        for x in (0..w).rev() {
+            since = if from[x] == value { 0 } else { since.saturating_add(1) };
+            if since <= radius {
+                row[x] = value;
+            }
+        }
+    }
+    let across = data.to_vec();
+    let mut since = vec![usize::MAX; w];
+    let mut pass = |y: usize| {
+        let from = &across[y * w..][..w];
+        for ((out, &v), since) in data[y * w..][..w].iter_mut().zip(from).zip(&mut since) {
+            *since = if v == value { 0 } else { since.saturating_add(1) };
+            if *since <= radius {
+                *out = value;
+            }
+        }
+    };
+    (0..h).for_each(&mut pass);
+    since.fill(usize::MAX);
+    let mut pass = |y: usize| {
+        let from = &across[y * w..][..w];
+        for ((out, &v), since) in data[y * w..][..w].iter_mut().zip(from).zip(&mut since) {
+            *since = if v == value { 0 } else { since.saturating_add(1) };
+            if *since <= radius {
+                *out = value;
+            }
+        }
+    };
+    (0..h).rev().for_each(&mut pass);
+}
+
 /// Everything but a plain background: what is not joined to the edge of the picture by
 /// colours within `tolerance` of the edge's own. The edge's colour is the middle one of
 /// all the pixels round it, so a subject that runs off one side is kept.

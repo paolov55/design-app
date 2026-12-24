@@ -258,6 +258,8 @@ pub struct Editor {
     pub area_shape: AreaShape,
     /// How far from the clicked colour the magic wand reaches, 0 to 255.
     pub tolerance: u8,
+    /// The same for Quick select, which wants less: it follows many colours.
+    pub quick_tolerance: u8,
     /// Whether the magic wand keeps to what is joined to the click.
     pub contiguous: bool,
     /// How far from the clicked colour Colour range still selects.
@@ -321,6 +323,7 @@ impl Editor {
             last_area: None,
             area_shape: AreaShape::default(),
             tolerance: 32,
+            quick_tolerance: 16,
             contiguous: true,
             fuzziness: 40.0,
             masking: None,
