@@ -67,6 +67,7 @@ overrides.record(&presets::instagram_story(), element, story.placement(&element.
 | Ornament bleeding off the canvas | Keeps its distance to the nearest edge |
 | Has constraints | Follows them |
 | A picture squeezed to fit a shorter format | Narrows as well once it would be 1.6 times as thin as designed, so it is not left as a strip |
+| Target whose safe area is under 30% of the canvas (a YouTube banner) | Laid out inside that window, with thin margins and type sized to fill it; backgrounds and pictures that ran edge to edge carry on to the canvas edges |
 | Everything else | Flows: restacked in one column, or split into picture and copy on landscape canvases; text rewraps and shrinks, picture frames flex |
 
 `cargo run -p layout-adapt --example preview -- out` writes SVG sheets of two sample designs in

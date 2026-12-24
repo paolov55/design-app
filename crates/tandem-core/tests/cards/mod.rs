@@ -1820,7 +1820,7 @@ pub fn problems(
             out.push(format!("squashed: {name} {:.0} by {:.0}", r.w, r.h));
         }
         // A photo is not cut down to a strip of itself.
-        if l.kind == LayerKind::Image && !logo {
+        if l.kind == LayerKind::Image && !logo && !(r.w >= 0.98 * w && r.h >= 0.98 * h) {
             let (before, after) = (was[i].w / was[i].h, r.w / r.h);
             if after > 2.0 && after > 1.7 * before {
                 out.push(format!("cut to a strip: {name} {:.0} by {:.0}", r.w, r.h));
@@ -2000,7 +2000,14 @@ pub fn problems(
         }
         if words {
             let size = l.props(format).font_size * l.placements[&format].scale;
-            let floor = 0.02 * w.min(h);
+            // A channel banner is read through the window the platform leaves.
+            let (sw, sh) = (w - safe.left - safe.right, h - safe.top - safe.bottom);
+            let floor = 0.02
+                * if sw * sh < 0.3 * w * h {
+                    sw.min(sh)
+                } else {
+                    w.min(h)
+                };
             if size < floor - 0.1 {
                 out.push(format!("tiny: {name} {size:.1} px (floor {floor:.1})"));
             }
