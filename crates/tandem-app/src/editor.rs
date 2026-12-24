@@ -65,6 +65,53 @@ pub enum Align {
     Bottom,
 }
 
+/// What "Select same" compares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Same {
+    Fill,
+    LineColour,
+    LineWidth,
+    Appearance,
+    Font,
+}
+
+impl Same {
+    /// Whether two layers look alike in this respect. Layers that are not
+    /// text never share a font, and layers without a line are alike.
+    fn matches(self, a: (LayerKind, &Props), b: (LayerKind, &Props)) -> bool {
+        let ((kind_a, a), (kind_b, b)) = (a, b);
+        let lined = |p: &Props| p.stroke_width > 0.0 && p.stroke[3] > 0;
+        let fill = || {
+            kind_a != LayerKind::Image
+                && kind_b != LayerKind::Image
+                && a.fill == b.fill
+                && a.fill_style == b.fill_style
+        };
+        let colour = || lined(a) == lined(b) && (!lined(a) || a.stroke == b.stroke);
+        let width = || {
+            lined(a) == lined(b) && (!lined(a) || (a.stroke_width - b.stroke_width).abs() < 0.01)
+        };
+        match self {
+            Same::Fill => fill(),
+            Same::LineColour => colour(),
+            Same::LineWidth => width(),
+            Same::Appearance => {
+                fill()
+                    && colour()
+                    && width()
+                    && a.opacity == b.opacity
+                    && a.blend == b.blend
+                    && a.effects == b.effects
+            }
+            Same::Font => {
+                kind_a == LayerKind::Text
+                    && kind_b == LayerKind::Text
+                    && a.font_family == b.font_family
+            }
+        }
+    }
+}
+
 /// What the polygon and star tools draw next.
 #[derive(Clone, Copy, Debug)]
 pub struct ShapeSettings {
@@ -1112,6 +1159,40 @@ impl Editor {
             .collect();
     }
 
+    /// Adds every layer that looks like a selected one in the active format.
+    pub fn select_same(&mut self, what: Same) {
+        let format = self.active;
+        let looks: Vec<(LayerId, LayerKind, Props, bool)> = self
+            .doc
+            .layers
+            .iter()
+            .map(|l| {
+                let props = l.props(format);
+                let open = !l.locked && props.visible;
+                (l.id, l.kind, props, open)
+            })
+            .collect();
+        let picked: Vec<_> = looks
+            .iter()
+            .filter(|l| self.selection.contains(&l.0))
+            .collect();
+        if picked.is_empty() {
+            self.say("Select a layer to compare with first.");
+            return;
+        }
+        self.selection = looks
+            .iter()
+            .filter(|l| {
+                self.selection.contains(&l.0)
+                    || l.3
+                        && picked
+                            .iter()
+                            .any(|p| what.matches((p.1, &p.2), (l.1, &l.2)))
+            })
+            .map(|l| l.0)
+            .collect();
+    }
+
     fn unlocked_selection(&self) -> Vec<LayerId> {
         self.selection
             .iter()
@@ -1503,6 +1584,29 @@ mod tests {
         assert_eq!(e.doc.outline_in(id, feed).unwrap(), previewed);
         e.undo();
         assert_eq!(e.doc.outline_in(id, feed).unwrap(), plain);
+    }
+
+    #[test]
+    fn select_same_picks_layers_that_look_alike() {
+        let mut e = editor();
+        let red = rect(&mut e);
+        let also_red = rect(&mut e);
+        let blue = rect(&mut e);
+        for (id, fill) in [(red, [255, 0, 0, 255]), (also_red, [255, 0, 0, 255])] {
+            e.doc.layer_mut(id).unwrap().shared.fill = fill;
+        }
+        e.doc.layer_mut(blue).unwrap().shared.fill = [0, 0, 255, 255];
+
+        e.selection = vec![red];
+        e.select_same(Same::Fill);
+        assert_eq!(e.selection, [red, also_red]);
+        // None of them has a line, so all are alike there.
+        e.select_same(Same::LineColour);
+        assert_eq!(e.selection, [red, also_red, blue]);
+        // Shapes have no font to share.
+        e.selection = vec![blue];
+        e.select_same(Same::Font);
+        assert_eq!(e.selection, [blue]);
     }
 
     #[test]
