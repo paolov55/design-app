@@ -17,6 +17,7 @@ mod geometry;
 mod many;
 mod measure;
 mod nodes;
+mod outline_view;
 mod paint;
 mod pen;
 mod pointer;
@@ -160,6 +161,8 @@ pub struct Canvas {
     pub show_guides: bool,
     pub lock_guides: bool,
     pub show_grid: bool,
+    /// Draws the designs as wireframes.
+    pub outline_view: bool,
     pub space_held: bool,
     drag: Drag,
     last_pan: Option<Pos2>,
@@ -193,6 +196,7 @@ impl Default for Canvas {
             show_guides: true,
             lock_guides: false,
             show_grid: true,
+            outline_view: false,
             space_held: false,
             drag: Drag::None,
             last_pan: None,
@@ -221,6 +225,7 @@ impl Canvas {
 
     pub fn finish_text_editing(&mut self, editor: &mut Editor) {
         if self.editing.take().is_some() {
+            editor.text_range = None;
             editor.commit();
         }
     }
@@ -409,6 +414,7 @@ impl Canvas {
         self.set_cursor(ui, &response, editor);
         self.text_cursor(ui, editor);
         self.text_input(ui, editor);
+        self.share_text_range(editor);
 
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 0.0, theme::CANVAS);

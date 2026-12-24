@@ -110,6 +110,8 @@ impl TandemApp {
             for (modifiers, k, action) in [
                 (command_shift, Key::Z, Action::Redo),
                 (command, Key::Z, Action::Undo),
+                // Before Redo, which ignores an extra Shift.
+                (command_shift, Key::Y, Action::ToggleOutlineView),
                 (command, Key::Y, Action::Redo),
                 (command_shift, Key::G, Action::Ungroup),
                 (command, Key::G, Action::Group),
@@ -302,6 +304,7 @@ impl TandemApp {
         else {
             return;
         };
+        let props = self.editor.shown_style(props);
         self.editor.set_selected(if bold {
             Value::Bold(!props.bold)
         } else {

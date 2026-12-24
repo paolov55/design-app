@@ -27,6 +27,10 @@ impl Canvas {
             if !screen.intersects(self.area) {
                 continue;
             }
+            if self.outline_view {
+                self.paint_outlines(painter, editor, format, board);
+                continue;
+            }
             // Whole pixels, so that panning reuses the drawn image.
             let origin = (screen.min.to_vec2() * ppp).round();
             let size = vec2(board.width(), board.height()) * scale;

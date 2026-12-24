@@ -72,7 +72,7 @@ and keeps the layer, and **Alt+Delete** fills it with the brush's colour.
 Paint on a picture with the **brush** (**B**) or **eraser** (**E**), copy one part over another
 with the **clone stamp** (**S**, Alt+click what to copy), or repair it with the **healing** tools
 (**J**): spot healing, healing, smudge and red eye. The same group has **dodge**, **burn** and
-**sponge**, which lighten, darken and take out or add colour where you brush. **[** and **]** change the brush size.
+**sponge**, which lighten, darken and take out or add colour where you brush, and **blur** and **sharpen**. **[** and **]** change the brush size.
 To paint on the design itself, brush where there is no picture, or use **Object > New paint
 layer** (**Ctrl+Alt+Shift+N**): a see-through picture the size of the format.
 **Content-aware fill** removes what is selected. Strokes are edits like any other, so the
@@ -105,7 +105,7 @@ Each change made by the AI is one undo step.
 | `packaging` | Windows installer and macOS disk image |
 | `crates/tandem-templates` | Starter designs, each laid out in five formats |
 | `crates/layout-adapt` | Lays a design out in another format (no UI, no app types) |
-| `crates/design-export` | PNG, JPG, WebP, TIFF, GIF, AVIF, PDF, SVG and layered PSD (optionally with editable text and adjustment layers) export of every format at once, with ready-made and saved presets (File > Export with preset), the last export repeated in one step, wide formats cut into carousel slides, one ZIP of the results, and the selection alone as a transparent PNG or an SVG (File > Export selection) |
+| `crates/design-export` | PNG, JPG, WebP, TIFF, GIF, AVIF, PDF, SVG and layered PSD (optionally with editable text and adjustment layers) export of every format at once, with ready-made and saved presets (File > Export with preset, or `tandem --export FOLDER design.tandem --preset NAME`), the last export repeated in one step, wide formats cut into carousel slides, one ZIP of the results, and the selection alone as a transparent PNG or an SVG (File > Export selection) |
 | `crates/raster-tools` | Photo editing: framing, adjustments, filters, masks, retouching, layer effects |
 | `crates/design-import` | Reads SVG, PSD, PDF, Illustrator and image files made in other software |
 | `crates/tandem-import` | Turns those files into Tandem designs, with artboards as formats |

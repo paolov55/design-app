@@ -142,6 +142,7 @@ impl TandemApp {
             }
             Action::ToggleSnapping => self.canvas.snapping = !self.canvas.snapping,
             Action::ToggleRulers => self.canvas.show_rulers = !self.canvas.show_rulers,
+            Action::ToggleOutlineView => self.canvas.outline_view = !self.canvas.outline_view,
             Action::ToggleGuides => self.canvas.show_guides = !self.canvas.show_guides,
             Action::LockGuides => self.canvas.lock_guides = !self.canvas.lock_guides,
             Action::ClearGuides => {

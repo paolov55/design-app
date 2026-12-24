@@ -446,6 +446,14 @@ pub fn menu_bar(
                 let grid = pick(gridded, "Hide grid", "Show grid");
                 act(ui, grid, "Ctrl+'", true, Action::ToggleGrid);
                 act(ui, "Layout grid...", "", true, Action::GridSettings);
+                let outlines = pick(canvas.outline_view, "Preview", "Outline view");
+                act(
+                    ui,
+                    outlines,
+                    "Ctrl+Shift+Y",
+                    true,
+                    Action::ToggleOutlineView,
+                );
                 ui.separator();
                 act(ui, "Show or hide panels", "Tab", true, Action::TogglePanels);
                 act(ui, "AI assistant", "", true, Action::Assistant);
