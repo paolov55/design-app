@@ -46,6 +46,7 @@ const SECTIONS: &[Section] = &[
             ("Ctrl+Shift+V", "Paste in place"),
             ("Ctrl+F, Ctrl+B", "Paste in front of, behind the selection"),
             ("Ctrl+D or Ctrl+J", "Duplicate; repeats a moved copy's step"),
+            ("Ctrl+Alt+Shift+D", "Transform each"),
             ("Ctrl+J with a selection", "Copy it to a new layer"),
             ("Ctrl+Shift+C", "Copy the format as a picture"),
             ("Alt+drag", "Drag a copy"),
@@ -88,6 +89,7 @@ const SECTIONS: &[Section] = &[
         "View",
         &[
             ("Ctrl +, Ctrl -", "Zoom in, out"),
+            ("Ctrl+Space click or drag", "Zoom in; with Alt, out"),
             ("Ctrl or Alt + wheel", "Zoom at the pointer"),
             ("Ctrl+0, Ctrl+1", "Fit all, actual size"),
             ("Shift+2", "Fit selection"),

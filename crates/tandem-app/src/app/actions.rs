@@ -97,6 +97,7 @@ impl TandemApp {
             Action::Ungroup => self.editor.ungroup_selected(),
             Action::ConvertToPath => self.editor.convert_selected_to_path(),
             Action::Distort(op) => self.open_distort(op),
+            Action::TransformEach => self.open_transform_each(),
             Action::Combine(op) => self.editor.combine_selected(op),
             Action::Reshape(op) => self.editor.reshape_selected(op),
             Action::Blend => self.editor.blend_selected(),

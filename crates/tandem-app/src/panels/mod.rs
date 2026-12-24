@@ -110,6 +110,8 @@ pub enum Action {
     Reshape(PathOp),
     /// Opens the settings of a Distort effect.
     Distort(PathOp),
+    /// Opens Transform Each on the selection.
+    TransformEach,
     Blend,
     Trace(Trace),
     Join,

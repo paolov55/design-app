@@ -51,6 +51,9 @@ pub(crate) struct ExportOptions {
     pub(super) psd: bool,
     /// Keep plain text editable in PSD files; Photoshop needs the same fonts.
     pub(super) psd_editable_text: bool,
+    /// Write adjustment layers Photoshop can edit, where it has the same ones,
+    /// instead of pictures of the result. Colors can differ a little.
+    pub(super) psd_editable_adjustments: bool,
     /// Also write pictures at half the size (PNG, JPG, WebP, PSD).
     pub(super) half_size: bool,
     pub(super) full_size: bool,
@@ -106,6 +109,7 @@ impl Default for ExportOptions {
             svg: false,
             psd: false,
             psd_editable_text: false,
+            psd_editable_adjustments: false,
             half_size: false,
             full_size: true,
             double_size: false,
@@ -201,6 +205,7 @@ impl ExportOptions {
                 output: Output::Psd(PsdSettings {
                     color: self.color.clone(),
                     editable_text: self.psd_editable_text,
+                    editable_adjustments: self.psd_editable_adjustments,
                     ..PsdSettings::default()
                 }),
                 scales: scales.iter().map(|s| Scale::Factor(*s)).collect(),
@@ -340,6 +345,10 @@ pub(super) fn run_export(
         .iter()
         .map(|f| vector.then(|| builder.scene(&doc, f, &mut text)))
         .collect();
+    let editable_adjustments = request
+        .outputs
+        .iter()
+        .any(|o| matches!(&o.output, Output::Psd(psd) if psd.editable_adjustments));
     let text = Mutex::new(text);
     let (doc, text) = (&doc, &text);
     let boards: Vec<Artboard<'_>> = doc
@@ -357,7 +366,7 @@ pub(super) fn run_export(
                 });
             let board = board.with_layers(move |size| {
                 let mut text = text.lock().unwrap_or_else(PoisonError::into_inner);
-                export_layers::layered(doc, format, &mut text, size.scale)
+                export_layers::layered(doc, format, &mut text, size.scale, editable_adjustments)
             });
             match scene {
                 Some(scene) => board.with_scene(scene),
@@ -559,6 +568,14 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
         }
         if o.psd {
             ui.checkbox(&mut o.psd_editable_text, "Editable text in PSD");
+            ui.checkbox(
+                &mut o.psd_editable_adjustments,
+                "Editable adjustment layers in PSD",
+            )
+            .on_hover_text(
+                "Photoshop computes some adjustments its own way, so colors can differ a little. \
+                 Ones it doesn't have become pictures.",
+            );
         }
         // A size limit is for pictures; a PSD keeps every layer as it is.
         if o.images() {
@@ -1325,6 +1342,57 @@ mod tests {
         assert_eq!(finished.report.written(), formats * 15 + 1);
         assert!(!finished.report.lost_anything());
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_psd_keeps_adjustment_layers_editable_when_asked() {
+        use tandem_core::command::{Command, Target};
+        use tandem_core::raster_tools::{Adjustment, Op, Step};
+        use tandem_core::{LayerKind, Props, Rect, Scope};
+
+        let mut doc = sample::document();
+        let format = doc.formats[0].id;
+        doc.formats.truncate(1);
+        let id = doc.add_layer(
+            LayerKind::Adjustment,
+            format,
+            Rect::new(0.0, 0.0, 1080.0, 1350.0),
+            Props::default(),
+        );
+        let step = Box::new(Step::new(Op::Adjust(Adjustment::Invert)));
+        let target = Target {
+            format,
+            scope: Scope::All,
+        };
+        Command::AddEdit { id, step }
+            .apply(&mut doc, target)
+            .unwrap();
+
+        for editable in [false, true] {
+            let folder = std::env::temp_dir().join(format!(
+                "tandem-export-adjustments-{editable}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&folder);
+            let options = ExportOptions {
+                png: false,
+                psd: true,
+                psd_editable_adjustments: editable,
+                ..ExportOptions::default()
+            };
+            run_export(
+                doc.clone(),
+                options.request("Sample"),
+                folder.clone(),
+                Control::default(),
+            )
+            .unwrap();
+            let file = std::fs::read_dir(&folder).unwrap().next().unwrap();
+            let bytes = std::fs::read(file.unwrap().path()).unwrap();
+            let invert = bytes.windows(8).any(|w| w == b"8BIMnvrt");
+            assert_eq!(invert, editable);
+            std::fs::remove_dir_all(folder).unwrap();
+        }
     }
 
     #[test]

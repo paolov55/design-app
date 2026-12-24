@@ -25,6 +25,7 @@ mod export_selection;
 mod export_sizes;
 mod export_window;
 mod export_zip;
+mod transform_each;
 
 pub(crate) use export_window::{ExportOptions, export_for_ai};
 mod files;
@@ -74,6 +75,7 @@ pub struct TandemApp {
     quitting: bool,
     custom_format: Option<CustomFormat>,
     distort: Option<distort::DistortDialog>,
+    transform_each: Option<transform_each::TransformEachDialog>,
     templates: Option<templates::Picker>,
     chosen_template: Option<Document>,
     shortcuts_open: bool,
@@ -136,6 +138,7 @@ impl TandemApp {
             quitting: false,
             custom_format: None,
             distort: None,
+            transform_each: None,
             templates: None,
             chosen_template: None,
             shortcuts_open: false,
@@ -168,11 +171,12 @@ impl eframe::App for TandemApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let dragging = ctx.input(|i| i.pointer.any_down()) || self.canvas.is_dragging();
         // Edits also wait while a file is being opened, which would replace them.
-        let busy = dragging || self.importing.is_some() || self.distort.is_some();
+        let previewing = self.distort.is_some() || self.transform_each.is_some();
+        let busy = dragging || self.importing.is_some() || previewing;
         self.ai
             .update(&mut self.editor, &mut self.canvas.fit_requested, busy);
         // Nothing is saved while an effect is only being previewed.
-        let unfinished = dragging || self.distort.is_some();
+        let unfinished = dragging || previewing;
         self.autosave.update(ctx, &mut self.editor, unfinished);
     }
 
@@ -301,6 +305,7 @@ impl eframe::App for TandemApp {
         self.dialogs(&ctx);
         self.grid_dialog(&ctx);
         self.distort_dialog(&ctx);
+        self.transform_each_dialog(&ctx);
         self.export_dialog(&ctx);
         // Recovering waits for an import, which would replace what came back.
         if self.importing.is_none() && self.import_notes.is_none() && self.missing_fonts.is_none() {
@@ -317,7 +322,8 @@ impl eframe::App for TandemApp {
             || self.canvas.is_dragging()
             || self.canvas.is_editing_text()
             // An effect being previewed is only kept on OK.
-            || self.distort.is_some();
+            || self.distort.is_some()
+            || self.transform_each.is_some();
         if !busy {
             self.editor.commit();
         }
