@@ -105,6 +105,14 @@ const ALSO: &[(&str, &str)] = &[
     ("Keyboard shortcuts", "hotkeys keys"),
     ("AI assistant", "generative prompt firefly"),
     ("Open sample", "example demo"),
+    ("Drop shadow", "layer style effects stylize"),
+    ("Glow", "layer style effects outer glow"),
+    ("Stroke around", "layer style effects stroke outline"),
+    ("Inner shadow", "layer style effects"),
+    ("Inner glow", "layer style effects"),
+    ("Color overlay", "layer style effects colour"),
+    ("Gradient overlay", "layer style effects"),
+    ("Bevel and emboss", "layer style effects 3d"),
 ];
 
 fn also(name: &str) -> &'static str {

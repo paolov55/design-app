@@ -58,6 +58,7 @@ fn plain(props: &Props, styled: bool) -> bool {
         && props.fill[3] == 255
         && (props.stroke_width <= 0.0 || props.stroke[3] == 0)
         && (styled || props.effects.is_empty())
+        && props.appearance.is_empty()
         && props.mask.is_none()
         && !props.is_on_path()
         && !props.is_warped()
@@ -426,6 +427,7 @@ fn shape_layer(doc: &Document, layer: &Layer, format: &Format, scale: f32) -> Op
         layer.kind,
         LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path
     ) || props.fill_style != FillStyle::Solid
+        || !props.appearance.is_empty()
         || props.mask.is_some()
         || !matches!(props.fill[3], 0 | 255)
     {

@@ -35,6 +35,7 @@ use widgets::*;
 pub use context_bar::context_bar;
 pub use context_menu::context_menu;
 pub use inspector::inspector;
+pub use inspector::{EFFECTS, has_effect, toggle_effect};
 pub use menu::menu_bar;
 pub use search::{Found, Outcome, Search, command_search};
 pub use status::status_bar;
@@ -177,6 +178,8 @@ pub enum Action {
     /// Brings back the part of a picture last let go of.
     Reselect,
     SelectInverse,
+    /// Adds or removes a layer effect, by its place in `EFFECTS`.
+    Effect(usize),
     /// Selects the next layer up or down.
     SelectStep {
         up: bool,

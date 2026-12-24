@@ -316,6 +316,14 @@ pub fn menu_bar(
                 };
                 act(ui, label, "Ctrl+Shift+O", selected, Action::ConvertToPath);
                 let combine = editor.can_combine();
+                submenu(ui, "Layer style", |ui| {
+                    for (which, name) in EFFECTS.into_iter().enumerate() {
+                        let off = format!("Remove {}", name.to_lowercase());
+                        let has = has_effect(editor, which);
+                        let label = if has { off.as_str() } else { name };
+                        act(ui, label, "", selected, Action::Effect(which));
+                    }
+                });
                 submenu(ui, "Pathfinder", |ui| {
                     for (label, op) in [
                         ("Unite", BooleanOp::Unite),
