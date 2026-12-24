@@ -942,6 +942,36 @@ impl Editor {
         }
     }
 
+    pub fn make_compound(&mut self) {
+        let ids = self.unlocked_selection();
+        let made = self.run_step([Command::CompoundPath { ids }]);
+        if !made.is_empty() {
+            self.selection = made;
+            self.note_shared_only("A compound path");
+        }
+    }
+
+    /// Releases every selected compound path into its pieces.
+    pub fn release_compound(&mut self) {
+        let commands: Vec<Command> = self
+            .unlocked_selection()
+            .into_iter()
+            .filter(|&id| {
+                let path = self.doc.outline_in(id, self.active);
+                path.is_some_and(|p| p.subpaths.len() > 1)
+            })
+            .map(|id| Command::ReleaseCompoundPath { id })
+            .collect();
+        if commands.is_empty() {
+            self.say("Select a compound path first.");
+            return;
+        }
+        let made = self.run_step(commands);
+        if !made.is_empty() {
+            self.selection = made;
+        }
+    }
+
     pub fn blend_selected(&mut self) {
         let Some((from, to)) = self.blend_ends() else {
             self.say("Select two shapes or paths to blend.");

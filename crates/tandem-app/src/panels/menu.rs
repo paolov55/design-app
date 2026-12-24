@@ -203,6 +203,21 @@ pub fn menu_bar(
                     selected,
                     Action::ReleaseMask,
                 );
+                let several = editor.selection.len() > 1;
+                act(
+                    ui,
+                    "Make compound path",
+                    "Ctrl+8",
+                    several,
+                    Action::CompoundPath,
+                );
+                act(
+                    ui,
+                    "Release compound path",
+                    "Ctrl+Alt+8",
+                    selected,
+                    Action::ReleaseCompoundPath,
+                );
                 // Designers know the text version of this by its own name.
                 let label = if editor.has_text_selected() {
                     "Create outlines"

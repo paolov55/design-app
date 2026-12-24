@@ -606,6 +606,108 @@ impl Document {
         Ok(keep)
     }
 
+    /// Object > Compound Path > Make: the shapes become one path, with holes
+    /// where an even number of them overlap. It keeps the style of the bottom
+    /// one, as in Illustrator. Works in every format.
+    pub fn make_compound(&mut self, ids: &[LayerId]) -> Result<LayerId, String> {
+        let inputs: Vec<LayerId> = self
+            .layers
+            .iter()
+            .filter(|l| ids.contains(&l.id))
+            .map(|l| l.id)
+            .collect();
+        if inputs.len() < 2 {
+            return Err("Select two or more shapes to make one path of.".into());
+        }
+        for id in &inputs {
+            let layer = self.layer(*id).ok_or("The layer disappeared")?;
+            if layer.locked {
+                return Err(format!("{} is locked.", layer.name));
+            }
+            if matches!(layer.kind, LayerKind::Text | LayerKind::Image) {
+                return Err("Only shapes and paths can make a compound path.".into());
+            }
+        }
+        let keep = inputs[0];
+        let mut results = Vec::new();
+        for format in &self.formats {
+            let format = format.id;
+            let visible = |id: &LayerId| self.layer(*id).is_some_and(|l| l.props(format).visible);
+            let shown: Vec<LayerId> = inputs.iter().copied().filter(visible).collect();
+            let used = if shown.is_empty() { &inputs } else { &shown };
+            let mut all = Vec::new();
+            for id in used {
+                if let Some(path) = self.shown_outline(*id, format) {
+                    all.extend(path.subpaths);
+                }
+            }
+            let mut compound = Path::new(all);
+            compound.fill_rule = FillRule::EvenOdd;
+            let custom = inputs.iter().any(|id| {
+                self.layer(*id)
+                    .and_then(|l| l.placements.get(&format))
+                    .is_some_and(|p| p.custom)
+            });
+            results.push(Combined {
+                format,
+                shape: split(&compound).filter(|_| !shown.is_empty()),
+                custom,
+            });
+        }
+        self.store_combined(keep, &inputs, results)
+    }
+
+    /// Object > Compound Path > Release: each piece of the path becomes a layer
+    /// of its own, with the path's style. Works in every format. Returns the
+    /// pieces, bottom to top.
+    pub fn release_compound(&mut self, id: LayerId) -> Result<Vec<LayerId>, String> {
+        let layer = self.layer(id).ok_or("The layer disappeared")?;
+        if layer.locked {
+            return Err(format!("{} is locked.", layer.name));
+        }
+        if layer.kind != LayerKind::Path {
+            return Err("Only a path can be released into pieces.".into());
+        }
+        let original = layer.clone();
+        let formats: Vec<FormatId> = self.formats.iter().map(|f| f.id).collect();
+        let outlines: Vec<(FormatId, Vec<vector_tools::Subpath>)> = formats
+            .iter()
+            .filter_map(|&f| Some((f, self.shown_outline(id, f)?.subpaths)))
+            .collect();
+        let count = outlines.iter().map(|o| o.1.len()).max().unwrap_or(0);
+        if count < 2 {
+            return Err("This path is all one piece.".into());
+        }
+        let index = self.layer_index(id).ok_or("The layer disappeared")?;
+        let mut made = vec![id];
+        for i in 1..count {
+            let mut piece = original.clone();
+            piece.id = self.take_id();
+            made.push(piece.id);
+            self.layers.insert(index + i, piece);
+        }
+        for (i, &piece) in made.iter().enumerate() {
+            let results = outlines
+                .iter()
+                .map(|(format, subpaths)| Combined {
+                    format: *format,
+                    shape: subpaths
+                        .get(i)
+                        .and_then(|s| split(&Path::new(vec![s.clone()]))),
+                    custom: original.placements.get(format).is_some_and(|p| p.custom),
+                })
+                .collect();
+            self.store_combined(piece, &[piece], results)?;
+            // Where the path was hidden, so are its pieces.
+            for &format in &formats {
+                if !original.props(format).visible {
+                    self.set_prop(piece, format, Scope::Format, Value::Visible(false));
+                }
+            }
+        }
+        Ok(made)
+    }
+
     /// Object > Join: connects the nearest ends of the open paths in the given
     /// layers into one path, keeping the style of the top layer. A single open
     /// path is closed. Works in every format.
@@ -761,6 +863,45 @@ mod tests {
 
     fn edit(doc: &mut Document, format: FormatId, scope: Scope, command: Command) {
         command.apply(doc, Target { format, scope }).unwrap();
+    }
+
+    #[test]
+    fn a_compound_path_has_a_hole_and_releases_back_into_pieces() {
+        let mut doc = Document::new_social();
+        let (feed, story) = (doc.formats[0].id, doc.formats[1].id);
+        let big = Rect::new(100.0, 100.0, 600.0, 600.0);
+        let small = Rect::new(300.0, 300.0, 200.0, 200.0);
+        let red = Props {
+            fill: [200, 0, 0, 255],
+            ..Props::default()
+        };
+        let outer = doc.add_layer(LayerKind::Rect, feed, big, red);
+        let inner = doc.add_layer(LayerKind::Ellipse, feed, small, Props::default());
+
+        let made = doc.make_compound(&[inner, outer]).unwrap();
+        assert_eq!(made, outer);
+        assert_eq!(doc.layers.len(), 1);
+        for f in [feed, story] {
+            let path = doc.outline_in(made, f).unwrap();
+            assert_eq!(path.subpaths.len(), 2);
+        }
+        let path = doc.outline_in(made, feed).unwrap();
+        assert!(
+            !path.contains(vector_tools::Point::new(400.0, 400.0)),
+            "no hole"
+        );
+        assert!(path.contains(vector_tools::Point::new(150.0, 150.0)));
+
+        let pieces = doc.release_compound(made).unwrap();
+        assert_eq!(pieces.len(), 2);
+        assert_eq!(doc.layers.len(), 2);
+        for &piece in &pieces {
+            assert_eq!(doc.layer(piece).unwrap().props(feed).fill, [200, 0, 0, 255]);
+            assert_eq!(doc.outline_in(piece, story).unwrap().subpaths.len(), 1);
+        }
+        let ring = doc.outline_in(pieces[1], feed).unwrap().bounds().unwrap();
+        assert!((ring.width() - 200.0).abs() < 1.0, "{ring:?}");
+        assert!(doc.release_compound(pieces[0]).is_err());
     }
 
     #[test]

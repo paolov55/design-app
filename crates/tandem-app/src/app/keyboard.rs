@@ -109,6 +109,12 @@ impl TandemApp {
                 // With Alt first, because matching ignores an extra Alt.
                 (command | Modifiers::ALT, Key::Num7, Action::ReleaseMask),
                 (command, Key::Num7, Action::ClipMask),
+                (
+                    command | Modifiers::ALT,
+                    Key::Num8,
+                    Action::ReleaseCompoundPath,
+                ),
+                (command, Key::Num8, Action::CompoundPath),
                 (command | Modifiers::ALT, Key::G, Action::ToggleMask),
                 (command | Modifiers::ALT, Key::Num2, Action::UnlockAll),
                 (command | Modifiers::ALT, Key::Num3, Action::ShowAll),

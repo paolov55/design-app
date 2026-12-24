@@ -106,6 +106,8 @@ pub enum Action {
     Blend,
     Trace(Trace),
     Join,
+    CompoundPath,
+    ReleaseCompoundPath,
     CutPoints,
     Repeat(Pattern),
     /// Picks a picture file to fill the selection with, tiled.
