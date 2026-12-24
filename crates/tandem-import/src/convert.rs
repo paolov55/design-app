@@ -12,7 +12,7 @@ use crate::adjust;
 use crate::paint::{Painter, View};
 use crate::shapes::{self, Frame, affine, local};
 use crate::styles;
-use crate::text::{Block, has_family, split_styles};
+use crate::text::{Block, has_family, holds_all_styles, split_styles};
 use tandem_core::raster_tools::{Adjustment, EditStack, Step};
 
 /// Largest side of an image the app accepts.
@@ -755,7 +755,7 @@ impl Converter<'_> {
                 return false;
             }
             self.notes.add(
-                "Text with mixed styles became a layer for each style",
+                "Text with mixed sizes or fonts became a layer for each",
                 &layer.name,
             );
             return true;
@@ -796,9 +796,9 @@ impl Converter<'_> {
                 &layer.name,
             );
         }
-        if text.runs.iter().any(|r| r.style != text.runs[0].style) {
+        if !holds_all_styles(text) {
             self.notes.add(
-                "Text with mixed styles uses the most common one",
+                "Text with mixed sizes or fonts uses the most common one",
                 &layer.name,
             );
         }
