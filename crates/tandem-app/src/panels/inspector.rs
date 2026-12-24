@@ -641,7 +641,7 @@ fn layer_inspector(
             (AlignTo::Bottom, Icon::AlignBottom, "Align bottom"),
         ] {
             if icons.button(ui, icon, 30.0, false, tip).clicked() {
-                editor.align(how);
+                actions.push(Action::Align(how));
             }
         }
     });

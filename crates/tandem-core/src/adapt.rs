@@ -21,9 +21,17 @@ pub fn unit(size: (f32, f32)) -> f32 {
     (size.0.min(size.1) / 1080.0).max(0.01)
 }
 
+/// How much lengths grow from `from` to `to`. A canvas that only got wider or
+/// only got taller has no more room the other way, so nothing on it grows.
+fn growth(from: (f32, f32), to: (f32, f32)) -> f32 {
+    let s = unit(to) / unit(from);
+    let fit = (to.0 / from.0).min(to.1 / from.1);
+    s.min(fit.max(1.0))
+}
+
 /// Returns the rectangle in `to`, and the factor that lengths scale by.
 pub fn adapt(rect: Rect, from: (f32, f32), to: (f32, f32)) -> (Rect, f32) {
-    let s = unit(to) / unit(from);
+    let s = growth(from, to);
     let ax = anchor(rect.x, rect.w, from.0);
     let ay = anchor(rect.y, rect.h, from.1);
     (place(rect, (ax, ay), from, to, s), s)
@@ -42,7 +50,7 @@ pub struct Part {
 /// does not lose its handle. A text is only part of a shape it mostly sits on,
 /// so a headline that clips an ornament is not pulled along with it.
 pub fn adapt_together(parts: &[Part], from: (f32, f32), to: (f32, f32)) -> (Vec<Rect>, f32) {
-    let s = unit(to) / unit(from);
+    let s = growth(from, to);
     let mut anchors: Vec<_> = parts
         .iter()
         .map(|Part { rect: r, .. }| (anchor(r.x, r.w, from.0), anchor(r.y, r.h, from.1)))
@@ -352,6 +360,15 @@ mod tests {
         assert_eq!((logo.x, logo.y), (60.0, 60.0));
         let (cta, _) = adapt(Rect::new(340.0, 1180.0, 400.0, 110.0), FEED, STORY);
         assert_eq!(cta.bottom(), 1920.0 - (1350.0 - 1290.0));
+    }
+
+    #[test]
+    fn widening_alone_does_not_grow_layers() {
+        let headline = Rect::new(190.0, 130.0, 700.0, 220.0);
+        let (wide, s) = adapt(headline, FEED, (3240.0, 1350.0));
+        assert_eq!((s, wide.w, wide.h), (1.0, 700.0, 220.0));
+        let (_, s) = adapt(headline, (1080.0, 1080.0), (2160.0, 2160.0));
+        assert_eq!(s, 2.0);
     }
 
     #[test]
