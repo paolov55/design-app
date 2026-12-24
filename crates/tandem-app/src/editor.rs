@@ -1431,6 +1431,45 @@ impl Editor {
         boxes
     }
 
+    /// Near-black or white, whichever reads better over what the active format
+    /// shows inside `area`.
+    pub fn ink_for(&mut self, area: Rect) -> [u8; 4] {
+        const DARK: [u8; 4] = [20, 20, 20, 255];
+        const LIGHT: [u8; 4] = [255, 255, 255, 255];
+        let Some(format) = self.doc.format(self.active) else {
+            return DARK;
+        };
+        let (width, height) = format.size();
+        // A small copy is enough to tell light from dark.
+        let factor = (200.0 / width.max(height)).min(1.0);
+        let Some(picture) =
+            tandem_core::render::render_format(&self.doc, self.active, &mut self.text, factor)
+        else {
+            return DARK;
+        };
+        let span = |from: f32, to: f32, limit: u32| {
+            let from = (from * factor).floor().clamp(0.0, limit as f32 - 1.0) as u32;
+            let to = (to * factor).ceil().clamp(0.0, limit as f32) as u32;
+            from..to.max(from + 1)
+        };
+        let mut total = 0.0;
+        let mut count = 0.0;
+        for y in span(area.y, area.bottom(), picture.height()) {
+            for x in span(area.x, area.right(), picture.width()) {
+                if let Some(p) = picture.pixel(x, y) {
+                    // Premultiplied, so a see-through pixel counts as white.
+                    let light = 0.2126 * f32::from(p.red())
+                        + 0.7152 * f32::from(p.green())
+                        + 0.0722 * f32::from(p.blue());
+                    total += light + f32::from(255 - p.alpha());
+                    count += 1.0;
+                }
+            }
+        }
+        // The level where white and near-black contrast about equally.
+        if total < 115.0 * count { LIGHT } else { DARK }
+    }
+
     /// Aligns to the format with one layer or group selected, else to the
     /// selection, in every format by that format's own size. A group moves as
     /// one, and locked layers stay where they are.
@@ -2055,5 +2094,21 @@ mod tests {
             (b.w - 100.0).abs() < 0.1 && (b.h - 400.0).abs() < 0.1,
             "{b:?}"
         );
+    }
+
+    #[test]
+    fn new_text_contrasts_with_what_is_behind_it() {
+        let mut e = editor();
+        let spot = Rect::new(100.0, 100.0, 300.0, 100.0);
+        assert_eq!(e.ink_for(spot), [20, 20, 20, 255]);
+        let dark = Props {
+            fill: [20, 60, 50, 255],
+            ..Props::default()
+        };
+        e.add_layer(LayerKind::Rect, Rect::new(0.0, 0.0, 600.0, 600.0), dark)
+            .unwrap();
+        assert_eq!(e.ink_for(spot), [255, 255, 255, 255]);
+        let below = Rect::new(100.0, 900.0, 300.0, 100.0);
+        assert_eq!(e.ink_for(below), [20, 20, 20, 255]);
     }
 }
