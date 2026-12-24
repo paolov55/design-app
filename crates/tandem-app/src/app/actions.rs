@@ -1,8 +1,10 @@
 //! What menu items and buttons do.
 
 use eframe::egui::{self};
+use tandem_core::render::render_format;
 use tandem_core::{Command, Scope};
 
+use crate::editor::Editor;
 use crate::panels::Action;
 
 use super::*;
@@ -38,6 +40,7 @@ impl TandemApp {
             Action::ExportPreset(at) => self.export_preset(ctx, at),
             Action::Undo => self.editor.undo(),
             Action::Redo => self.editor.redo(),
+            Action::CopyPicture => self.copy_picture(ctx),
             Action::Copy => {
                 if self.editor.copy() {
                     ctx.copy_text(CLIPBOARD_MARKER.into());
@@ -121,6 +124,22 @@ impl TandemApp {
         }
     }
 
+    /// Puts the format being worked on onto the clipboard as a picture, to
+    /// paste into a chat or another app.
+    fn copy_picture(&mut self, ctx: &egui::Context) {
+        self.canvas.finish_text_editing(&mut self.editor);
+        self.editor.commit();
+        let message = match picture_of(&mut self.editor) {
+            Some((name, picture)) => {
+                let [width, height] = picture.resolution();
+                ctx.copy_image(picture);
+                format!("Copied {name} as a picture, {width} × {height}")
+            }
+            None => "This format is too large to copy.".into(),
+        };
+        self.editor.say(message);
+    }
+
     pub(super) fn toggle_scope(&mut self) {
         self.editor.commit();
         self.editor.scope = match self.editor.scope {
@@ -138,5 +157,34 @@ impl TandemApp {
             .unwrap_or(0);
         let next = (at as isize + step).rem_euclid(formats.len() as isize) as usize;
         self.editor.active = formats[next].id;
+    }
+}
+
+/// The format being worked on and how it looks, at its own size.
+fn picture_of(editor: &mut Editor) -> Option<(String, egui::ColorImage)> {
+    let format = editor.doc.format(editor.active)?;
+    let (id, name) = (format.id, format.name.clone());
+    let pixels = render_format(&editor.doc, id, &mut editor.text, 1.0)?;
+    let size = [pixels.width() as usize, pixels.height() as usize];
+    let picture = egui::ColorImage::from_rgba_premultiplied(size, pixels.data());
+    Some((name, picture))
+}
+
+#[cfg(test)]
+mod tests {
+    use tandem_core::TextEngine;
+
+    use super::*;
+    use crate::sample;
+
+    #[test]
+    fn the_copied_picture_is_the_active_format_at_full_size() {
+        let mut editor = Editor::new(sample::document(), TextEngine::bundled_only());
+        editor.active = editor.doc.formats[1].id;
+        let (name, picture) = picture_of(&mut editor).unwrap();
+        assert_eq!(name, "Story");
+        assert_eq!(picture.resolution(), [1080, 1920]);
+        // The background is there, not just the layers.
+        assert_eq!(picture.pixels()[0].a(), 255);
     }
 }

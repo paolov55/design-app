@@ -10,11 +10,12 @@ use tandem_core::photo;
 use tandem_core::render::layer_rect;
 use tandem_core::vector_tools::arrange::{Axis, distribute_spacing};
 use tandem_core::vector_tools::boolean::BooleanOp;
+use tandem_core::vector_tools::paint::Color;
 use tandem_core::vector_tools::{self, Affine, Point, Rect as PathRect};
 use tandem_core::{
-    Asset, Clip, Command, Document, FillStyle, FormatId, GroupId, History, LayerId, LayerKind,
-    PathOp, Pattern, Props, Rect, Rgba, Scope, Target, TextEngine, Trace, Value, Warp, WarpStyle,
-    command, io, turn,
+    Asset, Clip, Command, Document, FillStyle, FormatId, Gradient, GradientKind, GroupId, History,
+    LayerId, LayerKind, PathOp, Pattern, Props, Rect, Rgba, Scope, Target, TextEngine, Trace,
+    Value, Warp, WarpStyle, command, io, turn,
 };
 
 use crate::image_edits::{Area, AreaShape, BrushSettings, CloneSource};
@@ -52,6 +53,8 @@ pub enum Tool {
     ShapeBuilder,
     /// Picks up colours and styles from the design.
     Eyedropper,
+    /// Lays a gradient over the selected layers along a drag.
+    Gradient,
     Hand,
     Zoom,
 }
@@ -64,6 +67,50 @@ pub enum Align {
     Top,
     VCenter,
     Bottom,
+}
+
+/// The layer's gradient laid from `from` to `to` in format pixels. Gradients
+/// are kept in units of the layer's box, so every format shows the same one.
+fn gradient_along(
+    props: &Props,
+    rect: Rect,
+    rotation: f32,
+    from: (f32, f32),
+    to: (f32, f32),
+) -> Gradient {
+    let unit = |p: (f32, f32)| {
+        // Into the box as it was before it was turned.
+        let (x, y) = turn(p, rect.center(), -rotation);
+        Point::new(
+            f64::from((x - rect.x) / rect.w.max(0.001)),
+            f64::from((y - rect.y) / rect.h.max(0.001)),
+        )
+    };
+    let (from, to) = (unit(from), unit(to));
+    let mut gradient = match &props.fill_style {
+        FillStyle::Gradient(gradient) => gradient.clone(),
+        FillStyle::Solid => {
+            let [r, g, b, a] = props.fill;
+            // Towards white, or towards black from a light colour.
+            let light = u32::from(r) * 3 + u32::from(g) * 6 + u32::from(b) > 2000;
+            let other = if light { 0 } else { 255 };
+            let start = if a == 0 { [0, 0, 0, 255] } else { [r, g, b, a] };
+            let end = [other, other, other, 255];
+            Gradient::linear(0.0, Color(start), Color(end))
+        }
+    };
+    gradient.kind = match gradient.kind {
+        GradientKind::Linear { .. } => GradientKind::Linear { from, to },
+        GradientKind::Radial { .. } => GradientKind::Radial {
+            center: from,
+            radius: from.distance(to),
+        },
+        GradientKind::Conic { .. } => GradientKind::Conic {
+            center: from,
+            start_deg: (to - from).atan2().to_degrees(),
+        },
+    };
+    gradient
 }
 
 /// What "Select same" compares.
@@ -1160,6 +1207,28 @@ impl Editor {
         }
     }
 
+    /// The Gradient tool: runs the selected layers' gradients from `from` to
+    /// `to`, both in pixels of the active format, as part of the edit in
+    /// progress. A layer without one gets one from its colour.
+    pub fn drag_gradient(&mut self, from: (f32, f32), to: (f32, f32)) {
+        let format = self.active;
+        for id in self.unlocked_selection() {
+            let Some(layer) = self.doc.layer(id) else {
+                continue;
+            };
+            let Some(placed) = layer.placements.get(&format) else {
+                continue;
+            };
+            if layer.kind == LayerKind::Image {
+                continue;
+            }
+            let props = layer.props(format);
+            let gradient = gradient_along(&props, placed.rect, placed.rotation, from, to);
+            let value = Value::FillStyle(FillStyle::Gradient(gradient));
+            self.run(Command::Set { id, value });
+        }
+    }
+
     /// In "All" scope the layers are removed, otherwise hidden in this format.
     pub fn delete_selected(&mut self) {
         if self.selection.is_empty() {
@@ -1353,6 +1422,24 @@ impl Editor {
             id,
             value: Value::Visible(true),
         }));
+    }
+
+    /// Makes the selected text larger or smaller, each layer from its own size.
+    pub fn step_font_size(&mut self, step: f32) {
+        let format = self.active;
+        let commands: Vec<Command> = self
+            .selection
+            .iter()
+            .filter_map(|id| self.doc.layer(*id))
+            .filter(|l| l.kind == LayerKind::Text && !l.locked)
+            .map(|l| Command::Set {
+                id: l.id,
+                value: Value::FontSize((l.props(format).font_size + step).max(1.0)),
+            })
+            .collect();
+        if !commands.is_empty() {
+            self.run_step(commands);
+        }
     }
 
     pub fn set_opacity(&mut self, opacity: f32) {
@@ -1687,6 +1774,31 @@ mod tests {
     }
 
     #[test]
+    fn a_gradient_drag_sets_the_direction_in_the_layers_own_box() {
+        let mut e = editor();
+        let id = rect(&mut e);
+        e.selection = vec![id];
+        e.commit();
+        let feed = e.doc.formats[0].id;
+        let fill = |e: &Editor| e.doc.layer(id).unwrap().props(feed).fill_style;
+        // The box is 200 x 100 at (100, 100): drag down its middle.
+        e.drag_gradient((200.0, 100.0), (200.0, 150.0));
+        e.drag_gradient((200.0, 100.0), (200.0, 200.0));
+        e.commit();
+        let FillStyle::Gradient(g) = fill(&e) else {
+            panic!("no gradient");
+        };
+        let GradientKind::Linear { from, to } = g.kind else {
+            panic!("not linear");
+        };
+        assert_eq!((from.x, from.y), (0.5, 0.0));
+        assert_eq!((to.x, to.y), (0.5, 1.0));
+        // One drag is one step back.
+        e.undo();
+        assert_eq!(fill(&e), FillStyle::Solid);
+    }
+
+    #[test]
     fn select_same_picks_layers_that_look_alike() {
         let mut e = editor();
         let red = rect(&mut e);
@@ -1955,6 +2067,28 @@ mod tests {
         for format in &e.doc.formats {
             assert!(e.doc.layer(id).unwrap().props(format.id).visible);
         }
+    }
+
+    #[test]
+    fn text_size_steps_from_each_layers_own_size() {
+        let mut e = editor();
+        let mut text = |size: f32| {
+            let props = Props {
+                text: "Sale".into(),
+                font_size: size,
+                ..Props::default()
+            };
+            e.add_layer(LayerKind::Text, Rect::new(0.0, 0.0, 300.0, 80.0), props)
+                .unwrap()
+        };
+        let (a, b) = (text(40.0), text(90.0));
+        e.commit();
+        e.selection = vec![a, b];
+        e.step_font_size(2.0);
+        let size = |e: &Editor, id| e.doc.layer(id).unwrap().props(e.active).font_size;
+        assert_eq!((size(&e, a), size(&e, b)), (42.0, 92.0));
+        e.undo();
+        assert_eq!((size(&e, a), size(&e, b)), (40.0, 90.0));
     }
 
     #[test]

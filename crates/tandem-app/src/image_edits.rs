@@ -275,7 +275,10 @@ impl Editor {
                 }),
             })
             .collect();
-        self.run_step(commands);
+        // The panel scrolls to the new settings, which sit at the bottom of the list.
+        if let Some(&new) = self.run_step(commands).first() {
+            self.reveal = Some(new);
+        }
     }
 
     // ----- painting and retouching --------------------------------------
@@ -734,6 +737,7 @@ mod tests {
         editor.add_filter("gaussian_blur");
         editor.add_filter("gaussian_blur");
         assert_eq!(props(&editor, id).edits.steps.len(), 3);
+        assert_eq!(editor.reveal, Some(props(&editor, id).edits.steps[2].id));
         // Every adjustment the menus offer can be added.
         for tool in [
             "levels",

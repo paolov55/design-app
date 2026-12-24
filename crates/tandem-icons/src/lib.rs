@@ -69,6 +69,7 @@ icons! {
     FitSelection => "fit-selection",
     FontSize => "font-size",
     Format => "format",
+    Gradient => "gradient",
     Grip => "grip",
     Group => "group",
     Hand => "hand",

@@ -92,6 +92,13 @@ pub fn menu_bar(
                 ui.separator();
                 act(ui, "Cut", "Ctrl+X", selected, Action::Cut);
                 act(ui, "Copy", "Ctrl+C", selected, Action::Copy);
+                act(
+                    ui,
+                    "Copy format as picture",
+                    "Ctrl+Shift+C",
+                    true,
+                    Action::CopyPicture,
+                );
                 act(ui, "Paste", "Ctrl+V", true, Action::Paste);
                 act(
                     ui,

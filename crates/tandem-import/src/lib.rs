@@ -4,6 +4,7 @@
 //! [`open`] makes an editable document, with one format per artboard. [`flatten`]
 //! makes a single picture, for placing a file inside a design.
 
+mod adjust;
 mod build;
 mod convert;
 mod paint;
@@ -94,6 +95,7 @@ pub fn convert_document(
     let mut read = |keep_clips| {
         let mut notes = Notes::from_import(doc);
         let mut converter = convert::Converter {
+            background: Vec::new(),
             text: &mut *text,
             notes: &mut notes,
             keep_clips,

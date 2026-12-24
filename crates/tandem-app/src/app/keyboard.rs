@@ -54,6 +54,8 @@ impl TandemApp {
             (command, Key::O, Action::Open),
             (command_shift, Key::E, Action::ExportAll),
             (command_shift, Key::K, Action::PlaceImage),
+            // Illustrator's Place.
+            (command_shift, Key::P, Action::PlaceImage),
         ] {
             if key(modifiers, k) {
                 actions.push(action);
@@ -86,6 +88,8 @@ impl TandemApp {
                 (command, Key::A, Action::SelectAll),
                 (command, Key::D, Action::Duplicate),
                 (command, Key::J, Action::Duplicate),
+                // "Copy merged" elsewhere. Plain Ctrl+C arrives as a copy event.
+                (command_shift, Key::C, Action::CopyPicture),
                 // With Alt first, because matching ignores an extra Alt.
                 (command | Modifiers::ALT, Key::Num7, Action::ReleaseMask),
                 (command, Key::Num7, Action::ClipMask),
@@ -131,6 +135,20 @@ impl TandemApp {
                 }
             }
             self.clipboard_events(ctx, &mut actions);
+            // Text size, with the keys the design tools share.
+            for (k, step) in [(Key::Period, 2.0), (Key::Comma, -2.0)] {
+                if key(command_shift, k) {
+                    self.editor.step_font_size(step);
+                }
+            }
+            // Photoshop's Free Transform: here the handles are always there.
+            if key(command, Key::T) {
+                self.editor.tool = Tool::Move;
+                if !self.editor.selection.is_empty() {
+                    let how = "Drag a handle to resize, or just outside a corner to rotate.";
+                    self.editor.say(how);
+                }
+            }
             if key(command, Key::B) {
                 self.toggle_style(true);
             }
@@ -252,6 +270,11 @@ impl TandemApp {
         if shift && pressed(Key::M) {
             self.editor.tool = Tool::ShapeBuilder;
         }
+        // Illustrator's Artboard tool, before O, which ignores an extra Shift.
+        // Matched on the key press itself, so a quick tap of Shift still counts.
+        if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::O)) {
+            self.editor.tool = Tool::Format;
+        }
         for (k, tool) in [
             (Key::V, Tool::Move),
             (Key::C, Tool::Crop),
@@ -264,10 +287,13 @@ impl TandemApp {
             (Key::L, Tool::Line),
             (Key::K, Tool::Knife),
             (Key::I, Tool::Eyedropper),
+            (Key::G, Tool::Gradient),
             (Key::F, Tool::Format),
             (Key::T, Tool::Text),
             (Key::R, Tool::Rect),
             (Key::M, Tool::Rect),
+            // Photoshop's shape tools.
+            (Key::U, Tool::Rect),
             (Key::O, Tool::Ellipse),
             (Key::H, Tool::Hand),
             (Key::Z, Tool::Zoom),
@@ -276,7 +302,8 @@ impl TandemApp {
                 self.editor.tool = tool;
             }
         }
-        if shift && pressed(Key::X) {
+        // X in Photoshop, Shift+X in Illustrator.
+        if pressed(Key::X) {
             self.editor.swap_fill_and_line();
         }
         if pressed(Key::N) {

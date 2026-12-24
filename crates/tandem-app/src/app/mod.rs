@@ -29,6 +29,7 @@ mod grid;
 mod import;
 mod keyboard;
 mod recovery;
+mod shortcuts;
 pub(crate) use recovery::default_folder as recovery_folder;
 mod templates;
 
