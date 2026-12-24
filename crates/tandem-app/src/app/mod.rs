@@ -30,6 +30,7 @@ mod fonts;
 mod grid;
 mod import;
 mod keyboard;
+mod recent;
 mod recovery;
 mod shortcuts;
 pub(crate) use recovery::default_folder as recovery_folder;
@@ -76,6 +77,7 @@ pub struct TandemApp {
     export_window: Option<export_window::ExportWindow>,
     export_options: export_window::ExportOptions,
     export_presets: export_presets::Presets,
+    recent: recent::Recent,
     q_down_since: Option<Instant>,
     title: String,
     ai: Ai,
@@ -121,6 +123,7 @@ impl TandemApp {
             export_window: None,
             export_options: Default::default(),
             export_presets: export_presets::Presets::load(export_presets::Presets::default_path()),
+            recent: recent::Recent::load(recent::Recent::default_store()),
             q_down_since: None,
             title: String::new(),
             ai: Ai::new(&cc.egui_ctx),
@@ -185,7 +188,15 @@ impl eframe::App for TandemApp {
             .frame(bar(theme::PANEL))
             .show(root, |ui| {
                 let presets: Vec<&str> = self.export_presets.names().collect();
-                panels::menu_bar(ui, &self.editor, &self.canvas, &presets, &mut actions);
+                let recent = self.recent.files();
+                panels::menu_bar(
+                    ui,
+                    &self.editor,
+                    &self.canvas,
+                    &presets,
+                    recent,
+                    &mut actions,
+                );
             });
         egui::Panel::top("context")
             .exact_size(40.0)
@@ -280,6 +291,8 @@ impl eframe::App for TandemApp {
         if !busy {
             self.editor.commit();
         }
+
+        self.recent.follow(self.editor.path.as_deref());
 
         let mark = if self.editor.dirty { " •" } else { "" };
         let title = format!("{}{mark} - Tandem", self.editor.title());

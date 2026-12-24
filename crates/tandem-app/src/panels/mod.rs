@@ -43,6 +43,9 @@ pub enum Action {
     NewFromTemplate,
     Open,
     OpenSample,
+    /// Open the file at this place in the recent list.
+    OpenRecent(usize),
+    ClearRecent,
     Save,
     SaveAs,
     PlaceImage,
