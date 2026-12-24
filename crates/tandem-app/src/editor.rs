@@ -10,8 +10,8 @@ use tandem_core::vector_tools::arrange::{Axis, distribute_spacing};
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::vector_tools::{self, Affine, Point, Rect as PathRect};
 use tandem_core::{
-    Asset, Clip, Command, Document, FillStyle, FormatId, History, LayerId, LayerKind, PathOp,
-    Props, Rect, Rgba, Scope, Target, TextEngine, Value, command, io, turn,
+    Asset, Clip, Command, Document, FillStyle, FormatId, GroupId, History, LayerId, LayerKind,
+    PathOp, Props, Rect, Rgba, Scope, Target, TextEngine, Value, command, io, turn,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +75,8 @@ pub struct Editor {
     pub doc: Document,
     pub text: TextEngine,
     pub selection: Vec<LayerId>,
+    /// The group that clicks reach into; see `selection`.
+    pub entered: Option<GroupId>,
     /// The format that was last clicked or edited.
     pub active: FormatId,
     pub scope: Scope,
@@ -98,6 +100,8 @@ pub struct Editor {
     history: History,
     /// The document before the edit that is in progress.
     pending: Option<Document>,
+    /// Whether there was unsaved work before that edit.
+    was_dirty: bool,
     clipboard: Option<Clip>,
 }
 
@@ -108,6 +112,7 @@ impl Editor {
             doc,
             text,
             selection: Vec::new(),
+            entered: None,
             active,
             scope: Scope::All,
             tool: Tool::Move,
@@ -123,6 +128,7 @@ impl Editor {
             generation: 0,
             history: History::default(),
             pending: None,
+            was_dirty: false,
             clipboard: None,
         }
     }
@@ -136,6 +142,7 @@ impl Editor {
     /// Applies an edit. Edits until the next `commit` undo as one step.
     pub fn change<R>(&mut self, edit: impl FnOnce(&mut Document, &mut TextEngine) -> R) -> R {
         if self.pending.is_none() {
+            self.was_dirty = self.dirty;
             self.pending = Some(self.doc.clone());
         }
         let result = edit(&mut self.doc, &mut self.text);
@@ -201,6 +208,7 @@ impl Editor {
     /// Replaces the document as part of the edit in progress.
     pub fn replace(&mut self, doc: Document) {
         if self.pending.is_none() {
+            self.was_dirty = self.dirty;
             self.pending = Some(std::mem::replace(&mut self.doc, doc));
         } else {
             self.doc = doc;
@@ -211,6 +219,15 @@ impl Editor {
     pub fn commit(&mut self) {
         if let Some(before) = self.pending.take() {
             self.history.push(before);
+        }
+    }
+
+    /// Drops the edit in progress, as if it had never started.
+    pub fn cancel(&mut self) {
+        if let Some(before) = self.pending.take() {
+            self.doc = before;
+            self.dirty = self.was_dirty;
+            self.revision += 1;
         }
     }
 
@@ -406,6 +423,102 @@ impl Editor {
         self.run_step(commands);
     }
 
+    /// The colours the design already uses, most used first.
+    pub fn design_colors(&self) -> Vec<Rgba> {
+        let mut used: Vec<(Rgba, usize)> = Vec::new();
+        let mut add = |c: Rgba| {
+            if c[3] == 0 {
+                return;
+            }
+            let solid = [c[0], c[1], c[2], 255];
+            match used.iter_mut().find(|u| u.0 == solid) {
+                Some(u) => u.1 += 1,
+                None => used.push((solid, 1)),
+            }
+        };
+        for format in &self.doc.formats {
+            add(self.doc.background_of(format.id));
+        }
+        for layer in &self.doc.layers {
+            for &format in layer.placements.keys() {
+                let props = layer.props(format);
+                if layer.kind != LayerKind::Image {
+                    match &props.fill_style {
+                        FillStyle::Solid => add(props.fill),
+                        FillStyle::Gradient(g) => g.stops.iter().for_each(|s| add(s.color.0)),
+                    }
+                }
+                if props.stroke_width > 0.0 {
+                    add(props.stroke);
+                }
+            }
+        }
+        used.sort_by_key(|u| std::cmp::Reverse(u.1));
+        used.into_iter().take(16).map(|u| u.0).collect()
+    }
+
+    /// Gives the line of each selected layer this colour, adding a line to
+    /// layers that have none.
+    pub fn set_line_color(&mut self, color: Rgba) {
+        let format = self.active;
+        for id in self.selection.clone() {
+            let Some(width) = self.doc.layer(id).map(|l| l.props(format).stroke_width) else {
+                continue;
+            };
+            self.run(Command::Set {
+                id,
+                value: Value::Stroke(color),
+            });
+            if width <= 0.0 {
+                self.run(Command::Set {
+                    id,
+                    value: Value::StrokeWidth(4.0),
+                });
+            }
+        }
+    }
+
+    /// Swaps the fill and line colours of the selection. Photos and gradient
+    /// fills are left alone.
+    pub fn swap_fill_and_line(&mut self) {
+        let format = self.active;
+        let mut commands = Vec::new();
+        for &id in &self.selection {
+            let Some(layer) = self.doc.layer(id) else {
+                continue;
+            };
+            let props = layer.props(format);
+            if layer.locked
+                || layer.kind == LayerKind::Image
+                || props.fill_style != FillStyle::Solid
+            {
+                continue;
+            }
+            let [r, g, b, _] = props.stroke;
+            // A line of no width is no line: it swaps in as "no fill".
+            let fill = if props.stroke_width > 0.0 {
+                props.stroke
+            } else {
+                [r, g, b, 0]
+            };
+            let width = match (props.fill[3] > 0, props.stroke_width > 0.0) {
+                (false, _) => 0.0,
+                (true, true) => props.stroke_width,
+                (true, false) => 4.0,
+            };
+            for value in [
+                Value::Fill(fill),
+                Value::Stroke(props.fill),
+                Value::StrokeWidth(width),
+            ] {
+                commands.push(Command::Set { id, value });
+            }
+        }
+        if !commands.is_empty() {
+            self.run_step(commands);
+        }
+    }
+
     /// Clips the selection (see `Command::SetClipped`) or releases it.
     pub fn set_clipped(&mut self, clipped: bool) {
         let ids = self.selection.clone();
@@ -533,7 +646,7 @@ impl Editor {
         self.add_layer(LayerKind::Path, rect, props)
     }
 
-    /// Turns the selected rectangles and ellipses into editable paths.
+    /// Turns the selected rectangles, ellipses and text into editable paths.
     pub fn convert_selected_to_path(&mut self) {
         let shapes: Vec<_> = self
             .selection
@@ -541,16 +654,32 @@ impl Editor {
             .copied()
             .filter(|id| {
                 self.doc.layer(*id).is_some_and(|l| {
-                    !l.locked && matches!(l.kind, LayerKind::Rect | LayerKind::Ellipse)
+                    !l.locked
+                        && matches!(
+                            l.kind,
+                            LayerKind::Rect | LayerKind::Ellipse | LayerKind::Text
+                        )
                 })
             })
             .map(|id| Command::ConvertToPath { id })
             .collect();
         if shapes.is_empty() {
-            self.say("Only rectangles and ellipses can become paths.");
-        } else {
-            self.run_step(shapes);
+            self.say("Only shapes and text can become paths.");
+            return;
         }
+        let words = self.has_text_selected();
+        self.run_step(shapes);
+        if words {
+            self.say("The text is now shapes, in every format. Undo to edit the words.");
+        }
+    }
+
+    pub fn has_text_selected(&self) -> bool {
+        self.selection.iter().any(|id| {
+            self.doc
+                .layer(*id)
+                .is_some_and(|l| l.kind == LayerKind::Text)
+        })
     }
 
     /// Whether the selection is something the pathfinder accepts.
@@ -882,7 +1011,7 @@ impl Editor {
         }]);
     }
 
-    fn note_shared_only(&mut self, what: &str) {
+    pub(crate) fn note_shared_only(&mut self, what: &str) {
         if self.scope == Scope::Format {
             self.say(format!("{what} is always shared by all formats."));
         }
@@ -973,6 +1102,7 @@ impl Editor {
         self.path = path;
         self.name = None;
         self.selection.clear();
+        self.entered = None;
         self.history = History::default();
         self.pending = None;
         self.scope = Scope::All;
@@ -1276,6 +1406,30 @@ mod tests {
         assert_eq!(look(&e).stroke_width, source.stroke_width);
         e.undo();
         assert_eq!(look(&e).fill, [255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn colours_in_use_are_listed_and_swapped() {
+        let mut e = editor();
+        let props = Props {
+            fill: [10, 20, 30, 255],
+            ..Props::default()
+        };
+        let id = e
+            .add_layer(LayerKind::Rect, Rect::new(0.0, 0.0, 50.0, 50.0), props)
+            .unwrap();
+        let colors = e.design_colors();
+        assert!(colors.contains(&[10, 20, 30, 255]));
+        assert!(colors.contains(&[255, 255, 255, 255]));
+
+        e.selection = vec![id];
+        e.swap_fill_and_line();
+        let now = e.doc.layer(id).unwrap().props(e.active);
+        assert_eq!((now.fill[3], now.stroke), (0, [10, 20, 30, 255]));
+        assert_eq!(now.stroke_width, 4.0);
+        e.swap_fill_and_line();
+        let back = e.doc.layer(id).unwrap().props(e.active);
+        assert_eq!((back.fill, back.stroke_width), ([10, 20, 30, 255], 0.0));
     }
 
     #[test]

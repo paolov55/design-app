@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 use crate::adapt::{Laid, adapt, layout, unit};
 use crate::asset::{Asset, AssetRef};
 use crate::geom::{Rect, wrap_degrees};
+use crate::groups::{Group, GroupId};
+use crate::guides::{Grid, Guide};
 use crate::props::{FillStyle, Overrides, Prop, Props, Rgba, Value};
 
 pub type FormatId = u64;
@@ -96,6 +98,9 @@ pub struct Layer {
     /// by all formats, like the stacking order.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clipped: bool,
+    /// The innermost group the layer is in; see `groups`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<GroupId>,
     pub shared: Props,
     /// The format that new formats adapt this layer from.
     pub home: FormatId,
@@ -125,6 +130,8 @@ pub struct Clip {
     pub layers: Vec<Layer>,
     pub assets: Vec<AssetRef>,
     pub formats: Vec<Format>,
+    /// The groups the layers are in, and whether all of each was copied.
+    pub groups: Vec<(Group, bool)>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -135,6 +142,12 @@ pub struct Document {
     pub layers: Vec<Layer>,
     #[serde(default, deserialize_with = "crate::asset::decode_all")]
     pub assets: Vec<AssetRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<Group>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guides: Vec<Guide>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<Grid>,
     next_id: u64,
 }
 
@@ -145,6 +158,9 @@ impl Default for Document {
             background: [255, 255, 255, 255],
             layers: Vec::new(),
             assets: Vec::new(),
+            groups: Vec::new(),
+            guides: Vec::new(),
+            grid: None,
             next_id: 1,
         }
     }
@@ -276,6 +292,7 @@ impl Document {
             return;
         }
         self.formats.retain(|f| f.id != id);
+        self.guides.retain(|g| g.format != Some(id));
         let fallback = self.formats[0].id;
         for layer in &mut self.layers {
             layer.placements.remove(&id);
@@ -452,6 +469,7 @@ impl Document {
             kind,
             locked: false,
             clipped: false,
+            group: None,
             shared: props,
             home,
             placements,
@@ -474,10 +492,12 @@ impl Document {
             .iter()
             .map(|a| (a.0.id, self.adopt_asset(&a.0)))
             .collect();
+        let groups = self.adopt_groups(&clip.groups);
         let mut ids = Vec::new();
         for source in &clip.layers {
             let mut layer = source.clone();
             layer.id = self.take_id();
+            layer.group = layer.group.and_then(|g| groups.get(&g).copied().flatten());
             let remap = |a: &mut Option<u64>| {
                 if let Some(id) = a {
                     *id = assets.get(id).copied().unwrap_or(*id);
@@ -554,10 +574,24 @@ impl Document {
             .filter(|a| used(a.0.id))
             .cloned()
             .collect();
+        let chains: Vec<GroupId> = layers
+            .iter()
+            .flat_map(|l| self.group_chain(l.group))
+            .collect();
+        let groups = self
+            .groups
+            .iter()
+            .filter(|g| chains.contains(&g.id))
+            .map(|g| {
+                let whole = self.group_members(g.id).iter().all(|m| ids.contains(m));
+                (g.clone(), whole)
+            })
+            .collect();
         Clip {
             layers,
             assets,
             formats: self.formats.clone(),
+            groups,
         }
     }
 
@@ -584,6 +618,7 @@ impl Document {
                 layer.placements.insert(new, p);
             }
         }
+        self.copy_guides(id, new);
         Some(new)
     }
 
@@ -640,24 +675,6 @@ impl Document {
         // Content left without its mask shows again rather than take a new one.
         self.release_masked_by(ids);
         self.layers.retain(|l| !ids.contains(&l.id));
-    }
-
-    /// Moves the given layers one step, or all the way, up or down the stack.
-    pub fn reorder(&mut self, ids: &[LayerId], up: bool, all_the_way: bool) {
-        let selected = |l: &Layer| ids.contains(&l.id);
-        if all_the_way {
-            // Stable sort keeps the relative order inside each group.
-            self.layers.sort_by_key(|l| selected(l) == up);
-            return;
-        }
-        let n = self.layers.len();
-        for step in 1..n {
-            let i = if up { n - 1 - step } else { step };
-            let j = if up { i + 1 } else { i - 1 };
-            if selected(&self.layers[i]) && !selected(&self.layers[j]) {
-                self.layers.swap(i, j);
-            }
-        }
     }
 
     /// Moves a layer to a given position in the stack.

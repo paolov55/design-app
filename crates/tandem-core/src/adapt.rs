@@ -45,7 +45,7 @@ thread_local! {
 
 struct Shaper;
 
-fn with_text<T>(f: impl FnOnce(&mut TextEngine) -> T) -> T {
+pub(crate) fn with_text<T>(f: impl FnOnce(&mut TextEngine) -> T) -> T {
     SHAPER.with(|s| f(s.borrow_mut().get_or_insert_with(TextEngine::new)))
 }
 
