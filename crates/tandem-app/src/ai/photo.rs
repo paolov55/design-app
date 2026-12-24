@@ -4,14 +4,49 @@
 use std::sync::Arc;
 
 use ai_bridge::model::PhotoPatch;
-use tandem_core::raster_tools::{Adjustment, Filter, Framing, Op, Rect, Step, suggest_focus};
+use serde_json::{Map, Value as Json};
+use tandem_core::raster_tools::{
+    Adjustment, Filter, Framing, Kind, Op, Rect, Step, Tool, catalog, create_step, suggest_focus,
+};
 use tandem_core::{Asset, Command, LayerId, Props, photo};
 
-use crate::image_edits::{black_and_white, panel_step, sharpen, straighten_of};
+use crate::image_edits::{black_and_white, panel_step, settings, sharpen, straighten_of};
+
+/// The app's adjustments and filters whose settings are all plain values.
+pub fn filter_tools() -> Vec<Tool> {
+    catalog()
+        .into_iter()
+        .filter(|t| {
+            matches!(t.op, "adjust" | "filter") && t.params.iter().all(|p| p.kind != Kind::Data)
+        })
+        .collect()
+}
 
 /// The adjustments and filters to add, change or remove on a picture that
 /// currently has `props`.
-pub fn edits(id: LayerId, props: &Props, patch: &PhotoPatch) -> Vec<Command> {
+pub fn edits(id: LayerId, props: &Props, patch: &PhotoPatch) -> Result<Vec<Command>, String> {
+    // The tools that the named values drive; `filters` may not set them as well.
+    let named = [
+        ("exposure", patch.exposure.is_some()),
+        (
+            "brightness_contrast",
+            patch.brightness.is_some() || patch.contrast.is_some(),
+        ),
+        (
+            "vibrance",
+            patch.saturation.is_some() || patch.vibrance.is_some(),
+        ),
+        (
+            "temperature",
+            patch.temperature.is_some() || patch.tint.is_some(),
+        ),
+        ("hue_saturation", patch.hue.is_some()),
+        ("black_and_white", patch.black_and_white.is_some()),
+        ("invert", patch.invert.is_some()),
+        ("sharpen", patch.sharpen.is_some()),
+        ("gaussian_blur", patch.blur.is_some()),
+        ("vignette", patch.vignette.is_some()),
+    ];
     let mut commands = Vec::new();
     if patch.reset {
         commands.extend(
@@ -186,7 +221,32 @@ pub fn edits(id: LayerId, props: &Props, patch: &PhotoPatch) -> Vec<Command> {
         };
         set(Op::Filter(op), amount == 0.0);
     }
-    commands
+    for (name, given) in &patch.filters {
+        let tool = filter_tools()
+            .into_iter()
+            .find(|t| t.id == name)
+            .ok_or_else(|| format!("There is no filter {name:?}; list_app_commands lists them."))?;
+        if named.contains(&(tool.id, true)) {
+            return Err(format!("Set {name:?} once, not in two ways."));
+        }
+        // Any step of the tool finds the one the picture already has.
+        let blank = create_step(tool.id, &Json::Null)?;
+        let Some(given) = given else {
+            set(blank.op, true);
+            continue;
+        };
+        // What is not given stays as it is.
+        let mut all: Map<String, Json> = existing(&blank.op)
+            .and_then(|step| settings(&step.op))
+            .into_iter()
+            .flat_map(|(_, current)| current)
+            .filter(|(_, value)| !value.is_null())
+            .map(|(param, value)| (param.name.to_string(), value))
+            .collect();
+        all.extend(given.clone());
+        set(create_step(tool.id, &all.into())?.op, false);
+    }
+    Ok(commands)
 }
 
 /// The crop, angle and mirroring asked for, if they differ from `props`.

@@ -41,6 +41,8 @@ pub struct AiHistory {
     redo: Vec<String>,
     /// The editor revision right after the AI's last operation.
     revision: u64,
+    /// How often the person's own changes have cleared the names.
+    resets: u64,
 }
 
 impl AiHistory {
@@ -49,7 +51,28 @@ impl AiHistory {
             self.undo.clear();
             self.redo.clear();
             self.revision = editor.revision;
+            self.resets += 1;
         }
+    }
+
+    /// How many AI steps are on top of the history, and how often that count
+    /// has started again.
+    pub(super) fn position(&mut self, editor: &Editor) -> (usize, u64) {
+        self.sync(editor);
+        (self.undo.len(), self.resets)
+    }
+
+    /// Takes back up to `steps` of the AI's own steps.
+    pub(super) fn undo_last(&mut self, editor: &mut Editor, steps: usize) {
+        self.sync(editor);
+        for _ in 0..steps {
+            let Some(label) = self.undo.pop() else {
+                break;
+            };
+            editor.undo();
+            self.redo.push(label);
+        }
+        self.revision = editor.revision;
     }
 }
 
@@ -629,7 +652,7 @@ impl Batch<'_> {
                 .ok_or(format!("Layer {id} has no picture."))?
                 .clone();
             let commands = match prop {
-                Prop::Edits => photo::edits(id, &props, patch),
+                Prop::Edits => photo::edits(id, &props, patch)?,
                 Prop::Framing => photo::framing(&props, &asset, patch)
                     .map(|framing| Command::Set {
                         id,
@@ -999,6 +1022,7 @@ impl DesignHost for EditorHost<'_> {
                     add_image, replace_image and paste are not sent this way.",
             "command": tandem_core::command::schema(),
             "export_settings": schemars::schema_for!(ExportOptions).to_value(),
+            "photo_filters": photo::filter_tools(),
         }))
     }
 
@@ -1451,6 +1475,88 @@ mod tests {
         host.apply(&[adjust(id, S::All, None, reset)], "AI: reset")
             .unwrap();
         assert!(editor.doc.layer(id).unwrap().props(feed).edits.is_empty());
+    }
+
+    #[test]
+    fn one_undo_takes_back_everything_a_request_changed() {
+        use super::super::review::{Baseline, Review};
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let feed = editor.doc.formats[0].id;
+        let mut rest = Rest::default();
+        let from = Baseline::take(&editor, &mut history);
+        let mut host = rest.host(&mut editor, &mut history);
+        let id = host
+            .apply(&[headline(feed)], "AI: add")
+            .unwrap()
+            .created_layers[0];
+        host.apply(&[fill(id, S::All, None, "#336699")], "AI: colour")
+            .unwrap();
+        let review = Review::new(&mut editor, &mut history, from).unwrap();
+        assert!(review.is_current(&editor));
+        review.undo(&mut editor, &mut history);
+        assert!(editor.doc.layers.is_empty());
+        // The assistant can still bring its steps back.
+        let mut host = rest.host(&mut editor, &mut history);
+        host.redo().unwrap();
+        assert_eq!(editor.doc.layers.len(), 1);
+
+        // Nothing to review when nothing changed, or when the person joined in.
+        let from = Baseline::take(&editor, &mut history);
+        assert!(Review::new(&mut editor, &mut history, from).is_none());
+        let from = Baseline::take(&editor, &mut history);
+        let mut host = rest.host(&mut editor, &mut history);
+        host.apply(&[headline(feed)], "AI: add").unwrap();
+        editor.undo();
+        assert!(Review::new(&mut editor, &mut history, from).is_none());
+    }
+
+    #[test]
+    fn any_filter_in_the_apps_list_can_be_set_and_removed() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let feed = editor.doc.formats[0].id;
+        let id = editor.add_image("photo.png", png(8, 8), None).unwrap();
+        let mut rest = Rest::default();
+        let filters = |value: serde_json::Value| PhotoPatch {
+            filters: serde_json::from_value(value).unwrap(),
+            ..PhotoPatch::default()
+        };
+        let apply = |rest: &mut Rest, editor: &mut Editor, history: &mut AiHistory, patch| {
+            rest.host(editor, history)
+                .apply(&[adjust(id, S::All, None, patch)], "AI: filter")
+                .map(|_| serde_json::to_string(&editor.doc.layer(id).unwrap().props(feed).edits))
+        };
+        let mut run = |patch| apply(&mut rest, &mut editor, &mut history, patch);
+
+        let listed = photo::filter_tools();
+        for tool in &listed {
+            let on = filters(json!({ (tool.id): {} }));
+            assert!(run(on).is_ok(), "{}", tool.id);
+            run(filters(json!({ (tool.id): null }))).unwrap().unwrap();
+        }
+        assert!(listed.iter().any(|t| t.id == "pixelate"));
+        run(filters(json!({"motion_blur": {"angle": 30}})))
+            .unwrap()
+            .unwrap();
+        let steps = run(filters(json!({"motion_blur": {"distance": 80}})))
+            .unwrap()
+            .unwrap();
+        assert!(
+            steps.contains("\"angle\":30.0,\"distance\":80.0"),
+            "{steps}"
+        );
+        for wrong in [
+            json!({"sparkle": {}}),
+            json!({"motion_blur": {"distance": 1e9}}),
+        ] {
+            assert!(run(filters(wrong)).is_err());
+        }
+        let both = PhotoPatch {
+            blur: Some(2.0),
+            ..filters(json!({"gaussian_blur": {"radius": 3}}))
+        };
+        assert!(run(both).is_err());
     }
 
     fn app(format: FormatId, command: serde_json::Value) -> EditCommand {
