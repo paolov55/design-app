@@ -332,6 +332,10 @@ impl TandemApp {
         }
         let pressed = |k: Key| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k));
         let shift = ctx.input(|i| i.modifiers.shift);
+        // Before R, which ignores an extra Shift.
+        if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::R)) {
+            self.editor.tool = Tool::Rotate;
+        }
         if pressed(Key::P) {
             self.editor.tool = if shift { Tool::Pencil } else { Tool::Pen };
         }

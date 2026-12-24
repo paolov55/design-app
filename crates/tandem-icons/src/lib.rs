@@ -114,6 +114,7 @@ icons! {
     ResetShared => "reset-shared",
     ResizeFormat => "resize-format",
     Rotation => "rotation",
+    Rotate => "rotate",
     SafeZones => "safe-zones",
     SelectArea => "select-area",
     Save => "save",
