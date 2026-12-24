@@ -3,6 +3,7 @@
 use eframe::egui::{
     self, Align2, Color32, FontId, Rect, Shape, Stroke, StrokeKind, TextureOptions, pos2, vec2,
 };
+use tandem_core::photo;
 use tandem_core::presets::story_safe_area;
 use tandem_core::render::render;
 use tandem_core::{FormatId, Scope};
@@ -41,7 +42,8 @@ impl Canvas {
             }
             let (tx, ty) = (origin.x - x0, origin.y - y0);
             let key = (
-                editor.revision,
+                // Also redrawn when a picture finishes in the background.
+                editor.revision.wrapping_add(photo::generation() << 32),
                 w,
                 h,
                 tx.to_bits(),
@@ -54,13 +56,16 @@ impl Canvas {
                     continue;
                 };
                 let view = tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, tx, ty);
-                render(
-                    &editor.doc,
-                    format,
-                    &mut editor.text,
-                    &mut pixmap.as_mut(),
-                    view,
-                );
+                // A slow filter must not hold up the window.
+                photo::deferred(|| {
+                    render(
+                        &editor.doc,
+                        format,
+                        &mut editor.text,
+                        &mut pixmap.as_mut(),
+                        view,
+                    )
+                });
                 let image = egui::ColorImage::from_rgba_premultiplied(
                     [w as usize, h as usize],
                     pixmap.data(),
