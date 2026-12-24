@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use cosmic_text::{
     Align, Attrs, Buffer, CacheKeyFlags, Color, Command, Family, FeatureTag, FontFeatures,
-    FontSystem, Metrics, Shaping, Style, SwashCache, Weight, fontdb,
+    FontSystem, LayoutGlyph, Metrics, Shaping, Style, SwashCache, Weight, fontdb,
 };
-use tiny_skia::{Path, PathBuilder};
+use tiny_skia::{Path, PathBuilder, PathSegment, Point};
 
 use vector_tools::effects::warp_within;
 
@@ -253,7 +253,8 @@ impl TextEngine {
                 add_outline(&mut path, commands, x, y);
             }
         }
-        let path = path.finish()?;
+        let bars = self.bars(&buffer, props);
+        let path = with_bars(path.finish(), bars.iter().map(|b| &b.1))?;
         if !props.is_warped() {
             return Some(path);
         }
@@ -293,9 +294,13 @@ impl TextEngine {
                 add_outline(&mut groups[i].1, commands, x, y);
             }
         }
+        let bars = self.bars(&buffer, props);
         let groups: Vec<_> = groups
             .into_iter()
-            .filter_map(|(colour, path)| Some((colour, path.finish()?)))
+            .filter_map(|(colour, path)| {
+                let own = bars.iter().filter(|b| b.0 == colour).map(|b| &b.1);
+                Some((colour, with_bars(path.finish(), own)?))
+            })
             .collect();
         if !props.is_warped() {
             return groups;
@@ -306,6 +311,74 @@ impl TextEngine {
             .into_iter()
             .filter_map(|(colour, path)| Some((colour, warped(&path, props.warp, bounds)?)))
             .collect()
+    }
+
+    /// The underlines and strikethroughs of laid out text, each with the
+    /// colour of the words it belongs to. A line of type is marked from its
+    /// first visible letter to its last, placed as that letter's font asks.
+    fn bars(&mut self, buffer: &Buffer, props: &Props) -> Vec<(Option<Rgba>, Bar)> {
+        let marks = marks(props);
+        let mut bars = Vec::new();
+        if marks.iter().all(|m| *m == (false, false)) {
+            return bars;
+        }
+        for run in buffer.layout_runs() {
+            let visible = |g: &LayoutGlyph| {
+                run.text
+                    .get(g.start..g.end)
+                    .is_some_and(|t| !t.trim().is_empty())
+            };
+            let first = run.glyphs.iter().position(visible);
+            let last = run.glyphs.iter().rposition(visible);
+            let (Some(first), Some(last)) = (first, last) else {
+                continue;
+            };
+            let glyphs = &run.glyphs[first..=last];
+            let (size, id, weight) = (
+                glyphs[0].font_size,
+                glyphs[0].font_id,
+                glyphs[0].font_weight,
+            );
+            let font = self.fonts.get_font(id, weight);
+            let metrics = font.as_ref().map(|f| f.metrics());
+            let scale = metrics.map_or(0.0, |m| size / f32::from(m.units_per_em.max(1)));
+            let under = metrics
+                .and_then(|m| m.underline)
+                .map(|d| (d.offset, d.thickness));
+            let through = metrics
+                .and_then(|m| m.strikeout)
+                .map(|d| (d.offset, d.thickness));
+            for (through, line, fallback) in [(false, under, -0.1), (true, through, 0.3)] {
+                // The offset is from the baseline up to the top of the line.
+                let (offset, height) = line
+                    .filter(|(_, thickness)| *thickness > 0.0)
+                    .map_or((fallback * size, size / 16.0), |(offset, thickness)| {
+                        (offset * scale, thickness * scale)
+                    });
+                let wanted = |g: &LayoutGlyph| {
+                    let (under, struck) = marks.get(g.metadata).copied().unwrap_or_default();
+                    if through { struck } else { under }
+                };
+                let alike = |a: &LayoutGlyph, b: &LayoutGlyph| {
+                    wanted(a) == wanted(b) && a.color_opt == b.color_opt
+                };
+                for words in glyphs.chunk_by(alike).filter(|w| wanted(&w[0])) {
+                    let left = words.iter().map(|g| g.x).fold(f32::INFINITY, f32::min);
+                    let right = words.iter().map(|g| g.x + g.w);
+                    let width = right.fold(f32::NEG_INFINITY, f32::max) - left;
+                    if width > 0.0 {
+                        let bar = Bar {
+                            x: left,
+                            top: run.line_y - offset,
+                            width,
+                            height: height.max(1.0),
+                        };
+                        bars.push((words[0].color_opt.map(rgba), bar));
+                    }
+                }
+            }
+        }
+        bars
     }
 
     fn path_bounds(&self, groups: &[(Option<Rgba>, Path)]) -> tiny_skia::Rect {
@@ -338,6 +411,101 @@ fn warped(path: &Path, style: WarpStyle, bounds: tiny_skia::Rect) -> Option<Path
     crate::render::skia_path(&warp_within(&straight, shape, f64::from(bend), area))
 }
 
+/// Whether each segment of the text, as `layout` numbers them, is underlined
+/// and struck through.
+fn marks(props: &Props) -> Vec<(bool, bool)> {
+    let mut marks: Vec<_> = runs::segments(&props.runs, &props.text)
+        .into_iter()
+        .map(|(_, style)| {
+            (
+                style.underline.unwrap_or(props.underline),
+                style.strikethrough.unwrap_or(props.strikethrough),
+            )
+        })
+        .collect();
+    if marks.is_empty() {
+        marks.push((props.underline, props.strikethrough));
+    }
+    marks
+}
+
+/// The letters with their lines, which are wound like them so that where the
+/// two cross stays filled.
+fn with_bars<'a>(letters: Option<Path>, bars: impl Iterator<Item = &'a Bar>) -> Option<Path> {
+    let mut bars = bars.peekable();
+    if bars.peek().is_none() {
+        return letters;
+    }
+    let backwards = letters.as_ref().is_some_and(|p| turning(p) < 0.0);
+    let mut path = PathBuilder::new();
+    if let Some(letters) = letters {
+        path.push_path(&letters);
+    }
+    bars.for_each(|bar| bar.add_to(&mut path, backwards));
+    path.finish()
+}
+
+/// An underline or strikethrough.
+struct Bar {
+    x: f32,
+    top: f32,
+    width: f32,
+    height: f32,
+}
+
+impl Bar {
+    /// Points along the long sides, so that warped text bends its lines too.
+    fn add_to(&self, path: &mut PathBuilder, backwards: bool) {
+        let steps = (self.width / (self.height * 4.0).max(4.0))
+            .ceil()
+            .clamp(1.0, 64.0);
+        let at = |i: f32| self.x + self.width * i / steps;
+        let bottom = self.top + self.height;
+        let along = (0..=steps as u32).map(|i| (at(i as f32), self.top));
+        let back = (0..=steps as u32).rev().map(|i| (at(i as f32), bottom));
+        let mut points: Vec<_> = along.chain(back).collect();
+        if backwards {
+            points.reverse();
+        }
+        let mut points = points.into_iter();
+        if let Some((x, y)) = points.next() {
+            path.move_to(x, y);
+            points.for_each(|(x, y)| path.line_to(x, y));
+            path.close();
+        }
+    }
+}
+
+/// Which way a path's contours mostly run: the sign of the area they enclose,
+/// taken through their control points.
+fn turning(path: &Path) -> f32 {
+    let mut area = 0.0;
+    let (mut start, mut at) = (Point::zero(), Point::zero());
+    let cross = |a: Point, b: Point| a.x * b.y - b.x * a.y;
+    for segment in path.segments() {
+        match segment {
+            PathSegment::MoveTo(p) => (start, at) = (p, p),
+            PathSegment::LineTo(p) => {
+                area += cross(at, p);
+                at = p;
+            }
+            PathSegment::QuadTo(c, p) => {
+                area += cross(at, c) + cross(c, p);
+                at = p;
+            }
+            PathSegment::CubicTo(a, b, p) => {
+                area += cross(at, a) + cross(a, b) + cross(b, p);
+                at = p;
+            }
+            PathSegment::Close => {
+                area += cross(at, start);
+                at = start;
+            }
+        }
+    }
+    area
+}
+
 /// Adds a glyph outline with its origin at `x`, `y`.
 fn add_outline(path: &mut PathBuilder, commands: &[Command], x: f32, y: f32) {
     // Font outlines point up, the canvas points down.
@@ -363,6 +531,89 @@ impl Default for TextEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lines_run_under_and_through_the_letters_and_fill_where_they_cross() {
+        let mut engine = TextEngine::bundled_only();
+        // Poppins outlines and Anton's wind the same way or not; both must fill.
+        for family in ["Poppins", "Inter", "Anton"] {
+            let props = Props {
+                text: "I   I    ".into(),
+                font_family: family.into(),
+                ..Props::default()
+            };
+            let mut ink = |underline, strikethrough| {
+                let props = Props {
+                    underline,
+                    strikethrough,
+                    ..props.clone()
+                };
+                let path = engine.path(&props, 100.0, 4000.0).expect("outlines");
+                let mut pixels = tiny_skia::Pixmap::new(400, 200).unwrap();
+                let paint = tiny_skia::Paint::default();
+                pixels.fill_path(
+                    &path,
+                    &paint,
+                    tiny_skia::FillRule::Winding,
+                    tiny_skia::Transform::identity(),
+                    None,
+                );
+                let inked = pixels.pixels().iter().filter(|p| p.alpha() > 127).count();
+                (path.bounds(), inked)
+            };
+            let (plain, letters) = ink(false, false);
+            let (under, underlined) = ink(true, false);
+            let (through, struck) = ink(false, true);
+            assert!(under.bottom() > plain.bottom() + 3.0, "{family}");
+            // The line stops with the letters, not with the spaces after them.
+            assert!(under.right() < plain.right() + 10.0, "{family}");
+            assert!(underlined > letters + 200, "{family}");
+            // Across the letters nothing is lost, and the gaps are filled.
+            assert_eq!(through.bottom(), plain.bottom(), "{family}");
+            assert!(struck > letters + 100, "{family}: {struck} {letters}");
+        }
+    }
+
+    #[test]
+    fn lines_can_mark_single_words_in_their_own_colour() {
+        let mut engine = TextEngine::bundled_only();
+        let red = [200, 0, 0, 255];
+        let props = Props {
+            text: "de 99 por 49".into(),
+            runs: vec![crate::StyleRun {
+                start: 0,
+                end: 5,
+                strikethrough: Some(true),
+                fill: Some(red),
+                ..Default::default()
+            }],
+            ..Props::default()
+        };
+        let plain = Props {
+            runs: vec![crate::StyleRun {
+                strikethrough: None,
+                ..props.runs[0].clone()
+            }],
+            ..props.clone()
+        };
+        let mut widths = |props: &Props| {
+            let groups = engine.coloured_paths(props, 100.0, 4000.0);
+            let width = |colour| {
+                let group = groups.iter().find(|g| g.0 == colour).expect("a colour");
+                group.1.bounds()
+            };
+            (width(Some(red)), width(None))
+        };
+        let (old, new) = widths(&props);
+        let (old_plain, new_plain) = widths(&plain);
+        // The line runs across the first two words only.
+        assert_eq!(new, new_plain);
+        assert!(old.width() >= old_plain.width());
+        assert!(old.right() < new.left());
+        let pieces = engine.pieces(&props, 100.0, 4000.0);
+        let struck: Vec<_> = pieces.iter().map(|p| p.strikethrough).collect();
+        assert_eq!(struck, [true, false]);
+    }
 
     #[test]
     fn a_font_without_bold_or_italic_stays_itself() {

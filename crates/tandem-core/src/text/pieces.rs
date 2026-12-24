@@ -10,7 +10,7 @@ use crate::props::{Props, Rgba};
 /// Names one font face. Only meaningful to the engine that returned it.
 pub type FontId = fontdb::ID;
 
-/// A stretch of one line that uses a single font and colour.
+/// A stretch of one line that uses a single font, colour and lines.
 #[derive(Clone)]
 pub struct TextPiece {
     pub text: String,
@@ -27,6 +27,8 @@ pub struct TextPiece {
     pub fake_italic: bool,
     /// The colour of a word that has its own; the others follow the layer.
     pub color: Option<Rgba>,
+    pub underline: bool,
+    pub strikethrough: bool,
     /// The glyph shapes, for variable fonts, whose weight a plain copy of the
     /// font file would not carry.
     pub outline: Option<Path>,
@@ -90,10 +92,12 @@ impl TextEngine {
     /// font size in pixels and `width` the width of the box.
     pub fn pieces(&mut self, props: &Props, size: f32, width: f32) -> Vec<TextPiece> {
         let buffer = self.layout(props, size, width);
+        let marks = super::marks(props);
+        let marked = |g: &LayoutGlyph| marks.get(g.metadata).copied().unwrap_or_default();
         let mut pieces = Vec::new();
         for run in buffer.layout_runs() {
             let alike = |a: &LayoutGlyph, b: &LayoutGlyph| {
-                a.font_id == b.font_id && a.color_opt == b.color_opt
+                a.font_id == b.font_id && a.color_opt == b.color_opt && marked(a) == marked(b)
             };
             for glyphs in run.glyphs.chunk_by(alike) {
                 // Right-to-left glyphs come in visual order, so take the extremes.
@@ -148,13 +152,17 @@ impl TextEngine {
                     font: first.font_id,
                     fake_italic: first.cache_key_flags.contains(CacheKeyFlags::FAKE_ITALIC),
                     color: first.color_opt.map(super::rgba),
+                    underline: marked(first).0,
+                    strikethrough: marked(first).1,
                     outline: outline.finish(),
                 });
             }
         }
         // Warped letters no longer sit on lines of type, so they go out as
-        // one shape for each colour.
-        if props.is_warped()
+        // one shape for each colour. So do letters sent as outlines when lines
+        // cross them.
+        let lined = pieces.iter().any(|p| p.underline || p.strikethrough);
+        if (props.is_warped() || (lined && pieces.iter().any(|p| p.outline.is_some())))
             && let Some(mut whole) = pieces.first().cloned()
         {
             whole.text = props.text.clone();

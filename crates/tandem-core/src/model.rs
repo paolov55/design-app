@@ -1178,7 +1178,7 @@ fn with_aspect(r: Rect, like: Rect) -> Rect {
 
 /// Keeps the styles on single words right as `value` is about to be set:
 /// they move with their words when the text changes, and give way when the
-/// whole layer is made bold, italic or another colour.
+/// whole layer is made bold, italic, lined or another colour.
 fn keep_runs(layer: &mut Layer, format: FormatId, scope: Scope, value: &Value) {
     let shared = layer.shared.clone();
     let Some(here) = layer
@@ -1199,6 +1199,8 @@ fn keep_runs(layer: &mut Layer, format: FormatId, scope: Scope, value: &Value) {
     let clear: fn(&mut CharStyle) = match value {
         Value::Bold(_) => |s| s.bold = None,
         Value::Italic(_) => |s| s.italic = None,
+        Value::Underline(_) => |s| s.underline = None,
+        Value::Strikethrough(_) => |s| s.strikethrough = None,
         Value::Fill(_) => |s| s.fill = None,
         Value::Text(new) => {
             match scope {

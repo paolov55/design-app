@@ -7,14 +7,15 @@ use tandem_core::{
 };
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Transform};
 
-pub const FORMATS: [(&str, u32, u32); 4] = [
+pub const FORMATS: [(&str, u32, u32); 5] = [
+    ("Feed", 1080, 1350),
     ("Story", 1080, 1920),
     ("Square", 1080, 1080),
     ("Wide", 1920, 1080),
     ("Link", 1200, 628),
 ];
 
-pub const NAMES: [&str; 10] = [
+pub const NAMES: [&str; 15] = [
     "sale",
     "event",
     "carousel",
@@ -25,6 +26,11 @@ pub const NAMES: [&str; 10] = [
     "collage",
     "portuguese",
     "numbers",
+    "story sale",
+    "story photo",
+    "wide event",
+    "wide banner",
+    "wide features",
 ];
 
 const W: f32 = 1080.0;
@@ -86,9 +92,14 @@ pub struct Card {
 
 impl Card {
     fn new(background: [u8; 4]) -> Card {
+        Card::sized(background, "Feed", W as u32, H as u32)
+    }
+
+    /// A card designed in the format given.
+    fn sized(background: [u8; 4], format: &str, width: u32, height: u32) -> Card {
         let mut doc = Document::default();
         doc.background = background;
-        let feed = doc.add_format("Feed", W as u32, H as u32);
+        let feed = doc.add_format(format, width, height);
         Card { doc, feed }
     }
 
@@ -693,6 +704,220 @@ pub fn card(name: &str) -> Card {
                 false,
             );
         }
+        "story sale" => {
+            c = Card::sized([46, 32, 26, 255], "Story", 1080, 1920);
+            c.picture("Logo", logo(), [432.0, 300.0, 216.0, 60.0], 0.0);
+            c.text(
+                "Kicker",
+                "THIS WEEK ONLY",
+                [90.0, 430.0, 900.0],
+                38.0,
+                GOLD,
+                Center,
+                true,
+            );
+            c.text(
+                "Headline",
+                "2 for 1",
+                [90.0, 490.0, 900.0],
+                180.0,
+                WHITE,
+                Center,
+                true,
+            );
+            c.picture(
+                "Product",
+                scene(900, 600),
+                [90.0, 730.0, 900.0, 600.0],
+                32.0,
+            );
+            c.text(
+                "Body",
+                "All pastries from the counter, every morning until eleven.",
+                [140.0, 1370.0, 800.0],
+                40.0,
+                WHITE,
+                Center,
+                false,
+            );
+            c.shape("Button", Box, [340.0, 1500.0, 400.0, 100.0], GOLD, 50.0);
+            c.text(
+                "Button label",
+                "See the menu",
+                [340.0, 1524.0, 400.0],
+                36.0,
+                INK,
+                Center,
+                true,
+            );
+        }
+        "story photo" => {
+            c = Card::sized([0, 0, 0, 255], "Story", 1080, 1920);
+            c.picture("Photo", scene(1080, 1920), [0.0, 0.0, 1080.0, 1920.0], 0.0);
+            c.text(
+                "Handle",
+                "@studio.nimbus",
+                [70.0, 300.0, 500.0],
+                36.0,
+                WHITE,
+                Left,
+                true,
+            );
+            c.shape("Card", Box, [60.0, 1120.0, 960.0, 420.0], WHITE, 32.0);
+            c.text(
+                "Kicker",
+                "NEW EXHIBITION",
+                [120.0, 1170.0, 840.0],
+                32.0,
+                RED,
+                Left,
+                true,
+            );
+            c.text(
+                "Title",
+                "Light and paper",
+                [120.0, 1230.0, 840.0],
+                84.0,
+                INK,
+                Left,
+                true,
+            );
+            c.text(
+                "Body",
+                "Forty works by six artists, open every day from ten to six.",
+                [120.0, 1360.0, 840.0],
+                38.0,
+                INK,
+                Left,
+                false,
+            );
+        }
+        "wide event" => {
+            c = Card::sized([20, 30, 48, 255], "Wide", 1920, 1080);
+            c.picture("Photo", scene(900, 1080), [1040.0, 0.0, 880.0, 1080.0], 0.0);
+            c.picture("Logo", logo(), [110.0, 90.0, 216.0, 60.0], 0.0);
+            c.text(
+                "Kicker",
+                "LIVE SESSION",
+                [110.0, 270.0, 800.0],
+                36.0,
+                GOLD,
+                Left,
+                true,
+            );
+            c.text(
+                "Title",
+                "Designing for every screen at once",
+                [110.0, 340.0, 820.0],
+                96.0,
+                WHITE,
+                Left,
+                true,
+            );
+            c.text(
+                "When",
+                "Wednesday 14:00",
+                [110.0, 660.0, 800.0],
+                44.0,
+                WHITE,
+                Left,
+                false,
+            );
+            c.shape("Button", Box, [110.0, 800.0, 380.0, 100.0], GOLD, 12.0);
+            c.text(
+                "Button label",
+                "Save a seat",
+                [110.0, 824.0, 380.0],
+                38.0,
+                INK,
+                Center,
+                true,
+            );
+        }
+        "wide banner" => {
+            c = Card::sized([245, 240, 232, 255], "Wide", 1920, 1080);
+            c.picture("Logo", logo(), [90.0, 80.0, 216.0, 60.0], 0.0);
+            c.shape("Logo back", Box, [70.0, 70.0, 260.0, 80.0], INK, 16.0);
+            c.doc.layers.swap(0, 1);
+            c.text(
+                "Title",
+                "Fresh bread, delivered",
+                [260.0, 330.0, 1400.0],
+                110.0,
+                INK,
+                Center,
+                true,
+            );
+            c.text(
+                "Subtitle",
+                "Baked at five, at your door by eight",
+                [260.0, 520.0, 1400.0],
+                48.0,
+                INK,
+                Center,
+                false,
+            );
+            c.shape("Button", Box, [760.0, 680.0, 400.0, 100.0], RED, 50.0);
+            c.text(
+                "Button label",
+                "Order today",
+                [760.0, 704.0, 400.0],
+                38.0,
+                WHITE,
+                Center,
+                true,
+            );
+            c.text(
+                "Fine print",
+                "Free delivery within 5 km",
+                [260.0, 970.0, 1400.0],
+                28.0,
+                INK,
+                Center,
+                false,
+            );
+        }
+        "wide features" => {
+            c = Card::sized([250, 250, 250, 255], "Wide", 1920, 1080);
+            c.text(
+                "Title",
+                "What you get",
+                [120.0, 390.0, 800.0],
+                96.0,
+                INK,
+                Left,
+                true,
+            );
+            c.text(
+                "Subtitle",
+                "In every plan",
+                [120.0, 530.0, 800.0],
+                44.0,
+                RED,
+                Left,
+                false,
+            );
+            let items = ["Unlimited projects", "Shared libraries", "Priority support"];
+            for (i, item) in items.iter().enumerate() {
+                let y = 270.0 + 220.0 * i as f32;
+                c.shape(
+                    &format!("Dot {i}"),
+                    Ellipse,
+                    [1000.0, y, 90.0, 90.0],
+                    RED,
+                    0.0,
+                );
+                c.text(
+                    &format!("Item {i}"),
+                    item,
+                    [1130.0, y + 16.0, 700.0],
+                    48.0,
+                    INK,
+                    Left,
+                    false,
+                );
+            }
+        }
         _ => {
             c = Card::new([250, 247, 240, 255]);
             c.text(
@@ -757,8 +982,10 @@ pub fn card(name: &str) -> Card {
 /// The card with every format added after it was designed.
 pub fn adapted(name: &str) -> (Card, Vec<FormatId>) {
     let mut c = card(name);
+    let own = c.doc.format(c.feed).expect("source").name.clone();
     let ids = FORMATS
         .iter()
+        .filter(|f| f.0 != own)
         .map(|&(n, w, h)| c.doc.add_format(n, w, h))
         .collect();
     (c, ids)
@@ -793,10 +1020,10 @@ fn share(a: Rect, b: Rect) -> f32 {
 }
 
 /// A small round or square thing that words can sit beside.
-fn is_figure(layer: &Layer, r: Rect) -> bool {
+fn is_figure(layer: &Layer, r: Rect, source: (f32, f32)) -> bool {
     layer.kind != LayerKind::Text
         && layer.name != "Logo"
-        && r.w * r.h <= 0.12 * W * H
+        && r.w * r.h <= 0.12 * source.0 * source.1
         && r.w <= 1.5 * r.h
         && r.h <= 1.5 * r.w
 }
@@ -806,9 +1033,9 @@ fn level(text: Rect, figure: Rect) -> bool {
     middle >= figure.y && middle <= figure.bottom()
 }
 
-fn beside(text: Rect, figure: Rect) -> bool {
+fn beside(text: Rect, figure: Rect, width: f32) -> bool {
     let gap = (text.x - figure.right()).max(figure.x - text.right());
-    level(text, figure) && (-1.0..=0.08 * W).contains(&gap)
+    level(text, figure) && (-1.0..=0.08 * width).contains(&gap)
 }
 
 /// What a designer would have to fix in `format`, in words.
@@ -821,6 +1048,9 @@ pub fn problems(
     let mut out = Vec::new();
     let f = doc.format(format).expect("format");
     let (w, h) = (f.width as f32, f.height as f32);
+    // The size the card was designed at.
+    let source = doc.format(feed).expect("source").size();
+    let (sw, sh) = source;
     let safe = safe_insets(&f.name, f.width, f.height);
     let layers: Vec<_> = doc
         .layers
@@ -876,7 +1106,7 @@ pub fn problems(
                 && other.kind == LayerKind::Text
                 && l.props(feed).align == Left
                 && other.props(feed).align == Left
-                && (was[i].x - was[j].x).abs() < 0.01 * W
+                && (was[i].x - was[j].x).abs() < 0.01 * sw
                 && (0.015 * w..0.25 * w).contains(&(r.x - now[j].x).abs())
             {
                 out.push(format!("out of line: {name} and {}", other.name));
@@ -911,7 +1141,7 @@ pub fn problems(
                         .max(b.y - a.bottom())
                         .max(a.y - b.bottom())
                 };
-                if gutter(was[i], was[j]) <= 0.02 * W && gutter(r, now[j]) > 0.035 * w.min(h) {
+                if gutter(was[i], was[j]) <= 0.02 * sw && gutter(r, now[j]) > 0.035 * w.min(h) {
                     out.push(format!("collage torn: {name} and {}", other.name));
                 }
                 let area = |a: Rect| a.w * a.h;
@@ -923,7 +1153,7 @@ pub fn problems(
         }
         // Words that sat beside a picture or badge stay beside it.
         for (j, figure) in layers.iter().enumerate() {
-            if words && is_figure(figure, was[j]) && beside(was[i], was[j]) {
+            if words && is_figure(figure, was[j], source) && beside(was[i], was[j], sw) {
                 let gap = |t: Rect, f: Rect| (t.x - f.right()).max(f.x - t.right()) / f.h;
                 if !level(r, now[j]) || gap(r, now[j]) > gap(was[i], was[j]) + 0.6 {
                     out.push(format!("pulled apart: {name} and {}", figure.name));
@@ -938,7 +1168,7 @@ pub fn problems(
             }
         }
         // A one-line headline does not break.
-        let heading = l.props(feed).font_size >= 0.08 * W;
+        let heading = l.props(feed).font_size >= 0.08 * sw;
         if words
             && heading
             && was[i].h < l.props(feed).font_size
@@ -968,10 +1198,10 @@ pub fn problems(
                 out.push(format!("overlap: {name} and {}", other.name));
             }
             // Words keep clear of the sides of a panel they sit on.
-            let panel = matches!(other.kind, LayerKind::Rect) && was[j].h >= 0.3 * H;
+            let panel = matches!(other.kind, LayerKind::Rect) && was[j].h >= 0.3 * sh;
             if words
                 && panel
-                && (was[i].x - was[j].x).min(was[j].right() - was[i].right()) >= 0.02 * W
+                && (was[i].x - was[j].x).min(was[j].right() - was[i].right()) >= 0.02 * sw
                 && overlap(was[i], was[j]) >= 0.99 * was[i].w * was[i].h
                 && (r.x - now[j].x).min(now[j].right() - r.right()) < 0.01 * w.min(h)
             {
@@ -988,7 +1218,7 @@ pub fn problems(
             }
             // Words that sat inside a box stay inside it.
             let boxed = matches!(other.kind, LayerKind::Rect | LayerKind::Ellipse)
-                && was[j].w * was[j].h < 0.5 * W * H;
+                && was[j].w * was[j].h < 0.5 * sw * sh;
             if words
                 && boxed
                 && overlap(was[i], was[j]) >= 0.99 * was[i].w * was[i].h

@@ -73,13 +73,21 @@ impl TandemApp {
             // Bold for text, and otherwise Illustrator's Paste in Back.
             if key(command, Key::B) {
                 if self.canvas.is_editing_text() || self.text_is_selected() {
-                    self.toggle_style(true);
+                    self.toggle_style(Value::Bold);
                 } else {
                     actions.push(Action::PasteBack);
                 }
             }
             if key(command, Key::I) {
-                self.toggle_style(false);
+                self.toggle_style(Value::Italic);
+            }
+            // Photoshop's keys for the two lines.
+            if key(command_shift, Key::U) {
+                self.toggle_style(Value::Underline);
+            }
+            // Shift and / reach some keyboards as a question mark.
+            if key(command_shift, Key::Slash) || key(command_shift, Key::Questionmark) {
+                self.toggle_style(Value::Strikethrough);
             }
         }
 
@@ -168,6 +176,9 @@ impl TandemApp {
                 (command, Key::Semicolon, Action::ToggleGuides),
                 (command, Key::Quote, Action::ToggleGrid),
                 (none, Key::Tab, Action::TogglePanels),
+                // Before plain Delete, which would match with Alt held too.
+                (Modifiers::ALT, Key::Delete, Action::FillSelection),
+                (Modifiers::ALT, Key::Backspace, Action::FillSelection),
                 (none, Key::Delete, Action::Clear),
                 (none, Key::Backspace, Action::Clear),
             ] {
@@ -290,7 +301,8 @@ impl TandemApp {
         self.editor.add_layer(LayerKind::Text, rect, props);
     }
 
-    pub(super) fn toggle_style(&mut self, bold: bool) {
+    /// Turns an on or off style of the selected text the other way.
+    pub(super) fn toggle_style(&mut self, style: fn(bool) -> Value) {
         let format = self.editor.active;
         let Some(props) = self
             .editor
@@ -302,11 +314,8 @@ impl TandemApp {
             return;
         };
         let props = self.editor.shown_style(props);
-        self.editor.set_selected(if bold {
-            Value::Bold(!props.bold)
-        } else {
-            Value::Italic(!props.italic)
-        });
+        let on = props.get(style(false).prop()) == style(true);
+        self.editor.set_selected(style(!on));
         self.editor.commit();
     }
 
@@ -333,6 +342,10 @@ impl TandemApp {
         // Before I, which ignores an extra Shift.
         if shift && pressed(Key::I) {
             self.editor.tool = Tool::Measure;
+        }
+        // Before K, which ignores an extra Shift.
+        if shift && pressed(Key::K) {
+            self.editor.tool = Tool::Scissors;
         }
         if shift && pressed(Key::M) {
             self.editor.tool = Tool::ShapeBuilder;

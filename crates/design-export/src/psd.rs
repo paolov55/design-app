@@ -455,11 +455,18 @@ pub fn to_psd(image: &LayeredImage, settings: &PsdSettings) -> Result<Psd, Expor
     for source in &image.layers {
         let text = match &source.text {
             Some(text) if settings.editable_text => {
-                // The text color has to match the converted pixels.
-                let [r, g, b] = text.color;
-                let color = target.convert_rgba(Raster::from_rgba8(1, 1, vec![r, g, b, 255])?)?;
-                let color = [color.data()[0], color.data()[1], color.data()[2]];
-                Some(psd_text::type_tool(text, color))
+                // The text colors have to match the converted pixels.
+                let convert = |[r, g, b]: [u8; 3]| -> Result<[u8; 3], ExportError> {
+                    let pixel = Raster::from_rgba8(1, 1, vec![r, g, b, 255])?;
+                    let pixel = target.convert_rgba(pixel)?;
+                    Ok([pixel.data()[0], pixel.data()[1], pixel.data()[2]])
+                };
+                let mut text = text.clone();
+                text.color = convert(text.color)?;
+                for span in &mut text.spans {
+                    span.color = convert(span.color)?;
+                }
+                Some(psd_text::type_tool(&text))
             }
             _ => None,
         };
