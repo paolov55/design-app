@@ -956,10 +956,14 @@ fn solve(ctx: &Ctx<'_>, region: &Region<'_>, slots: &mut [Option<Slot>]) -> bool
     let (src, dst) = (region.src, region.dst);
     // Text may grow past the canvas factor when its own region has the room.
     let used_height = (src.h - covered(&region.removed, src.y, src.bottom())).max(1.0);
-    let max_scale = (dst.w / src.w)
-        .min(dst.h / used_height)
-        .min(1.6 * ctx.base)
-        .max(ctx.base);
+    // A banner's window is wide and short: text rewraps and gaps close long
+    // before the source's proportions say so, so only the fit holds it back.
+    let room = if ctx.windowed {
+        2.0 * ctx.base
+    } else {
+        (dst.w / src.w).min(dst.h / used_height).min(1.6 * ctx.base)
+    };
+    let max_scale = room.max(ctx.base);
     let source_rows = rows(blocks);
     let fits = |p: &Plan| {
         let widest = p.sizes.iter().map(|z| z.w).fold(0.0, f32::max);

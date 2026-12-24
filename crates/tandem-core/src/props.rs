@@ -445,6 +445,9 @@ properties! {
     /// A line through each line of the text, as on an old price. Not drawn on
     /// text along a path.
     Strikethrough => strikethrough: bool,
+    /// The saved text style the text follows, by its id; 0 is none. Set it
+    /// with `apply_text_style`, which also gives the text the style's look.
+    TextStyle => text_style: u64,
     Align => align: TextAlign,
     LineHeight => line_height: f32,
     Tracking => tracking: f32,
@@ -513,6 +516,7 @@ impl Default for Props {
             italic: false,
             underline: false,
             strikethrough: false,
+            text_style: 0,
             align: TextAlign::Left,
             line_height: 1.2,
             tracking: 0.0,

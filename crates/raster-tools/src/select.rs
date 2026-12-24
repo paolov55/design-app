@@ -171,7 +171,8 @@ pub fn magic_wand(image: &Image, x: u32, y: u32, tolerance: u8, contiguous: bool
 /// Quick Selection: the colours under `seeds`, followed as far as they stay joined to
 /// them. A colour is taken when it is within `tolerance` (0..255, per channel) of one of
 /// the colours that make up most of the seeds, so a few stray pixels of another colour
-/// under the brush do not let it in.
+/// under the brush do not let it in. A colour that fills much of the picture's rim and
+/// little of the seeds is taken for the backdrop's and left out.
 pub fn quick(image: &Image, seeds: &Mask, tolerance: u8) -> Mask {
     // Colours are sorted into cubes four levels wide.
     const SIDE: usize = 64;
@@ -192,6 +193,7 @@ pub fn quick(image: &Image, seeds: &Mask, tolerance: u8) -> Mask {
             stack.push(i);
         }
     }
+    let backdrop = backdrop(image, seeds);
     // The commonest colours, up to nearly all of what was painted.
     let mut colours: Vec<[u64; 4]> = counts.into_iter().filter(|c| c[0] > 0).collect();
     colours.sort_unstable_by(|a, b| b.cmp(a));
@@ -221,7 +223,7 @@ pub fn quick(image: &Image, seeds: &Mask, tolerance: u8) -> Mask {
     }
     let matches = |i: usize| {
         let p = &image.data[i * 4..i * 4 + 4];
-        p[3] > 0 && taken[bin(p)]
+        p[3] > 0 && taken[bin(p)] && !backdrop[coarse(p)]
     };
     stack.retain(|&i| matches(i));
     for &i in &stack {
@@ -249,6 +251,41 @@ pub fn quick(image: &Image, seeds: &Mask, tolerance: u8) -> Mask {
         }
     }
     m
+}
+
+/// One of 4096 broad colours.
+fn coarse(p: &[u8]) -> usize {
+    (p[0] as usize / 16) * 256 + (p[1] as usize / 16) * 16 + p[2] as usize / 16
+}
+
+/// The broad colours that belong to what lies behind a subject: common round the edge of
+/// the picture, much more so than under `seeds`.
+fn backdrop(image: &Image, seeds: &Mask) -> Vec<bool> {
+    let (w, h) = (image.width as usize, image.height as usize);
+    let rim = (w.min(h) / 100).max(1);
+    let (mut around, mut painted) = (vec![0u32; 4096], vec![0u32; 4096]);
+    let (mut round, mut under) = (0u32, 0u32);
+    for (i, (p, &seed)) in image.data.chunks_exact(4).zip(&seeds.data).enumerate() {
+        let (x, y) = (i % w, i / w);
+        if x < rim || y < rim || x + rim >= w || y + rim >= h {
+            around[coarse(p)] += 1;
+            round += 1;
+        }
+        if seed >= 128 && p[3] > 0 {
+            painted[coarse(p)] += 1;
+            under += 1;
+        }
+    }
+    around
+        .into_iter()
+        .zip(painted)
+        .map(|(a, p)| {
+            let a = a as f32 / round.max(1) as f32;
+            let p = p as f32 / under.max(1) as f32;
+            // A colour that is much of what was painted was meant.
+            a > 0.05 && p < 0.1 && a > 3.0 * p
+        })
+        .collect()
 }
 
 /// Fills gaps up to twice `gap` pixels wide in a hard-edged selection, then widens it

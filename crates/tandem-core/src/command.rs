@@ -361,6 +361,36 @@ pub enum Command {
     DeleteSwatch {
         id: u64,
     },
+    /// Saves the font, size, spacing and colour of a text layer as a text style
+    /// of the design and returns its id. The layer then follows the style. The
+    /// design's styles are in `text_styles`.
+    SaveTextStyle {
+        layer: LayerId,
+        #[serde(default)]
+        name: String,
+    },
+    /// Gives text layers the look of a style and makes them follow it. Style 0
+    /// lets go of the style and keeps the look.
+    ApplyTextStyle {
+        ids: Vec<LayerId>,
+        style: u64,
+    },
+    /// Renames a text style or changes its look: `from` takes the look of a text
+    /// layer, and `values` changes single ones, such as `[{"font_size": 80}]`.
+    /// Every layer that follows the style takes what changed, in every format.
+    SetTextStyle {
+        style: u64,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        from: Option<LayerId>,
+        #[serde(default)]
+        values: Vec<Value>,
+    },
+    /// Forgets a text style; layers that followed it keep their look.
+    DeleteTextStyle {
+        style: u64,
+    },
     /// Uses the font family `to` wherever text is set in `from`, in every
     /// format.
     ReplaceFont {
@@ -872,6 +902,28 @@ impl Command {
                 if !doc.delete_swatch(*id) {
                     return Err(format!("There is no saved colour {id}."));
                 }
+                Vec::new()
+            }
+            Command::SaveTextStyle { layer, name } => {
+                vec![doc.save_text_style(*layer, format, name)?]
+            }
+            Command::ApplyTextStyle { ids, style } => {
+                for id in ids {
+                    doc.apply_text_style(*id, *style, format, scope)?;
+                }
+                Vec::new()
+            }
+            Command::SetTextStyle {
+                style,
+                name,
+                from,
+                values,
+            } => {
+                doc.set_text_style(*style, name.as_deref(), *from, values, format)?;
+                Vec::new()
+            }
+            Command::DeleteTextStyle { style } => {
+                doc.delete_text_style(*style)?;
                 Vec::new()
             }
             Command::ReplaceFont { from, to } => {

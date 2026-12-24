@@ -26,7 +26,7 @@ fn hex([r, g, b, _]: Rgba) -> String {
     format!("#{r:02X}{g:02X}{b:02X}")
 }
 
-fn cleaned(name: &str) -> String {
+pub(crate) fn cleaned(name: &str) -> String {
     let name: String = name.trim().chars().take(MAX_NAME_CHARS).collect();
     name.trim_end().to_string()
 }

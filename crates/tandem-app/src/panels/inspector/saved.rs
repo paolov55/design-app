@@ -1,7 +1,7 @@
-//! Colours saved by name in the design.
+//! Colours and text styles saved by name in the design.
 
 use eframe::egui::{self, Align, Layout, RichText};
-use tandem_core::{Command, Rgba, Swatch};
+use tandem_core::{Command, LayerId, LayerKind, Props, Rgba, Swatch, TextStyle};
 
 use super::{heading, swatches};
 use crate::editor::Editor;
@@ -34,6 +34,7 @@ pub(super) fn section(ui: &mut egui::Ui, editor: &mut Editor, state: &mut PanelS
             color,
         }]);
     }
+    style_list(ui, editor);
 }
 
 fn row(ui: &mut egui::Ui, editor: &mut Editor, state: &mut PanelState, swatch: &Swatch) {
@@ -51,29 +52,136 @@ fn row(ui: &mut egui::Ui, editor: &mut Editor, state: &mut PanelState, swatch: &
             {
                 editor.run_step([Command::DeleteSwatch { id: swatch.id }]);
             }
-            let id = ui.scope_id().with("name");
-            let mut name = ui
-                .data(|d| d.get_temp::<String>(id))
-                .unwrap_or_else(|| swatch.name.clone());
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut name)
-                    .id(id)
-                    .desired_width(ui.available_width()),
-            );
-            if response.has_focus() {
-                ui.data_mut(|d| d.insert_temp(id, name));
-            } else {
-                if response.lost_focus() && name != swatch.name {
-                    editor.run_step([Command::SetSwatch {
-                        id: swatch.id,
-                        name: Some(name),
-                        color: None,
-                    }]);
-                }
-                ui.data_mut(|d| d.remove::<String>(id));
+            if let Some(name) = name_field(ui, &swatch.name) {
+                editor.run_step([Command::SetSwatch {
+                    id: swatch.id,
+                    name: Some(name),
+                    color: None,
+                }]);
             }
         });
     });
+}
+
+/// A name to edit in place. Returns the new one once the person leaves it.
+fn name_field(ui: &mut egui::Ui, current: &str) -> Option<String> {
+    let id = ui.scope_id().with("name");
+    let mut name = ui
+        .data(|d| d.get_temp::<String>(id))
+        .unwrap_or_else(|| current.to_string());
+    let response = ui.add(
+        egui::TextEdit::singleline(&mut name)
+            .id(id)
+            .desired_width(ui.available_width()),
+    );
+    if response.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, name));
+        return None;
+    }
+    ui.data_mut(|d| d.remove::<String>(id));
+    (response.lost_focus() && name != current).then_some(name)
+}
+
+/// The text styles of the design, to rename or forget.
+fn style_list(ui: &mut egui::Ui, editor: &mut Editor) {
+    let styles: Vec<TextStyle> = editor.doc.text_styles.clone();
+    if styles.is_empty() {
+        return;
+    }
+    ui.add_space(8.0);
+    heading(ui, "Text styles");
+    for style in styles {
+        ui.push_id(("style", style.id), |ui| {
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .small_button("✖")
+                        .on_hover_text("Forget this style. Text keeps its look.")
+                        .clicked()
+                    {
+                        editor.run_step([Command::DeleteTextStyle { style: style.id }]);
+                    }
+                    if let Some(name) = name_field(ui, &style.name) {
+                        editor.run_step([Command::SetTextStyle {
+                            style: style.id,
+                            name: Some(name),
+                            from: None,
+                            values: Vec::new(),
+                        }]);
+                    }
+                });
+            });
+            let about = format!("{} {}", style.font_family, style.font_size);
+            ui.label(RichText::new(about).small().color(theme::DIM));
+        });
+    }
+}
+
+/// The style the selected text follows: choose another, save its look as a new
+/// one, or bring the style and the text back together.
+pub(super) fn style_row(ui: &mut egui::Ui, editor: &mut Editor, layer: LayerId, props: &Props) {
+    ui.separator();
+    heading(ui, "Text style");
+    let current = editor.doc.text_style(props.text_style).cloned();
+    let changed = current.as_ref().is_some_and(|s| !s.matches(props));
+    let shown = match &current {
+        Some(s) if changed => format!("{} (changed)", s.name),
+        Some(s) => s.name.clone(),
+        None => "None".to_string(),
+    };
+    let mut chosen = None;
+    egui::ComboBox::from_id_salt("text style")
+        .selected_text(shown)
+        .width(ui.available_width() - 8.0)
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(current.is_none(), "None").clicked() {
+                chosen = Some(0);
+            }
+            for s in &editor.doc.text_styles {
+                if ui
+                    .selectable_label(s.id == props.text_style, &s.name)
+                    .clicked()
+                {
+                    chosen = Some(s.id);
+                }
+            }
+        });
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .button("Save as new")
+            .on_hover_text("Save this text's font, size, spacing and colour as a style")
+            .clicked()
+        {
+            editor.run_step([Command::SaveTextStyle {
+                layer,
+                name: String::new(),
+            }]);
+        }
+        let Some(style) = current.as_ref().filter(|_| changed) else {
+            return;
+        };
+        if ui
+            .button("Update style")
+            .on_hover_text("Give every text with this style the look of this one")
+            .clicked()
+        {
+            editor.run_step([Command::SetTextStyle {
+                style: style.id,
+                name: None,
+                from: Some(layer),
+                values: Vec::new(),
+            }]);
+        }
+        if ui.button("Reapply").clicked() {
+            chosen = Some(style.id);
+        }
+    });
+    if let Some(style) = chosen {
+        let ids = (editor.selection.iter().copied())
+            .filter(|&id| (editor.doc.layer(id)).is_some_and(|l| l.kind == LayerKind::Text))
+            .collect();
+        editor.run_step([Command::ApplyTextStyle { ids, style }]);
+    }
 }
 
 /// Every step of a drag in the picker starts over from where the drag began, so

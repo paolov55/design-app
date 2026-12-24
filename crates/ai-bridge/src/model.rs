@@ -460,6 +460,18 @@ pub struct SwatchInfo {
     pub color: Color,
 }
 
+/// A text style saved in the design. `apply_text_style` gives it to text.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TextStyleInfo {
+    pub id: u64,
+    pub name: String,
+    pub font_family: String,
+    /// Design units (pixels of a 1080 px wide format).
+    pub font_size: f32,
+    pub bold: bool,
+    pub color: Color,
+}
+
 /// The layout grid, in design units (pixels of a 1080 px wide format).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GridInfo {
@@ -490,6 +502,8 @@ pub struct Snapshot {
     pub grid: Option<GridInfo>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub swatches: Vec<SwatchInfo>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub text_styles: Vec<TextStyleInfo>,
     /// What the person wants this design work to keep to, in their words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brand_notes: Option<String>,
