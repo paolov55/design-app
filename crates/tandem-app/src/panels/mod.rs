@@ -3,7 +3,7 @@
 use eframe::egui::{self, Color32};
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
-use tandem_core::{FormatId, GroupId, LayerId, PathOp, Pattern, Scope};
+use tandem_core::{Document, FormatId, GroupId, LayerId, PathOp, Pattern, Rgba, Scope};
 
 use crate::canvas::Canvas;
 use crate::editor::Editor;
@@ -43,6 +43,8 @@ pub enum Action {
     PlaceImage,
     ReplaceImage,
     Image(ImageOp),
+    /// Add this filter of the catalog to the selected pictures.
+    Filter(&'static str),
     ExportAll,
     ExportFormat(FormatId),
     Quit,
@@ -74,7 +76,9 @@ pub enum Action {
     ClipMask,
     ReleaseMask,
     ToggleMask,
-    Flip { horizontal: bool },
+    Flip {
+        horizontal: bool,
+    },
     Distribute(Axis),
     ResetToShared,
     ApplyToAll,
@@ -107,6 +111,16 @@ pub struct PanelState {
     /// Groups shown closed in the layers panel.
     pub(super) collapsed: std::collections::HashSet<GroupId>,
     pub(super) font_filter: String,
+    /// The colour being changed everywhere, while its picker is open.
+    pub(super) recolour: Option<Recolour>,
+}
+
+pub(super) struct Recolour {
+    /// The swatches as they were listed, so that the row holds still.
+    pub(super) shown: Vec<Rgba>,
+    pub(super) index: usize,
+    /// The colour and design that the drag in progress started from.
+    pub(super) drag: Option<(Rgba, Box<Document>)>,
 }
 
 #[derive(Clone, Copy, PartialEq)]

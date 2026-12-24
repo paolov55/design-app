@@ -33,7 +33,7 @@ macro_rules! data {
 
 data! {
     #[derive(Copy, Eq)]
-    pub enum SourceFormat { Svg, Psd, Png, Jpeg, Gif, WebP, Tiff, Bmp }
+    pub enum SourceFormat { Svg, Psd, Pdf, Ai, Png, Jpeg, Gif, WebP, Tiff, Bmp }
 }
 
 data! {

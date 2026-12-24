@@ -11,6 +11,7 @@ use crate::editor::Editor;
 use host::{AiHistory, EditorHost};
 use shares::Shares;
 
+mod checks;
 mod guard;
 mod host;
 mod shares;

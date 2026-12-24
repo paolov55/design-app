@@ -218,17 +218,27 @@ fn with_opacity(c: Rgba, opacity: f32) -> Rgba {
     [c[0], c[1], c[2], a]
 }
 
-fn blend(blend: Blend) -> SceneBlend {
-    match blend {
+/// `None` for the modes that PDF and SVG do not have.
+fn blend(blend: Blend) -> Option<SceneBlend> {
+    Some(match blend {
         Blend::Normal => SceneBlend::Normal,
         Blend::Multiply => SceneBlend::Multiply,
         Blend::Screen => SceneBlend::Screen,
         Blend::Overlay => SceneBlend::Overlay,
         Blend::Darken => SceneBlend::Darken,
         Blend::Lighten => SceneBlend::Lighten,
+        Blend::ColorDodge => SceneBlend::ColorDodge,
+        Blend::ColorBurn => SceneBlend::ColorBurn,
+        Blend::HardLight => SceneBlend::HardLight,
         Blend::SoftLight => SceneBlend::SoftLight,
         Blend::Difference => SceneBlend::Difference,
-    }
+        Blend::Exclusion => SceneBlend::Exclusion,
+        Blend::Hue => SceneBlend::Hue,
+        Blend::Saturation => SceneBlend::Saturation,
+        Blend::Color => SceneBlend::Color,
+        Blend::Luminosity => SceneBlend::Luminosity,
+        _ => return None,
+    })
 }
 
 fn image_data(asset: &Asset) -> Option<ImageData> {
@@ -339,7 +349,16 @@ impl SceneBuilder {
                     }
                     node.transform = turn;
                 }
-                node.blend = blend(props.blend);
+                match blend(props.blend) {
+                    Some(mode) => node.blend = mode,
+                    None => self.note(
+                        &layer.name,
+                        &format!(
+                            "PDF and SVG have no {} blending, so it exports as Normal",
+                            props.blend.label()
+                        ),
+                    ),
+                }
                 scene.nodes.push(node);
             }
         }
@@ -653,7 +672,7 @@ impl SceneBuilder {
                     size: piece.size,
                     fill: paint.clone(),
                     stroke: stroke.clone(),
-                    letter_spacing: 0.0,
+                    letter_spacing: props.tracking / 1000.0 * piece.size,
                     underline: false,
                     strikethrough: false,
                 };

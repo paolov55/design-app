@@ -42,6 +42,10 @@ Select an image to crop it (**C**), rotate, flip, straighten and adjust its colo
 panel on the right or the Image menu. The picture itself is never changed. Every format crops
 the same picture to its own shape; **Position** chooses which part stays in view.
 
+The **Filter** menu blurs, sharpens, adds noise and more. Each filter stays in the panel's
+list, where its settings and strength can be changed or switched off later. Layers have all
+of Photoshop's blend modes.
+
 ## AI assistant
 
 **Ask AI** (top right) opens the assistant.
@@ -68,7 +72,7 @@ Each change made by the AI is one undo step.
 | `crates/layout-adapt` | Lays a design out in another format (no UI, no app types) |
 | `crates/design-export` | PNG, JPG, WebP, PDF and SVG export of every format at once |
 | `crates/raster-tools` | Photo editing: framing, adjustments, filters, masks, retouching, layer effects |
-| `crates/design-import` | Reads SVG, PSD and image files made in other software |
+| `crates/design-import` | Reads SVG, PSD, PDF, Illustrator and image files made in other software |
 | `crates/tandem-import` | Turns those files into Tandem designs, with artboards as formats |
 | `crates/ai-bridge` | AI access: local MCP server and in-app prompt (see its README) |
 | `assets/fonts` | Bundled fonts (Inter, Poppins, Anton, DM Serif Display; SIL Open Font License) |

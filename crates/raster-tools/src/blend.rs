@@ -201,6 +201,17 @@ pub fn blend_pixel(dst: &mut [u8], src: [u8; 4], mode: BlendMode, opacity: f32) 
     dst[3] = to_u8(oa * 255.0);
 }
 
+/// [`blend_pixel`] for the pixel at `(x, y)`, which Dissolve needs: it keeps pixels at random
+/// instead of making them translucent.
+#[inline]
+pub fn blend_at(dst: &mut [u8], src: [u8; 4], mode: BlendMode, opacity: f32, x: u32, y: u32) {
+    if mode != BlendMode::Dissolve {
+        blend_pixel(dst, src, mode, opacity);
+    } else if hash_noise(x, y, 0) < unit(opacity) * src[3] as f32 / 255.0 {
+        dst.copy_from_slice(&[src[0], src[1], src[2], 255]);
+    }
+}
+
 /// Draws `layer` over `base` with its top-left corner at `(x, y)`. `mask`, if given, is in
 /// layer coordinates.
 pub fn composite(
@@ -239,15 +250,7 @@ pub fn composite(
                     }
                     k *= m.get(lx, ly) as f32 / 255.0;
                 }
-                let src = layer.pixel(lx, ly);
-                if mode == BlendMode::Dissolve {
-                    // Dissolve keeps pixels at random instead of making them translucent.
-                    if hash_noise(bx as u32, by as u32, 0) < k * src[3] as f32 / 255.0 {
-                        dst.copy_from_slice(&[src[0], src[1], src[2], 255]);
-                    }
-                } else {
-                    blend_pixel(dst, src, mode, k);
-                }
+                blend_at(dst, layer.pixel(lx, ly), mode, k, bx as u32, by as u32);
             }
         });
 }

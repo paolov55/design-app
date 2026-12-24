@@ -112,13 +112,32 @@ pub enum TextAlign {
 pub enum BlendMode {
     #[default]
     Normal,
-    Multiply,
-    Screen,
-    Overlay,
+    Dissolve,
     Darken,
+    Multiply,
+    ColorBurn,
+    LinearBurn,
+    DarkerColor,
     Lighten,
+    Screen,
+    ColorDodge,
+    LinearDodge,
+    LighterColor,
+    Overlay,
     SoftLight,
+    HardLight,
+    VividLight,
+    LinearLight,
+    PinLight,
+    HardMix,
     Difference,
+    Exclusion,
+    Subtract,
+    Divide,
+    Hue,
+    Saturation,
+    Color,
+    Luminosity,
 }
 
 /// The shared style of a layer. `font_size`, `stroke_width` and `corner_radius` are
@@ -278,6 +297,16 @@ pub struct PlacementInfo {
     pub style_overrides: StylePatch,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_override: Option<String>,
+    /// What is wrong with the text here, such as running outside the format or
+    /// overlapping other text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupInfo {
+    pub id: u64,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -289,6 +318,9 @@ pub struct LayerInfo {
     pub style: Style,
     /// One entry per format the layer exists in.
     pub placements: Vec<PlacementInfo>,
+    /// The groups the layer is in, outermost first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<GroupInfo>,
     /// The picture shown by an image layer: an id from `pictures`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<u64>,

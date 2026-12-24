@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 base64 = "0.23"
 flate2 = "1"
+hayro-interpret = "0.10"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff", "bmp"] }
 roxmltree = "0.21"
 serde = { version = "1", features = ["derive"], optional = true }

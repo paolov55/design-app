@@ -409,6 +409,7 @@ impl Editor {
                     set(Value::Bold(look.bold));
                     set(Value::Italic(look.italic));
                     set(Value::LineHeight(look.line_height));
+                    set(Value::Tracking(look.tracking));
                 }
             } else if let Some(color) = color {
                 let props = layer.props(self.active);

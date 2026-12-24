@@ -277,19 +277,37 @@ fn simple_shape(layer: &di::Layer, shape: &di::Shape) -> Option<Simple> {
     })
 }
 
-fn blend(mode: di::BlendMode) -> Option<Blend> {
+fn blend(mode: di::BlendMode) -> Blend {
     use di::BlendMode as B;
-    Some(match mode {
+    match mode {
         B::Normal => Blend::Normal,
-        B::Multiply => Blend::Multiply,
-        B::Screen => Blend::Screen,
-        B::Overlay => Blend::Overlay,
+        B::Dissolve => Blend::Dissolve,
         B::Darken => Blend::Darken,
+        B::Multiply => Blend::Multiply,
+        B::ColorBurn => Blend::ColorBurn,
+        B::LinearBurn => Blend::LinearBurn,
+        B::DarkerColor => Blend::DarkerColor,
         B::Lighten => Blend::Lighten,
+        B::Screen => Blend::Screen,
+        B::ColorDodge => Blend::ColorDodge,
+        B::LinearDodge => Blend::LinearDodge,
+        B::LighterColor => Blend::LighterColor,
+        B::Overlay => Blend::Overlay,
         B::SoftLight => Blend::SoftLight,
+        B::HardLight => Blend::HardLight,
+        B::VividLight => Blend::VividLight,
+        B::LinearLight => Blend::LinearLight,
+        B::PinLight => Blend::PinLight,
+        B::HardMix => Blend::HardMix,
         B::Difference => Blend::Difference,
-        _ => return None,
-    })
+        B::Exclusion => Blend::Exclusion,
+        B::Subtract => Blend::Subtract,
+        B::Divide => Blend::Divide,
+        B::Hue => Blend::Hue,
+        B::Saturation => Blend::Saturation,
+        B::Color => Blend::Color,
+        B::Luminosity => Blend::Luminosity,
+    }
 }
 
 impl Converter<'_> {
@@ -410,13 +428,7 @@ impl Converter<'_> {
         } else {
             layer.blend_mode
         };
-        let blend = blend(own).unwrap_or_else(|| {
-            self.notes.add(
-                "Some blend modes are not in the app yet, so those layers use Normal",
-                &layer.name,
-            );
-            Blend::Normal
-        });
+        let blend = blend(own);
         Props {
             visible: inherited.visible && layer.visible,
             opacity: (inherited.opacity * layer.opacity).clamp(0.0, 1.0),

@@ -2,6 +2,7 @@
 
 use eframe::egui::{self, Align, Layout, RichText, vec2};
 use tandem_core::PathOp;
+use tandem_core::raster_tools::catalog;
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 
@@ -224,6 +225,17 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                     ("Remove all adjustments", ImageOp::ResetAdjustments),
                 ] {
                     act(ui, label, "", on, Action::Image(op));
+                }
+            });
+            ui.menu_button("Filter", |ui| {
+                let on = !editor.selected_images().is_empty();
+                let filters: Vec<_> = catalog().into_iter().filter(|t| t.op == "filter").collect();
+                for category in ["Blur", "Sharpen", "Noise", "Light", "Stylize"] {
+                    ui.menu_button(category, |ui| {
+                        for tool in filters.iter().filter(|t| t.category == category) {
+                            act(ui, tool.label, "", on, Action::Filter(tool.id));
+                        }
+                    });
                 }
             });
             ui.menu_button("View", |ui| {
