@@ -47,6 +47,15 @@ pub enum Command {
         rect: Rect,
         name: Option<String>,
     },
+    /// Shows the picture inside a shape: on a layer clipped to it that covers
+    /// it in every format. A shape that already holds a picture gets this one
+    /// in its place.
+    #[serde(skip)]
+    FillShape {
+        id: LayerId,
+        asset: Arc<Asset>,
+        name: Option<String>,
+    },
     /// Swaps the picture of an image layer.
     #[serde(skip)]
     ReplaceImage {
@@ -439,6 +448,36 @@ impl Command {
                     ..Props::default()
                 };
                 vec![add_layer(doc, target, LayerKind::Image, *rect, props, name)]
+            }
+            Command::FillShape { id, asset, name } => {
+                need(doc, *id)?;
+                let at = doc.layers.iter().position(|l| l.id == *id).unwrap_or(0);
+                let shape = &doc.layers[at];
+                if !matches!(
+                    shape.kind,
+                    LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path
+                ) || shape.clipped
+                {
+                    return Err("Pictures can only be placed into shapes.".into());
+                }
+                let holds = doc
+                    .layers
+                    .get(at + 1)
+                    .filter(|l| l.clipped && l.kind == LayerKind::Image && l.group == shape.group);
+                if let Some(held) = holds.map(|l| l.id) {
+                    let asset = doc.add_asset(Asset::clone(asset));
+                    doc.reset_framing(held, format, scope);
+                    doc.set_prop(held, format, scope, Value::Asset(Some(asset)));
+                    vec![held]
+                } else {
+                    let asset = doc.add_asset(Asset::clone(asset));
+                    let picture = doc.fill_shape(at, asset, name.clone());
+                    if scope == Scope::Format {
+                        doc.set_prop(picture, format, Scope::All, Value::Visible(false));
+                        doc.set_prop(picture, format, Scope::Format, Value::Visible(true));
+                    }
+                    vec![picture]
+                }
             }
             Command::ReplaceImage { id, asset } => {
                 need(doc, *id)?;

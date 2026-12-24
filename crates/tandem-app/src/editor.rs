@@ -1166,6 +1166,67 @@ impl Editor {
         }
     }
 
+    /// The selected layer, if a picture placed now would go into it: a single
+    /// unlocked shape that shows in the active format and, when `at` is given
+    /// (pixels of that format), has it inside its box.
+    pub fn frame_for(&self, at: Option<(f32, f32)>) -> Option<LayerId> {
+        let [id] = self.selection[..] else {
+            return None;
+        };
+        let layer = self.doc.layer(id)?;
+        let placed = layer.placements.get(&self.active)?;
+        let shape = matches!(
+            layer.kind,
+            LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path
+        );
+        if !shape || layer.clipped || layer.locked || !layer.props(self.active).visible {
+            return None;
+        }
+        if let Some((x, y)) = at {
+            // The point as the unturned box sees it.
+            let r = placed.rect;
+            let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+            let (sin, cos) = (-placed.rotation).to_radians().sin_cos();
+            let (dx, dy) = (x - cx, y - cy);
+            let (u, v) = (dx * cos - dy * sin, dx * sin + dy * cos);
+            if u.abs() > r.w / 2.0 || v.abs() > r.h / 2.0 {
+                return None;
+            }
+        }
+        Some(id)
+    }
+
+    /// Places an image inside a shape, which crops it in every format.
+    pub fn fill_frame(
+        &mut self,
+        frame: LayerId,
+        name: &str,
+        data: Vec<u8>,
+    ) -> Result<LayerId, String> {
+        let asset = Arc::new(Asset::decode(name, data)?);
+        let shape = self.doc.layer(frame).map(|l| l.name.clone());
+        let title = Path::new(name)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned());
+        self.commit();
+        let target = self.target();
+        let created = self.change(|doc, _| {
+            Command::FillShape {
+                id: frame,
+                asset,
+                name: title,
+            }
+            .apply(doc, target)
+        })?;
+        self.commit();
+        let id = *created.first().ok_or("The image was not added")?;
+        self.selection = vec![id];
+        if let Some(shape) = shape {
+            self.say(format!("Placed inside {shape}. Undo to take it out."));
+        }
+        Ok(id)
+    }
+
     /// Places an image in the active format, centred on `center` if given.
     pub fn add_image(
         &mut self,
@@ -1786,6 +1847,31 @@ mod tests {
         );
         // Every format has it.
         assert_eq!(layer.placements.len(), e.doc.formats.len());
+    }
+
+    #[test]
+    fn a_picture_placed_on_a_selected_shape_fills_it_in_every_format() {
+        let mut e = editor();
+        let shape = rect(&mut e);
+        e.selection = vec![shape];
+        let picture = || tiny_skia::Pixmap::new(4, 4).unwrap().encode_png().unwrap();
+        let frame = e.frame_for(None).unwrap();
+        let id = e.fill_frame(frame, "Photo.png", picture()).unwrap();
+        let (shape_layer, filled) = (e.doc.layer(shape).unwrap(), e.doc.layer(id).unwrap());
+        assert!(filled.clipped);
+        for f in &e.doc.formats {
+            assert_eq!(
+                filled.placements[&f.id].rect,
+                shape_layer.placements[&f.id].rect
+            );
+        }
+        // Placing again on the same shape swaps the picture.
+        e.selection = vec![shape];
+        assert_eq!(e.fill_frame(shape, "Other.png", picture()).unwrap(), id);
+        assert_eq!(e.doc.layers.len(), 2);
+        // Elsewhere than on the shape, a dropped picture stands on its own.
+        e.selection = vec![shape];
+        assert_eq!(e.frame_for(Some((-500.0, -500.0))), None);
     }
 
     fn editor() -> Editor {

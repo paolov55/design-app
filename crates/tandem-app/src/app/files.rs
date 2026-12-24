@@ -76,7 +76,7 @@ impl TandemApp {
         };
         if IMAGE_TYPES.contains(&extension(&path).as_str()) {
             let data = std::fs::read(&path).map_err(|e| e.to_string());
-            self.place_image(&file_name(&path), data, None);
+            self.place_image_or_fill(&file_name(&path), data, None);
         } else {
             self.import_picture(ctx, path, None);
         }
@@ -147,6 +147,26 @@ impl TandemApp {
         at: Option<(f32, f32)>,
     ) {
         let result = data.and_then(|data| self.editor.add_image(name, data, at));
+        self.placed(name, result);
+    }
+
+    /// Places an image inside the selected shape when there is one for it, and
+    /// on its own otherwise.
+    pub(super) fn place_image_or_fill(
+        &mut self,
+        name: &str,
+        data: Result<Vec<u8>, String>,
+        at: Option<(f32, f32)>,
+    ) {
+        let frame = self.editor.frame_for(at);
+        let result = data.and_then(|data| match frame {
+            Some(frame) => self.editor.fill_frame(frame, name, data),
+            None => self.editor.add_image(name, data, at),
+        });
+        self.placed(name, result);
+    }
+
+    fn placed(&mut self, name: &str, result: Result<tandem_core::LayerId, String>) {
         if let Err(error) = result {
             self.editor.say(format!("Could not place {name}: {error}"));
         }
@@ -191,7 +211,7 @@ impl TandemApp {
                 if let Some((format, ..)) = at {
                     self.editor.active = format;
                 }
-                self.place_image(&file_name(&path), file.bytes(), at.map(|a| (a.1, a.2)));
+                self.place_image_or_fill(&file_name(&path), file.bytes(), at.map(|a| (a.1, a.2)));
             } else if can_import(&path) {
                 // Onto an artboard places the file; anywhere else opens it.
                 match at {
