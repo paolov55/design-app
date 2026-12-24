@@ -257,6 +257,11 @@ fn artboards_become_separate_frames() {
 }
 
 fn type_block(text: &str, engine: &str) -> Vec<u8> {
+    warped_type_block(text, engine, None)
+}
+
+/// `warp` is a warp style, its bend in percent and its direction.
+fn warped_type_block(text: &str, engine: &str, warp: Option<(&str, f64, &str)>) -> Vec<u8> {
     let mut b = Out::default();
     b.u16(1);
     for v in [2.0, 0.0, 0.0, 2.0, 15.0, 40.0] {
@@ -265,7 +270,19 @@ fn type_block(text: &str, engine: &str) -> Vec<u8> {
     b.u16(50).u32(16).descriptor(2);
     b.id("Txt ").bytes(b"TEXT").unicode(text);
     b.id("EngineData").bytes(b"tdta").sized(engine.as_bytes());
-    b.u16(1).u32(16).descriptor(0).bytes(&[0; 16]);
+    b.u16(1).u32(16);
+    match warp {
+        Some((style, bend, direction)) => {
+            b.descriptor(3);
+            b.id("warpStyle").bytes(b"enum").id("warpStyle").id(style);
+            b.id("warpValue").bytes(b"doub").f64(bend);
+            b.id("warpRotate").bytes(b"enum").id("Ornt").id(direction);
+        }
+        None => {
+            b.descriptor(0);
+        }
+    }
+    b.bytes(&[0; 16]);
     b.0
 }
 
@@ -299,6 +316,31 @@ fn text_stays_editable() {
     assert!((first.style.letter_spacing - 2.4).abs() < 1e-9);
     assert_eq!(first.style.color, Some(Color::rgb(255, 0, 0)));
     assert_eq!(text.runs[1].style.weight, 400);
+}
+
+#[test]
+fn warped_text_keeps_the_bends_the_app_has() {
+    let warped = |style, direction| {
+        let mut t = layer("Headline");
+        let engine = "<< /EngineDict << >> >>";
+        let block = warped_type_block("Sale", engine, Some((style, -50.0, direction)));
+        t.blocks.push((b"TySh", block));
+        let doc = import(&psd(100, 100, &[t]));
+        let LayerKind::Text(text) = &doc.layers[0].kind else {
+            panic!("{:?}", doc.warnings)
+        };
+        let noted = doc.warnings.iter().any(|w| w.code == "psd.text-warp");
+        (text.warp.clone(), noted)
+    };
+    let flag = Warp {
+        shape: WarpShape::Flag,
+        bend: -0.5,
+    };
+    assert_eq!(warped("warpFlag", "Hrzn"), (Some(flag), false));
+    // Neither a fish nor a warp that runs down the text can be shown.
+    assert_eq!(warped("warpFish", "Hrzn"), (None, true));
+    assert_eq!(warped("warpFlag", "Vrtc"), (None, true));
+    assert_eq!(warped("warpNone", "Hrzn"), (None, false));
 }
 
 #[test]

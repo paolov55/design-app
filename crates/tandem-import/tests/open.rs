@@ -1,5 +1,6 @@
 use design_import::{ImportOptions, import_bytes};
 use tandem_core::render::render_format;
+use tandem_core::vector_tools::effects::Warp as AppWarp;
 use tandem_core::{Command, LayerKind, Scope, Target, TextEngine, Value};
 use tandem_import::{Opened, convert_document, convert_documents, flatten_document};
 
@@ -648,4 +649,41 @@ fn text_of_mixed_styles_becomes_a_layer_for_each() {
     assert!(rect(2).x > rect(1).x + 80.0, "{:?} {:?}", rect(1), rect(2));
     // Lines keep their own spacing: 1.2 times the size of each.
     assert!((rect(3).y - rect(2).y - 60.0).abs() < 1.0);
+}
+
+#[test]
+fn warped_text_is_bent_as_one_piece() {
+    use design_import::{LayerKind as Kind, TextRun, TextStyle, Warp, WarpShape};
+    let mut source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">
+            <text x="100" y="500" font-size="100">x</text>
+        </svg>"##,
+    );
+    let Kind::Text(text) = &mut source.layers[0].kind else {
+        panic!("not text");
+    };
+    // Two sizes would otherwise become two layers, each bent on its own.
+    text.content = "BIG sale".into();
+    text.runs = [(0, 4, 200.0), (4, 8, 100.0)]
+        .map(|(start, end, size)| TextRun {
+            start,
+            end,
+            style: TextStyle {
+                size,
+                ..TextStyle::default()
+            },
+        })
+        .into();
+    text.warp = Some(Warp {
+        shape: WarpShape::ArcUpper,
+        bend: 0.25,
+    });
+
+    let mut engine = TextEngine::bundled_only();
+    let doc = convert_document(&source, "x", &mut engine)
+        .unwrap()
+        .document;
+    assert_eq!(doc.layers.len(), 1);
+    let warp = doc.layers[0].props(doc.formats[0].id).warp;
+    assert_eq!((warp.shape, warp.bend), (AppWarp::ArcUpper, 0.25));
 }

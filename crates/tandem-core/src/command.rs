@@ -766,10 +766,7 @@ impl Command {
                 Vec::new()
             }
             Command::Paste { clip, offset } => doc.paste(clip, *offset),
-            Command::Duplicate { ids, offset } => {
-                let clip = doc.copy(ids);
-                doc.paste(&clip, *offset)
-            }
+            Command::Duplicate { ids, offset } => doc.duplicate_layers(ids, *offset),
             Command::ResetToShared { id } => {
                 need(doc, *id)?;
                 doc.reset_to_shared(*id, format);

@@ -620,6 +620,30 @@ data! {
         pub frame: TextFrame,
         /// Distance between baselines in local units. `None` means automatic.
         pub line_height: Option<f64>,
+        /// Letters bent as a whole, such as along an arch.
+        pub warp: Option<Warp>,
+    }
+}
+
+data! {
+    pub struct Warp {
+        pub shape: WarpShape,
+        /// From -1 to 1.
+        pub bend: f64,
+    }
+}
+
+data! {
+    #[derive(Copy, Eq)]
+    pub enum WarpShape {
+        Arc,
+        ArcLower,
+        ArcUpper,
+        Bulge,
+        Flag,
+        Wave,
+        Rise,
+        Squeeze,
     }
 }
 

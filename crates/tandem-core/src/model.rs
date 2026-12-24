@@ -603,6 +603,21 @@ impl Document {
         ids
     }
 
+    /// Copies layers and puts the copies right above the topmost original, as
+    /// design apps do, rather than on top of everything.
+    pub fn duplicate_layers(&mut self, ids: &[LayerId], offset: f32) -> Vec<LayerId> {
+        let clip = self.copy(ids);
+        let top = ids.iter().filter_map(|id| self.layer_index(*id)).max();
+        // What is clipped to the topmost original stays with it.
+        let at = top.map(|i| i + 1 + self.clipped_above(i));
+        let made = self.paste(&clip, offset);
+        if let Some(at) = at {
+            let copies = self.layers.split_off(self.layers.len() - made.len());
+            self.layers.splice(at..at, copies);
+        }
+        made
+    }
+
     /// Copies the given layers, bottom to top, with the images they use.
     pub fn copy(&self, ids: &[LayerId]) -> Clip {
         let layers: Vec<Layer> = self
