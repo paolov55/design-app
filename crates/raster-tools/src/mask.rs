@@ -42,6 +42,10 @@ pub enum MaskShape {
         color: [u8; 3],
         fuzziness: f32,
     },
+    /// All but a plain background; see [`select::not_background`].
+    NotBackground {
+        tolerance: u8,
+    },
     Luminosity {
         low: f32,
         high: f32,
@@ -139,6 +143,7 @@ impl MaskShape {
             MaskShape::ColorRange { color, fuzziness } => {
                 select::color_range(reference, *color, *fuzziness)
             }
+            MaskShape::NotBackground { tolerance } => select::not_background(reference, *tolerance),
             MaskShape::Luminosity {
                 low,
                 high,

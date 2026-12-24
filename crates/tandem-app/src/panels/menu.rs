@@ -372,6 +372,7 @@ pub fn menu_bar(
                     ("Black & White", ImageOp::BlackAndWhite),
                     ("Invert", ImageOp::Invert),
                     ("Remove all adjustments", ImageOp::ResetAdjustments),
+                    ("Remove background", ImageOp::RemoveBackground),
                 ] {
                     act(ui, label, "", on, Action::Image(op));
                 }

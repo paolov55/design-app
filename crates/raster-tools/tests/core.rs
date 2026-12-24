@@ -695,3 +695,20 @@ fn filter_spreading_into_transparency_does_not_blend_with_hidden_black() {
     let edge = out.pixel(8, 15);
     assert!(edge[3] > 0 && edge[0] > 150, "{edge:?}");
 }
+
+#[test]
+fn a_plain_background_goes_and_the_subject_stays() {
+    // Grey all round, with a red block that runs off the bottom edge.
+    let mut image = Image::filled(20, 20, [200, 200, 200, 255]);
+    for y in 8..20 {
+        for x in 6..14 {
+            let i = (y * 20 + x) * 4;
+            image.data[i..i + 4].copy_from_slice(&[200, 20, 20, 255]);
+        }
+    }
+    let mask = MaskSpec::new(MaskShape::NotBackground { tolerance: 30 }).render(&image, 1.0);
+    assert_eq!(mask.get(0, 0), 0);
+    assert_eq!(mask.get(2, 19), 0);
+    assert_eq!(mask.get(10, 10), 255);
+    assert_eq!(mask.get(10, 19), 255);
+}

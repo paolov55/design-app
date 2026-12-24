@@ -255,6 +255,13 @@ pub(super) fn image_section(
     {
         editor.focus_on_subject();
     }
+    if ui
+        .button("Remove background")
+        .on_hover_text("For a picture on a plain background. The mask below fine-tunes it.")
+        .clicked()
+    {
+        actions.push(Action::Image(ImageOp::RemoveBackground));
+    }
 
     ui.separator();
     subheading(ui, "Adjust", overridden(Prop::Edits));
@@ -504,6 +511,21 @@ fn selection_section(
             density: density / 100.0,
             ..mask.clone()
         });
+    }
+    let background = mask
+        .parts
+        .iter()
+        .position(|p| matches!(p.shape, MaskShape::NotBackground { .. }));
+    if let Some(index) = background
+        && let MaskShape::NotBackground { mut tolerance } = mask.parts[index].shape
+        && ui
+            .add(egui::Slider::new(&mut tolerance, 0..=128).text("Background range"))
+            .on_hover_text("Higher takes away more of what is close to the background's colour")
+            .changed()
+    {
+        let mut with = mask.clone();
+        with.parts[index].shape = MaskShape::NotBackground { tolerance };
+        changed = Some(with);
     }
     let mut invert = mask.invert;
     if ui.checkbox(&mut invert, "Invert mask").changed() {
