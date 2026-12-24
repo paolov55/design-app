@@ -87,10 +87,10 @@ in documents that are not RGB, smart object contents (pixels are kept), SVG
 filter effects other than shadows, SVG patterns other than a single image,
 shell, fish, fisheye, twist and vertical text warps, text on a path, animation.
 
-From PDF and AI: soft masks, gradient meshes, repeating patterns, gradients on
-text, comments and form fields, and invisible text are reported. Horizontally
-stretched text is shown unstretched. Fonts that are not in the file are matched
-by name.
+From PDF and AI: soft masks with a transfer curve or a light backdrop, gradient
+meshes, repeating patterns, gradients on text, comments and form fields, and
+invisible text are reported. Horizontally stretched text is shown unstretched.
+Fonts that are not in the file are matched by name.
 
 Known gaps: a text-on-path layer in a PSD is only detected by a heuristic; a
 PDF does not say where a paragraph starts and ends, so text is grouped by how

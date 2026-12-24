@@ -12,6 +12,7 @@ mod area;
 mod brush;
 mod corners;
 mod crop;
+mod free_distort;
 mod geometry;
 mod many;
 mod measure;
@@ -103,6 +104,8 @@ pub(super) enum Drag {
     ResizeMany(Box<many::ManyDrag>),
     /// Rounding the corners of a box by one of its dots.
     Corner(Box<corners::CornerDrag>),
+    /// Moving one corner of a shape on its own.
+    Distort(Box<free_distort::DistortDrag>),
     /// Stretching the Measure tool's line.
     Measure,
     Crop {

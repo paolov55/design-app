@@ -78,7 +78,15 @@ fn editable_text(
     let font = first.font;
     if pieces
         .iter()
-        .any(|p| p.font != font || p.fake_italic || p.outline.is_some())
+        .any(|p| p.font != font || p.color.is_some() || p.fake_italic || p.outline.is_some())
+    {
+        return None;
+    }
+    // One style of lines for the whole text.
+    let (underline, strikethrough) = (first.underline, first.strikethrough);
+    if pieces
+        .iter()
+        .any(|p| (p.underline, p.strikethrough) != (underline, strikethrough))
     {
         return None;
     }
@@ -118,8 +126,8 @@ fn editable_text(
         size: first.size * scale,
         leading: leading * scale,
         tracking: props.tracking,
-        underline: props.underline,
-        strikethrough: props.strikethrough,
+        underline,
+        strikethrough,
         color: [props.fill[0], props.fill[1], props.fill[2]],
         align,
         transform: [cos, sin, -sin, cos, at.0 * scale, at.1 * scale],

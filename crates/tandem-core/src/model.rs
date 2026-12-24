@@ -17,6 +17,7 @@ use crate::geom::{Rect, wrap_degrees};
 use crate::groups::{Group, GroupId};
 use crate::guides::{Grid, Guide};
 use crate::props::{FillStyle, Overrides, Prop, Props, Rgba, Value};
+use crate::runs::{self, CharStyle, StyleRun};
 
 pub type FormatId = u64;
 pub type LayerId = u64;
@@ -755,6 +756,18 @@ impl Document {
     }
 
     pub fn set_prop(&mut self, id: LayerId, format: FormatId, scope: Scope, value: Value) {
+        if let Some(layer) = self.layer_mut(id) {
+            keep_runs(layer, format, scope, &value);
+        }
+        // Runs for a format that words the text its own way are its own too.
+        let own_words = self.layer(id).is_some_and(|l| {
+            let placement = l.placements.get(&format);
+            placement.is_some_and(|p| p.overrides.text.is_some())
+        });
+        let scope = match value {
+            Value::Runs(_) if own_words => Scope::Format,
+            _ => scope,
+        };
         // Choosing a plain colour replaces a gradient.
         if matches!(value, Value::Fill(_))
             && self
@@ -1161,6 +1174,90 @@ fn with_aspect(r: Rect, like: Rect) -> Rect {
     }
     let h = r.w * like.h / like.w;
     Rect::new(r.x, r.y + (r.h - h) / 2.0, r.w, h)
+}
+
+/// Keeps the styles on single words right as `value` is about to be set:
+/// they move with their words when the text changes, and give way when the
+/// whole layer is made bold, italic, lined or another colour.
+fn keep_runs(layer: &mut Layer, format: FormatId, scope: Scope, value: &Value) {
+    let shared = layer.shared.clone();
+    let Some(here) = layer
+        .placements
+        .get(&format)
+        .map(|p| shared.with(&p.overrides))
+    else {
+        return;
+    };
+    let styled = !shared.runs.is_empty()
+        || layer
+            .placements
+            .values()
+            .any(|p| p.overrides.runs.is_some());
+    if !styled {
+        return;
+    }
+    let clear: fn(&mut CharStyle) = match value {
+        Value::Bold(_) => |s| s.bold = None,
+        Value::Italic(_) => |s| s.italic = None,
+        Value::Underline(_) => |s| s.underline = None,
+        Value::Strikethrough(_) => |s| s.strikethrough = None,
+        Value::Fill(_) => |s| s.fill = None,
+        Value::Text(new) => {
+            match scope {
+                Scope::All => {
+                    let runs = runs::shifted(&here.runs, &here.text, new);
+                    for (other, p) in &mut layer.placements {
+                        if *other == format {
+                            p.overrides.clear(Prop::Runs);
+                            continue;
+                        }
+                        match (&p.overrides.text, &p.overrides.runs) {
+                            // Its words stay, and so do the styles on them.
+                            (Some(_), None) => p.overrides.runs = Some(shared.runs.clone()),
+                            (None, Some(own)) => {
+                                let own = runs::shifted(own, &shared.text, new);
+                                p.overrides.runs = Some(own);
+                            }
+                            _ => {}
+                        }
+                    }
+                    layer.shared.runs = runs;
+                }
+                Scope::Format => {
+                    let runs = runs::shifted(&here.runs, &here.text, new);
+                    if let Some(p) = layer.placements.get_mut(&format) {
+                        p.overrides.runs = Some(runs);
+                    }
+                }
+            }
+            return;
+        }
+        Value::Runs(_) => {
+            // Formats with words of their own keep the styles they show.
+            if scope == Scope::All && here.text == shared.text {
+                for (other, p) in &mut layer.placements {
+                    if *other != format && p.overrides.text.is_some() && p.overrides.runs.is_none()
+                    {
+                        p.overrides.runs = Some(shared.runs.clone());
+                    }
+                }
+            }
+            return;
+        }
+        _ => return,
+    };
+    let strip = |runs: &[StyleRun], text: &str| runs::restyled(runs, text, 0, usize::MAX, clear);
+    if scope == Scope::All {
+        layer.shared.runs = strip(&shared.runs, &shared.text);
+    }
+    let Some(p) = layer.placements.get_mut(&format) else {
+        return;
+    };
+    let stripped = strip(&here.runs, &here.text);
+    let own = p.overrides.runs.is_some();
+    if own || (scope == Scope::Format && stripped != here.runs) {
+        p.overrides.runs = Some(stripped);
+    }
 }
 
 #[cfg(test)]

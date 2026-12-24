@@ -156,3 +156,43 @@ fn files_that_cannot_be_read_say_why() {
     let broken = import_bytes(b"%PDF-1.7\nnot really", None, &options);
     assert!(matches!(broken, Err(ImportError::Malformed(_))));
 }
+
+/// Two red boxes drawn through a mask that is white over the left half;
+/// `settings` are added to the mask's dictionary.
+fn faded(settings: &str) -> ImportedDocument {
+    let resources =
+        format!("/ExtGState << /M << /SMask << /S /Luminosity /G 5 0 R {settings} >> >> >>");
+    let drawn = "1 g 0 0 200 500 re f";
+    let group = format!(
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 400 500] \
+         /Group << /S /Transparency /CS /DeviceGray >> /Length {} >>\nstream\n{drawn}\nendstream",
+        drawn.len() + 1
+    );
+    let content = "/M gs 1 0 0 rg 50 50 300 100 re f 50 300 300 100 re f";
+    import(&document(&[content], &resources, "", &[&group]))
+}
+
+#[test]
+fn soft_masks_are_kept_as_layers_to_paint() {
+    let doc = faded("");
+    assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+    // Both boxes go through the one mask together.
+    assert_eq!(doc.layers.len(), 1);
+    let LayerKind::Group(group) = &doc.layers[0].kind else {
+        panic!("not a group");
+    };
+    assert_eq!(group.children.len(), 2);
+    let mask = doc.layers[0].soft_mask.as_ref().expect("a mask");
+    assert!(!mask.alpha);
+    assert_eq!(mask.layers.len(), 1);
+    assert_eq!(mask.region, Rect::new(0.0, 0.0, 200.0, 500.0));
+}
+
+#[test]
+fn a_soft_mask_that_cannot_be_drawn_is_reported() {
+    // Light behind the mask would show what lies outside it.
+    let doc = faded("/BC [1]");
+    assert_eq!(doc.layers.len(), 2);
+    assert!(doc.layers.iter().all(|l| l.soft_mask.is_none()));
+    assert!(doc.warnings.iter().any(|w| w.code == "pdf.soft-mask"));
+}

@@ -21,6 +21,7 @@ pub mod props;
 pub mod recolour;
 pub mod render;
 pub mod repeat;
+pub mod runs;
 pub mod scale;
 pub mod shapebuild;
 pub mod text;
@@ -43,6 +44,7 @@ pub use props::{
 };
 pub use raster_tools;
 pub use repeat::Pattern;
+pub use runs::{CharStyle, StyleRun};
 pub use text::TextEngine;
 /// The vector library, for building paths to put in `Props::outline`.
 pub use trace::Trace;
