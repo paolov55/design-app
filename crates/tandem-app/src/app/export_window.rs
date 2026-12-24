@@ -9,7 +9,7 @@ use std::time::Duration;
 use design_export::{
     Artboard, ColorProfile, Control, ExportReport, ExportRequest, ImageFormat, ImageSettings,
     OnExisting, Outcome, Output, OutputSpec, PdfSettings, Progress, PsdSettings, Raster, Scale,
-    Severity, SvgSettings, TextMode, export, naming, plan,
+    Severity, SvgSettings, TextMode, export, human_size, naming, plan,
 };
 use eframe::egui::{self, Color32, RichText, vec2};
 use tandem_core::render::render_format;
@@ -18,6 +18,7 @@ use tandem_core::{Blend, Document, FormatId, TextEngine};
 use super::export_layers;
 use super::export_presets::{self, Presets};
 use super::export_scene::SceneBuilder;
+use super::export_sizes::{Sizes, Wanted};
 use super::*;
 use crate::theme;
 
@@ -27,7 +28,7 @@ const DANGER: Color32 = Color32::from_rgb(0xE5, 0x53, 0x4B);
 ///
 /// AI clients set the same ones, and read these comments to know what they do.
 /// Fields marked `serde(skip)` are not theirs to choose.
-#[derive(Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct ExportOptions {
     pub(super) png: bool,
@@ -193,7 +194,7 @@ impl ExportOptions {
         outputs
     }
 
-    fn request(&self, document_name: &str) -> ExportRequest {
+    pub(super) fn request(&self, document_name: &str) -> ExportRequest {
         let mut request = ExportRequest::new(document_name, self.outputs());
         request.name_pattern = self.pattern.clone();
         request.on_existing = self.on_existing;
@@ -225,11 +226,11 @@ fn today() -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
-struct Finished {
-    report: ExportReport,
+pub(super) struct Finished {
+    pub(super) report: ExportReport,
     /// Text layers that went into PDF or SVG as shapes.
-    changed: Vec<String>,
-    folder: PathBuf,
+    pub(super) changed: Vec<String>,
+    pub(super) folder: PathBuf,
 }
 
 struct Job {
@@ -250,6 +251,7 @@ pub(super) struct ExportWindow {
     skipped: Vec<FormatId>,
     stage: Stage,
     preset: PresetRow,
+    sizes: Sizes,
 }
 
 /// What the preset row of the window shows.
@@ -276,6 +278,7 @@ impl ExportWindow {
             skipped,
             stage: Stage::Choosing,
             preset: PresetRow::default(),
+            sizes: Sizes::default(),
         }
     }
 }
@@ -289,7 +292,7 @@ fn outlines_of(doc: &Document) -> Vec<Artboard<'static>> {
 }
 
 /// Draws and writes everything. Runs off the interface thread.
-fn run_export(
+pub(super) fn run_export(
     doc: Document,
     request: ExportRequest,
     folder: PathBuf,
@@ -707,6 +710,29 @@ fn limits(ui: &mut egui::Ui, doc: &Document, o: &ExportOptions) {
     );
 }
 
+/// What a file in the list will weigh.
+fn file_size(ui: &mut egui::Ui, sizes: &Sizes, path: &str) {
+    let Some(size) = sizes.of(path) else {
+        if sizes.working() {
+            dim(ui, "sizing…");
+        }
+        return;
+    };
+    let mut text = human_size(size.bytes);
+    if let Some(quality) = size.quality {
+        text += &format!(" at quality {quality}");
+    }
+    if size.over_limit {
+        ui.label(
+            RichText::new(format!("{text}, over the limit"))
+                .size(11.0)
+                .color(DANGER),
+        );
+    } else {
+        ui.label(RichText::new(text).size(11.0));
+    }
+}
+
 /// The result of an export.
 fn results(ui: &mut egui::Ui, finished: &Finished) {
     let report = &finished.report;
@@ -844,6 +870,7 @@ impl TandemApp {
         let mut start = false;
         let stem = self.editor.stem();
         let doc = &self.editor.doc;
+        let revision = self.editor.revision;
         let chosen = &mut self.export_options;
         let presets = &mut self.export_presets;
         let modal = egui::Modal::new(egui::Id::unique("export")).show(ctx, |ui| {
@@ -886,7 +913,25 @@ impl TandemApp {
                             match files {
                                 Ok(files) => {
                                     count = files.len();
-                                    section(ui, &format!("FILES ({count})"));
+                                    // Neither changes what is in the files.
+                                    let mut options = chosen.clone();
+                                    options.folder = None;
+                                    options.on_existing = OnExisting::default();
+                                    let wanted = Wanted {
+                                        options,
+                                        skipped: window.skipped.clone(),
+                                        revision,
+                                    };
+                                    window.sizes.update(ctx, wanted, || {
+                                        let mut request = request.clone();
+                                        request.on_existing = OnExisting::KeepBoth;
+                                        (chosen_doc.clone(), request)
+                                    });
+                                    let total = match window.sizes.total(count) {
+                                        Some(bytes) => format!(", {}", human_size(bytes)),
+                                        None => String::new(),
+                                    };
+                                    section(ui, &format!("FILES ({count}{total})"));
                                     egui::ScrollArea::vertical()
                                         .id_salt("export-files")
                                         .max_height(height - 130.0)
@@ -898,6 +943,7 @@ impl TandemApp {
                                                         ui,
                                                         format!("{} × {}", file.width, file.height),
                                                     );
+                                                    file_size(ui, &window.sizes, &file.path);
                                                     let exists =
                                                         chosen.folder.as_ref().is_some_and(|f| {
                                                             f.join(&file.path).exists()
