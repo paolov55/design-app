@@ -17,7 +17,7 @@ use crate::render::layer_rect;
 use crate::text::TextEngine;
 
 /// The outlines of the text laid along its path, in format pixels.
-pub(crate) fn glyphs_on_path(
+pub fn glyphs_on_path(
     text: &mut TextEngine,
     props: &Props,
     size: f32,

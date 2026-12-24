@@ -390,6 +390,36 @@ fn blend_over(target: &mut [u8], layer: &Pixmap, blend: Blend) {
     }
 }
 
+/// Draws one layer by itself, placed as `format` has it and without its blend
+/// mode, for an exporter that needs the pixels of a single layer.
+pub fn render_layer(
+    doc: &Document,
+    layer: &Layer,
+    format: FormatId,
+    text: &mut TextEngine,
+    target: &mut PixmapMut<'_>,
+    view: Transform,
+) {
+    let Some((props, placement)) = shown(layer, format) else {
+        return;
+    };
+    let view = turned(view, text, layer, format, placement);
+    let plain = Props {
+        blend: Blend::Normal,
+        ..props
+    };
+    draw_layer(
+        doc,
+        layer.kind,
+        &plain,
+        placement.rect,
+        placement.scale,
+        text,
+        target,
+        view,
+    );
+}
+
 /// `view` turned the way the layer is, about the centre of its box.
 fn turned(
     view: Transform,
