@@ -161,21 +161,41 @@ pub(super) fn image_section(
         ui.separator();
         subheading(ui, "Applied edits", overridden(Prop::Edits));
         let newest = props.edits.steps.last().map(|s| s.id);
-        for step in &props.edits.steps {
+        // Strokes made one after another with the same tool share a row.
+        let rows = props
+            .edits
+            .steps
+            .chunk_by(|a, b| is_stroke(&a.op) && edit_name(&a.op) == edit_name(&b.op));
+        for row in rows {
+            let step = &row[0];
             ui.horizontal(|ui| {
-                let mut enabled = step.enabled;
-                let part = if step.mask.is_some() { " (part)" } else { "" };
-                let name = format!("{}{part}", edit_name(&step.op));
+                let mut enabled = row.iter().any(|s| s.enabled);
+                let part = if row.iter().all(|s| s.mask.is_some()) {
+                    " (part)"
+                } else {
+                    ""
+                };
+                let count = match row.len() {
+                    1 => String::new(),
+                    n => format!(" × {n}"),
+                };
+                let name = format!("{}{count}{part}", edit_name(&step.op));
                 if ui.checkbox(&mut enabled, name).changed() {
-                    let mut changed = (**step).clone();
-                    changed.enabled = enabled;
-                    editor.run(Command::UpdateEdit {
-                        id,
-                        step: Box::new(changed),
-                    });
+                    let commands: Vec<_> = row
+                        .iter()
+                        .map(|step| {
+                            let mut changed = (**step).clone();
+                            changed.enabled = enabled;
+                            Command::UpdateEdit {
+                                id,
+                                step: Box::new(changed),
+                            }
+                        })
+                        .collect();
+                    editor.run_step(commands);
                 }
                 if ui.small_button("✖").on_hover_text("Remove").clicked() {
-                    editor.run(Command::RemoveEdit { id, step: step.id });
+                    editor.run_step(row.iter().map(|s| Command::RemoveEdit { id, step: s.id }));
                 }
             });
             let own = matches!(&step.op, Op::Adjust(a) if has_editor(a));
@@ -206,6 +226,11 @@ pub(super) fn image_section(
     }
 }
 
+/// Whether an edit was drawn with a brush.
+fn is_stroke(op: &Op) -> bool {
+    matches!(op, Op::Paint { .. } | Op::Erase { .. } | Op::Retouch(_))
+}
+
 /// What can be done with the selection, and the layer's mask.
 fn selection_section(
     ui: &mut egui::Ui,
@@ -219,6 +244,13 @@ fn selection_section(
     if editor.area_of(id).is_some() {
         ui.label(RichText::new("Adjustments and filters apply inside the selection.").small());
         ui.horizontal_wrapped(|ui| {
+            if ui
+                .button("Content-aware fill")
+                .on_hover_text("Replace what is selected with what surrounds it")
+                .clicked()
+            {
+                editor.content_aware_fill();
+            }
             if ui
                 .button("Mask to selection")
                 .on_hover_text("Hide the rest of the picture, without deleting it")

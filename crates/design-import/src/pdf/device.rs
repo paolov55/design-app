@@ -19,7 +19,7 @@ use crate::ImportOptions;
 use crate::report::Report;
 use crate::types::{
     BlendMode, Clip, ClipShape, Color, FillRule, Geometry, Group, Layer, LayerKind, LineCap,
-    LineJoin, Paint, Raster, Rect, Shape, Stroke, Transform,
+    LineJoin, Paint, Raster, Rect, Shape, Stroke, StrokeAlign, Transform,
 };
 
 /// State that runs across pages.
@@ -325,6 +325,7 @@ impl<'b, 'o> Builder<'b, 'o> {
                 miter_limit: f64::from(s.miter_limit),
                 dash: s.dash_array.iter().map(|d| f64::from(*d) * scale).collect(),
                 dash_offset: f64::from(s.dash_offset) * scale,
+                align: StrokeAlign::Center,
             }
         });
         let geometry = paint::geometry(&local);

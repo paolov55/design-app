@@ -3,7 +3,7 @@
 use ai_bridge::agent::MODELS;
 use eframe::egui::{self, Align2, Key, Modifiers, RichText, vec2};
 
-use super::{Ai, Line, ideas};
+use super::{Ai, Line, ideas, notes};
 use crate::theme;
 
 const KEYS_PAGE: &str = "https://platform.claude.com/keys/api-keys";
@@ -38,6 +38,9 @@ impl Ai {
             self.key_entry(ui);
         }
         ui.separator();
+        egui::CollapsingHeader::new("About this brand").show(ui, |ui| {
+            self.brand(ui);
+        });
         egui::CollapsingHeader::new("Pictures and export").show(ui, |ui| {
             self.sharing(ui);
         });
@@ -58,6 +61,28 @@ impl Ai {
                     self.set_key("");
                 }
             });
+        }
+    }
+
+    fn brand(&mut self, ui: &mut egui::Ui) {
+        ui.label(
+            RichText::new(
+                "Colours, fonts, tone, language. Sent with your requests and shown to \
+                 assistants you connect, for every design.",
+            )
+            .small()
+            .color(theme::DIM),
+        );
+        let field = egui::TextEdit::multiline(&mut self.notes.text)
+            .desired_rows(4)
+            .desired_width(f32::INFINITY)
+            .char_limit(notes::MAX_CHARS)
+            .hint_text("Our green is #173C36. Headlines in Poppins. Write in Portuguese.");
+        if ui.add(field).changed() {
+            self.notes_problem = self.notes.save().err();
+        }
+        if let Some(problem) = &self.notes_problem {
+            ui.colored_label(theme::LOCAL, problem);
         }
     }
 

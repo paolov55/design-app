@@ -25,6 +25,7 @@ mod grid;
 mod import;
 mod keyboard;
 mod recovery;
+pub(crate) use recovery::default_folder as recovery_folder;
 mod templates;
 
 /// Put on the system clipboard so that paste events arrive for copied layers.

@@ -5,11 +5,12 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::adapt::unit;
+use crate::adapt::{unit, with_text};
 use crate::geom::Rect;
 use crate::groups::GroupId;
 use crate::model::{Document, FormatId, LayerId, Scope};
 use crate::presets::safe_insets;
+use crate::render::layer_rect;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -52,6 +53,8 @@ pub struct Alignment {
     pub margin: f32,
     /// Move the layers as one block, keeping their arrangement.
     pub together: bool,
+    /// The group whose layers are being arranged among themselves, if any.
+    pub within: Option<GroupId>,
 }
 
 impl Alignment {
@@ -73,10 +76,39 @@ impl Alignment {
     }
 }
 
+/// A named layer as one format shows it.
+struct Named {
+    index: usize,
+    shown: Rect,
+    visible: bool,
+    /// Not arranged by hand in this format, so the edit reaches it.
+    follows: bool,
+    free: bool,
+    group: Option<usize>,
+}
+
 impl Document {
+    /// `units`, where a locked layer need not be named for its group to count
+    /// as whole, since it is not moved anyway.
+    fn arranged_units(&self, ids: &[LayerId], within: Option<GroupId>) -> Vec<Vec<LayerId>> {
+        let inside = self.group_chain(within);
+        let locked = ids
+            .iter()
+            .flat_map(|id| self.group_path(*id))
+            .flat_map(|group| self.group_members(group))
+            .filter(|id| {
+                self.layer(*id).is_some_and(|l| l.locked)
+                    && self.group_path(*id).starts_with(&inside)
+            });
+        let mut reach = ids.to_vec();
+        reach.extend(locked.filter(|id| !ids.contains(id)));
+        self.units(&reach, within)
+    }
+
     /// Aligns layers in `format`, or with `Scope::All` in every format by that
     /// format's own size. Other formats where a layer was placed by hand keep
-    /// it there. A group named in full moves as one, keeping its arrangement.
+    /// it there. A group named in full moves as one, keeping its arrangement,
+    /// and a locked layer lined up with others stays put.
     pub fn align(
         &mut self,
         ids: &[LayerId],
@@ -90,11 +122,13 @@ impl Document {
         if !how.margin.is_finite() {
             return Err("The margin is not a number.".into());
         }
-        // Which whole group, if any, each named layer moves with.
-        let groups = self.whole_groups(ids);
-        let unit_of: BTreeMap<LayerId, GroupId> = groups
+        // Which group, if any, each named layer moves with.
+        let units = self.arranged_units(ids, how.within);
+        let unit_of: BTreeMap<LayerId, usize> = units
             .iter()
-            .flat_map(|g| self.group_members(*g).into_iter().map(|id| (id, *g)))
+            .enumerate()
+            .filter(|(_, unit)| unit.len() > 1)
+            .flat_map(|(at, unit)| unit.iter().map(move |id| (*id, at)))
             .collect();
         let formats: Vec<_> = self
             .formats
@@ -104,29 +138,32 @@ impl Document {
             .collect();
         for (at, name, width, height, size) in formats {
             let moves = |custom: bool| at == format || !custom;
-            // Every named layer this format shows, its group and whether it may move.
-            let boxes: Vec<(usize, Rect, bool, bool, Option<GroupId>)> = ids
+            // Every named layer this format shows. Text is measured, since its
+            // stored height is not what it shows.
+            let boxes: Vec<Named> = ids
                 .iter()
                 .filter_map(|id| {
                     let index = self.layer_index(*id)?;
                     let layer = &self.layers[index];
                     let p = layer.placements.get(&at)?;
-                    let shown = p.rect.turned_bounds(p.rotation);
-                    let group = unit_of.get(id).copied();
-                    Some((
+                    let rect = with_text(|text| layer_rect(text, layer, at))?;
+                    let follows = moves(p.custom);
+                    let anchor = layer.locked && how.to == AlignTo::Layers;
+                    Some(Named {
                         index,
-                        shown,
-                        layer.props(at).visible,
-                        moves(p.custom),
-                        group,
-                    ))
+                        shown: rect.turned_bounds(p.rotation),
+                        visible: layer.props(at).visible,
+                        follows,
+                        free: follows && !anchor,
+                        group: unit_of.get(id).copied(),
+                    })
                 })
                 .collect();
             let around = |only_moving: bool| {
                 boxes
                     .iter()
-                    .filter(|(_, _, visible, free, _)| *visible && (*free || !only_moving))
-                    .map(|b| b.1)
+                    .filter(|b| b.visible && (b.free || !only_moving))
+                    .map(|b| b.shown)
                     .reduce(|a, b| a.union(&b))
             };
             let area = match how.to {
@@ -155,29 +192,29 @@ impl Document {
                 .then(|| around(true))
                 .flatten()
                 .map(|shown| how.offset(shown, area));
-            // One offset for each group, from the box around what moves in it.
-            let in_group: BTreeMap<GroupId, (f32, f32)> = groups
-                .iter()
+            // One offset for each group, from the box around what it shows.
+            let in_group: BTreeMap<usize, (f32, f32)> = (0..units.len())
                 .filter_map(|group| {
-                    let shown = boxes
-                        .iter()
-                        .filter(|b| b.4 == Some(*group) && b.2 && b.3)
-                        .map(|b| b.1)
-                        .reduce(|a, b| a.union(&b))?;
-                    Some((*group, how.offset(shown, area)))
+                    let around = |hidden: bool| {
+                        boxes
+                            .iter()
+                            .filter(|b| b.group == Some(group) && b.follows)
+                            .filter(|b| b.visible || hidden)
+                            .map(|b| b.shown)
+                            .reduce(|a, b| a.union(&b))
+                    };
+                    let shown = around(false).or_else(|| around(true))?;
+                    Some((group, how.offset(shown, area)))
                 })
                 .collect();
-            for &(index, shown, _, free, group) in &boxes {
-                if !free {
-                    continue;
-                }
+            for named in boxes.iter().filter(|b| b.free) {
                 let (dx, dy) = block
-                    .or_else(|| group.and_then(|g| in_group.get(&g).copied()))
-                    .unwrap_or_else(|| how.offset(shown, area));
+                    .or_else(|| named.group.and_then(|g| in_group.get(&g).copied()))
+                    .unwrap_or_else(|| how.offset(named.shown, area));
                 if (dx, dy) == (0.0, 0.0) {
                     continue;
                 }
-                if let Some(p) = self.layers[index].placements.get_mut(&at) {
+                if let Some(p) = self.layers[named.index].placements.get_mut(&at) {
                     p.rect = p.rect.translated(dx, dy);
                     p.custom |= scope == Scope::Format;
                 }
@@ -218,6 +255,7 @@ mod tests {
             to: AlignTo::Frame,
             margin: 0.0,
             together: false,
+            within: None,
         }
     }
 
@@ -310,5 +348,73 @@ mod tests {
         let safe = safe_insets(&format.name, format.width, format.height);
         assert!(safe.top > 0.0);
         assert!((shown(&doc, id, story).y - safe.top).abs() < 0.01);
+    }
+
+    #[test]
+    fn text_is_aligned_by_the_height_it_shows() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let props = crate::Props {
+            text: "One\nTwo\nThree".into(),
+            font_size: 100.0,
+            ..Default::default()
+        };
+        let add = Command::AddLayer {
+            kind: LayerKind::Text,
+            // Stored much shorter than the three lines it shows.
+            rect: Rect::new(100.0, 100.0, 600.0, 20.0),
+            props: Box::new(props),
+            name: None,
+        };
+        let target = Target {
+            format: feed,
+            scope: Scope::All,
+        };
+        let id = add.apply(&mut doc, target).unwrap()[0];
+        let bottom = how(None, Some(AlignY::Bottom));
+        doc.align(&[id], feed, Scope::All, bottom).unwrap();
+        let layer = doc.layer(id).unwrap();
+        let rect = with_text(|text| layer_rect(text, layer, feed)).unwrap();
+        let height = doc.format(feed).unwrap().size().1;
+        assert!((rect.bottom() - height).abs() < 0.01, "{rect:?}");
+    }
+
+    #[test]
+    fn a_locked_layer_holds_still_while_others_come_to_it() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let a = add(&mut doc, Rect::new(100.0, 100.0, 200.0, 50.0));
+        let b = add(&mut doc, Rect::new(300.0, 300.0, 200.0, 50.0));
+        doc.layers[0].locked = true;
+        let each_other = Alignment {
+            to: AlignTo::Layers,
+            ..how(Some(AlignX::Right), None)
+        };
+        doc.align(&[a, b], feed, Scope::All, each_other).unwrap();
+        assert_eq!(shown(&doc, a, feed).x, 100.0);
+        assert_eq!(shown(&doc, b, feed).x, 300.0);
+        let left = Alignment {
+            to: AlignTo::Layers,
+            ..how(Some(AlignX::Left), None)
+        };
+        doc.align(&[a, b], feed, Scope::All, left).unwrap();
+        assert_eq!(shown(&doc, b, feed).x, 100.0);
+    }
+
+    #[test]
+    fn a_group_with_a_locked_layer_still_moves_as_one() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let a = add(&mut doc, Rect::new(100.0, 100.0, 200.0, 50.0));
+        let b = add(&mut doc, Rect::new(160.0, 200.0, 400.0, 50.0));
+        let c = add(&mut doc, Rect::new(300.0, 300.0, 100.0, 50.0));
+        doc.group_layers(&[a, b, c]).unwrap();
+        let index = doc.layer_index(c).unwrap();
+        doc.layers[index].locked = true;
+        let left = how(Some(AlignX::Left), None);
+        doc.align(&[a, b], feed, Scope::All, left).unwrap();
+        assert_eq!(shown(&doc, a, feed).x, 0.0);
+        assert_eq!(shown(&doc, b, feed).x, 60.0);
+        assert_eq!(shown(&doc, c, feed).x, 300.0);
     }
 }

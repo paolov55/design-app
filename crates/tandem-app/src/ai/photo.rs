@@ -4,22 +4,37 @@
 use std::sync::Arc;
 
 use ai_bridge::model::PhotoPatch;
-use serde_json::{Map, Value as Json};
+use serde_json::{Map, Value as Json, json};
 use tandem_core::raster_tools::{
-    Adjustment, Filter, Framing, Kind, Op, Rect, Step, Tool, catalog, create_step, suggest_focus,
+    Adjustment, Filter, Framing, Op, Rect, Step, Tool, catalog, create_step, suggest_focus,
 };
 use tandem_core::{Asset, Command, LayerId, Props, photo};
 
-use crate::image_edits::{black_and_white, panel_step, settings, sharpen, straighten_of};
+use crate::image_edits::{black_and_white, panel_step, sharpen, straighten_of};
 
-/// The app's adjustments and filters whose settings are all plain values.
+/// The app's adjustments and filters a prompt can set. A colour lookup table is left
+/// out: it comes from a `.cube` file, not from numbers someone would write.
 pub fn filter_tools() -> Vec<Tool> {
     catalog()
         .into_iter()
-        .filter(|t| {
-            matches!(t.op, "adjust" | "filter") && t.params.iter().all(|p| p.kind != Kind::Data)
-        })
+        .filter(|t| matches!(t.op, "adjust" | "filter") && t.id != "color_lookup")
         .collect()
+}
+
+/// How to write the settings that `filter_tools` only marks as `data`.
+pub fn data_settings() -> Json {
+    json!({
+        "levels": "rgb, red, green, blue: {\"in_black\": 0, \"in_white\": 255, \"gamma\": 1, \
+                   \"out_black\": 0, \"out_white\": 255}, any field may be left out",
+        "curves": "rgb, red, green, blue: points [[input, output], ...] from 0 to 255, such as \
+                   [[0, 0], [64, 52], [192, 205], [255, 255]] for more contrast",
+        "color_balance": "shadows, midtones, highlights: [cyan to red, magenta to green, \
+                          yellow to blue], each -100 to 100",
+        "gradient_map": "stops: [[position 0 to 1, [r, g, b]], ...] from the darkest colour to \
+                         the lightest; two stops make a duotone",
+        "channel_mixer": "red, green, blue: [red %, green %, blue %, constant %] of the input",
+        "black_and_white": "tint: [r, g, b], or null for plain grey",
+    })
 }
 
 /// The adjustments and filters to add, change or remove on a picture that
@@ -229,19 +244,25 @@ pub fn edits(id: LayerId, props: &Props, patch: &PhotoPatch) -> Result<Vec<Comma
         if named.contains(&(tool.id, true)) {
             return Err(format!("Set {name:?} once, not in two ways."));
         }
-        // Any step of the tool finds the one the picture already has.
-        let blank = create_step(tool.id, &Json::Null)?;
+        // Any step of the tool finds the one the picture already has. A gradient map
+        // has no default colours, so it needs an empty list to be built at all.
+        let blank = match tool.id {
+            "gradient_map" => json!({ "stops": [] }),
+            _ => Json::Null,
+        };
+        let blank = create_step(tool.id, &blank)?;
         let Some(given) = given else {
             set(blank.op, true);
             continue;
         };
         // What is not given stays as it is.
-        let mut all: Map<String, Json> = existing(&blank.op)
-            .and_then(|step| settings(&step.op))
-            .into_iter()
-            .flat_map(|(_, current)| current)
+        let current = existing(&blank.op).and_then(|step| serde_json::to_value(&step.op).ok());
+        let mut all: Map<String, Json> = tool
+            .params
+            .iter()
+            .filter_map(|p| Some((p.name, current.as_ref()?.get(p.name)?)))
             .filter(|(_, value)| !value.is_null())
-            .map(|(param, value)| (param.name.to_string(), value))
+            .map(|(name, value)| (name.to_string(), value.clone()))
             .collect();
         all.extend(given.clone());
         set(create_step(tool.id, &all.into())?.op, false);
