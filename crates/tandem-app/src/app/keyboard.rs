@@ -43,6 +43,12 @@ impl TandemApp {
         for (modifiers, k, action) in [
             (command_shift, Key::S, Action::SaveAs),
             (command, Key::S, Action::Save),
+            // With Alt first, because matching ignores an extra Alt.
+            (
+                command_shift | Modifiers::ALT,
+                Key::N,
+                Action::NewPaintLayer,
+            ),
             (command_shift, Key::N, Action::NewFromTemplate),
             (command, Key::N, Action::New),
             (command, Key::O, Action::Open),

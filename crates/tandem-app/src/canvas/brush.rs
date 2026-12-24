@@ -26,7 +26,15 @@ fn live(tool: Tool) -> bool {
 
 impl Canvas {
     pub(super) fn begin_paint(&mut self, editor: &mut Editor, pos: Pos2, modifiers: Modifiers) {
-        let Some((format, id)) = self.picture_under(editor, pos) else {
+        // The brush makes its own layer where there is no picture to paint on.
+        let found = self.picture_under(editor, pos).or_else(|| {
+            if editor.tool != Tool::Brush {
+                return None;
+            }
+            let (format, ..) = self.format_at(&editor.doc, pos)?;
+            editor.add_paint_layer().map(|id| (format, id))
+        });
+        let Some((format, id)) = found else {
             editor.say("Paint on a picture.");
             return;
         };

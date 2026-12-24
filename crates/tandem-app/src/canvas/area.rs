@@ -76,7 +76,11 @@ impl Canvas {
                 })
         });
         selected
-            .or_else(|| editor.hit(format, x, y).filter(|id| is_image(editor, *id)))
+            .or_else(|| {
+                editor
+                    .hit_to_paint(format, x, y)
+                    .filter(|id| is_image(editor, *id))
+            })
             .map(|id| (format, id))
     }
 
