@@ -126,6 +126,10 @@ struct ExportInput {
     /// Format ids. Leave out to export every format.
     #[serde(default)]
     formats: Vec<u64>,
+    /// File types, sizes and quality, as `export_settings` in list_app_commands
+    /// describes. Leave out for PNG at full size.
+    #[serde(default)]
+    settings: Option<Value>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -217,8 +221,9 @@ pub fn catalogue() -> Vec<ToolSpec> {
         ToolSpec {
             name: "export_design",
             title: "Export the design",
-            description: "Saves formats as PNG files in the folder the person chose for the AI. \
-                          Only when the person asks for files.",
+            description: "Saves formats as files (PNG, JPG, WebP, PDF or SVG) in a new folder \
+                          inside the one the person chose for the AI. Only when the person \
+                          asks for files.",
             input_schema: schema::<ExportInput>(),
             read_only: false,
         },
@@ -403,12 +408,9 @@ impl ToolRunner for HostHandle {
                 Box::new(move |h: &mut dyn DesignHost| view_picture(h, input)) as Work
             }),
             "export_design" => parse::<ExportInput>(arguments).map(|input| {
-                Box::new(
-                    move |h: &mut dyn DesignHost| match h.export(&input.formats) {
-                        Ok(files) => ToolOutput::text(format!("Saved: {}", files.join(", "))),
-                        Err(e) => ToolOutput::error(e),
-                    },
-                ) as Work
+                Box::new(move |h: &mut dyn DesignHost| {
+                    json_output(h.export(&input.formats, input.settings.as_ref()))
+                }) as Work
             }),
             "list_templates" => parse::<NoInput>(arguments)
                 .map(|_| Box::new(|h: &mut dyn DesignHost| json_output(h.templates())) as Work),

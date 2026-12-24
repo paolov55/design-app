@@ -22,29 +22,45 @@ use crate::theme;
 const DANGER: Color32 = Color32::from_rgb(0xE5, 0x53, 0x4B);
 
 /// Choices that are remembered while the app is open.
-#[derive(Clone)]
-pub(super) struct ExportOptions {
+///
+/// AI clients set the same ones, and read these comments to know what they do.
+/// Fields marked `serde(skip)` are not theirs to choose.
+#[derive(Clone, serde::Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct ExportOptions {
     png: bool,
     jpg: bool,
     webp: bool,
     pdf: bool,
     svg: bool,
+    /// Also write pictures at half the size (PNG, JPG, WebP).
     half_size: bool,
     full_size: bool,
     double_size: bool,
+    /// JPG and lossy WebP quality, 1 to 100.
     quality: u8,
     webp_lossless: bool,
+    /// Keep each picture under `limit_kb` kilobytes.
     limit_size: bool,
     limit_kb: u32,
+    /// Let a picture get smaller in pixels to meet the limit.
     allow_smaller: bool,
+    #[serde(skip)]
     color: ColorProfile,
+    /// All formats as pages of one PDF.
     pdf_single_file: bool,
+    /// Text in the PDF as shapes rather than editable text.
     pdf_outlines: bool,
+    /// Pixels per inch of the PDF page, 36 to 1200.
     pdf_dpi: f32,
+    /// Text in the SVG as shapes.
     svg_outlines: bool,
     svg_embed_fonts: bool,
+    #[serde(skip)]
     pattern: String,
+    #[serde(skip)]
     on_existing: OnExisting,
+    #[serde(skip)]
     folder: Option<PathBuf>,
 }
 
@@ -269,6 +285,58 @@ fn run_export(
         changed: builder.changed,
         folder,
     })
+}
+
+/// What an export asked for by the AI made.
+pub(crate) struct Exported {
+    /// Paths inside the folder.
+    pub files: Vec<String>,
+    /// What the files do not keep, and what could not be written.
+    pub notes: Vec<String>,
+}
+
+/// The export window's work without the window, into a folder that is new.
+pub(crate) fn export_for_ai(
+    doc: Document,
+    name: &str,
+    options: &ExportOptions,
+    folder: PathBuf,
+) -> Result<Exported, String> {
+    let within = (1..=100).contains(&options.quality)
+        && (10..=100_000).contains(&options.limit_kb)
+        && (36.0..=1200.0).contains(&options.pdf_dpi);
+    if !within {
+        return Err("quality is 1 to 100, limit_kb 10 to 100000 and pdf_dpi 36 to 1200.".into());
+    }
+    let request = options.request(name);
+    if request.outputs.is_empty() {
+        return Err("No file type and size is chosen.".into());
+    }
+    let finished = run_export(doc, request, folder, Control::default())?;
+    let mut exported = Exported {
+        files: Vec::new(),
+        notes: Vec::new(),
+    };
+    for file in &finished.report.files {
+        match &file.outcome {
+            Outcome::Written { .. } => exported.files.push(file.file.path.clone()),
+            Outcome::Failed(why) => exported.notes.push(format!("{}: {why}", file.file.path)),
+            Outcome::Skipped | Outcome::Cancelled => {}
+        }
+    }
+    for (note, paths) in finished.report.summary() {
+        let layer = note.layer.map(|l| format!("{l}: ")).unwrap_or_default();
+        exported
+            .notes
+            .push(format!("{layer}{} ({})", note.message, paths.join(", ")));
+    }
+    if !finished.changed.is_empty() {
+        exported.notes.push(format!(
+            "Text saved as shapes in PDF or SVG: {}.",
+            finished.changed.join(", ")
+        ));
+    }
+    Ok(exported)
 }
 
 fn section(ui: &mut egui::Ui, title: &str) {

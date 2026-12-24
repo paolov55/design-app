@@ -4854,6 +4854,8 @@ dependencies = [
  "design-export",
  "eframe",
  "rfd",
+ "schemars",
+ "serde",
  "serde_json",
  "tandem-core",
  "tandem-icons",
