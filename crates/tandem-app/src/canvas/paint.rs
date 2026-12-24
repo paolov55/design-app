@@ -232,6 +232,7 @@ impl Canvas {
             }
         }
 
+        self.paint_corners(painter, editor, accent);
         self.paint_many(painter, editor, accent);
         self.paint_vector(painter, editor, accent);
 

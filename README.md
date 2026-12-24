@@ -57,7 +57,8 @@ white, posterize and threshold.
 
 **Image → New adjustment layer** adds one as a layer instead, which changes everything below
 it. Its opacity, blend mode and box say how much and where; it can fade towards the top or
-bottom, or be limited to the layer under it.
+bottom, or be limited to the layer under it. With one selected, the eraser keeps it off what you
+brush over and the brush brings it back.
 
 The selection tool (**W**) picks part of a picture with a rectangle, ellipse, lasso or magic
 wand, and **Expand** and **Soft edge** in the panel move or soften its edge. Adjustments and filters then apply only there, or the rest can be masked away. **Ctrl+J** copies what is selected to a new layer,
