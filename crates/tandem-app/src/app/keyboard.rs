@@ -253,7 +253,7 @@ impl TandemApp {
         let props = tandem_core::Props {
             text: text.trim_end().to_string(),
             font_size: 64.0 * unit,
-            fill: [20, 20, 20, 255],
+            fill: self.editor.ink_for(rect),
             ..Default::default()
         };
         self.editor.add_layer(LayerKind::Text, rect, props);
