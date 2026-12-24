@@ -456,9 +456,10 @@ impl Painter<'_> {
         let Some(block) = Block::new(self.text, text) else {
             return;
         };
-        let Some(outline) = self.text.path(&block.props, block.size, block.width) else {
-            return;
-        };
+        // Words of another colour come as outlines of their own.
+        let outlines = self
+            .text
+            .coloured_paths(&block.props, block.size, block.width);
         let at = place.pre_translate(block.x, block.y);
         let paint = |c: [u8; 4]| {
             let mut paint = sk::Paint::default();
@@ -472,10 +473,14 @@ impl Painter<'_> {
                 line_join: sk::LineJoin::Round,
                 ..Default::default()
             };
-            out.stroke_path(&outline, &paint(block.props.stroke), &line, at, None);
+            for (_, outline) in &outlines {
+                out.stroke_path(outline, &paint(block.props.stroke), &line, at, None);
+            }
         }
-        let fill = paint(block.props.fill);
-        out.fill_path(&outline, &fill, sk::FillRule::Winding, at, None);
+        for (colour, outline) in &outlines {
+            let fill = paint(colour.unwrap_or(block.props.fill));
+            out.fill_path(outline, &fill, sk::FillRule::Winding, at, None);
+        }
     }
 }
 
