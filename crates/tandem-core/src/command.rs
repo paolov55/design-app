@@ -155,6 +155,15 @@ pub enum Command {
         #[serde(default)]
         erase: bool,
     },
+    /// The Live Paint bucket: fills the area under `point` (pixels of the
+    /// target format) bounded by the outlines of these shapes. An area that is
+    /// a whole shape recolours it; any other becomes a new shape. Applies to
+    /// every format.
+    PaintRegion {
+        ids: Vec<LayerId>,
+        point: (f32, f32),
+        color: Rgba,
+    },
     /// The eraser: rubs a round stroke `width` pixels wide, through `points`
     /// (pixels of the target format), out of these filled shapes. Follows the
     /// edit scope.
@@ -679,6 +688,16 @@ impl Command {
                     need(doc, *id)?;
                 }
                 let made = doc.shape_build(ids, format, points, *erase)?;
+                made.into_iter().collect()
+            }
+            Command::PaintRegion { ids, point, color } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                if !point.0.is_finite() || !point.1.is_finite() {
+                    return Err("The point to paint at is not a number.".into());
+                }
+                let made = doc.paint_region(ids, format, *point, *color)?;
                 made.into_iter().collect()
             }
             Command::Erase { ids, points, width } => {

@@ -86,6 +86,8 @@ pub enum Tool {
     Measure,
     /// Lays a gradient over the selected layers along a drag.
     Gradient,
+    /// Fills the area clicked with the paint colour.
+    PaintBucket,
     Hand,
     Zoom,
 }
@@ -586,7 +588,7 @@ impl Editor {
     }
 
     /// The colour showing at a point of a format, photos included.
-    fn color_at(&mut self, format: FormatId, x: f32, y: f32) -> Option<Rgba> {
+    pub(crate) fn color_at(&mut self, format: FormatId, x: f32, y: f32) -> Option<Rgba> {
         let mut pixel = tiny_skia::Pixmap::new(1, 1)?;
         let view = tiny_skia::Transform::from_translate(-x.floor(), -y.floor());
         tandem_core::render::render(&self.doc, format, &mut self.text, &mut pixel.as_mut(), view);

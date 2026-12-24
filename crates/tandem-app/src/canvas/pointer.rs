@@ -164,6 +164,7 @@ impl Canvas {
             }
             Tool::Rect | Tool::Ellipse => self.begin_create(editor, pos, under),
             Tool::MagicWand => self.magic_wand(editor, under, modifiers),
+            Tool::PaintBucket => self.paint_bucket(editor, under, modifiers),
             Tool::Node
             | Tool::Lasso
             | Tool::Pen

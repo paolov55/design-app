@@ -4,6 +4,7 @@
 mod filter;
 pub(crate) mod geometry;
 mod image;
+mod marker;
 mod paint;
 mod style;
 mod text;
@@ -686,7 +687,7 @@ impl<'a> Importer<'a> {
             id: layer.id,
             path: &path,
         };
-        self.unsupported_effects(&props, at);
+        self.unsupported_effects(&props, ctx.style.context.is_some(), at);
         (layer.style, layer.blur) = self.filter(&props, &ctx.transform, at);
         if let Some(value) = props.get("clip-path").filter(|v| **v != "none") {
             layer.clip = self.clip(value, node, &ctx, at);
@@ -838,15 +839,8 @@ impl<'a> Importer<'a> {
         (style, blur)
     }
 
-    fn unsupported_effects(&mut self, props: &style::Props<'_>, at: At<'_>) {
+    fn unsupported_effects(&mut self, props: &style::Props<'_>, in_marker: bool, at: At<'_>) {
         let set = |name: &str| props.get(name).is_some_and(|v| *v != "none");
-        if set("marker") || set("marker-start") || set("marker-mid") || set("marker-end") {
-            self.report.approximated(
-                "svg.marker",
-                Some(at),
-                "Arrowheads and other line markers were not imported.",
-            );
-        }
         if props
             .get("paint-order")
             .is_some_and(|v| v.trim_start().starts_with("stroke"))
@@ -864,9 +858,10 @@ impl<'a> Importer<'a> {
                 "Dash spacing may differ from the original.",
             );
         }
-        if ["fill", "stroke"]
-            .iter()
-            .any(|n| props.get(n).is_some_and(|v| v.starts_with("context-")))
+        if !in_marker
+            && ["fill", "stroke"]
+                .iter()
+                .any(|n| props.get(n).is_some_and(|v| v.starts_with("context-")))
         {
             self.report.approximated(
                 "svg.context-paint",
@@ -1521,12 +1516,34 @@ impl<'a> Importer<'a> {
         }
 
         let fill = self.resolve_paint(&style.fill, style.fill_opacity, &style, local, ctx, at);
+        // SVG gives markers to lines, not to rectangles and ellipses.
+        let marks = match node.tag_name().name() {
+            "path" | "line" | "polyline" | "polygon" if style.visible => {
+                self.markers(&geometry, &style, ctx)?
+            }
+            _ => Vec::new(),
+        };
         layer.kind = LayerKind::Shape(Shape {
             geometry,
             fill,
             fill_rule: style.fill_rule,
             stroke,
         });
+        if !marks.is_empty() {
+            // The line and its markers move together.
+            let mut line = blank_layer(self.new_id(), layer.name.clone());
+            line.transform = layer.transform;
+            line.bounds = layer.bounds;
+            line.kind = layer.kind;
+            let mut children = vec![line];
+            children.extend(marks);
+            layer.bounds = union_bounds(&children);
+            layer.kind = LayerKind::Group(Group {
+                children,
+                artboard: None,
+                pass_through: false,
+            });
+        }
         out.push(layer);
         Ok(())
     }
