@@ -720,6 +720,43 @@ impl Document {
 
     /// Forgets the crop and position chosen for a picture that is being replaced.
     /// Adjustments stay, and so does a format that shows a picture of its own.
+    /// Adds a picture clipped to the shape at `index`, laid out like the shape
+    /// in every format.
+    pub(crate) fn fill_shape(&mut self, index: usize, asset: u64, name: Option<String>) -> LayerId {
+        let id = self.take_id();
+        let number = self
+            .layers
+            .iter()
+            .filter(|l| l.kind == LayerKind::Image)
+            .count()
+            + 1;
+        let shape = &self.layers[index];
+        let mut placements = shape.placements.clone();
+        for placed in placements.values_mut() {
+            placed.overrides = Overrides {
+                visible: placed.overrides.visible,
+                ..Overrides::default()
+            };
+        }
+        let picture = Layer {
+            id,
+            name: name.unwrap_or_else(|| format!("{} {number}", LayerKind::Image.label())),
+            kind: LayerKind::Image,
+            locked: false,
+            clipped: true,
+            group: shape.group,
+            shared: Props {
+                asset: Some(asset),
+                visible: shape.shared.visible,
+                ..Props::default()
+            },
+            home: shape.home,
+            placements,
+        };
+        self.layers.insert(index + 1, picture);
+        id
+    }
+
     pub(crate) fn reset_framing(&mut self, id: LayerId, format: FormatId, scope: Scope) {
         let Some(layer) = self.layer_mut(id) else {
             return;
