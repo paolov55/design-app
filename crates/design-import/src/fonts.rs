@@ -31,6 +31,13 @@ const WEIGHTS: &[(&str, u16)] = &[
 ];
 
 pub(crate) fn parse(name: &str) -> FontName {
+    // Windows fonts whose PostScript names hide the family name.
+    let name = match name {
+        "ArialMT" => "Arial",
+        "TimesNewRomanPSMT" => "Times New Roman",
+        "CourierNewPSMT" => "Courier New",
+        other => other,
+    };
     let plain = || FontName {
         family: name.to_string(),
         postscript_name: None,

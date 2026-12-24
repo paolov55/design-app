@@ -56,16 +56,15 @@ pub(super) fn hidden(pdf: &Pdf) -> Vec<String> {
     }
 }
 
-/// A copy of the file with every layer switched on: an incremental update whose
-/// catalog keeps only the pages, without the layer settings.
-pub(super) fn reveal(data: &[u8], pdf: &Pdf) -> Option<Pdf> {
+/// The file followed by an incremental update that defines `objects`, given as
+/// (number, generation, body). The catalog keeps its number.
+pub(super) fn update(data: &[u8], pdf: &Pdf, objects: &[(u32, i32, String)]) -> Option<Vec<u8>> {
     let find_last = |needle: &[u8]| data.windows(needle.len()).rposition(|w| w == needle);
     // An update to an encrypted file would need encrypting too.
     if find_last(b"/Encrypt").is_some() {
         return None;
     }
     let root = pdf.xref().root_id();
-    let pages = catalog(pdf)?.get_ref(&b"Pages"[..])?;
     let start = find_last(b"startxref")?;
     let previous: String = data[start + 9..]
         .iter()
@@ -77,25 +76,38 @@ pub(super) fn reveal(data: &[u8], pdf: &Pdf) -> Option<Pdf> {
 
     let mut copy = data.to_vec();
     copy.push(b'\n');
-    let object = copy.len();
-    copy.extend_from_slice(
-        format!(
-            "{} {} obj\n<< /Type /Catalog /Pages {} {} R >>\nendobj\n",
-            root.obj_number, root.gen_number, pages.obj_number, pages.gen_number
-        )
-        .as_bytes(),
-    );
+    let mut entries = String::new();
+    let mut size = pdf.len() as u32;
+    for (number, generation, body) in objects {
+        let at = copy.len();
+        copy.extend_from_slice(format!("{number} {generation} obj\n{body}\nendobj\n").as_bytes());
+        entries += &format!("{number} 1\n{at:010} {generation:05} n \n");
+        size = size.max(*number);
+    }
     let table = copy.len();
-    let size = (pdf.len() as u32).max(root.obj_number) + 1;
     copy.extend_from_slice(
         format!(
-            "xref\n{n} 1\n{object:010} {g:05} n \ntrailer\n<< /Size {size} /Root {n} {g} R \
-             /Prev {previous} >>\nstartxref\n{table}\n%%EOF\n",
-            n = root.obj_number,
-            g = root.gen_number,
+            "xref\n{entries}trailer\n<< /Size {} /Root {} {} R /Prev {previous} >>\n\
+             startxref\n{table}\n%%EOF\n",
+            size + 1,
+            root.obj_number,
+            root.gen_number,
         )
         .as_bytes(),
     );
+    Some(copy)
+}
+
+/// A copy of the file with every layer switched on: the catalog is replaced by
+/// one that keeps only the pages, without the layer settings.
+pub(super) fn reveal(data: &[u8], pdf: &Pdf) -> Option<Pdf> {
+    let root = pdf.xref().root_id();
+    let pages = catalog(pdf)?.get_ref(&b"Pages"[..])?;
+    let body = format!(
+        "<< /Type /Catalog /Pages {} {} R >>",
+        pages.obj_number, pages.gen_number
+    );
+    let copy = update(data, pdf, &[(root.obj_number, root.gen_number, body)])?;
     let shown = Pdf::new(copy).ok()?;
     // Make sure the update was actually picked up.
     let works = shown.pages().len() == pdf.pages().len()

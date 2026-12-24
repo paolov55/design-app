@@ -7,6 +7,7 @@
 mod device;
 mod layers;
 mod paint;
+mod probe;
 mod text;
 
 use hayro_interpret::hayro_syntax::object::Dict;
@@ -107,6 +108,7 @@ fn read(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument> {
     };
 
     let mut shared = device::Shared::new(options, &hidden);
+    shared.faces.names = probe::names(data, &pdf, pages.len());
     let mut boards = Vec::new();
     let (mut x, mut height) = (0.0, 0.0f64);
     for (number, page) in pages.iter().enumerate() {

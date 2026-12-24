@@ -37,37 +37,62 @@ impl Face {
 
 /// Fonts already looked at.
 #[derive(Default)]
-pub(super) struct Faces(HashMap<u128, Rc<Face>>);
+pub(super) struct Faces {
+    /// Names found for fonts that do not report their own.
+    pub names: HashMap<u128, String>,
+    seen: HashMap<u128, Rc<Face>>,
+}
 
 impl Faces {
     pub fn of(&mut self, glyph: &OutlineGlyph) -> Rc<Face> {
-        let Some(data) = glyph.font_data() else {
-            return Face::unknown();
-        };
-        self.0
-            .entry(data.cache_key)
-            .or_insert_with(|| {
-                // Embedded subsets are named like "ABCDEF+Montserrat-Bold".
-                let name = data.postscript_name.clone().unwrap_or_default();
-                let name = match name.split_once('+') {
-                    Some((tag, rest)) if tag.len() == 6 => rest.to_string(),
-                    _ => name,
-                };
-                if name.is_empty() {
-                    return Face::unknown();
-                }
-                let parsed = fonts::parse(&name);
-                Rc::new(Face {
-                    family: parsed.family,
-                    postscript_name: parsed.postscript_name,
-                    weight: parsed
-                        .weight
-                        .or_else(|| data.weight.map(|w| w.clamp(100, 900) as u16))
-                        .unwrap_or(400),
-                    italic: parsed.italic.unwrap_or(data.is_italic),
-                })
+        let key = glyph.identifier().font_key();
+        if let Some(face) = self.seen.get(&key) {
+            return face.clone();
+        }
+        let data = glyph.font_data();
+        let name = data
+            .as_ref()
+            .and_then(|d| d.postscript_name.clone())
+            .or_else(|| self.names.get(&key).cloned())
+            .unwrap_or_default();
+        // Embedded subsets are named like "ABCDEF+Montserrat-Bold", and fonts
+        // left out of the file sometimes like "Arial,Bold".
+        let name = match name.split_once('+') {
+            Some((tag, rest)) if tag.len() == 6 => rest.to_string(),
+            _ => name,
+        }
+        .replace(',', "-");
+        let face = if name.is_empty() {
+            Face::unknown()
+        } else {
+            let mut parsed = fonts::parse(&name);
+            // The standard PDF fonts, under the names of their usual stand-ins.
+            let standard = match parsed.family.as_str() {
+                "Helvetica" => Some("Arial"),
+                "Times" => Some("Times New Roman"),
+                "Courier" => Some("Courier New"),
+                _ => None,
+            };
+            if data.is_none()
+                && let Some(family) = standard
+            {
+                parsed.family = family.into();
+                parsed.postscript_name = None;
+            }
+            let data_weight = data.as_ref().and_then(|d| d.weight);
+            let data_italic = data.as_ref().is_some_and(|d| d.is_italic);
+            Rc::new(Face {
+                family: parsed.family,
+                postscript_name: parsed.postscript_name,
+                weight: parsed
+                    .weight
+                    .or_else(|| data_weight.map(|w| w.clamp(100, 900) as u16))
+                    .unwrap_or(400),
+                italic: parsed.italic.unwrap_or(data_italic),
             })
-            .clone()
+        };
+        self.seen.insert(key, face.clone());
+        face
     }
 }
 
