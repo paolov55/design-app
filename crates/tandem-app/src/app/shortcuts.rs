@@ -57,6 +57,12 @@ const SECTIONS: &[Section] = &[
                 "Fill it with the brush's colour",
             ),
             ("Ctrl+J with a selection", "Copy it to a new layer"),
+            ("Ctrl+Shift+J with a selection", "Cut it to a new layer"),
+            (
+                "Ctrl+D with a selection, Ctrl+Shift+D",
+                "Deselect, reselect",
+            ),
+            ("Ctrl+Shift+I with a selection", "Select the rest instead"),
             ("Ctrl+Shift+C", "Copy the format as a picture"),
             ("Alt+drag", "Drag a copy"),
             (
@@ -94,6 +100,7 @@ const SECTIONS: &[Section] = &[
         &[
             ("Ctrl+], Ctrl+[", "Forward, backward"),
             ("], [", "To front, to back"),
+            ("Alt+], Alt+[", "Select the layer above, below"),
             ("Ctrl+G, Ctrl+Shift+G", "Group, ungroup"),
             ("Enter, Shift+Enter", "Go into or out of a group"),
             ("Ctrl+Shift+H or Ctrl+3", "Hide or show"),

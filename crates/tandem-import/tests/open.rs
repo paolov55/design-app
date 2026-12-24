@@ -1,4 +1,5 @@
 use design_import::{ImportOptions, import_bytes};
+use tandem_core::raster_tools::{Filter, Step};
 use tandem_core::render::render_format;
 use tandem_core::vector_tools::effects::Warp as AppWarp;
 use tandem_core::vector_tools::paint::{Gradient, GradientKind};
@@ -846,4 +847,64 @@ fn gradients_on_text_are_kept() {
     assert!((from.x - to.x).abs() < 0.01 && from.y > 0.0 && to.y > 0.6 && to.y < 1.0);
     let notes: Vec<_> = opened.notes.iter().map(|n| &n.message).collect();
     assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
+fn text_on_a_line_stays_on_its_line() {
+    let source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">
+            <defs><path id="ring" d="M 700 500 A 200 200 0 1 1 300 500 A 200 200 0 1 1 700 500 Z"/></defs>
+            <text font-family="Inter" font-size="50" text-anchor="middle">
+                <textPath href="#ring" startOffset="75%">Round the top</textPath>
+            </text>
+            <text font-family="Inter" font-size="50">
+                <textPath path="M 100 900 L 500 900" startOffset="100">Along</textPath>
+            </text>
+        </svg>"##,
+    );
+    let opened = convert_document(&source, "x", &mut TextEngine::bundled_only()).unwrap();
+    let doc = opened.document;
+    let format = doc.formats[0].id;
+    let got: Vec<_> = doc
+        .layers
+        .iter()
+        .map(|l| {
+            let props = l.props(format);
+            let rect = l.placements[&format].rect;
+            (props.text, props.on_path.offset, rect.x, rect.w)
+        })
+        .collect();
+    // Anchored at the top of the ring, where the app starts from; a quarter of
+    // the way along the straight line.
+    assert_eq!(got[0].0, "Round the top");
+    assert!(got[0].1.abs() < 0.01, "{got:?}");
+    assert!((got[0].2 - 300.0).abs() < 1.0 && (got[0].3 - 400.0).abs() < 1.0);
+    assert!((got[1].1 - 0.25).abs() < 0.001, "{got:?}");
+    let notes: Vec<_> = opened.notes.iter().map(|n| &n.message).collect();
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
+fn a_blurred_shape_keeps_its_blur() {
+    let source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">
+            <g filter="url(#soft)"><circle cx="500" cy="500" r="100" fill="#f00"/></g>
+            <filter id="soft"><feFlood flood-opacity="0" result="bg"/>
+                <feBlend in="SourceGraphic" in2="bg" result="shape"/>
+                <feGaussianBlur stdDeviation="20"/></filter>
+        </svg>"##,
+    );
+    assert!(source.warnings.is_empty(), "{:?}", source.warnings);
+    let opened = convert_document(&source, "x", &mut TextEngine::bundled_only()).unwrap();
+    let doc = opened.document;
+    let layer = &doc.layers[0];
+    assert_eq!(layer.kind, LayerKind::Image);
+    // The picture has room for the blur around the circle, which is a filter.
+    let rect = layer.placements[&doc.formats[0].id].rect;
+    assert!(rect.x < 350.0 && rect.w > 300.0, "{rect:?}");
+    let props = layer.props(doc.formats[0].id);
+    assert_eq!(
+        props.edits.steps[0].op,
+        Step::from(Filter::GaussianBlur { radius: 20.0 }).op
+    );
 }

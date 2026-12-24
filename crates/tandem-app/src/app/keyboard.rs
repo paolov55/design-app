@@ -90,6 +90,24 @@ impl TandemApp {
             }
         }
 
+        // With part of a picture selected, these are Photoshop's Deselect,
+        // Reselect and Inverse.
+        if !typing {
+            let part = self.editor.area.as_ref();
+            let part = part.is_some_and(|a| self.editor.selection.contains(&a.layer));
+            let (shift, alt) = ctx.input(|i| (i.modifiers.shift, i.modifiers.alt));
+            if part && key(command_shift, Key::I) {
+                self.editor.invert_area();
+            }
+            if !alt && shift && self.editor.last_area.is_some() && key(command_shift, Key::D) {
+                self.editor.reselect_area();
+            }
+            // Otherwise Ctrl+D duplicates the layer, as in Figma and Canva.
+            if part && !shift && !alt && key(command, Key::D) {
+                self.editor.deselect_area();
+            }
+        }
+
         // These also work while typing on the canvas, as in Photoshop.
         if !typing || self.canvas.is_editing_text() {
             // Text size, with the keys the design tools share.
@@ -157,6 +175,12 @@ impl TandemApp {
                     }
                 }
             }
+            // Photoshop's keys to walk through the layers.
+            for (bracket, up) in [(Key::CloseBracket, true), (Key::OpenBracket, false)] {
+                if key(Modifiers::ALT, bracket) {
+                    self.editor.step_selection(up);
+                }
+            }
             for (modifiers, k, action) in [
                 (command_shift, Key::Z, Action::Redo),
                 (command, Key::Z, Action::Undo),
@@ -174,6 +198,8 @@ impl TandemApp {
                     Action::TransformEach,
                 ),
                 (command, Key::D, Action::Duplicate),
+                // With Shift first, because matching ignores an extra Shift.
+                (command_shift, Key::J, Action::LayerViaCut),
                 (command, Key::J, Action::LayerViaCopy),
                 // "Copy merged" elsewhere. Plain Ctrl+C arrives as a copy event.
                 (command_shift, Key::C, Action::CopyPicture),
@@ -442,7 +468,8 @@ impl TandemApp {
             self.next_format(if shift { -1 } else { 1 });
         }
         if pressed(Key::Escape) {
-            if self.editor.area.take().is_some() {
+            if self.editor.area.is_some() {
+                self.editor.deselect_area();
                 // First the selection inside the picture, then the rest.
             } else if self.editor.tool == Tool::Move {
                 self.editor.selection.clear();

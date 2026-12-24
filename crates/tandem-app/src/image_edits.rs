@@ -486,6 +486,24 @@ impl Editor {
         }
     }
 
+    /// Lets go of the selected part of a picture, keeping it for `reselect_area`.
+    pub fn deselect_area(&mut self) {
+        if let Some(area) = self.area.take() {
+            self.last_area = Some(area);
+        }
+    }
+
+    /// Photoshop's Reselect: brings back the part last let go of, and its layer.
+    pub fn reselect_area(&mut self) {
+        let Some(area) = self.last_area.clone() else {
+            return;
+        };
+        if self.area.is_none() && self.doc.layer(area.layer).is_some() {
+            self.selection = vec![area.layer];
+            self.area = Some(area);
+        }
+    }
+
     pub fn invert_area(&mut self) {
         if let Some(area) = &mut self.area {
             let mask = Arc::make_mut(&mut area.mask);
@@ -496,12 +514,24 @@ impl Editor {
     /// Photoshop's "Layer via Copy": what is selected of a picture goes on a
     /// new layer in the same place, in every format. False without a selection.
     pub fn copy_selection_to_layer(&mut self) -> bool {
+        self.selection_to_layer(false)
+    }
+
+    /// "Layer via Cut": the same, and what was selected leaves the old layer.
+    pub fn cut_selection_to_layer(&mut self) -> bool {
+        self.selection_to_layer(true)
+    }
+
+    fn selection_to_layer(&mut self, cut: bool) -> bool {
         let Some(area) = self.area.clone() else {
             return false;
         };
         if !self.selection.contains(&area.layer) {
             return false;
         }
+        let rest = cut
+            .then(|| self.cleared_mask(area.layer, (*area.mask).clone()))
+            .flatten();
         self.commit();
         let made = self.run(Command::Duplicate {
             ids: vec![area.layer],
@@ -534,6 +564,19 @@ impl Editor {
                 }
             }
         }
+        if let Some(rest) = rest {
+            let everywhere = Target {
+                format: self.active,
+                scope: Scope::All,
+            };
+            let command = Command::Set {
+                id: area.layer,
+                value: Value::Mask(Some(Arc::new(rest))),
+            };
+            if let Err(error) = self.change(|doc, _| command.apply(doc, everywhere)) {
+                self.say(error);
+            }
+        }
         self.commit();
         self.area = None;
         self.selection = made;
@@ -541,19 +584,9 @@ impl Editor {
         true
     }
 
-    /// Delete with a selection, as in Photoshop: what is selected goes and the
-    /// layer stays. It is masked, not destroyed. False without a selection.
-    pub fn clear_selection(&mut self) -> bool {
-        let Some(area) = &self.area else {
-            return false;
-        };
-        let Some(hole) = self.area_of(area.layer).cloned() else {
-            return false;
-        };
-        let id = area.layer;
-        let Some(layer) = self.doc.layer(id) else {
-            return false;
-        };
+    /// The mask that leaves layer `id` without what `hole` selects.
+    fn cleared_mask(&self, id: LayerId, hole: MaskSpec) -> Option<MaskSpec> {
+        let layer = self.doc.layer(id)?;
         let nested = |combine, mask| MaskPart {
             combine,
             shape: MaskShape::Nested {
@@ -581,6 +614,22 @@ impl Editor {
             Some(old) => old.clone(),
         };
         mask.parts.push(nested(Combine::Subtract, hole));
+        Some(mask)
+    }
+
+    /// Delete with a selection, as in Photoshop: what is selected goes and the
+    /// layer stays. It is masked, not destroyed. False without a selection.
+    pub fn clear_selection(&mut self) -> bool {
+        let Some(area) = &self.area else {
+            return false;
+        };
+        let Some(hole) = self.area_of(area.layer).cloned() else {
+            return false;
+        };
+        let id = area.layer;
+        let Some(mask) = self.cleared_mask(id, hole) else {
+            return false;
+        };
         self.run_step([Command::Set {
             id,
             value: Value::Mask(Some(Arc::new(mask))),
@@ -1082,6 +1131,25 @@ mod tests {
     }
 
     #[test]
+    fn a_selection_cut_to_a_layer_leaves_a_hole_in_one_step() {
+        let (mut editor, id) = editor_with_photo();
+        assert!(!editor.cut_selection_to_layer());
+        let rect = MaskShape::Rect {
+            rect: Rect::new(0.0, 0.0, 4.0, 4.0),
+        };
+        editor.select_area(id, rect, Combine::Replace);
+        assert!(editor.cut_selection_to_layer());
+        let [copy] = editor.selection[..] else {
+            panic!("the new layer is selected");
+        };
+        let hole = props(&editor, id).mask.unwrap();
+        assert_eq!(hole.parts[0].combine, Combine::Subtract);
+        editor.undo();
+        assert!(editor.doc.layer(copy).is_none());
+        assert_eq!(props(&editor, id).mask, None);
+    }
+
+    #[test]
     fn an_adjustment_is_added_once_and_filters_stack() {
         let (mut editor, id) = editor_with_photo();
         editor.add_filter("curves");
@@ -1165,5 +1233,23 @@ mod tests {
                 "{heal:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_part_let_go_of_can_be_selected_again() {
+        let (mut editor, id) = editor_with_photo();
+        editor.selection = vec![id];
+        editor.select_area(id, MaskShape::All, Combine::Replace);
+        editor.deselect_area();
+        assert!(editor.area.is_none());
+        editor.selection.clear();
+        editor.reselect_area();
+        assert_eq!(editor.selection, vec![id]);
+        assert!(editor.area_of(id).is_some());
+
+        editor.deselect_area();
+        editor.delete_selected();
+        editor.reselect_area();
+        assert!(editor.area.is_none());
     }
 }

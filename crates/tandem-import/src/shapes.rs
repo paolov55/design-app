@@ -191,7 +191,7 @@ fn primitive(
     }
 }
 
-fn outline_of(geometry: &di::Geometry) -> BezPath {
+pub(crate) fn outline_of(geometry: &di::Geometry) -> BezPath {
     let mut path = BezPath::new();
     let point = |p: &di::Point| Point::new(p.x, p.y);
     match geometry {

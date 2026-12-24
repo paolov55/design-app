@@ -259,8 +259,10 @@ fn shadow_filters_become_layer_effects() {
     };
     assert_eq!((css.distance, css.size, css.color.a), (10.0, 10.0, 51));
 
+    // A blur of the drawing itself is no shadow, and is kept as a blur.
     assert_eq!(effects("Soft"), None);
-    assert_eq!(codes(&doc), ["svg.filter"]);
+    assert_eq!(find(&doc, "Soft").blur, 4.0);
+    assert!(codes(&doc).is_empty());
 }
 
 /// Masks as Figma writes them.

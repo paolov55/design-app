@@ -447,16 +447,31 @@ fn selection_section(
             {
                 editor.copy_selection_to_layer();
             }
+            if ui
+                .button("Cut to new layer")
+                .on_hover_text("Ctrl+Shift+J")
+                .clicked()
+            {
+                editor.cut_selection_to_layer();
+            }
             ui.color_edit_button_srgb(&mut editor.brush.color)
                 .on_hover_text("The brush's colour");
             if ui.button("Fill").on_hover_text("Alt+Delete").clicked() {
                 editor.fill_selection();
             }
-            if ui.button("Invert selection").clicked() {
+            if ui
+                .button("Invert selection")
+                .on_hover_text("Ctrl+Shift+I")
+                .clicked()
+            {
                 editor.invert_area();
             }
-            if ui.button("Deselect").on_hover_text("Esc").clicked() {
-                editor.area = None;
+            if ui
+                .button("Deselect")
+                .on_hover_text("Ctrl+D or Esc")
+                .clicked()
+            {
+                editor.deselect_area();
             }
         });
         if let Some(area) = editor.area.as_mut().filter(|a| a.layer == id) {

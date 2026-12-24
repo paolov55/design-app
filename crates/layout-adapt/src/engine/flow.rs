@@ -150,13 +150,21 @@ fn under(ctx: &Ctx<'_>, clusters: Vec<(Vec<usize>, bool)>) -> Vec<(Vec<usize>, b
         },
         _ => None,
     };
-    let pictures: Vec<(usize, Rect)> = clusters
+    let mut pictures: Vec<(usize, Rect)> = clusters
         .iter()
         .enumerate()
         .flat_map(|(c, (members, _))| members.iter().map(move |&i| (c, i)))
         .filter(|&(_, i)| matches!(ctx.el(i).kind, ElementKind::Image(_)))
         .map(|(c, i)| (c, ctx.bounds(i)))
         .collect();
+    // A round or square badge holds a caption as a picture does.
+    pictures.extend(clusters.iter().enumerate().filter_map(|(c, (members, _))| {
+        let b = union_of(ctx, members.iter().copied())?;
+        let pictured = members
+            .iter()
+            .any(|&i| matches!(ctx.el(i).kind, ElementKind::Image(_)));
+        (!pictured && is_figure(ctx, members, b)).then_some((c, b))
+    }));
     let mut texts: Vec<(usize, Rect)> = clusters
         .iter()
         .enumerate()
@@ -251,6 +259,85 @@ fn timeline(ctx: &Ctx<'_>, clusters: Vec<(Vec<usize>, bool)>) -> Vec<(Vec<usize>
                     && gap <= 0.1 * f.width)
         })
         .collect();
+    let mut all = Vec::new();
+    let mut out = Vec::new();
+    for (c, along) in clusters.into_iter().zip(along) {
+        if along {
+            all.extend(c.0);
+        } else {
+            out.push(c);
+        }
+    }
+    out.push((all, true));
+    out
+}
+
+/// Joins marks linked by short level lines (numbered steps and the arrows
+/// between them) with the words under each mark, so the sequence keeps its
+/// arrangement.
+fn sequence(ctx: &Ctx<'_>, clusters: Vec<(Vec<usize>, bool)>) -> Vec<(Vec<usize>, bool)> {
+    let f = &ctx.design.format;
+    let shapes: Vec<(usize, Rect)> = clusters
+        .iter()
+        .flat_map(|c| &c.0)
+        .filter(|&&i| matches!(ctx.el(i).kind, ElementKind::Shape))
+        .map(|&i| (i, ctx.bounds(i)))
+        .collect();
+    // The marks at the two ends of each linking line.
+    let mut marks: Vec<Rect> = Vec::new();
+    let mut linking: Vec<usize> = Vec::new();
+    for &(i, line) in &shapes {
+        if line.h > 0.01 * f.height || !(0.03 * f.width..=0.35 * f.width).contains(&line.w) {
+            continue;
+        }
+        let end = |left: bool| {
+            shapes.iter().find(|&&(_, b)| {
+                let gap = if left {
+                    line.x - b.right()
+                } else {
+                    b.x - line.right()
+                };
+                (0.8..=1.25).contains(&(b.w / b.h.max(1.0)))
+                    && line.cy() >= b.y
+                    && line.cy() <= b.bottom()
+                    && (-0.01 * f.width..=0.06 * f.width).contains(&gap)
+            })
+        };
+        if let (Some(a), Some(b)) = (end(true), end(false)) {
+            linking.extend([i, a.0, b.0]);
+            marks.extend([a.1, b.1]);
+        }
+    }
+    if marks.is_empty() {
+        return clusters;
+    }
+    let bounds: Vec<Rect> = clusters
+        .iter()
+        .map(|c| union_of(ctx, c.0.iter().copied()).unwrap_or_default())
+        .collect();
+    let mut along: Vec<bool> = clusters
+        .iter()
+        .map(|c| c.0.iter().any(|i| linking.contains(i)))
+        .collect();
+    // Then what is set under each mark, from the top down.
+    let mut order: Vec<usize> = (0..clusters.len()).collect();
+    order.sort_by(|&a, &b| bounds[a].y.total_cmp(&bounds[b].y));
+    let mut bottoms: Vec<f32> = marks.iter().map(|m| m.bottom()).collect();
+    for c in order {
+        let b = bounds[c];
+        if along[c] {
+            continue;
+        }
+        for (mark, bottom) in marks.iter().zip(&mut bottoms) {
+            if (b.cx() - mark.cx()).abs() <= 0.5 * mark.w
+                && (-1.0..=0.05 * f.height).contains(&(b.y - *bottom))
+                && b.w <= 2.0 * mark.w
+            {
+                *bottom = b.bottom();
+                along[c] = true;
+            }
+        }
+    }
     let mut all = Vec::new();
     let mut out = Vec::new();
     for (c, along) in clusters.into_iter().zip(along) {
@@ -662,9 +749,49 @@ struct Plan {
     loose: f32,
 }
 
+/// Narrows the boxes of a row of texts that are too wide to sit side by side,
+/// if none of them needs another line for it. Boxes are often much wider than
+/// their words.
+fn narrow(ctx: &Ctx<'_>, blocks: &[&Block], row: &Row, sizes: &mut [Size], room: f32, s: f32) {
+    let gaps: f32 = row
+        .items
+        .windows(2)
+        .map(|p| (blocks[p[1]].bounds.x - blocks[p[0]].bounds.right()).max(0.0) * s)
+        .sum();
+    // A box may have been widened to the column; go by what it was.
+    let own = |i: usize| sizes[i].w.min(blocks[i].bounds.w * s);
+    let widths: f32 = row.items.iter().map(|&i| sizes[i].w).sum();
+    let owned: f32 = row.items.iter().map(|&i| own(i)).sum();
+    let factor = ((room - gaps) / owned.max(1.0)).min(1.0);
+    if row.items.len() < 2 || widths + gaps <= room + 0.5 || factor < 0.7 {
+        return;
+    }
+    let narrowed: Option<Vec<(usize, Size)>> = row
+        .items
+        .iter()
+        .map(|&i| {
+            let b = blocks[i];
+            let &[member] = b.members.as_slice() else {
+                return None;
+            };
+            let ElementKind::Text(t) = &ctx.el(member).kind else {
+                return None;
+            };
+            let size = fit_text(ctx, t, b.bounds, own(i) * factor, s);
+            (size.lines == sizes[i].lines).then_some((i, size))
+        })
+        .collect();
+    for (i, size) in narrowed.into_iter().flatten() {
+        sizes[i] = size;
+    }
+}
+
 fn plan(ctx: &Ctx<'_>, region: &Region<'_>, source_rows: &[Row], s: f32) -> Plan {
     let blocks = &region.blocks;
-    let sizes: Vec<Size> = blocks.iter().map(|b| measure(ctx, region, b, s)).collect();
+    let mut sizes: Vec<Size> = blocks.iter().map(|b| measure(ctx, region, b, s)).collect();
+    for row in source_rows {
+        narrow(ctx, blocks, row, &mut sizes, region.dst.w, s);
+    }
     let loose_gap = 0.025 * region.src.w * s;
     let mut lines: Vec<Line> = Vec::new();
     let mut previous_bottom: Option<f32> = None;
@@ -1246,7 +1373,7 @@ pub(crate) fn run(
 ) -> Arrangement {
     let dst = input.dst;
     let clusters = captioned(ctx, cluster(ctx.design, input.items));
-    let mut blocks: Vec<Block> = chips(ctx, under(ctx, timeline(ctx, clusters)))
+    let mut blocks: Vec<Block> = chips(ctx, under(ctx, sequence(ctx, timeline(ctx, clusters))))
         .into_iter()
         .map(|(m, joined)| make_block(ctx, m, joined))
         .collect();

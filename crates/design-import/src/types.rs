@@ -86,6 +86,9 @@ data! {
         /// Shadows, glows and the other layer styles. `opacity` fades them
         /// along with the layer. Without them it is `None`.
         pub style: Option<LayerStyle>,
+        /// A blur of the layer itself, as a standard deviation in document
+        /// pixels; 0 for none.
+        pub blur: f64,
         pub kind: LayerKind,
     }
 }
@@ -625,6 +628,22 @@ data! {
         /// A gradient that fills all the letters. The runs' colour is then
         /// its first stop, for when the gradient cannot be drawn.
         pub gradient: Option<TextGradient>,
+        /// A line the text runs along, in one line of its own.
+        pub path: Option<TextOnPath>,
+    }
+}
+
+data! {
+    pub struct TextOnPath {
+        /// The line under the letters, which `transform` puts in local units.
+        pub geometry: Geometry,
+        pub transform: Transform,
+        /// Where along the line the text is anchored, as `Text::align` says.
+        pub offset: f64,
+        /// `offset` is a fraction of the line's length, not local units.
+        pub relative: bool,
+        /// The letters stand on the other side and run the other way.
+        pub flip: bool,
     }
 }
 

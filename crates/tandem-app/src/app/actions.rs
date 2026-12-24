@@ -73,6 +73,11 @@ impl TandemApp {
             Action::PasteFront => self.editor.paste_beside(true),
             Action::PasteBack => self.editor.paste_beside(false),
             Action::Duplicate => self.editor.duplicate(),
+            Action::LayerViaCut => {
+                if !self.editor.cut_selection_to_layer() {
+                    self.editor.say("Select part of a picture first (W).");
+                }
+            }
             Action::LayerViaCopy => {
                 if !self.editor.copy_selection_to_layer() {
                     self.editor.duplicate();
