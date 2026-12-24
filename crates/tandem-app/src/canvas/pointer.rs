@@ -90,6 +90,9 @@ impl Canvas {
             Tool::Zoom => self.drag = Drag::ZoomBox { start: pos },
             Tool::Crop => self.begin_crop(editor, pos),
             Tool::Area => self.begin_area(editor, pos, modifiers),
+            Tool::Brush | Tool::Eraser | Tool::Clone | Tool::Heal => {
+                self.begin_paint(editor, pos, modifiers)
+            }
             Tool::Format => self.drag = Drag::NewFormat { start: pos },
             Tool::Rect | Tool::Ellipse | Tool::Text => {
                 if let Some((format, ..)) = under {
@@ -470,6 +473,12 @@ impl Canvas {
                     points.push(pos);
                 }
             }
+            Drag::Paint {
+                format,
+                id,
+                points,
+                step,
+            } => self.update_paint(editor, *format, *id, points, step, pos),
             Drag::NewFormat { .. } | Drag::ZoomBox { .. } | Drag::Crop { .. } | Drag::None => {}
         }
         self.drag = drag;
@@ -526,6 +535,12 @@ impl Canvas {
                 combine,
                 points,
             } => self.end_area(editor, format, id, combine, points, pos),
+            Drag::Paint {
+                format,
+                id,
+                points,
+                step,
+            } => self.end_paint(editor, format, id, points, step, pos),
             _ => {}
         }
         editor.commit();

@@ -30,29 +30,44 @@ pub fn tool_rail(
         Some((Tool::Image, Icon::Image, "Place image (Ctrl+Shift+K)")),
         Some((Tool::Crop, Icon::Crop, "Crop image (C)")),
         Some((Tool::Area, Icon::SelectArea, "Select part of a picture (W)")),
+        Some((Tool::Brush, Icon::Brush, "Brush (B)")),
+        Some((Tool::Eraser, Icon::Eraser, "Eraser (E)")),
+        Some((Tool::Clone, Icon::Stamp, "Clone stamp (S)")),
+        Some((Tool::Heal, Icon::Heal, "Healing (J)")),
         None,
         Some((Tool::Eyedropper, Icon::Eyedropper, "Eyedropper (I)")),
         Some((Tool::Hand, Icon::Hand, "Hand (H, or hold Space)")),
         Some((Tool::Zoom, Icon::Zoom, "Zoom (Z)")),
     ];
-    ui.vertical_centered(|ui| {
-        ui.spacing_mut().item_spacing.y = 4.0;
-        ui.add_space(4.0);
-        for tool in tools {
-            let Some((tool, icon, tip)) = tool else {
-                ui.separator();
-                continue;
-            };
-            if icons
-                .button(ui, icon, 32.0, editor.tool == tool, tip)
-                .clicked()
-            {
-                if tool == Tool::Image {
-                    actions.push(Action::PlaceImage);
-                } else {
-                    editor.tool = tool;
+    // Smaller buttons in a short window, and scrolling when even those do not fit.
+    let room = ui.available_height();
+    let (size, gap) = if room < tools.len() as f32 * 36.0 {
+        (28.0, 2.0)
+    } else {
+        (32.0, 4.0)
+    };
+    egui::ScrollArea::vertical()
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .show(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.spacing_mut().item_spacing.y = gap;
+                ui.add_space(4.0);
+                for tool in tools {
+                    let Some((tool, icon, tip)) = tool else {
+                        ui.separator();
+                        continue;
+                    };
+                    if icons
+                        .button(ui, icon, size, editor.tool == tool, tip)
+                        .clicked()
+                    {
+                        if tool == Tool::Image {
+                            actions.push(Action::PlaceImage);
+                        } else {
+                            editor.tool = tool;
+                        }
+                    }
                 }
-            }
-        }
-    });
+            });
+        });
 }

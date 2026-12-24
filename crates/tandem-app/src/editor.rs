@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+use tandem_core::align::{AlignTo, AlignX, AlignY};
 use tandem_core::outline;
 use tandem_core::render::layer_rect;
 use tandem_core::vector_tools::arrange::{Axis, distribute_spacing};
@@ -11,11 +12,11 @@ use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::vector_tools::{self, Affine, Point, Rect as PathRect};
 use tandem_core::{
     Asset, Clip, Command, Document, FillStyle, FormatId, GroupId, History, LayerId, LayerKind,
-    PathOp, Props, Rect, Rgba, Scope, Target, TextEngine, Value, Warp, WarpStyle, command, io,
-    turn,
+    PathOp, Pattern, Props, Rect, Rgba, Scope, Target, TextEngine, Value, Warp, WarpStyle, command,
+    io, turn,
 };
 
-use crate::image_edits::{Area, AreaShape};
+use crate::image_edits::{Area, AreaShape, BrushSettings, CloneSource};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -29,6 +30,14 @@ pub enum Tool {
     Crop,
     /// Selects part of a picture.
     Area,
+    /// Paints on a picture.
+    Brush,
+    /// Rubs a picture out, without losing its pixels.
+    Eraser,
+    /// Paints a copy of another part of the picture.
+    Clone,
+    /// Repairs blemishes, smudges and red eyes.
+    Heal,
     /// Edits the anchors and handles of a path.
     Node,
     Pen,
@@ -92,6 +101,9 @@ pub struct Editor {
     pub area_shape: AreaShape,
     /// How far from the clicked colour the magic wand reaches, 0 to 255.
     pub tolerance: u8,
+    pub brush: BrushSettings,
+    /// Where the clone stamp and healing brush copy from.
+    pub clone_from: Option<CloneSource>,
     /// An edit whose settings the panel should open, once.
     pub reveal: Option<u64>,
     /// Distance for "offset path", in design units.
@@ -102,6 +114,10 @@ pub struct Editor {
     pub round: f32,
     /// What "warp" does next: the envelope and its bend from -1 to 1.
     pub warp: (Warp, f32),
+    /// Columns, rows and gap for "repeat in a grid".
+    pub repeat_grid: (u32, u32, f32),
+    /// Copies and radius for "repeat around a circle".
+    pub repeat_radial: (u32, f32),
     /// How close to a thin path a click has to be, in format pixels.
     pub reach: f32,
     pub path: Option<PathBuf>,
@@ -136,11 +152,15 @@ impl Editor {
             area: None,
             area_shape: AreaShape::default(),
             tolerance: 32,
+            brush: BrushSettings::default(),
+            clone_from: None,
             reveal: None,
             offset: 20.0,
             blend_steps: 5,
             round: 24.0,
             warp: (Warp::Arc, 0.3),
+            repeat_grid: (3, 3, 24.0),
+            repeat_radial: (8, 200.0),
             reach: 6.0,
             path: None,
             name: None,
@@ -776,6 +796,17 @@ impl Editor {
         }
     }
 
+    /// Repeats the selection; the originals and the copies end up selected.
+    pub fn repeat_selected(&mut self, pattern: Pattern) {
+        if self.selection.is_empty() {
+            self.say("Select something to repeat.");
+            return;
+        }
+        let ids = self.selection.clone();
+        let made = self.run_step([Command::Repeat { ids, pattern }]);
+        self.selection.extend(made);
+    }
+
     /// Cuts the selected shapes along `blade`, or with nothing selected every
     /// shape of the active format that it reaches.
     pub fn knife(&mut self, blade: vector_tools::Path) {
@@ -1106,34 +1137,36 @@ impl Editor {
     }
 
     /// Aligns to the format with one layer or group selected, else to the
-    /// selection. A group moves as one.
+    /// selection, in every format by that format's own size. A group moves as
+    /// one, and locked layers stay where they are.
     pub fn align(&mut self, how: Align) {
-        let format = self.active;
-        let Some((fw, fh)) = self.doc.format(format).map(|f| f.size()) else {
+        let movable = self.unlocked_selection();
+        if movable.is_empty() {
             return;
-        };
-        let units = self.doc.units(&self.selection, self.entered);
-        let target = if units.len() > 1 {
-            match self.selection_bounds(format) {
-                Some(r) => r,
-                None => return,
-            }
-        } else {
-            Rect::new(0.0, 0.0, fw, fh)
-        };
-        let mut commands = Vec::new();
-        for (unit, shown) in self.unit_boxes(units) {
-            let (dx, dy) = match how {
-                Align::Left => (target.x - shown.x, 0.0),
-                Align::HCenter => (target.center().0 - shown.center().0, 0.0),
-                Align::Right => (target.right() - shown.right(), 0.0),
-                Align::Top => (0.0, target.y - shown.y),
-                Align::VCenter => (0.0, target.center().1 - shown.center().1),
-                Align::Bottom => (0.0, target.bottom() - shown.bottom()),
-            };
-            commands.extend(unit.into_iter().map(|id| Command::Translate { id, dx, dy }));
         }
-        self.run_step(commands);
+        let (horizontal, vertical) = match how {
+            Align::Left => (Some(AlignX::Left), None),
+            Align::HCenter => (Some(AlignX::Center), None),
+            Align::Right => (Some(AlignX::Right), None),
+            Align::Top => (None, Some(AlignY::Top)),
+            Align::VCenter => (None, Some(AlignY::Middle)),
+            Align::Bottom => (None, Some(AlignY::Bottom)),
+        };
+        // Locked layers are named only as something to line up with.
+        let (ids, to) = if self.doc.units(&self.selection, self.entered).len() > 1 {
+            (self.selection.clone(), AlignTo::Layers)
+        } else {
+            (movable, AlignTo::Frame)
+        };
+        self.run_step([Command::Align {
+            ids,
+            horizontal,
+            vertical,
+            to,
+            margin: 0.0,
+            together: false,
+            within: self.entered,
+        }]);
     }
 
     // ----- files ----------------------------------------------------------
@@ -1545,6 +1578,25 @@ mod tests {
         e.align(Align::HCenter);
         let story = e.doc.formats[1].id;
         assert_eq!(e.rect(id, story).unwrap().center().0, 540.0);
+    }
+
+    #[test]
+    fn align_right_reaches_the_edge_of_each_format() {
+        let mut e = editor();
+        let id = rect(&mut e);
+        let wide = e.doc.formats[1].id;
+        e.run_step([Command::ResizeFormat {
+            id: wide,
+            width: 1920,
+            height: 1080,
+        }]);
+        e.selection = vec![id];
+        e.align(Align::Right);
+        for format in [e.active, wide] {
+            let width = e.doc.format(format).unwrap().size().0;
+            let right = e.rect(id, format).unwrap().right();
+            assert!((right - width).abs() < 0.01, "{right} {width}");
+        }
     }
 
     #[test]

@@ -22,7 +22,7 @@ const CARD: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="1080" heig
 </svg>"##;
 
 #[test]
-fn simple_parts_stay_editable_and_the_rest_becomes_pictures() {
+fn shapes_and_text_stay_editable() {
     let opened = open(CARD);
     let doc = &opened.document;
     assert_eq!(doc.formats.len(), 1);
@@ -39,7 +39,7 @@ fn simple_parts_stay_editable_and_the_rest_becomes_pictures() {
             ("Button", LayerKind::Rect),
             ("Dot", LayerKind::Ellipse),
             ("Headline", LayerKind::Text),
-            ("Star", LayerKind::Image),
+            ("Star", LayerKind::Path),
         ]
     );
     let format = doc.formats[0].id;
@@ -52,7 +52,6 @@ fn simple_parts_stay_editable_and_the_rest_becomes_pictures() {
     assert_eq!(headline.props(format).font_size, 90.0);
     let rect = headline.placements[&format].rect;
     assert!((rect.center().0 - 540.0).abs() < 1.0, "{rect:?}");
-    assert!(!opened.notes.is_empty());
 }
 
 #[test]
@@ -268,4 +267,92 @@ fn clipping_masks_use_the_apps_own() {
         .collect();
     assert!(!red.is_empty());
     assert!(red.iter().all(|&(x, _)| (200..800).contains(&x)));
+}
+
+#[test]
+fn turned_shapes_paths_gradients_and_groups_stay_editable() {
+    let opened = open(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350">
+  <defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#ff0000"/><stop offset="1" stop-color="#0000ff"/>
+  </linearGradient></defs>
+  <g transform="rotate(-10 540 400)">
+    <rect id="Card" x="240" y="300" width="600" height="200" rx="40" fill="#ffcc00"/>
+  </g>
+  <g id="Badge">
+    <path id="Swoosh" d="M200 900 C 400 700 600 1100 880 900" fill="none"
+          stroke="#00ff88" stroke-width="12" stroke-linecap="round"/>
+    <rect id="Tag" x="300" y="1000" width="400" height="200" fill="url(#fade)"/>
+  </g>
+  <text id="Title" x="540" y="150" text-anchor="middle" font-family="Poppins" font-size="80"
+        transform="rotate(5 540 150)" fill="#ffffff">Turned</text>
+</svg>"##,
+    );
+    let doc = &opened.document;
+    let format = doc.formats[0].id;
+    let by_name = |name: &str| {
+        doc.layers
+            .iter()
+            .find(|l| l.name == name)
+            .unwrap_or_else(|| panic!("no layer called {name}"))
+    };
+
+    let card = by_name("Card");
+    assert_eq!(card.kind, LayerKind::Rect);
+    assert_eq!(card.props(format).corner_radius, 40.0);
+    let placed = &card.placements[&format];
+    assert!((placed.rotation - -10.0).abs() < 0.01 || (placed.rotation - 350.0).abs() < 0.01);
+    assert!((placed.rect.w - 600.0).abs() < 0.01 && (placed.rect.h - 200.0).abs() < 0.01);
+
+    let swoosh = by_name("Swoosh");
+    assert_eq!(swoosh.kind, LayerKind::Path);
+    let props = swoosh.props(format);
+    assert_eq!(
+        (props.stroke, props.stroke_width),
+        ([0, 255, 136, 255], 12.0)
+    );
+    assert_eq!(props.line.cap, tandem_core::Cap::Round);
+
+    let tag = by_name("Tag").props(format);
+    let tandem_core::FillStyle::Gradient(gradient) = tag.fill_style else {
+        panic!("not a gradient");
+    };
+    let tandem_core::GradientKind::Linear { from, to } = gradient.kind else {
+        panic!("not linear");
+    };
+    assert!(
+        (from.y - 0.0).abs() < 1e-6 && (to.y - 1.0).abs() < 1e-6,
+        "{from:?} {to:?}"
+    );
+
+    let title = by_name("Title");
+    assert_eq!(title.kind, LayerKind::Text);
+    assert!((title.placements[&format].rotation - 5.0).abs() < 0.01);
+
+    assert_eq!(doc.groups.len(), 1);
+    assert_eq!(doc.groups[0].name, "Badge");
+    let members: Vec<_> = doc
+        .layers
+        .iter()
+        .filter(|l| l.group == Some(doc.groups[0].id))
+        .map(|l| l.name.as_str())
+        .collect();
+    assert_eq!(members, ["Swoosh", "Tag"]);
+}
+
+#[test]
+fn a_turned_shape_keeps_its_form_in_a_new_format() {
+    let mut doc = open(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350">
+  <g transform="rotate(-10 540 400)">
+    <rect x="240" y="300" width="600" height="200" rx="40" fill="#ffcc00"/>
+  </g>
+</svg>"##,
+    )
+    .document;
+    let story = doc.add_format("Story", 1080, 1920);
+    let placed = &doc.layers[0].placements[&story];
+    assert_eq!(doc.layers[0].kind, LayerKind::Rect);
+    assert!((placed.rect.w / placed.rect.h - 3.0).abs() < 0.01);
+    assert!(placed.rotation != 0.0);
 }

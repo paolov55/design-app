@@ -9,6 +9,7 @@ use tiny_skia as sk;
 
 use crate::Notes;
 use crate::paint::{Painter, View};
+use crate::shapes::{self, Frame, affine, local};
 use crate::text::{Block, has_family};
 
 /// Largest side of an image the app accepts.
@@ -27,6 +28,10 @@ pub(crate) struct Item {
     pub locked: bool,
     /// Shows only where the first unclipped item below it has pixels.
     pub clipped: bool,
+    /// Degrees clockwise about the centre of `rect`.
+    pub rotation: f32,
+    /// The named groups around the layer, outermost first.
+    pub groups: Vec<(u32, String)>,
 }
 
 #[derive(Clone)]
@@ -47,6 +52,7 @@ struct Inherited {
     blend: di::BlendMode,
     /// Groups whose clip or mask cuts their children.
     cuts: Vec<Cut>,
+    groups: Vec<(u32, String)>,
 }
 
 #[derive(Clone)]
@@ -79,6 +85,7 @@ pub(crate) fn boards(
         opacity: 1.0,
         blend: di::BlendMode::Normal,
         cuts: Vec::new(),
+        groups: Vec::new(),
     };
     if !doc.layers.iter().any(|l| artboard(l).is_some()) {
         let area = di::Rect::new(0.0, 0.0, doc.width, doc.height);
@@ -161,7 +168,7 @@ fn upright(t: &di::Transform) -> bool {
 }
 
 /// The rectangle a path traces, if it is one with sides along the axes.
-fn path_rect(segments: &[di::PathSegment]) -> Option<di::Rect> {
+pub(crate) fn path_rect(segments: &[di::PathSegment]) -> Option<di::Rect> {
     let mut points = Vec::new();
     for (i, segment) in segments.iter().enumerate() {
         match *segment {
@@ -215,66 +222,40 @@ fn clip_rect(clip: &di::Clip) -> Option<(di::Rect, f64)> {
     Some((rect.transformed(t), radius * scale))
 }
 
-fn kind_only_vector(layer: &di::Layer) -> bool {
+/// A drawing with more shapes than this stays one picture.
+const MAX_SHAPES: usize = 200;
+
+/// The number of shapes in a group that holds nothing else.
+fn shapes_in(layer: &di::Layer) -> Option<usize> {
     match &layer.kind {
-        di::LayerKind::Group(g) => g.artboard.is_none() && g.children.iter().all(kind_only_vector),
-        di::LayerKind::Shape(shape) => simple_shape(layer, shape).is_none(),
-        di::LayerKind::Image(_) | di::LayerKind::Text(_) => false,
+        di::LayerKind::Group(g) if g.artboard.is_none() => g.children.iter().map(shapes_in).sum(),
+        di::LayerKind::Shape(_) => Some(1),
+        _ => None,
     }
 }
 
-struct Simple {
-    kind: LayerKind,
-    rect: di::Rect,
-    radius: f64,
-    fill: di::Color,
-    stroke: Option<(di::Color, f64)>,
-}
-
-/// A shape the app can keep editable as a rectangle or ellipse.
-fn simple_shape(layer: &di::Layer, shape: &di::Shape) -> Option<Simple> {
-    let t = &layer.transform;
-    if !upright(t) {
-        return None;
-    }
-    let (sx, sy) = (t.a.hypot(t.b), t.c.hypot(t.d));
-    let even = (sx - sy).abs() <= 0.01 * sx.max(sy);
-    let (kind, local, radius) = match &shape.geometry {
-        di::Geometry::Rect { rect, rx, ry } if (rx - ry).abs() < 0.01 && (*rx == 0.0 || even) => {
-            (LayerKind::Rect, *rect, *rx)
-        }
-        di::Geometry::Ellipse { center, rx, ry } => (
-            LayerKind::Ellipse,
-            di::Rect::new(center.x - rx, center.y - ry, 2.0 * rx, 2.0 * ry),
-            0.0,
-        ),
-        di::Geometry::Path(segments) => (LayerKind::Rect, path_rect(segments)?, 0.0),
-        _ => return None,
-    };
-    let fill = match &shape.fill {
-        None => di::Color {
-            r: 0,
-            g: 0,
-            b: 0,
-            a: 0,
-        },
-        Some(di::Paint::Solid(c)) => *c,
-        Some(_) => return None,
-    };
-    let stroke = match &shape.stroke {
-        None => None,
-        Some(s) => match &s.paint {
-            di::Paint::Solid(c) if s.dash.is_empty() && even => Some((*c, s.width * sx)),
-            _ => return None,
-        },
-    };
-    Some(Simple {
-        kind,
-        rect: local.transformed(t),
-        radius: radius * sx,
-        fill,
-        stroke,
+/// Whether a drawing only looks right, or only stays manageable, as one
+/// picture: too many shapes, or a clip, mask, opacity or blend mode that acts
+/// on them together.
+fn one_picture(layer: &di::Layer) -> bool {
+    shapes_in(layer).is_some_and(|shapes| {
+        // A faded group keeps its children's blend modes to itself.
+        (layer.opacity < 1.0 && blends_inside(layer))
+            || shapes > MAX_SHAPES
+            || (shapes > 1
+                && (layer.clip.is_some()
+                    || layer.mask.is_some()
+                    || layer.opacity < 1.0
+                    || layer.blend_mode != di::BlendMode::Normal))
     })
+}
+
+/// Whether anything within a group blends with what is under it.
+fn blends_inside(layer: &di::Layer) -> bool {
+    matches!(&layer.kind, di::LayerKind::Group(g) if g
+        .children
+        .iter()
+        .any(|c| c.blend_mode != di::BlendMode::Normal || blends_inside(c)))
 }
 
 fn blend(mode: di::BlendMode) -> Blend {
@@ -447,6 +428,8 @@ impl Converter<'_> {
             image: None,
             locked: inherited.locked || layer.locked,
             clipped: false,
+            rotation: 0.0,
+            groups: inherited.groups.clone(),
         }
     }
 
@@ -459,11 +442,11 @@ impl Converter<'_> {
     ) {
         match &layer.kind {
             di::LayerKind::Group(group) => {
-                // A drawing made of paths becomes one picture, not dozens.
-                if !group.children.is_empty() && kind_only_vector(layer) {
+                if one_picture(layer) {
                     return self.rasterize(layer, area, inherited, out);
                 }
                 let mut inner = inherited.clone();
+                inner.groups.push((layer.id, layer.name.clone()));
                 inner.visible &= layer.visible;
                 inner.locked |= layer.locked;
                 inner.opacity *= layer.opacity;
@@ -478,16 +461,17 @@ impl Converter<'_> {
                 }
                 self.siblings(&group.children, area, &inner, out);
             }
-            di::LayerKind::Shape(shape) => match simple_shape(layer, shape) {
-                Some(simple) if !self.is_cut(layer, inherited, simple.rect) => {
-                    let mut item = self.item(layer, inherited, simple.kind);
-                    item.rect = local(simple.rect, area);
-                    item.props.corner_radius = simple.radius as f32;
-                    item.props.fill = rgba(simple.fill);
-                    if let Some((color, width)) = simple.stroke {
-                        item.props.stroke = rgba(color);
-                        item.props.stroke_width = width as f32;
-                    }
+            di::LayerKind::Shape(shape) => match shapes::editable(layer, shape) {
+                Some(found) if !self.is_cut(layer, inherited, found.bounds) => {
+                    let mut item = self.item(layer, inherited, found.kind);
+                    item.rect = local(found.rect, area);
+                    item.rotation = found.rotation;
+                    item.props = Props {
+                        visible: item.props.visible,
+                        opacity: item.props.opacity,
+                        blend: item.props.blend,
+                        ..found.props
+                    };
                     out.push(item);
                 }
                 _ => self.rasterize(layer, area, inherited, out),
@@ -529,31 +513,28 @@ impl Converter<'_> {
         out: &mut Vec<Item>,
     ) -> bool {
         let t = &layer.transform;
-        let scale = t.a;
-        if !(t.b.abs() < 1e-6
-            && t.c.abs() < 1e-6
-            && scale > 0.0
-            && (t.d - scale).abs() < 0.01 * scale)
-        {
+        let Some(frame) = Frame::of(affine(t)) else {
+            return false;
+        };
+        // Stretched or mirrored letters only exist as a picture.
+        if !frame.even || frame.mirrored {
             return false;
         }
+        let scale = frame.sx;
         let Some(block) = Block::new(self.text, text) else {
             return false;
         };
         let height = self.text.height(&block.props, block.size, block.width);
-        let rect = di::Rect::new(
-            f64::from(block.x),
-            f64::from(block.y),
-            f64::from(block.width),
-            f64::from(height),
-        )
-        .transformed(t);
+        let (x, y) = (f64::from(block.x), f64::from(block.y));
+        let (w, h) = (f64::from(block.width), f64::from(height));
+        let (rect, rotation) = turned_box(di::Rect::new(x, y, w, h), t, &frame);
+        let bounds = di::Rect::new(x, y, w, h).transformed(t);
         // Masks and clips cannot apply to live text.
         let cut = inherited.cuts.iter().any(|c| {
             c.mask.is_some()
                 || c.clip
                     .as_ref()
-                    .is_some_and(|clip| clip_rect(clip).is_none_or(|(r, _)| !contains(r, rect)))
+                    .is_some_and(|clip| clip_rect(clip).is_none_or(|(r, _)| !contains(r, bounds)))
         }) || layer.mask.as_ref().is_some_and(|m| m.enabled);
         if cut {
             return false;
@@ -584,6 +565,7 @@ impl Converter<'_> {
         let mut item = self.item(layer, inherited, LayerKind::Text);
         let k = scale as f32;
         item.rect = local(rect, area);
+        item.rotation = rotation;
         item.props = Props {
             visible: item.props.visible,
             opacity: item.props.opacity,
@@ -606,12 +588,15 @@ impl Converter<'_> {
         out: &mut Vec<Item>,
     ) -> bool {
         let t = &layer.transform;
-        if !(t.b.abs() < 1e-6 && t.c.abs() < 1e-6 && t.a > 0.0 && t.d > 0.0) {
+        let Some(frame) = Frame::of(affine(t)) else {
+            return false;
+        };
+        // The app scales images evenly.
+        if !frame.even || frame.mirrored {
             return false;
         }
-        // The app scales images evenly.
-        if (t.a - t.d).abs() > 0.01 * t.a.max(t.d) {
-            return false;
+        if !(t.b.abs() < 1e-6 && t.c.abs() < 1e-6) {
+            return self.turned_image(layer, raster, area, inherited, out, &frame);
         }
         if raster.width > MAX_SIDE || raster.height > MAX_SIDE {
             return false;
@@ -680,6 +665,38 @@ impl Converter<'_> {
         true
     }
 
+    /// A picture at an angle stays a picture at that angle, unless a clip or
+    /// mask cuts into it.
+    fn turned_image(
+        &mut self,
+        layer: &di::Layer,
+        raster: &di::Raster,
+        area: di::Rect,
+        inherited: &Inherited,
+        out: &mut Vec<Item>,
+        frame: &Frame,
+    ) -> bool {
+        let local_box = di::Rect::new(0.0, 0.0, f64::from(raster.width), f64::from(raster.height));
+        let bounds = local_box.transformed(&layer.transform);
+        if raster.width > MAX_SIDE
+            || raster.height > MAX_SIDE
+            || self.is_cut(layer, inherited, bounds)
+        {
+            return false;
+        }
+        let pixmap = crate::paint::pixmap_of(raster);
+        let Some(png) = pixmap.and_then(|p| p.encode_png().ok()) else {
+            return false;
+        };
+        let (rect, rotation) = turned_box(local_box, &layer.transform, frame);
+        let mut item = self.item(layer, inherited, LayerKind::Image);
+        item.rect = local(rect, area);
+        item.rotation = rotation;
+        item.image = Some(Arc::new(png));
+        out.push(item);
+        true
+    }
+
     /// Draws a layer the app cannot keep editable into a picture.
     fn rasterize(
         &mut self,
@@ -703,7 +720,7 @@ impl Converter<'_> {
         };
         if !matches!(layer.kind, di::LayerKind::Image(_)) {
             self.notes.add(
-                "Gradients, free paths and other details the app cannot edit yet became pictures",
+                "Patterns, masks and other details the app cannot edit yet became pictures",
                 &layer.name,
             );
         }
@@ -868,15 +885,13 @@ pub(crate) fn trim(pixmap: &sk::Pixmap, origin: (f64, f64)) -> Option<(Vec<u8>, 
     Some((png, rect))
 }
 
-fn local(r: di::Rect, area: di::Rect) -> Rect {
-    Rect::new(
-        (r.x - area.x) as f32,
-        (r.y - area.y) as f32,
-        r.width as f32,
-        r.height as f32,
-    )
-}
-
-fn rgba(c: di::Color) -> [u8; 4] {
-    [c.r, c.g, c.b, c.a]
+/// Where a local box lands: its unturned size about the same centre, and the
+/// angle to turn it by.
+fn turned_box(r: di::Rect, t: &di::Transform, frame: &Frame) -> (di::Rect, f32) {
+    let (cx, cy) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+    let x = t.a * cx + t.c * cy + t.e;
+    let y = t.b * cx + t.d * cy + t.f;
+    let (w, h) = (r.width * frame.sx, r.height * frame.sy);
+    let rect = di::Rect::new(x - w / 2.0, y - h / 2.0, w, h);
+    (rect, frame.angle as f32)
 }

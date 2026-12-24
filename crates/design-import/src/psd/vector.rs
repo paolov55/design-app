@@ -13,6 +13,8 @@ pub(super) struct VectorPath {
     pub fill_rule: FillRule,
     /// Subpaths are subtracted or intersected, which a fill rule only mimics.
     pub boolean_operations: bool,
+    /// Subpaths are merged: a line round the result would skip the inner edges.
+    pub unions: bool,
     pub inverted: bool,
     pub disabled: bool,
 }
@@ -32,6 +34,7 @@ pub(super) fn read_path(data: &[u8], width: f64, height: f64) -> Result<VectorPa
     let flags = r.u32()?;
     let mut subpaths: Vec<Subpath> = Vec::new();
     let mut boolean_operations = false;
+    let mut unions = false;
     // Whether some subpath is a hole or overlap inside the previous one.
     let mut alternate = false;
     let mut knots = 0;
@@ -45,6 +48,7 @@ pub(super) fn read_path(data: &[u8], width: f64, height: f64) -> Result<VectorPa
                 // 0 excludes, 1 combines, 2 subtracts, 3 intersects and -1
                 // continues the previous compound shape.
                 match operation {
+                    1 if !subpaths.is_empty() => unions = true,
                     2 => boolean_operations = true,
                     3 if !subpaths.is_empty() => boolean_operations = true,
                     0 | -1 if !subpaths.is_empty() => alternate = true,
@@ -103,6 +107,7 @@ pub(super) fn read_path(data: &[u8], width: f64, height: f64) -> Result<VectorPa
             FillRule::NonZero
         },
         boolean_operations,
+        unions,
         inverted: flags & 1 != 0,
         disabled: flags & 4 != 0,
     })
@@ -383,11 +388,11 @@ pub(super) fn fill(d: &Descriptor, bounds: Rect) -> Option<Fill> {
 }
 
 /// The outline described by a `vstk` block. Returns the stroke, whether the
-/// shape is filled at all, and whether the stroke sits inside or outside.
-pub(super) fn stroke(d: &Descriptor, bounds: Rect, dpi: f64) -> (Option<Stroke>, bool, bool) {
+/// shape is filled at all.
+pub(super) fn stroke(d: &Descriptor, bounds: Rect, dpi: f64) -> (Option<Stroke>, bool) {
     let filled = d.bool("fillEnabled").unwrap_or(true);
     if d.bool("strokeEnabled") != Some(true) {
-        return (None, filled, false);
+        return (None, filled);
     }
     let width = match d.get("strokeStyleLineWidth") {
         Some(Value::Unit([b'#', b'P', b'n', b't'], v)) => v * dpi / 72.0,
@@ -396,7 +401,7 @@ pub(super) fn stroke(d: &Descriptor, bounds: Rect, dpi: f64) -> (Option<Stroke>,
     };
     let Some(Fill { mut paint, .. }) = d.object("strokeStyleContent").and_then(|c| fill(c, bounds))
     else {
-        return (None, filled, false);
+        return (None, filled);
     };
     let opacity = d
         .number("strokeStyleOpacity")
@@ -423,9 +428,13 @@ pub(super) fn stroke(d: &Descriptor, bounds: Rect, dpi: f64) -> (Option<Stroke>,
     if dash.len() % 2 == 1 {
         dash.extend_from_within(..);
     }
-    let off_center = d
-        .enumeration("strokeStyleLineAlignment")
-        .is_some_and(|a| !a.ends_with("Center"));
+    let align = if ends("strokeStyleLineAlignment", "Inside") {
+        StrokeAlign::Inside
+    } else if ends("strokeStyleLineAlignment", "Outside") {
+        StrokeAlign::Outside
+    } else {
+        StrokeAlign::Center
+    };
     let stroke = Stroke {
         paint,
         width: width.max(0.0),
@@ -446,6 +455,7 @@ pub(super) fn stroke(d: &Descriptor, bounds: Rect, dpi: f64) -> (Option<Stroke>,
         miter_limit: d.number("strokeStyleMiterLimit").unwrap_or(100.0),
         dash,
         dash_offset: d.number("strokeStyleLineDashOffset").unwrap_or(0.0),
+        align,
     };
-    (Some(stroke), filled, off_center)
+    (Some(stroke), filled)
 }

@@ -1,6 +1,6 @@
 //! Layer properties that are shared by every format unless a format overrides them.
 
-use raster_tools::{BlendMode, EditStack, Framing, MaskSpec};
+use raster_tools::{BlendMode, EditStack, Effect, Framing, MaskSpec};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -262,6 +262,13 @@ properties! {
     FillStyle => fill_style: FillStyle,
     OnPath => on_path: OnPath,
     Warp => warp: WarpStyle,
+    /// Drop shadow, glow and other layer styles, drawn from the layer's shape.
+    /// Sizes are design units; an empty list draws none. Each one is an object
+    /// with `type`, such as
+    /// `{"type": "drop_shadow", "distance": 12, "size": 16, "opacity": 0.5}`
+    /// or `{"type": "outer_glow", "color": [255, 255, 255], "size": 24}`.
+    #[cfg_attr(feature = "schema", schemars(with = "serde_json::Value"))]
+    Effects => effects: Vec<Effect>,
 }
 
 impl Props {
@@ -305,6 +312,7 @@ impl Default for Props {
             framing: Framing::default(),
             focus: [0.5, 0.5],
             mask: None,
+            effects: Vec::new(),
             line: LineStyle::default(),
             fill_style: FillStyle::Solid,
             on_path: OnPath::default(),

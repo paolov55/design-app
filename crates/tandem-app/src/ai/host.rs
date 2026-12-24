@@ -41,6 +41,8 @@ pub struct AiHistory {
     redo: Vec<String>,
     /// The editor revision right after the AI's last operation.
     revision: u64,
+    /// How often the person's own changes have cleared the names.
+    resets: u64,
 }
 
 impl AiHistory {
@@ -49,7 +51,28 @@ impl AiHistory {
             self.undo.clear();
             self.redo.clear();
             self.revision = editor.revision;
+            self.resets += 1;
         }
+    }
+
+    /// How many AI steps are on top of the history, and how often that count
+    /// has started again.
+    pub(super) fn position(&mut self, editor: &Editor) -> (usize, u64) {
+        self.sync(editor);
+        (self.undo.len(), self.resets)
+    }
+
+    /// Takes back up to `steps` of the AI's own steps.
+    pub(super) fn undo_last(&mut self, editor: &mut Editor, steps: usize) {
+        self.sync(editor);
+        for _ in 0..steps {
+            let Some(label) = self.undo.pop() else {
+                break;
+            };
+            editor.undo();
+            self.redo.push(label);
+        }
+        self.revision = editor.revision;
     }
 }
 
@@ -59,6 +82,8 @@ pub struct EditorHost<'a> {
     pub shares: &'a Shares,
     /// Built on first use, as laying the templates out takes a moment.
     pub templates: &'a mut Option<Library>,
+    /// What the person wrote about their brand, if anything.
+    pub brand_notes: Option<&'a str>,
     /// Set when the canvas should show the whole design again.
     pub fit: &'a mut bool,
 }
@@ -916,6 +941,7 @@ impl DesignHost for EditorHost<'_> {
             pictures,
             guides,
             grid,
+            brand_notes: self.brand_notes.map(str::to_owned),
         }
     }
 
@@ -1000,6 +1026,7 @@ impl DesignHost for EditorHost<'_> {
             "command": tandem_core::command::schema(),
             "export_settings": schemars::schema_for!(ExportOptions).to_value(),
             "photo_filters": photo::filter_tools(),
+            "photo_filter_data": photo::data_settings(),
         }))
     }
 
@@ -1187,6 +1214,7 @@ mod tests {
                 history,
                 shares: &self.shares,
                 templates: &mut self.templates,
+                brand_notes: None,
                 fit: &mut self.fit,
             }
         }
@@ -1455,6 +1483,40 @@ mod tests {
     }
 
     #[test]
+    fn one_undo_takes_back_everything_a_request_changed() {
+        use super::super::review::{Baseline, Review};
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let feed = editor.doc.formats[0].id;
+        let mut rest = Rest::default();
+        let from = Baseline::take(&editor, &mut history);
+        let mut host = rest.host(&mut editor, &mut history);
+        let id = host
+            .apply(&[headline(feed)], "AI: add")
+            .unwrap()
+            .created_layers[0];
+        host.apply(&[fill(id, S::All, None, "#336699")], "AI: colour")
+            .unwrap();
+        let review = Review::new(&mut editor, &mut history, from).unwrap();
+        assert!(review.is_current(&editor));
+        review.undo(&mut editor, &mut history);
+        assert!(editor.doc.layers.is_empty());
+        // The assistant can still bring its steps back.
+        let mut host = rest.host(&mut editor, &mut history);
+        host.redo().unwrap();
+        assert_eq!(editor.doc.layers.len(), 1);
+
+        // Nothing to review when nothing changed, or when the person joined in.
+        let from = Baseline::take(&editor, &mut history);
+        assert!(Review::new(&mut editor, &mut history, from).is_none());
+        let from = Baseline::take(&editor, &mut history);
+        let mut host = rest.host(&mut editor, &mut history);
+        host.apply(&[headline(feed)], "AI: add").unwrap();
+        editor.undo();
+        assert!(Review::new(&mut editor, &mut history, from).is_none());
+    }
+
+    #[test]
     fn any_filter_in_the_apps_list_can_be_set_and_removed() {
         let mut editor = editor();
         let mut history = AiHistory::default();
@@ -1474,11 +1536,50 @@ mod tests {
 
         let listed = photo::filter_tools();
         for tool in &listed {
-            let on = filters(json!({ (tool.id): {} }));
+            let given = match tool.id {
+                "gradient_map" => json!({ "stops": [[0.0, [0, 0, 0]], [1.0, [255, 0, 0]]] }),
+                _ => json!({}),
+            };
+            let on = filters(json!({ (tool.id): given }));
             assert!(run(on).is_ok(), "{}", tool.id);
             run(filters(json!({ (tool.id): null }))).unwrap().unwrap();
         }
         assert!(listed.iter().any(|t| t.id == "pixelate"));
+        assert!(!listed.iter().any(|t| t.id == "color_lookup"));
+        // Structured settings, each as `data_settings` describes them.
+        let duotone = run(filters(json!({
+            "gradient_map": {"stops": [[0.0, [20, 30, 80]], [1.0, [250, 220, 180]]]},
+            "levels": {"rgb": {"in_black": 20.0}},
+            "curves": {"rgb": [[0, 0], [128, 150], [255, 255]]},
+            "color_balance": {"shadows": [-10, 0, 20]},
+            "channel_mixer": {"red": [80, 20, 0, 0]},
+            "black_and_white": {"tint": [120, 90, 60]},
+        })))
+        .unwrap()
+        .unwrap();
+        for tool in [
+            "gradient_map",
+            "levels",
+            "curves",
+            "color_balance",
+            "channel_mixer",
+        ] {
+            assert!(duotone.contains(tool), "{tool}: {duotone}");
+        }
+        // A setting that is not given stays, for structured ones too.
+        let steps = run(filters(json!({"gradient_map": {"reverse": true}})))
+            .unwrap()
+            .unwrap();
+        assert!(steps.contains("[20,30,80]"), "{steps}");
+        assert!(steps.contains("\"reverse\":true"), "{steps}");
+        run(filters(json!({
+            "gradient_map": null, "levels": null, "curves": null,
+            "color_balance": null, "channel_mixer": null, "black_and_white": null,
+        })))
+        .unwrap()
+        .unwrap();
+        // A gradient map that has no colours yet needs them.
+        assert!(run(filters(json!({"gradient_map": {"reverse": true}}))).is_err());
         run(filters(json!({"motion_blur": {"angle": 30}})))
             .unwrap()
             .unwrap();
@@ -1685,6 +1786,20 @@ mod tests {
             let rect = editor.doc.layer(id).unwrap().placements[&format].rect;
             assert!((rect.center().0 - width / 2.0).abs() < 0.01);
         }
+    }
+
+    #[test]
+    fn the_assistant_reads_what_the_person_wrote_about_their_brand() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let mut history = AiHistory::default();
+        let mut rest = Rest::default();
+        let mut host = rest.host(&mut editor, &mut history);
+        assert_eq!(host.snapshot().brand_notes, None);
+        host.brand_notes = Some("Write in Portuguese.");
+        assert_eq!(
+            host.snapshot().brand_notes.as_deref(),
+            Some("Write in Portuguese.")
+        );
     }
 
     #[test]
