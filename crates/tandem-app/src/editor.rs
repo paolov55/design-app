@@ -198,8 +198,8 @@ pub struct Editor {
     pub active: FormatId,
     pub scope: Scope,
     pub tool: Tool,
-    /// Characters selected while typing on the canvas. Bold, italic and fill
-    /// then change only those.
+    /// Characters selected while typing on the canvas. Bold, italic, the lines
+    /// and fill then change only those.
     pub text_range: Option<(LayerId, Range<usize>)>,
     pub shape: ShapeSettings,
     /// The selected part of a picture, and how the next one is drawn.
@@ -1420,7 +1420,7 @@ impl Editor {
             .filter(|(id, range)| self.selection == [*id] && !range.is_empty())
     }
 
-    /// Applies bold, italic, a line or a fill to the selected characters only. False
+    /// Applies bold, italic, underline, strikethrough or a fill to the selected characters only. False
     /// when none are selected or `value` is something else.
     fn style_range(&mut self, value: &Value) -> bool {
         let Some((id, range)) = self.selected_characters() else {
@@ -2831,6 +2831,12 @@ mod tests {
         // Toggling off what the controls show leaves no run behind.
         e.set_selected(Value::Bold(!shown.bold));
         e.set_selected(Value::Fill([0, 0, 0, 255]));
+        assert!(look(&e).runs.is_empty());
+
+        // A single word can be struck through.
+        e.set_selected(Value::Strikethrough(true));
+        assert!(!look(&e).strikethrough && e.shown_style(look(&e)).strikethrough);
+        e.set_selected(Value::Strikethrough(false));
         assert!(look(&e).runs.is_empty());
 
         // With nothing selected inside the text, the layer changes as before.
