@@ -121,6 +121,9 @@ impl Profile {
             if let Some(preview) = &mut layer.preview {
                 self.apply(&mut preview.image.rgba);
             }
+            for effect in layer.style.iter_mut().flat_map(|s| &mut s.effects) {
+                self.effect(effect);
+            }
             match &mut layer.kind {
                 LayerKind::Image(raster) => self.apply(&mut raster.rgba),
                 LayerKind::Group(group) => {
@@ -148,6 +151,24 @@ impl Profile {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    fn effect(&self, effect: &mut Effect) {
+        match effect {
+            Effect::DropShadow(s) | Effect::InnerShadow(s) => self.color(&mut s.color),
+            Effect::OuterGlow(g) | Effect::InnerGlow(g) => self.color(&mut g.color),
+            Effect::Stroke(s) => self.color(&mut s.color),
+            Effect::ColorOverlay(o) => self.color(&mut o.color),
+            Effect::GradientOverlay(g) => {
+                for stop in &mut g.stops {
+                    self.color(&mut stop.color);
+                }
+            }
+            Effect::Bevel(b) => {
+                self.color(&mut b.highlight);
+                self.color(&mut b.shadow);
             }
         }
     }

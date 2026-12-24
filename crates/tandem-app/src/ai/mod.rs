@@ -14,7 +14,7 @@ use review::{Baseline, Review};
 use shares::Shares;
 
 mod brands;
-mod checks;
+pub(crate) mod checks;
 mod guard;
 mod host;
 mod ideas;

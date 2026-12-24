@@ -44,6 +44,11 @@ pub fn status_bar(
             ),
         };
         ui.label(RichText::new(sentence).color(theme::DIM));
+        if tandem_core::photo::busy() {
+            ui.add_space(8.0);
+            ui.spinner();
+            ui.label(RichText::new("Working on the picture").color(theme::DIM));
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let zones = if canvas.show_safe_zones { "on" } else { "off" };
             if ui.button(format!("Safe zones {zones}")).clicked() {

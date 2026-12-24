@@ -8,6 +8,7 @@ mod build;
 mod convert;
 mod paint;
 mod shapes;
+mod styles;
 mod text;
 
 use std::path::Path;

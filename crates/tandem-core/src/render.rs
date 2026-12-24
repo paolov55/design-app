@@ -14,7 +14,7 @@ use crate::photo;
 use crate::props::{Blend, Cap, FillStyle, Gradient, GradientKind, Join, LineStyle, Props, Rgba};
 use crate::text::TextEngine;
 use raster_tools::blend::blend_at;
-use vector_tools::stroke::{Arrowhead, StrokeStyle, render_outline};
+use vector_tools::stroke::render_outline;
 
 /// The box a layer occupies in a format. Text boxes grow with their content.
 pub fn layer_rect(text: &mut TextEngine, layer: &Layer, format: FormatId) -> Option<Rect> {
@@ -202,22 +202,7 @@ fn stroke_line(
     let line = props.line;
     let width = props.stroke_width * scale;
     if !line.is_plain() {
-        let dash = f64::from(line.dash * scale);
-        let gap = f64::from(line.gap * scale);
-        let arrow = |kind| Arrowhead { kind, scale: 1.0 };
-        let style = StrokeStyle {
-            cap: line.cap,
-            join: line.join,
-            align: line.align,
-            dashes: if dash > 0.0 {
-                vec![dash, if gap > 0.0 { gap } else { dash }]
-            } else {
-                Vec::new()
-            },
-            start_arrow: line.start_arrow.map(arrow),
-            end_arrow: line.end_arrow.map(arrow),
-            ..StrokeStyle::new(f64::from(width))
-        };
+        let style = line.stroke_style(width, scale);
         // If the geometry cannot be built, a plain line still shows.
         if let Ok(shape) = render_outline(outline, &style) {
             if let Some(path) = skia_path(&vector_tools::Path::from_bez(&shape)) {

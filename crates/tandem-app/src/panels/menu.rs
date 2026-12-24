@@ -30,7 +30,13 @@ pub(super) fn item(ui: &mut egui::Ui, label: &str, keys: &str, enabled: bool) ->
     clicked
 }
 
-pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &mut Vec<Action>) {
+pub fn menu_bar(
+    ui: &mut egui::Ui,
+    editor: &Editor,
+    canvas: &Canvas,
+    presets: &[&str],
+    actions: &mut Vec<Action>,
+) {
     let selected = !editor.selection.is_empty();
     ui.horizontal_centered(|ui| {
         ui.label(RichText::new("Tandem").font(theme::semibold(13.0)));
@@ -70,6 +76,13 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                     true,
                     Action::ExportAll,
                 );
+                ui.add_enabled_ui(!presets.is_empty(), |ui| {
+                    ui.menu_button("Export with preset", |ui| {
+                        for (at, name) in presets.iter().enumerate() {
+                            act(ui, name, "", true, Action::ExportPreset(at));
+                        }
+                    });
+                });
                 ui.separator();
                 act(ui, "Quit", "", true, Action::Quit);
             });
