@@ -99,6 +99,8 @@ impl TandemApp {
                     self.editor.align(how);
                 }
             }
+            Action::CompoundPath => self.editor.make_compound(),
+            Action::ReleaseCompoundPath => self.editor.release_compound(),
             Action::CutPoints => self.canvas.cut_points(&mut self.editor),
             Action::Repeat(pattern) => self.editor.repeat_selected(pattern),
             Action::TextOnPath => self.editor.put_text_on_path(),
