@@ -47,6 +47,7 @@ const SLOTS: &[&[Entry]] = &[
         entry(Tool::Curvature, Icon::Curvature, "Curvature", "Shift+`"),
         entry(Tool::Smooth, Icon::Smooth, "Smooth", ""),
         entry(Tool::PathEraser, Icon::PathEraser, "Path eraser", ""),
+        entry(Tool::Width, Icon::Width, "Width", "Shift+W"),
     ],
     &[
         entry(Tool::Line, Icon::Line, "Line", "L"),

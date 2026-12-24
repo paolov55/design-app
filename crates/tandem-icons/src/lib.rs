@@ -48,6 +48,7 @@ icons! {
     CornerRadius => "corner-radius",
     Crop => "crop",
     Curvature => "curvature",
+    Width => "width",
     Cut => "cut",
     Delete => "delete",
     DirectSelect => "direct-select",

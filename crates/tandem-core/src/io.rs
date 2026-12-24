@@ -6,12 +6,27 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::model::Document;
+use crate::props::{LineProfile, LineStyle};
 use crate::render::render_format;
 use crate::text::TextEngine;
 
 pub const EXTENSION: &str = "tandem";
-// 2 added image edits, which older builds would silently drop.
-const VERSION: u32 = 2;
+// 2 added image edits, which older builds would silently drop. 3 added line
+// widths set by hand, and only designs that have one are saved as 3, so that
+// older builds can still open the rest.
+const VERSION: u32 = 3;
+
+fn version_of(doc: &Document) -> u32 {
+    let custom = |line: LineStyle| matches!(line.profile, LineProfile::Custom(_));
+    let needs_3 = doc.layers.iter().any(|layer| {
+        custom(layer.shared.line)
+            || layer
+                .placements
+                .values()
+                .any(|p| p.overrides.line.is_some_and(custom))
+    });
+    if needs_3 { 3 } else { 2 }
+}
 
 #[derive(Serialize, Deserialize)]
 struct File<D> {
@@ -21,7 +36,7 @@ struct File<D> {
 
 pub fn to_json(doc: &Document) -> Result<String, String> {
     serde_json::to_string(&File {
-        version: VERSION,
+        version: version_of(doc),
         document: doc,
     })
     .map_err(|e| e.to_string())
@@ -97,4 +112,37 @@ pub fn export_png(
         written.push(path);
     }
     Ok(written)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geom::Rect;
+    use crate::model::LayerKind;
+    use crate::props::Widths;
+
+    #[test]
+    fn only_designs_with_hand_set_widths_need_the_newer_version() {
+        let mut doc = Document::new_social();
+        let (feed, story) = (doc.formats[0].id, doc.formats[1].id);
+        let rect = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 100.0,
+            h: 100.0,
+        };
+        let id = doc.add_layer(LayerKind::Rect, feed, rect, Default::default());
+        assert!(to_json(&doc).unwrap().starts_with("{\"version\":2,"));
+        // In one format only.
+        let line = LineStyle {
+            profile: LineProfile::Custom(Widths::from(vec![(1.0, 0.0), (0.0, 2.5)])),
+            ..LineStyle::default()
+        };
+        let layer = doc.layers.iter_mut().find(|l| l.id == id).unwrap();
+        layer.placements.get_mut(&story).unwrap().overrides.line = Some(line);
+        let json = to_json(&doc).unwrap();
+        assert!(json.starts_with("{\"version\":3,"));
+        assert!(json.contains("{\"Custom\":[[0.0,2.5],[1.0,0.0]]}"));
+        assert_eq!(from_json(&json).unwrap().layers, doc.layers);
+    }
 }

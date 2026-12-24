@@ -237,18 +237,18 @@ fn line_section(ui: &mut egui::Ui, line: &mut LineStyle, scale: f32, open: bool,
             }
         });
     });
-    choice(
-        ui,
-        "profile",
-        &mut line.profile,
-        &[
-            (LineProfile::Uniform, "Even width"),
-            (LineProfile::TaperStart, "Taper start"),
-            (LineProfile::TaperEnd, "Taper end"),
-            (LineProfile::TaperBoth, "Taper both ends"),
-            (LineProfile::Pinch, "Thin middle"),
-        ],
-    );
+    let mut profiles = vec![
+        (LineProfile::Uniform, "Even width"),
+        (LineProfile::TaperStart, "Taper start"),
+        (LineProfile::TaperEnd, "Taper end"),
+        (LineProfile::TaperBoth, "Taper both ends"),
+        (LineProfile::Pinch, "Thin middle"),
+    ];
+    // Made with the Width tool; listed only so that it has a name.
+    if matches!(line.profile, LineProfile::Custom(_)) {
+        profiles.push((line.profile, "Custom widths"));
+    }
+    choice(ui, "profile", &mut line.profile, &profiles);
     if open {
         let arrows = [
             (None, "No arrow"),
