@@ -47,6 +47,9 @@ fn generic(name: &str) -> bool {
         "rect",
         "ellipse",
         "elipse",
+        "circle",
+        "line",
+        "polygon",
         "shape",
         "forma",
         "group",
@@ -73,10 +76,24 @@ fn same_layer(a: &Item, b: &Item) -> bool {
     match a.kind {
         LayerKind::Text => a.props.text.trim() == b.props.text.trim(),
         LayerKind::Image => named || a.image == b.image,
-        LayerKind::Rect | LayerKind::Ellipse => named,
+        // Most exports leave shapes unnamed, so their looks have to tell.
+        LayerKind::Rect | LayerKind::Ellipse => {
+            named || (generic(&a.name) && generic(&b.name) && alike(a, b))
+        }
         LayerKind::Adjustment => named || a.props.edits == b.props.edits,
         LayerKind::Path => named || same_outline(&a.props.outline, &b.props.outline),
     }
+}
+
+/// Whether two shapes differ at most in where they are.
+fn alike(a: &Item, b: &Item) -> bool {
+    let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+    let mut looks = b.props.clone();
+    looks.visible = a.props.visible;
+    near(a.rect.w, b.rect.w)
+        && near(a.rect.h, b.rect.h)
+        && near(a.rotation, b.rotation)
+        && a.props == looks
 }
 
 /// Puts the artboards' layers in one stack without changing the order any
