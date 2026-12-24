@@ -1,9 +1,12 @@
 //! A format's layers as separate pictures, for PSD files.
 
-use design_export::{LayeredImage, PsdBlend, PsdLayer, Raster};
+use design_export::{LayeredImage, PsdAlign, PsdBlend, PsdLayer, PsdText, Raster};
 use tandem_core::raster_tools::Effect;
+use tandem_core::render::layer_rect;
 use tandem_core::render::{Part, render_format, render_layer};
-use tandem_core::{Blend, Document, Format, Layer, Prop, TextEngine};
+use tandem_core::{
+    Blend, Document, FillStyle, Format, Layer, LayerKind, Prop, Props, TextAlign, TextEngine,
+};
 
 /// The same mode as Photoshop names it.
 fn psd_blend(blend: Blend) -> PsdBlend {
@@ -36,6 +39,88 @@ fn psd_blend(blend: Blend) -> PsdBlend {
         Blend::Color => PsdBlend::Color,
         Blend::Luminosity => PsdBlend::Luminosity,
     }
+}
+
+/// Right-to-left writing, which the text written into a PSD does not set up.
+fn right_to_left(c: char) -> bool {
+    matches!(u32::from(c), 0x590..=0x8FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF)
+}
+
+/// Whether a text layer is plain enough for Photoshop to draw it the same.
+fn plain(props: &Props) -> bool {
+    props.fill_style == FillStyle::Solid
+        && props.fill[3] == 255
+        && (props.stroke_width <= 0.0 || props.stroke[3] == 0)
+        && props.effects.is_empty()
+        && props.mask.is_none()
+        && !props.is_on_path()
+        && !props.is_warped()
+        && !props.text.chars().any(right_to_left)
+}
+
+/// `layer` as text Photoshop can edit, if it can be: one upright font, its
+/// lines broken where the canvas breaks them.
+fn editable_text(
+    layer: &Layer,
+    format: &Format,
+    text: &mut TextEngine,
+    scale: f32,
+) -> Option<PsdText> {
+    let props = layer.props(format.id);
+    if layer.kind != LayerKind::Text || !plain(&props) {
+        return None;
+    }
+    let placement = layer.placements.get(&format.id)?;
+    let size = props.font_size * placement.scale;
+    let pieces = text.pieces(&props, size, placement.rect.w);
+    let first = pieces.first()?;
+    let font = first.font;
+    if pieces
+        .iter()
+        .any(|p| p.font != font || p.fake_italic || p.outline.is_some())
+    {
+        return None;
+    }
+    let name = text.font_file(font)?.postscript_name;
+
+    // The same rule as the text layout uses for the distance between lines.
+    let leading = (first.size * props.line_height.clamp(0.5, 4.0)).max(1.0);
+    let top = pieces
+        .iter()
+        .map(|p| p.baseline)
+        .fold(f32::INFINITY, f32::min);
+    let mut lines: Vec<String> = Vec::new();
+    for piece in &pieces {
+        // Blank lines have no pieces, so each piece says which line it is on.
+        let line = ((piece.baseline - top) / leading).round() as usize;
+        if line >= lines.len() {
+            lines.resize(line + 1, String::new());
+        }
+        lines[line].push_str(&piece.text);
+    }
+    let lines: Vec<&str> = lines.iter().map(|l| l.trim_end()).collect();
+
+    let rect = placement.rect;
+    let (align, x) = match props.align {
+        TextAlign::Left => (PsdAlign::Left, rect.x),
+        TextAlign::Center => (PsdAlign::Center, rect.x + rect.w / 2.0),
+        TextAlign::Right => (PsdAlign::Right, rect.x + rect.w),
+    };
+    // Turned about the middle of the layer's box, as on the canvas.
+    let (cx, cy) = layer_rect(text, layer, format.id)?.center();
+    let (sin, cos) = placement.rotation.to_radians().sin_cos();
+    let (dx, dy) = (x - cx, rect.y + top - cy);
+    let at = (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos);
+    Some(PsdText {
+        content: lines.join("\n"),
+        font: name,
+        size: first.size * scale,
+        leading: leading * scale,
+        tracking: props.tracking,
+        color: [props.fill[0], props.fill[1], props.fill[2]],
+        align,
+        transform: [cos, sin, -sin, cos, at.0 * scale, at.1 * scale],
+    })
 }
 
 /// The pixels of `pixmap` that are not empty, and where they start.
@@ -102,6 +187,7 @@ pub(super) fn layered(
             blend: PsdBlend::Normal,
             visible: true,
             clipped: false,
+            text: None,
         });
     }
 
@@ -156,6 +242,10 @@ pub(super) fn layered(
                     blend: psd_blend(props.blend),
                     visible: props.visible && (i == index || has_mask),
                     clipped: i > index,
+                    text: match part {
+                        Part::Effects => None,
+                        _ => editable_text(layer, format, text, scale),
+                    },
                 });
             }
         }
@@ -217,5 +307,37 @@ mod tests {
         assert_eq!(shadow.blend, PsdBlend::LinearBurn);
         assert_eq!(image.layers[found].blend, PsdBlend::LinearBurn);
         assert!(image.layers[found + 1].clipped);
+    }
+
+    #[test]
+    fn plain_text_is_offered_as_editable_with_its_lines() {
+        let mut doc = sample::document();
+        let mut text = TextEngine::bundled_only();
+        let format = doc.formats[0].clone();
+        let named = |doc: &Document, text: &mut TextEngine, name: &str| {
+            let image = layered(doc, &format, text, 2.0).unwrap();
+            let layer = image.layers.into_iter().find(|l| l.name == name);
+            layer.unwrap().text
+        };
+        let headline = named(&doc, &mut text, "Headline").unwrap();
+        assert_eq!(headline.content, "Winter\nBlend");
+        assert_eq!(headline.align, PsdAlign::Center);
+        assert!(headline.font.starts_with("Poppins"), "{}", headline.font);
+        let layer = doc.layers.iter().find(|l| l.name == "Headline").unwrap();
+        let placement = &layer.placements[&format.id];
+        let size = layer.props(format.id).font_size * placement.scale;
+        assert_eq!(headline.size, size * 2.0);
+        // The first baseline is inside the box, a little under one size down.
+        let baseline = headline.transform[5] / 2.0 - placement.rect.y;
+        assert!(baseline > size * 0.5 && baseline < size * 1.5, "{baseline}");
+        assert!(named(&doc, &mut text, "Cup").is_none());
+
+        let layer = doc
+            .layers
+            .iter_mut()
+            .find(|l| l.name == "Headline")
+            .unwrap();
+        layer.shared.effects = vec![Effect::DropShadow(Default::default())];
+        assert!(named(&doc, &mut text, "Headline").is_none());
     }
 }
