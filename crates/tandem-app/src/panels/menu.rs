@@ -11,7 +11,7 @@ use crate::editor::{Editor, Same};
 use crate::image_edits::ImageOp;
 use crate::theme;
 
-use super::image::MORE_ADJUSTMENTS;
+use super::image::{ADJUSTMENT_LAYERS, MORE_ADJUSTMENTS};
 use super::*;
 
 pub(super) fn item(ui: &mut egui::Ui, label: &str, keys: &str, enabled: bool) -> bool {
@@ -314,6 +314,11 @@ pub fn menu_bar(
                     act(ui, "Curves", "Ctrl+M", on, Action::Filter("curves"));
                     for (label, tool) in MORE_ADJUSTMENTS {
                         act(ui, label, "", on, Action::Filter(tool));
+                    }
+                });
+                ui.menu_button("New adjustment layer", |ui| {
+                    for (label, tool) in ADJUSTMENT_LAYERS {
+                        act(ui, label, "", true, Action::NewAdjustmentLayer(tool));
                     }
                 });
             });

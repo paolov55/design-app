@@ -52,6 +52,8 @@ pub enum Action {
     Image(ImageOp),
     /// Add this filter of the catalog to the selected pictures.
     Filter(&'static str),
+    /// A layer that applies this adjustment to everything below it.
+    NewAdjustmentLayer(&'static str),
     ExportAll,
     /// Every format with the saved export settings at this place in the list,
     /// without the window.

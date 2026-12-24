@@ -120,11 +120,13 @@ pub fn context_bar(
         let props = layer.props(format);
         let scale = layer.placements.get(&format).map_or(1.0, |p| p.scale);
         let kind = layer.kind;
-        if kind != LayerKind::Image && props.fill_style.asset().is_some() {
+        // Pictures and adjustments have no fill of their own.
+        let filled = !matches!(kind, LayerKind::Image | LayerKind::Adjustment);
+        if filled && props.fill_style.asset().is_some() {
             ui.label(RichText::new("Pattern fill").color(theme::DIM));
-        } else if kind != LayerKind::Image && props.fill_style != FillStyle::Solid {
+        } else if filled && props.fill_style != FillStyle::Solid {
             ui.label(RichText::new("Gradient fill").color(theme::DIM));
-        } else if kind != LayerKind::Image {
+        } else if filled {
             ui.label(RichText::new("Fill").color(theme::DIM));
             let mut fill = props.fill;
             if ui.color_edit_button_srgba_unmultiplied(&mut fill).changed() {

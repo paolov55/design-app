@@ -441,6 +441,10 @@ impl Editor {
             if layer.locked || !layer.props(format).visible {
                 continue;
             }
+            // An adjustment layer has nothing to click on: it is picked in the list.
+            if layer.kind == LayerKind::Adjustment {
+                continue;
+            }
             if !covers(layer, format, &mut self.text, self.reach, x, y) {
                 continue;
             }

@@ -302,7 +302,7 @@ impl Document {
             LayerKind::Rect | LayerKind::Ellipse => {
                 Some(shape_in(layer.kind, p.rect, props.corner_radius * p.scale))
             }
-            LayerKind::Text | LayerKind::Image => None,
+            LayerKind::Text | LayerKind::Image | LayerKind::Adjustment => None,
         }
     }
 
