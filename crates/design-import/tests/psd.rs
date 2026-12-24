@@ -56,6 +56,15 @@ struct TestLayer {
     hidden: bool,
     clipped: bool,
     blocks: Vec<(&'static [u8; 4], Vec<u8>)>,
+    mask: Option<TestMask>,
+}
+
+/// A painted mask, black around its own rectangle.
+struct TestMask {
+    rect: (i32, i32, i32, i32),
+    values: Vec<u8>,
+    density: Option<u8>,
+    feather: Option<f64>,
 }
 
 fn layer(name: &'static str) -> TestLayer {
@@ -68,6 +77,7 @@ fn layer(name: &'static str) -> TestLayer {
         hidden: false,
         clipped: false,
         blocks: Vec::new(),
+        mask: None,
     }
 }
 
@@ -102,7 +112,7 @@ fn psd_with(width: u32, height: u32, layers: &[TestLayer], profile: Option<&[u8]
         for v in [top, left, bottom, right] {
             records.u32(v as u32);
         }
-        records.u16(4);
+        records.u16(if l.mask.is_some() { 5 } else { 4 });
         for (i, id) in [-1i16, 0, 1, 2].into_iter().enumerate() {
             let value = l.color.map_or(0, |c| c[[3, 0, 1, 2][i]]);
             // Alternate raw and RLE so that both are exercised.
@@ -123,6 +133,12 @@ fn psd_with(width: u32, height: u32, layers: &[TestLayer], profile: Option<&[u8]
             records.u16(id as u16).u32(data.0.len() as u32);
             channel_data.bytes(&data.0);
         }
+        if let Some(mask) = &l.mask {
+            let mut data = Out::default();
+            data.u16(0).bytes(&mask.values);
+            records.u16(-2i16 as u16).u32(data.0.len() as u32);
+            channel_data.bytes(&data.0);
+        }
         records
             .bytes(b"8BIM")
             .bytes(l.blend)
@@ -131,7 +147,28 @@ fn psd_with(width: u32, height: u32, layers: &[TestLayer], profile: Option<&[u8]
             .u8(if l.hidden { 2 } else { 0 })
             .u8(0);
         let mut extra = Out::default();
-        extra.u32(0).u32(0); // No mask, no blending ranges.
+        let mut mask_block = Out::default();
+        if let Some(mask) = &l.mask {
+            let (top, left, bottom, right) = mask.rect;
+            for v in [top, left, bottom, right] {
+                mask_block.u32(v as u32);
+            }
+            let which = u8::from(mask.density.is_some()) | u8::from(mask.feather.is_some()) << 1;
+            mask_block.u8(0).u8(if which != 0 { 16 } else { 0 });
+            if which != 0 {
+                mask_block.u8(which);
+                if let Some(density) = mask.density {
+                    mask_block.u8(density);
+                }
+                if let Some(feather) = mask.feather {
+                    mask_block.f64(feather);
+                }
+            }
+            while mask_block.0.len() < 20 {
+                mask_block.u8(0);
+            }
+        }
+        extra.sized(&mask_block.0).u32(0); // No blending ranges.
         extra.u8(l.name.len() as u8).bytes(l.name.as_bytes());
         while (extra.0.len() - 8) % 4 != 0 {
             extra.u8(0);
@@ -299,6 +336,54 @@ fn text_stays_editable() {
     assert!((first.style.letter_spacing - 2.4).abs() < 1e-9);
     assert_eq!(first.style.color, Some(Color::rgb(255, 0, 0)));
     assert_eq!(text.runs[1].style.weight, 400);
+}
+
+#[test]
+fn mask_density_and_feather_are_applied() {
+    let masked = |density, feather| {
+        let mut l = pixels("Photo", 0, 0, 40, 40, [255; 4]);
+        l.mask = Some(TestMask {
+            rect: (10, 10, 30, 30),
+            values: vec![255; 400],
+            density,
+            feather,
+        });
+        let doc = import(&psd(100, 100, &[l]));
+        assert!(doc.warnings.iter().all(|w| w.code != "psd.mask-settings"));
+        doc.layers[0].mask.clone().unwrap()
+    };
+    let value = |m: &Mask, x: i32, y: i32| {
+        let inside =
+            (0..m.width as i32).contains(&(x - m.x)) && (0..m.height as i32).contains(&(y - m.y));
+        if inside {
+            m.data[((y - m.y) * m.width as i32 + x - m.x) as usize]
+        } else {
+            m.default_value
+        }
+    };
+    // Half density lets half of what was hidden show.
+    let thinned = masked(Some(128), None);
+    assert_eq!((thinned.default_value, value(&thinned, 20, 20)), (127, 255));
+    // A feathered edge is half way where the paint ended, and fades out past it.
+    let soft = masked(None, Some(3.0));
+    assert!(soft.x < 10 && soft.width > 20, "{} {}", soft.x, soft.width);
+    assert!((100..156).contains(&value(&soft, 10, 20)));
+    assert!(value(&soft, 8, 20) > 0 && value(&soft, 8, 20) < value(&soft, 11, 20));
+    assert_eq!((value(&soft, 20, 20), value(&soft, 0, 20)), (255, 0));
+}
+
+#[test]
+fn paint_that_reaches_the_canvas_edge_is_not_faded_there() {
+    let mut l = pixels("Photo", 0, 0, 40, 40, [255; 4]);
+    l.mask = Some(TestMask {
+        rect: (0, 0, 40, 40),
+        values: vec![255; 1600],
+        density: None,
+        feather: Some(5.0),
+    });
+    let doc = import(&psd(40, 40, &[l]));
+    let mask = doc.layers[0].mask.as_ref().unwrap();
+    assert!(mask.data.iter().all(|v| *v == 255));
 }
 
 #[test]

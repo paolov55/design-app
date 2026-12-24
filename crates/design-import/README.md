@@ -42,7 +42,8 @@ the layer tree and warnings.
 * Point text: the local origin is the anchor on the first baseline. Area text:
   the top-left corner of the box.
 * `clipped` is a Photoshop clipping mask. `clip` is a vector clip and `mask` a
-  grayscale mask; all three can occur.
+  grayscale mask; all three can occur. A painted mask's density and feather are
+  already applied to it; those of a vector mask are reported instead.
 * `preview` holds the source app's own pixels for PSD text and shapes. Show
   them when the font is missing, until the user edits the layer. Layer effects
   are not included in them.
