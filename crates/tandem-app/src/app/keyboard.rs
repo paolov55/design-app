@@ -6,6 +6,7 @@ use eframe::egui::{self, Event, Key, Modifiers};
 use tandem_core::{LayerKind, TextAlign, Value};
 
 use crate::editor::Tool;
+use crate::image_edits::AreaShape;
 use crate::panels::Action;
 
 use super::*;
@@ -122,11 +123,12 @@ impl TandemApp {
             // A path being drawn or edited takes Delete, Enter and the like.
             self.canvas.vector_keys(ctx, &mut self.editor);
             self.scope_key(ctx);
-            if matches!(
+            let brushing = matches!(
                 self.editor.tool,
                 Tool::Brush | Tool::Eraser | Tool::BlobBrush | Tool::Clone | Tool::Heal
-            ) && !ctx.input(|i| i.modifiers.command || i.modifiers.alt)
-            {
+            ) || self.editor.tool == Tool::Area
+                && self.editor.area_shape == AreaShape::Brush;
+            if brushing && !ctx.input(|i| i.modifiers.command || i.modifiers.alt) {
                 for (bracket, curly, factor, hardness) in [
                     (Key::OpenBracket, Key::OpenCurlyBracket, 0.8, -0.25),
                     (Key::CloseBracket, Key::CloseCurlyBracket, 1.25, 0.25),
