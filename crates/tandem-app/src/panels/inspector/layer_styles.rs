@@ -53,6 +53,8 @@ fn new_effect(kind: usize) -> Effect {
         3 => Effect::ColorOverlay(ColorOverlay::default()),
         4 => Effect::GradientOverlay(GradientOverlay {
             stops: vec![(0.0, [0, 0, 0]), (1.0, [255, 255, 255])],
+            // Half, so that the layer still shows when the box is first ticked.
+            opacity: 0.5,
             ..GradientOverlay::default()
         }),
         _ => Effect::BevelEmboss(Bevel {
