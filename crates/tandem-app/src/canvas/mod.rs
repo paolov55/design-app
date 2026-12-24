@@ -23,8 +23,8 @@ mod outline_view;
 mod paint;
 mod path_brush;
 mod pen;
+mod pivot_tools;
 mod pointer;
-mod rotate_tool;
 mod rulers;
 mod scissors;
 mod smart;
@@ -102,8 +102,8 @@ pub(super) enum Drag {
         from: f32,
         initial: f32,
     },
-    /// Turning the selection with the Rotate tool.
-    Turn(Box<rotate_tool::Turning>),
+    /// Turning or resizing the selection with the Rotate or Scale tool.
+    Turn(Box<pivot_tools::Turning>),
     /// Drawing or editing a path; the details are in `VectorState`.
     Vector,
     /// Placing a ruler guide.
@@ -184,8 +184,8 @@ pub struct Canvas {
     measures: Vec<smart::Measure>,
     /// The Measure tool's line.
     tape: Option<measure::Tape>,
-    /// The Rotate tool's centre, once one was clicked or used.
-    pivot: Option<rotate_tool::Pivot>,
+    /// The Rotate and Scale tools' centre, once one was clicked or used.
+    pivot: Option<pivot_tools::Pivot>,
     /// Where the shape being drawn starts and ends, once snapped.
     drawing: Option<(Pos2, Pos2)>,
     area: Rect,

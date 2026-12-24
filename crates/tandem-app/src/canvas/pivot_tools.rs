@@ -1,7 +1,8 @@
-//! The Rotate tool, as in Illustrator: drag to turn the selection about a
-//! centre, click to put the centre somewhere else, hold Alt to turn a copy.
-//! Shift keeps to steps of 15 degrees, and Ctrl+D repeats a turned copy, so a
-//! ring of shapes takes one drag and a few key presses.
+//! The Rotate and Scale tools, as in Illustrator: drag to turn or resize the
+//! selection about a centre, click to put the centre somewhere else, hold Alt
+//! to work on a copy. Shift keeps turns to steps of 15 degrees and keeps
+//! proportions while scaling. Ctrl+D repeats the change on a copy, so a ring
+//! of shapes, or a row that shrinks, takes one drag and a few key presses.
 
 use eframe::egui::{self, Color32, Modifiers, Pos2, Stroke, vec2};
 use tandem_core::{Command, FormatId, LayerId, wrap_degrees};
@@ -13,7 +14,7 @@ use super::*;
 /// A pointer that moved less than this was a click.
 const CLICK: f32 = 4.0;
 
-/// A centre of rotation that was clicked, in the pixels of its format. It
+/// A centre that was clicked, in the pixels of its format. It
 /// holds while the same layers, or copies of them, stay selected.
 pub(super) struct Pivot {
     format: FormatId,
@@ -21,18 +22,21 @@ pub(super) struct Pivot {
     of: Vec<LayerId>,
 }
 
-/// A drag of the Rotate tool.
+/// A drag of the Rotate or Scale tool.
 pub(crate) struct Turning {
     format: FormatId,
     pivot: (f32, f32),
     press: Pos2,
-    /// The pointer's direction from the pivot when pressed, in degrees.
-    from: f32,
+    /// From the pivot to where the pointer was pressed, in format pixels.
+    from: (f32, f32),
+    /// Resizing rather than turning.
+    scaling: bool,
     originals: Vec<LayerId>,
     /// The copies in the preview, while Alt is held.
     copies: Vec<LayerId>,
     moved: bool,
     pub(super) degrees: f32,
+    factors: (f32, f32),
 }
 
 impl Canvas {
@@ -62,7 +66,7 @@ impl Canvas {
         }
         let originals = editor.selected_objects().concat();
         if originals.is_empty() {
-            editor.say("Select something to rotate first.");
+            editor.say("Select something to transform first.");
             return;
         }
         editor.commit();
@@ -77,11 +81,13 @@ impl Canvas {
             format,
             pivot,
             press: pos,
-            from: angle_from(pos2(pivot.0, pivot.1), pos2(at.0, at.1)),
+            from: (at.0 - pivot.0, at.1 - pivot.1),
+            scaling: editor.tool == Tool::Scale,
             originals,
             copies: Vec::new(),
             moved: false,
             degrees: 0.0,
+            factors: (1.0, 1.0),
         }));
     }
 
@@ -97,12 +103,20 @@ impl Canvas {
         }
         turning.moved = true;
         let at = self.point_in(&editor.doc, turning.format, pos);
-        let pivot = pos2(turning.pivot.0, turning.pivot.1);
-        let mut degrees = angle_from(pivot, pos2(at.x as f32, at.y as f32)) - turning.from;
-        if modifiers.shift {
-            degrees = (degrees / 15.0).round() * 15.0;
+        let from = turning.from;
+        let to = (at.x as f32 - turning.pivot.0, at.y as f32 - turning.pivot.1);
+        if turning.scaling {
+            // Too near the centre line to say how much that side should grow.
+            let near = HANDLE_REACH / self.zoom;
+            turning.factors = factors(from, to, near, modifiers.shift);
+        } else {
+            let angle = |v: (f32, f32)| v.1.atan2(v.0).to_degrees();
+            let mut degrees = angle(to) - angle(from);
+            if modifiers.shift {
+                degrees = (degrees / 15.0).round() * 15.0;
+            }
+            turning.degrees = wrap_degrees(degrees);
         }
-        turning.degrees = wrap_degrees(degrees);
 
         // The preview starts over from the untouched design each time.
         editor.cancel();
@@ -114,7 +128,22 @@ impl Canvas {
             editor.selection = turning.copies.clone();
         }
         let ids = editor.selection.clone();
-        editor.turn_layers(&ids, turning.pivot, turning.degrees);
+        if !turning.scaling {
+            editor.turn_layers(&ids, turning.pivot, turning.degrees);
+        } else if turning.factors != (1.0, 1.0)
+            && let Some(around) = editor.selection_bounds(turning.format)
+        {
+            // The centre as a fraction of the box, which other formats share.
+            let anchor = (
+                (turning.pivot.0 - around.x) / around.w.max(1.0),
+                (turning.pivot.1 - around.y) / around.h.max(1.0),
+            );
+            editor.run(Command::Scale {
+                ids,
+                anchor,
+                factor: turning.factors,
+            });
+        }
     }
 
     pub(super) fn end_turn(&mut self, editor: &mut Editor, turning: Turning) {
@@ -178,7 +207,7 @@ impl Canvas {
         editor: &mut Editor,
         accent: Color32,
     ) {
-        if editor.tool != Tool::Rotate || editor.selection.is_empty() {
+        if !matches!(editor.tool, Tool::Rotate | Tool::Scale) || editor.selection.is_empty() {
             return;
         }
         // Repeating a turned copy keeps the centre with the newest one.
@@ -207,13 +236,39 @@ impl Canvas {
         if let Some(turning) = turning.filter(|t| t.moved)
             && let Some(pos) = painter.ctx().input(|i| i.pointer.interact_pos())
         {
-            let text = format!("{:.1}\u{b0}", turning.degrees);
+            let (x, y) = turning.factors;
+            let text = if !turning.scaling {
+                format!("{:.1}\u{b0}", turning.degrees)
+            } else if x == y {
+                format!("{:.0}%", x * 100.0)
+            } else {
+                format!("{:.0}% \u{d7} {:.0}%", x * 100.0, y * 100.0)
+            };
             let galley = painter.layout_no_wrap(text, crate::theme::semibold(12.0), Color32::WHITE);
             let label = egui::Rect::from_min_size(pos + vec2(14.0, 14.0), galley.size());
             painter.rect_filled(label.expand(4.0), 4.0, accent);
             painter.galley(label.min, galley, Color32::WHITE);
         }
     }
+}
+
+/// How much each side grows when the pointer goes from `from` to `to`, both
+/// measured from the centre. A side the drag started `near` the centre line of
+/// is left alone, unless `even` keeps the proportions.
+fn factors(from: (f32, f32), to: (f32, f32), near: f32, even: bool) -> (f32, f32) {
+    let clamp = |f: f32| f.abs().clamp(0.01, 100.0);
+    if even {
+        let f = clamp(to.0.hypot(to.1) / from.0.hypot(from.1).max(1.0));
+        return (f, f);
+    }
+    let side = |from: f32, to: f32| {
+        if from.abs() <= near {
+            1.0
+        } else {
+            clamp(to / from)
+        }
+    };
+    (side(from.0, to.0), side(from.1, to.1))
 }
 
 #[cfg(test)]
@@ -246,6 +301,55 @@ mod tests {
         w.editor.commit();
         w.drag(middle, middle);
         (w, middle)
+    }
+
+    #[test]
+    fn a_drag_scales_about_the_clicked_centre() {
+        let (mut w, (x, y)) = ring();
+        w.editor.tool = Tool::Scale;
+        w.drag((x + 300.0, y + 100.0), (x + 600.0, y + 100.0));
+        let id = w.editor.doc.layers[0].id;
+        let rect = w.editor.rect(id, w.editor.active).unwrap();
+        // Twice as wide and twice as far out, and no taller.
+        assert!(close((rect.w, rect.h), (160.0, 80.0)), "{rect:?}");
+        assert!(close(rect.center(), (x + 600.0, y)), "{rect:?}");
+    }
+
+    #[test]
+    fn repeating_a_scaled_copy_goes_on_shrinking() {
+        let (mut w, (x, y)) = ring();
+        w.editor.tool = Tool::Scale;
+        w.frame(vec![Event::ModifiersChanged(Modifiers {
+            alt: true,
+            shift: true,
+            ..Modifiers::NONE
+        })]);
+        w.drag((x + 300.0, y), (x + 150.0, y));
+        w.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+        w.editor.duplicate();
+        let id = w.editor.selection[0];
+        let rect = w.editor.rect(id, w.editor.active).unwrap();
+        assert!(close((rect.w, rect.h), (20.0, 20.0)), "{rect:?}");
+        assert!(close(rect.center(), (x + 75.0, y)), "{rect:?}");
+    }
+
+    #[test]
+    fn flat_lines_close_in_on_the_centre() {
+        let mut w = Window::new(Tool::Line);
+        w.drag((200.0, 200.0), (600.0, 200.0));
+        w.editor.tool = Tool::Scale;
+        w.drag((400.0, 1000.0), (400.0, 1000.0));
+        w.frame(vec![Event::ModifiersChanged(Modifiers {
+            alt: true,
+            shift: true,
+            ..Modifiers::NONE
+        })]);
+        w.drag((400.0, 200.0), (400.0, 600.0));
+        w.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+        w.editor.duplicate();
+        // Each copy is half as far from the centre as the one before.
+        assert!(close(centre(&mut w, 1), (400.0, 600.0)));
+        assert!(close(centre(&mut w, 2), (400.0, 800.0)));
     }
 
     #[test]

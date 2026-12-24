@@ -115,6 +115,7 @@ icons! {
     ResizeFormat => "resize-format",
     Rotation => "rotation",
     Rotate => "rotate",
+    Scale => "scale",
     Arc => "arc",
     Spiral => "spiral",
     Grid => "grid",
