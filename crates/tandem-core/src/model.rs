@@ -11,7 +11,7 @@ use std::sync::Arc;
 use raster_tools::{EditStack, Step};
 use serde::{Deserialize, Serialize};
 
-use crate::adapt::{Laid, adapt, layout, unit};
+use crate::adapt::{Laid, Part, adapt, adapt_together, layout, unit};
 use crate::asset::{Asset, AssetRef};
 use crate::geom::{Rect, wrap_degrees};
 use crate::groups::{Group, GroupId};
@@ -316,9 +316,33 @@ impl Document {
         format.width = width.clamp(16, 16_000);
         format.height = height.clamp(16, 16_000);
         let new = format.size();
-        for layer in &mut self.layers {
-            if let Some(p) = layer.placements.get_mut(&id) {
-                let (rect, ratio) = adapt(p.rect, old, new);
+        // Hidden layers move too, but tie nothing together.
+        let (shown, hidden): (Vec<_>, Vec<_>) = self
+            .layers
+            .iter()
+            .enumerate()
+            .filter_map(|(i, l)| {
+                let rect = l.placements.get(&id)?.rect;
+                Some((i, rect, l.props(id).visible))
+            })
+            .partition(|(_, _, visible)| *visible);
+        let parts: Vec<_> = shown
+            .iter()
+            .map(|&(i, rect, _)| {
+                let layer = &self.layers[i];
+                Part {
+                    rect,
+                    group: self.group_chain(layer.group).first().copied(),
+                    text: layer.kind == LayerKind::Text,
+                }
+            })
+            .collect();
+        let (moved, ratio) = adapt_together(&parts, old, new);
+        let hidden = hidden
+            .iter()
+            .map(|&(i, rect, _)| (i, adapt(rect, old, new).0));
+        for (i, rect) in shown.iter().map(|s| s.0).zip(moved).chain(hidden) {
+            if let Some(p) = self.layers[i].placements.get_mut(&id) {
                 p.rect = rect;
                 p.scale *= ratio;
             }
@@ -1118,6 +1142,32 @@ mod tests {
 
     fn rect(doc: &Document, layer: LayerId, format: FormatId) -> Rect {
         doc.layer(layer).unwrap().placements[&format].rect
+    }
+
+    #[test]
+    fn widening_a_format_keeps_touching_parts_together() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let add = |doc: &mut Document, r| doc.add_layer(LayerKind::Rect, feed, r, Props::default());
+        // A glow, a cup and its handle, then a badge alone in a corner.
+        let glow = add(&mut doc, Rect::new(610.0, 250.0, 660.0, 660.0));
+        let cup = add(&mut doc, Rect::new(340.0, 680.0, 360.0, 270.0));
+        let handle = add(&mut doc, Rect::new(650.0, 720.0, 150.0, 150.0));
+        let badge = add(&mut doc, Rect::new(900.0, 40.0, 140.0, 140.0));
+        // A headline that clips the glow is not part of it.
+        let headline = Rect::new(90.0, 110.0, 900.0, 294.0);
+        let headline = doc.add_layer(LayerKind::Text, feed, headline, Props::default());
+        doc.resize_format(feed, 3240, 1350);
+
+        let (g, c, h) = (
+            rect(&doc, glow, feed),
+            rect(&doc, cup, feed),
+            rect(&doc, handle, feed),
+        );
+        assert!((h.x - c.x - 310.0 * 1.25).abs() < 0.01, "{c:?} {h:?}");
+        assert!((g.x - c.x - 270.0 * 1.25).abs() < 0.01, "{c:?} {g:?}");
+        assert!((rect(&doc, badge, feed).right() - (3240.0 - 40.0 * 1.25)).abs() < 0.01);
+        assert!((rect(&doc, headline, feed).y - 110.0 * 1.25).abs() < 0.01);
     }
 
     #[test]
