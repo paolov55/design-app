@@ -3,7 +3,6 @@
 use eframe::egui::{self, Align, Layout, RichText, vec2};
 use tandem_core::presets::PRESETS;
 use tandem_core::raster_tools::Effect;
-use tandem_core::raster_tools::effects::{Glow, Shadow};
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::{
@@ -25,6 +24,7 @@ use super::image;
 
 mod appearance;
 mod layer_styles;
+pub use layer_styles::{EFFECTS, has_effect, toggle_effect};
 mod saved;
 
 /// Marks a field whose value differs in this format.
@@ -1237,12 +1237,7 @@ fn effects_section(ui: &mut egui::Ui, editor: &mut Editor, props: &Props, overri
             Some(i) => {
                 effects.remove(i);
             }
-            None => effects.push(Effect::DropShadow(Shadow {
-                opacity: 0.35,
-                distance: 12.0,
-                size: 24.0,
-                ..Shadow::default()
-            })),
+            None => effects.push(layer_styles::new_effect(0)),
         }
     } else if let Some(Effect::DropShadow(s)) = shadow.and_then(|i| effects.get_mut(i)) {
         effect_color(ui, "shadow", &mut s.color);
@@ -1268,10 +1263,7 @@ fn effects_section(ui: &mut egui::Ui, editor: &mut Editor, props: &Props, overri
             Some(i) => {
                 effects.remove(i);
             }
-            None => effects.push(Effect::OuterGlow(Glow {
-                size: 30.0,
-                ..Glow::default()
-            })),
+            None => effects.push(layer_styles::new_effect(1)),
         }
     } else if let Some(Effect::OuterGlow(g)) = glow.and_then(|i| effects.get_mut(i)) {
         effect_color(ui, "glow", &mut g.color);
