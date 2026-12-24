@@ -554,6 +554,35 @@ fn letter_spacing_is_kept() {
 }
 
 #[test]
+fn a_gradient_mask_fades_what_it_covers() {
+    let opened = open(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">
+  <linearGradient id="g"><stop stop-color="white"/><stop offset="1" stop-color="black"/></linearGradient>
+  <mask id="fade" maskUnits="userSpaceOnUse" x="0" y="0" width="200" height="100">
+    <rect width="200" height="100" fill="url(#g)"/>
+  </mask>
+  <rect width="200" height="100" fill="#ff0000" mask="url(#fade)"/>
+</svg>"##,
+    );
+    assert!(
+        !opened
+            .notes
+            .iter()
+            .any(|n| n.message.contains("mask was not")),
+        "{:?}",
+        opened.notes
+    );
+    let doc = opened.document;
+    let mut text = TextEngine::bundled_only();
+    let drawn = render_format(&doc, doc.formats[0].id, &mut text, 1.0).unwrap();
+    // Over the white canvas, red turns paler as the mask darkens.
+    let green = |x| drawn.pixel(x, 50).unwrap().green();
+    assert!(green(5) < 20, "{}", green(5));
+    assert!((100..160).contains(&green(100)), "{}", green(100));
+    assert!(green(195) > 235, "{}", green(195));
+}
+
+#[test]
 fn text_of_mixed_styles_becomes_a_layer_for_each() {
     use design_import::{LayerKind as Kind, TextAlign, TextFrame, TextRun, TextStyle};
     let mut source = import(

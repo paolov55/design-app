@@ -177,6 +177,7 @@ fn read(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument> {
                 transform: Transform::IDENTITY,
                 bounds: Some(rect),
                 mask: None,
+                soft_mask: None,
                 clip: None,
                 preview: None,
                 style: None,

@@ -54,6 +54,12 @@ impl Report {
         self.add(Severity::Approximated, code, at, message);
     }
 
+    /// How many things have been left out so far.
+    pub fn losses(&self) -> usize {
+        let lost = |w: &&Warning| w.severity == Severity::Dropped;
+        self.warnings.iter().filter(lost).count()
+    }
+
     pub fn finish(self) -> Vec<Warning> {
         self.warnings
     }

@@ -161,6 +161,7 @@ impl<'b, 'o> Builder<'b, 'o> {
             transform: place,
             bounds: Some(bounds),
             mask: None,
+            soft_mask: None,
             clip: None,
             preview: None,
             style: None,
