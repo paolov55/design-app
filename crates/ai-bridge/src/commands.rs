@@ -540,6 +540,12 @@ pub fn validate(snapshot: &Snapshot, commands: &[EditCommand]) -> Result<(), Rej
                 for value in photo.focus.into_iter().flatten() {
                     number("focus", Some(value), 0.0, 1.0)?;
                 }
+                let mut budget = MAX_APP_VALUES;
+                for value in photo.filters.values().flatten().flat_map(|s| s.values()) {
+                    if let Err(reason) = app_values_ok(value, &mut budget) {
+                        return fail(reason);
+                    }
+                }
             }
             EditCommand::App {
                 format, command, ..

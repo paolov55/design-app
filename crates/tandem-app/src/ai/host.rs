@@ -629,7 +629,7 @@ impl Batch<'_> {
                 .ok_or(format!("Layer {id} has no picture."))?
                 .clone();
             let commands = match prop {
-                Prop::Edits => photo::edits(id, &props, patch),
+                Prop::Edits => photo::edits(id, &props, patch)?,
                 Prop::Framing => photo::framing(&props, &asset, patch)
                     .map(|framing| Command::Set {
                         id,
@@ -999,6 +999,7 @@ impl DesignHost for EditorHost<'_> {
                     add_image, replace_image and paste are not sent this way.",
             "command": tandem_core::command::schema(),
             "export_settings": schemars::schema_for!(ExportOptions).to_value(),
+            "photo_filters": photo::filter_tools(),
         }))
     }
 
@@ -1451,6 +1452,54 @@ mod tests {
         host.apply(&[adjust(id, S::All, None, reset)], "AI: reset")
             .unwrap();
         assert!(editor.doc.layer(id).unwrap().props(feed).edits.is_empty());
+    }
+
+    #[test]
+    fn any_filter_in_the_apps_list_can_be_set_and_removed() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let feed = editor.doc.formats[0].id;
+        let id = editor.add_image("photo.png", png(8, 8), None).unwrap();
+        let mut rest = Rest::default();
+        let filters = |value: serde_json::Value| PhotoPatch {
+            filters: serde_json::from_value(value).unwrap(),
+            ..PhotoPatch::default()
+        };
+        let apply = |rest: &mut Rest, editor: &mut Editor, history: &mut AiHistory, patch| {
+            rest.host(editor, history)
+                .apply(&[adjust(id, S::All, None, patch)], "AI: filter")
+                .map(|_| serde_json::to_string(&editor.doc.layer(id).unwrap().props(feed).edits))
+        };
+        let mut run = |patch| apply(&mut rest, &mut editor, &mut history, patch);
+
+        let listed = photo::filter_tools();
+        for tool in &listed {
+            let on = filters(json!({ (tool.id): {} }));
+            assert!(run(on).is_ok(), "{}", tool.id);
+            run(filters(json!({ (tool.id): null }))).unwrap().unwrap();
+        }
+        assert!(listed.iter().any(|t| t.id == "pixelate"));
+        run(filters(json!({"motion_blur": {"angle": 30}})))
+            .unwrap()
+            .unwrap();
+        let steps = run(filters(json!({"motion_blur": {"distance": 80}})))
+            .unwrap()
+            .unwrap();
+        assert!(
+            steps.contains("\"angle\":30.0,\"distance\":80.0"),
+            "{steps}"
+        );
+        for wrong in [
+            json!({"sparkle": {}}),
+            json!({"motion_blur": {"distance": 1e9}}),
+        ] {
+            assert!(run(filters(wrong)).is_err());
+        }
+        let both = PhotoPatch {
+            blur: Some(2.0),
+            ..filters(json!({"gaussian_blur": {"radius": 3}}))
+        };
+        assert!(run(both).is_err());
     }
 
     fn app(format: FormatId, command: serde_json::Value) -> EditCommand {
