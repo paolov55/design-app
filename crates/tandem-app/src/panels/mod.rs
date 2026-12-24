@@ -149,6 +149,7 @@ pub enum Action {
     LockGuides,
     ClearGuides,
     ToggleGrid,
+    ToggleOutlineView,
     GridSettings,
     TogglePanels,
     Shortcuts,
