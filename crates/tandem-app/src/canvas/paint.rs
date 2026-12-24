@@ -235,6 +235,7 @@ impl Canvas {
         self.paint_corners(painter, editor, accent);
         self.paint_many(painter, editor, accent);
         self.paint_vector(painter, editor, accent);
+        self.paint_tape(painter, editor, accent);
 
         for guide in &self.guides {
             let Some(board) = self.board(&editor.doc, guide.format) else {

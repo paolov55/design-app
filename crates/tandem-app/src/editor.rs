@@ -55,6 +55,8 @@ pub enum Tool {
     ShapeBuilder,
     /// Picks up colours and styles from the design.
     Eyedropper,
+    /// Reads distances and angles.
+    Measure,
     /// Lays a gradient over the selected layers along a drag.
     Gradient,
     Hand,
