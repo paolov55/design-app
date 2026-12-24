@@ -159,6 +159,25 @@ fn at_full_strength(layer: &Layer, format: &Format) -> Layer {
     layer
 }
 
+/// The layer that stands for an adjustment: the picture as it has made it.
+fn applied(name: &str, pixels: Option<(Raster, i32, i32)>) -> PsdLayer {
+    let (pixels, left, top) = match pixels {
+        Some((pixels, left, top)) => (Some(pixels), left, top),
+        None => (None, 0, 0),
+    };
+    PsdLayer {
+        name: format!("{name} (applied)"),
+        pixels,
+        left,
+        top,
+        opacity: 1.0,
+        blend: PsdBlend::Normal,
+        visible: true,
+        clipped: false,
+        text: None,
+    }
+}
+
 /// `format` at `scale`, with a background layer and one layer for each of the
 /// design's, hidden ones included.
 pub(super) fn layered(
@@ -197,6 +216,8 @@ pub(super) fn layered(
         let end = index + 1 + doc.clipped_above(index);
         // A mask that this format does not have hides what it clips.
         let has_mask = doc.layers[index].placements.contains_key(&format.id);
+        // The last adjustment that only reaches what is under it, if any.
+        let mut within = None;
         for i in index..end {
             let layer = &doc.layers[i];
             if !layer.placements.contains_key(&format.id) {
@@ -206,24 +227,16 @@ pub(super) fn layered(
             // PSD readers would not apply our adjustment, so its layer holds the
             // picture as adjusted so far. Hiding it shows the originals.
             if layer.kind == LayerKind::Adjustment && props.visible {
+                // One limited to the layer under it comes after that layer and
+                // all that is clipped to it.
+                if i > index {
+                    within = Some(&layer.name);
+                    continue;
+                }
                 let mut upto = doc.clone();
                 upto.layers.truncate(i + 1);
                 let pixels = render_format(&upto, format.id, text, scale).ok_or(too_large)?;
-                let (pixels, left, top) = match cropped(&pixels) {
-                    Some((pixels, left, top)) => (Some(pixels), left, top),
-                    None => (None, 0, 0),
-                };
-                layers.push(PsdLayer {
-                    name: format!("{} (applied)", layer.name),
-                    pixels,
-                    left,
-                    top,
-                    opacity: 1.0,
-                    blend: PsdBlend::Normal,
-                    visible: i == index || has_mask,
-                    clipped: i > index,
-                    text: None,
-                });
+                layers.push(applied(&layer.name, cropped(&pixels)));
                 continue;
             }
             let full = at_full_strength(layer, format);
@@ -272,6 +285,38 @@ pub(super) fn layered(
                 });
             }
         }
+        // Clipped to the layer it adjusts, the picture would be faded and
+        // blended a second time. On its own, cut to that layer's outline, it
+        // shows exactly what the canvas does.
+        let base = &doc.layers[index];
+        if let Some(name) = within
+            && has_mask
+            && base.props(format.id).visible
+        {
+            let mut outline = tiny_skia::Pixmap::new(width, height).ok_or(too_large)?;
+            render_layer(
+                doc,
+                &at_full_strength(base, format),
+                format.id,
+                Part::Styled,
+                text,
+                &mut outline.as_mut(),
+                tiny_skia::Transform::from_scale(scale, scale),
+            );
+            let mut upto = doc.clone();
+            upto.layers.truncate(end);
+            let mut pixels = render_format(&upto, format.id, text, scale).ok_or(too_large)?;
+            for (pixel, outline) in pixels
+                .data_mut()
+                .chunks_exact_mut(4)
+                .zip(outline.data().chunks_exact(4))
+            {
+                if outline[3] == 0 {
+                    pixel.fill(0);
+                }
+            }
+            layers.push(applied(name, cropped(&pixels)));
+        }
         index = end;
     }
     Ok(LayeredImage {
@@ -283,6 +328,9 @@ pub(super) fn layered(
 #[cfg(test)]
 mod tests {
     use design_export::{PsdSettings, to_psd};
+    use tandem_core::command::{Command, Target};
+    use tandem_core::raster_tools::{Adjustment, Op, Step};
+    use tandem_core::{Props, Rect, Scope};
 
     use super::*;
     use crate::sample;
@@ -362,5 +410,101 @@ mod tests {
             .unwrap();
         layer.shared.effects = vec![Effect::DropShadow(Default::default())];
         assert!(named(&doc, &mut text, "Headline").is_none());
+    }
+
+    /// What an app that knows nothing of our adjustments makes of the layers:
+    /// each drawn over those below, clipped ones through the layer they are
+    /// clipped to. Normal and Multiply are all this design needs.
+    fn flattened(image: &LayeredImage, x: u32, y: u32) -> [f32; 3] {
+        let at = |layer: &PsdLayer| {
+            let pixels = layer.pixels.as_ref()?;
+            let (x, y) = (
+                u32::try_from(x as i32 - layer.left).ok()?,
+                u32::try_from(y as i32 - layer.top).ok()?,
+            );
+            (x < pixels.width() && y < pixels.height()).then(|| {
+                let i = ((y * pixels.width() + x) * 4) as usize;
+                let p = &pixels.data()[i..i + 4];
+                [p[0], p[1], p[2], p[3]].map(|c| f32::from(c) / 255.0)
+            })
+        };
+        let over = |under: [f32; 3], layer: &PsdLayer, alpha: f32, p: [f32; 4]| {
+            std::array::from_fn(|c| {
+                let mixed = match layer.blend {
+                    PsdBlend::Multiply => under[c] * p[c],
+                    _ => p[c],
+                };
+                under[c] + (mixed - under[c]) * alpha
+            })
+        };
+        let mut result = [0.0; 3];
+        let mut index = 0;
+        while index < image.layers.len() {
+            let base = &image.layers[index];
+            let mut group = at(base).filter(|_| base.visible);
+            index += 1;
+            while index < image.layers.len() && image.layers[index].clipped {
+                let layer = &image.layers[index];
+                if let (Some(g), Some(p)) = (&mut group, at(layer).filter(|_| layer.visible)) {
+                    let mixed: [f32; 3] = over([g[0], g[1], g[2]], layer, p[3] * layer.opacity, p);
+                    g[..3].copy_from_slice(&mixed);
+                }
+                index += 1;
+            }
+            if let Some(g) = group {
+                result = over(result, base, g[3] * base.opacity, g);
+            }
+        }
+        result.map(|c| c * 255.0)
+    }
+
+    #[test]
+    fn an_adjustment_limited_to_a_faded_layer_is_not_faded_twice() {
+        let mut doc = sample::document();
+        let feed = doc.formats[0].id;
+        let glow = doc.layers.iter().position(|l| l.name == "Glow").unwrap();
+        doc.layers[glow].shared.opacity = 0.5;
+        doc.layers[glow].shared.blend = Blend::Multiply;
+        let id = doc.add_layer(
+            LayerKind::Adjustment,
+            feed,
+            Rect::new(0.0, 0.0, 1080.0, 1350.0),
+            Props::default(),
+        );
+        Command::AddEdit {
+            id,
+            step: Box::new(Step::new(Op::Adjust(Adjustment::Invert))),
+        }
+        .apply(
+            &mut doc,
+            Target {
+                format: feed,
+                scope: Scope::All,
+            },
+        )
+        .unwrap();
+        let mut look = doc.layers.pop().unwrap();
+        look.name = "Look".into();
+        look.clipped = true;
+        doc.layers.insert(glow + 1, look);
+
+        let mut text = TextEngine::bundled_only();
+        let image = layered(&doc, &doc.formats[0], &mut text, 0.25).unwrap();
+        let names: Vec<_> = image.layers.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names[1..3], ["Glow", "Look (applied)"]);
+        assert!(!image.layers[2].clipped);
+        let canvas = render_format(&doc, feed, &mut text, 0.25).unwrap();
+        for y in (0..canvas.height()).step_by(7) {
+            for x in (0..canvas.width()).step_by(7) {
+                let got = flattened(&image, x, y);
+                let want = canvas.pixel(x, y).unwrap();
+                for (got, want) in got.into_iter().zip([want.red(), want.green(), want.blue()]) {
+                    assert!(
+                        (got - f32::from(want)).abs() <= 2.0,
+                        "{x},{y}: {got} {want}"
+                    );
+                }
+            }
+        }
     }
 }
