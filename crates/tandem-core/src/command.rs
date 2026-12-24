@@ -8,7 +8,7 @@ use std::sync::Arc;
 use raster_tools::Step;
 use serde::{Deserialize, Serialize};
 
-use crate::align::{AlignTo, AlignX, AlignY, Alignment};
+use crate::align::{AlignTo, AlignX, AlignY, Alignment, Spread};
 use crate::asset::Asset;
 use crate::geom::Rect;
 use crate::groups::GroupId;
@@ -45,6 +45,15 @@ pub enum Command {
     AddImage {
         asset: Arc<Asset>,
         rect: Rect,
+        name: Option<String>,
+    },
+    /// Shows the picture inside a shape: on a layer clipped to it that covers
+    /// it in every format. A shape that already holds a picture gets this one
+    /// in its place.
+    #[serde(skip)]
+    FillShape {
+        id: LayerId,
+        asset: Arc<Asset>,
         name: Option<String>,
     },
     /// Swaps the picture of an image layer.
@@ -97,6 +106,17 @@ pub enum Command {
         #[serde(default)]
         within: Option<GroupId>,
     },
+    /// Makes the gaps between three or more layers or groups equal. The outer
+    /// two stay. With scope all, every format is spaced from where the layers
+    /// sit in that format. Use this rather than working out coordinates.
+    Distribute {
+        ids: Vec<LayerId>,
+        axis: Spread,
+        /// The id of a group, to space the layers inside it. Otherwise a group
+        /// whose layers are all named moves as one.
+        #[serde(default)]
+        within: Option<GroupId>,
+    },
     /// Replaces the shape of a path layer; `path` is in pixels of the target
     /// format.
     SetOutline {
@@ -131,6 +151,17 @@ pub enum Command {
         ids: Vec<LayerId>,
         points: Vec<(f32, f32)>,
         width: f32,
+    },
+    /// The Blob Brush: paints a round stroke `width` pixels wide, through
+    /// `points` (pixels of the target format), as a filled shape. It becomes one
+    /// with the shapes among `ids` that it touches and that are plainly filled
+    /// with `color`. Follows the edit scope. Returns the painted layer.
+    Blob {
+        #[serde(default)]
+        ids: Vec<LayerId>,
+        points: Vec<(f32, f32)>,
+        width: f32,
+        color: Rgba,
     },
     /// Offsets, outlines, simplifies or distorts a shape or path. Returns the
     /// layer holding the result.
@@ -290,6 +321,12 @@ pub enum Command {
         from: Rgba,
         to: Rgba,
     },
+    /// Uses the font family `to` wherever text is set in `from`, in every
+    /// format.
+    ReplaceFont {
+        from: String,
+        to: String,
+    },
     /// A ruler guide at `at` pixels of the target format. In `Scope::All`
     /// every format shows it.
     AddGuide {
@@ -429,6 +466,36 @@ impl Command {
                 };
                 vec![add_layer(doc, target, LayerKind::Image, *rect, props, name)]
             }
+            Command::FillShape { id, asset, name } => {
+                need(doc, *id)?;
+                let at = doc.layers.iter().position(|l| l.id == *id).unwrap_or(0);
+                let shape = &doc.layers[at];
+                if !matches!(
+                    shape.kind,
+                    LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path
+                ) || shape.clipped
+                {
+                    return Err("Pictures can only be placed into shapes.".into());
+                }
+                let holds = doc
+                    .layers
+                    .get(at + 1)
+                    .filter(|l| l.clipped && l.kind == LayerKind::Image && l.group == shape.group);
+                if let Some(held) = holds.map(|l| l.id) {
+                    let asset = doc.add_asset(Asset::clone(asset));
+                    doc.reset_framing(held, format, scope);
+                    doc.set_prop(held, format, scope, Value::Asset(Some(asset)));
+                    vec![held]
+                } else {
+                    let asset = doc.add_asset(Asset::clone(asset));
+                    let picture = doc.fill_shape(at, asset, name.clone());
+                    if scope == Scope::Format {
+                        doc.set_prop(picture, format, Scope::All, Value::Visible(false));
+                        doc.set_prop(picture, format, Scope::Format, Value::Visible(true));
+                    }
+                    vec![picture]
+                }
+            }
             Command::ReplaceImage { id, asset } => {
                 need(doc, *id)?;
                 if doc.layer(*id).is_some_and(|l| l.kind != LayerKind::Image) {
@@ -471,6 +538,13 @@ impl Command {
                     finite(&rect)?;
                     doc.set_rect(*id, format, scope, rect);
                 }
+                Vec::new()
+            }
+            Command::Distribute { ids, axis, within } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                doc.distribute(ids, format, scope, *axis, *within)?;
                 Vec::new()
             }
             Command::Align {
@@ -532,6 +606,17 @@ impl Command {
                 }
                 doc.erase(ids, format, scope, points, *width)?;
                 Vec::new()
+            }
+            Command::Blob {
+                ids,
+                points,
+                width,
+                color,
+            } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                vec![doc.blob(ids, format, scope, points, *width, *color)?]
             }
             Command::Reshape { id, op } => {
                 need(doc, *id)?;
@@ -700,6 +785,13 @@ impl Command {
             }
             Command::ReplaceColor { from, to } => {
                 doc.replace_color(*from, *to, format, scope);
+                Vec::new()
+            }
+            Command::ReplaceFont { from, to } => {
+                if to.trim().is_empty() {
+                    return Err("A font needs a name.".into());
+                }
+                doc.replace_font(from, to);
                 Vec::new()
             }
             Command::SetBrand { brand } => {

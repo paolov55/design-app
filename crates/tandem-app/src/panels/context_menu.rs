@@ -18,7 +18,7 @@ pub fn context_menu(ui: &mut egui::Ui, editor: &Editor, actions: &mut Vec<Action
         }
     };
     if !selected {
-        act(ui, "Paste", "Ctrl+V", true, Action::Paste);
+        act(ui, "Paste", "Ctrl+V", true, Action::PasteClipboard);
         let keys = "Ctrl+Shift+V";
         act(ui, "Paste in place", keys, true, Action::PasteInPlace);
         act(ui, "Select all", "Ctrl+A", true, Action::SelectAll);
@@ -43,7 +43,7 @@ pub fn context_menu(ui: &mut egui::Ui, editor: &Editor, actions: &mut Vec<Action
     }
     act(ui, "Cut", "Ctrl+X", true, Action::Cut);
     act(ui, "Copy", "Ctrl+C", true, Action::Copy);
-    act(ui, "Paste", "Ctrl+V", true, Action::Paste);
+    act(ui, "Paste", "Ctrl+V", true, Action::PasteClipboard);
     let keys = "Ctrl+Shift+V";
     act(ui, "Paste in place", keys, true, Action::PasteInPlace);
     act(ui, "Duplicate", "Ctrl+D", true, Action::Duplicate);

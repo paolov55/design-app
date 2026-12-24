@@ -99,7 +99,7 @@ pub fn menu_bar(
                     true,
                     Action::CopyPicture,
                 );
-                act(ui, "Paste", "Ctrl+V", true, Action::Paste);
+                act(ui, "Paste", "Ctrl+V", true, Action::PasteClipboard);
                 act(
                     ui,
                     "Paste in place",

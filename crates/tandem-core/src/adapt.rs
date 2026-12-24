@@ -24,9 +24,85 @@ pub fn unit(size: (f32, f32)) -> f32 {
 /// Returns the rectangle in `to`, and the factor that lengths scale by.
 pub fn adapt(rect: Rect, from: (f32, f32), to: (f32, f32)) -> (Rect, f32) {
     let s = unit(to) / unit(from);
-    let (x, w) = axis(rect.x, rect.w, from.0, to.0, s);
-    let (y, h) = axis(rect.y, rect.h, from.1, to.1, s);
-    (Rect::new(x, y, w, h), s)
+    let ax = anchor(rect.x, rect.w, from.0);
+    let ay = anchor(rect.y, rect.h, from.1);
+    (place(rect, (ax, ay), from, to, s), s)
+}
+
+/// What [`adapt_together`] needs to know about a layer.
+pub struct Part {
+    pub rect: Rect,
+    /// Outermost group.
+    pub group: Option<u64>,
+    pub text: bool,
+}
+
+/// [`adapt`] for layers that share a canvas: parts that overlap or touch, or
+/// are in the same group, keep their places relative to each other, so a cup
+/// does not lose its handle. A text is only part of a shape it mostly sits on,
+/// so a headline that clips an ornament is not pulled along with it.
+pub fn adapt_together(parts: &[Part], from: (f32, f32), to: (f32, f32)) -> (Vec<Rect>, f32) {
+    let s = unit(to) / unit(from);
+    let mut anchors: Vec<_> = parts
+        .iter()
+        .map(|Part { rect: r, .. }| (anchor(r.x, r.w, from.0), anchor(r.y, r.h, from.1)))
+        .collect();
+    // A backdrop touches everything, so it does not tie other layers together.
+    let ties = |p: &Part| p.rect.w < from.0 * 0.95 && p.rect.h < from.1 * 0.95;
+    let reach = 0.02 * from.0.min(from.1);
+    let touch = |a: &Part, b: &Part| {
+        let (p, q) = (a.rect, b.rect);
+        if a.text || b.text {
+            let w = (p.right().min(q.right()) - p.x.max(q.x)).max(0.0);
+            let h = (p.bottom().min(q.bottom()) - p.y.max(q.y)).max(0.0);
+            let area = |t: &Part, r: Rect| if t.text { r.w * r.h } else { f32::MAX };
+            return w * h >= 0.6 * area(a, p).min(area(b, q));
+        }
+        p.x <= q.right() + reach
+            && q.x <= p.right() + reach
+            && p.y <= q.bottom() + reach
+            && q.y <= p.bottom() + reach
+    };
+    let mut left: Vec<usize> = (0..parts.len()).filter(|&i| ties(&parts[i])).collect();
+    while let Some(first) = left.pop() {
+        let mut group = vec![first];
+        let mut next = 0;
+        while let Some(&member) = group.get(next) {
+            left.retain(|&other| {
+                let (a, b) = (&parts[member], &parts[other]);
+                let joins = touch(a, b) || (a.group.is_some() && a.group == b.group);
+                if joins {
+                    group.push(other);
+                }
+                !joins
+            });
+            next += 1;
+        }
+        // Members that would follow different edges all follow the middle.
+        let (ax, ay) = anchors[first];
+        let same_x = group.iter().all(|&i| anchors[i].0 == ax);
+        let same_y = group.iter().all(|&i| anchors[i].1 == ay);
+        for &i in &group {
+            if !same_x {
+                anchors[i].0 = Anchor::Middle;
+            }
+            if !same_y {
+                anchors[i].1 = Anchor::Middle;
+            }
+        }
+    }
+    let placed = parts
+        .iter()
+        .zip(anchors)
+        .map(|(p, a)| place(p.rect, a, from, to, s))
+        .collect();
+    (placed, s)
+}
+
+fn place(rect: Rect, a: (Anchor, Anchor), from: (f32, f32), to: (f32, f32), s: f32) -> Rect {
+    let (x, w) = axis(rect.x, rect.w, from.0, to.0, s, a.0);
+    let (y, h) = axis(rect.y, rect.h, from.1, to.1, s, a.1);
+    Rect::new(x, y, w, h)
 }
 
 /// Where the engine puts one layer.
@@ -213,7 +289,26 @@ impl Laid {
     }
 }
 
-fn axis(pos: f32, len: f32, from: f32, to: f32, s: f32) -> (f32, f32) {
+/// What a layer keeps its distance to, along one axis.
+#[derive(Clone, Copy, PartialEq)]
+enum Anchor {
+    Start,
+    Middle,
+    End,
+}
+
+fn anchor(pos: f32, len: f32, from: f32) -> Anchor {
+    let center = pos + len / 2.0;
+    if center < from / 3.0 {
+        Anchor::Start
+    } else if center > from * 2.0 / 3.0 {
+        Anchor::End
+    } else {
+        Anchor::Middle
+    }
+}
+
+fn axis(pos: f32, len: f32, from: f32, to: f32, s: f32, anchor: Anchor) -> (f32, f32) {
     let start = pos;
     let end = from - (pos + len);
     // Full bleed elements keep their margins and stretch.
@@ -222,15 +317,12 @@ fn axis(pos: f32, len: f32, from: f32, to: f32, s: f32) -> (f32, f32) {
         return (new_start, (to - new_start - end * s).max(1.0));
     }
     let new_len = len * s;
-    let center = pos + len / 2.0;
-    let new_pos = if center < from / 3.0 {
-        start * s
-    } else if center > from * 2.0 / 3.0 {
-        to - end * s - new_len
-    } else {
+    let new_pos = match anchor {
+        Anchor::Start => start * s,
+        Anchor::End => to - end * s - new_len,
         // Offsets from the middle scale with the elements, so things composed
         // of several shapes stay together.
-        to / 2.0 + (center - from / 2.0) * s - new_len / 2.0
+        Anchor::Middle => to / 2.0 + (pos + len / 2.0 - from / 2.0) * s - new_len / 2.0,
     };
     (new_pos, new_len)
 }

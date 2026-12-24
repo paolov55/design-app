@@ -84,7 +84,7 @@ impl TandemApp {
             self.scope_key(ctx);
             if matches!(
                 self.editor.tool,
-                Tool::Brush | Tool::Eraser | Tool::Clone | Tool::Heal
+                Tool::Brush | Tool::Eraser | Tool::BlobBrush | Tool::Clone | Tool::Heal
             ) && !ctx.input(|i| i.modifiers.command || i.modifiers.alt)
             {
                 for (bracket, factor) in [(Key::OpenBracket, 0.8), (Key::CloseBracket, 1.25)] {
@@ -220,10 +220,26 @@ impl TandemApp {
                 } else {
                     Action::Paste
                 }),
+                Event::Paste(text) if is_svg(&text) => self.paste_svg(ctx, text),
                 Event::Paste(text) if !text.trim().is_empty() => self.paste_text(&text),
+                Event::PasteImage(image) => self.paste_picture(&image),
                 _ => {}
             }
         }
+    }
+
+    /// A picture copied from elsewhere, such as a screenshot or an image on a
+    /// web page.
+    fn paste_picture(&mut self, image: &egui::ColorImage) {
+        let [width, height] = image.resolution().map(|v| v as u32);
+        let png = tiny_skia::IntSize::from_wh(width, height)
+            .and_then(|size| {
+                let pixels = image.pixels().iter().flat_map(|p| p.to_array()).collect();
+                tiny_skia::Pixmap::from_vec(pixels, size)
+            })
+            .and_then(|pixmap| pixmap.encode_png().ok())
+            .ok_or_else(|| "the copied picture could not be read".to_string());
+        self.place_image("Pasted picture", png, None);
     }
 
     /// Text copied from elsewhere becomes a text layer.
@@ -270,6 +286,10 @@ impl TandemApp {
         let shift = ctx.input(|i| i.modifiers.shift);
         if pressed(Key::P) {
             self.editor.tool = if shift { Tool::Pencil } else { Tool::Pen };
+        }
+        // Before B, which ignores an extra Shift.
+        if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::B)) {
+            self.editor.tool = Tool::BlobBrush;
         }
         if shift && pressed(Key::M) {
             self.editor.tool = Tool::ShapeBuilder;
@@ -387,6 +407,13 @@ impl TandemApp {
 /// Escape closes an open menu, and only that: the selection and tool stay.
 fn closes_a_menu(ctx: &egui::Context) -> bool {
     egui::Popup::is_any_open(ctx) && ctx.input(|i| i.key_pressed(Key::Escape))
+}
+
+/// Whether copied text is an SVG drawing, as design tools put it there.
+fn is_svg(text: &str) -> bool {
+    let text = text.trim_start();
+    let starts = text.starts_with("<svg") || text.starts_with("<?xml") || text.starts_with("<!--");
+    starts && text.contains("<svg") && text.trim_end().ends_with("</svg>")
 }
 
 #[cfg(test)]

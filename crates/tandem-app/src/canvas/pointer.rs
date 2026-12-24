@@ -141,6 +141,7 @@ impl Canvas {
             | Tool::Star
             | Tool::Knife
             | Tool::ShapeBuilder
+            | Tool::BlobBrush
             | Tool::Gradient => self.begin_vector(editor, pos, modifiers),
             Tool::Eyedropper => match under {
                 Some((format, x, y)) => editor.eyedrop(format, x, y, modifiers.alt),

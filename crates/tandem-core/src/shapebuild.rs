@@ -1,5 +1,6 @@
 //! Shape Builder, which merges or erases the areas of overlapping shapes that
-//! a drag passes over, and the eraser for shapes, both like Illustrator's.
+//! a drag passes over, the eraser for shapes and the Blob Brush, all like
+//! Illustrator's.
 //!
 //! An area is told apart by the shapes that cover it, so the same drag also
 //! finds its areas in formats where the shapes are laid out differently.
@@ -11,7 +12,7 @@ use vector_tools::{Affine, Path, Point, Subpath};
 
 use crate::model::{Document, FormatId, LayerId, LayerKind, Scope};
 use crate::outline::split;
-use crate::props::Prop;
+use crate::props::{Blend, FillStyle, Prop, Props, Rgba, Value};
 
 /// The most points one drag is read at.
 const MAX_POINTS: usize = 5000;
@@ -232,6 +233,124 @@ impl Document {
         Ok(())
     }
 
+    /// The Blob Brush: paints a round stroke `width` pixels wide, through
+    /// `points` in the pixels of `format`, as a filled shape of `color`. It
+    /// becomes one with the shapes among `ids` that it touches and that are
+    /// plainly filled with that colour. With `scope` All every format gets the
+    /// paint. Returns the painted layer.
+    pub fn blob(
+        &mut self,
+        ids: &[LayerId],
+        format: FormatId,
+        scope: Scope,
+        points: &[(f32, f32)],
+        width: f32,
+        color: Rgba,
+    ) -> Result<LayerId> {
+        if !(width > 0.0 && width <= 5000.0) {
+            return Err("The brush's size is out of range.".into());
+        }
+        let swath = swath(points, width)?;
+        // A stroke that crosses itself is still one area.
+        let swath = joined(std::slice::from_ref(&swath))?;
+        let Some((unit, rect)) = split(&swath) else {
+            return Err("Drag to paint.".into());
+        };
+        let touched = self.same_paint(ids, format, color, &swath)?;
+        // The topmost shape takes the paint in; the others become part of it.
+        let Some((&target, others)) = touched.split_last() else {
+            let props = Props {
+                fill: color,
+                outline: Some(unit),
+                ..Props::default()
+            };
+            return Ok(match scope {
+                Scope::All => self.add_layer(LayerKind::Path, format, rect, props),
+                Scope::Format => {
+                    let id = self.add_layer_here(LayerKind::Path, format, rect, props);
+                    self.set_prop(id, format, Scope::All, Value::Visible(false));
+                    self.set_prop(id, format, Scope::Format, Value::Visible(true));
+                    id
+                }
+            });
+        };
+        let here = self
+            .shown_outline(target, format)
+            .ok_or("The layer disappeared")?;
+        // Work out every format before changing anything.
+        let mut results = Vec::new();
+        for f in self.formats.iter().map(|f| f.id) {
+            if scope == Scope::Format && f != format {
+                continue;
+            }
+            let Some(whole) = self.shown_outline(target, f) else {
+                continue;
+            };
+            let mut areas = vec![swath.transformed(carried(&here, &whole))];
+            let seen = others
+                .iter()
+                .filter(|&&id| self.layer(id).is_some_and(|l| l.props(f).visible));
+            areas.extend(seen.filter_map(|&id| self.shown_outline(id, f)));
+            areas.push(whole);
+            results.push((f, split(&joined(&areas)?)));
+        }
+        self.convert_to_path(target)?;
+        let layer = self.layer_mut(target).ok_or("The layer disappeared")?;
+        // The shapes worked from already include the turn.
+        for (f, _) in &results {
+            if let Some(p) = layer.placements.get_mut(f) {
+                p.rotation = 0.0;
+            }
+        }
+        self.apply_shapes(target, format, scope, results)?;
+        for &id in others {
+            if scope == Scope::All {
+                self.layers.retain(|l| l.id != id);
+            } else {
+                self.set_prop(id, format, Scope::Format, Value::Visible(false));
+            }
+        }
+        Ok(target)
+    }
+
+    /// The layers of `ids`, bottom to top, that paint of `color` over `swath`
+    /// runs into: filled shapes of that very colour with nothing else to their
+    /// look.
+    fn same_paint(
+        &self,
+        ids: &[LayerId],
+        format: FormatId,
+        color: Rgba,
+        swath: &Path,
+    ) -> Result<Vec<LayerId>> {
+        let mut found = Vec::new();
+        for (index, layer) in self.layers.iter().enumerate() {
+            let shape = !matches!(layer.kind, LayerKind::Text | LayerKind::Image);
+            let free = !layer.locked && !layer.clipped && self.clipped_above(index) == 0;
+            let look = layer.props(format);
+            let plain = look.visible
+                && look.fill == color
+                && look.fill_style == FillStyle::Solid
+                && (look.stroke_width <= 0.0 || look.stroke[3] == 0)
+                && look.opacity >= 1.0
+                && look.blend == Blend::Normal
+                && look.effects.is_empty();
+            if !(ids.contains(&layer.id) && shape && free && plain) {
+                continue;
+            }
+            let Some(here) = self
+                .shown_outline(layer.id, format)
+                .filter(|p| p.subpaths.iter().all(|s| s.closed))
+            else {
+                continue;
+            };
+            if !op(&here, swath, BooleanOp::Intersect)?.is_empty() {
+                found.push(layer.id);
+            }
+        }
+        Ok(found)
+    }
+
     /// The layers of `ids` that Shape Builder works on, bottom to top.
     fn buildable(&self, ids: &[LayerId]) -> Result<Vec<LayerId>> {
         let inputs: Vec<LayerId> = self
@@ -450,6 +569,103 @@ mod tests {
                 // What is left of a circle sits under the third one.
                 assert!(layer.id == made || bounds.y0 > 600.0, "{bounds:?}");
             }
+        }
+    }
+
+    const RED: Rgba = [200, 30, 30, 255];
+
+    fn paint(doc: &mut Document, ids: &[LayerId], scope: Scope, points: &[(f32, f32)]) -> LayerId {
+        let feed = doc.formats[0].id;
+        doc.blob(ids, feed, scope, points, 40.0, RED).unwrap()
+    }
+
+    fn parts(doc: &Document, id: LayerId, format: FormatId) -> usize {
+        doc.shown_outline(id, format).unwrap().subpaths.len()
+    }
+
+    fn every_layer(doc: &Document) -> Vec<LayerId> {
+        doc.layers.iter().map(|l| l.id).collect()
+    }
+
+    #[test]
+    fn blob_strokes_that_meet_become_one_shape_in_every_format() {
+        let mut doc = Document::new_social();
+        let [feed, story] = [doc.formats[0].id, doc.formats[1].id];
+        let left = paint(&mut doc, &[], Scope::All, &[(200.0, 300.0), (400.0, 300.0)]);
+        let ids = every_layer(&doc);
+        let right = paint(
+            &mut doc,
+            &ids,
+            Scope::All,
+            &[(600.0, 300.0), (800.0, 300.0)],
+        );
+        assert_ne!(left, right);
+        let ids = every_layer(&doc);
+        let both = paint(
+            &mut doc,
+            &ids,
+            Scope::All,
+            &[(380.0, 300.0), (620.0, 300.0)],
+        );
+        // The top one of the two takes everything in.
+        assert_eq!(both, right);
+        assert_eq!(every_layer(&doc), vec![right]);
+        for f in [feed, story] {
+            assert_eq!(parts(&doc, both, f), 1);
+        }
+        let bounds = doc.shown_outline(both, feed).unwrap().bounds().unwrap();
+        assert!((bounds.x0 - 180.0).abs() < 1.0 && (bounds.x1 - 820.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn blob_paint_leaves_other_colours_alone_and_can_stay_in_one_format() {
+        let mut doc = Document::new_social();
+        let [feed, story] = [doc.formats[0].id, doc.formats[1].id];
+        let grey = doc.add_layer(
+            LayerKind::Rect,
+            feed,
+            Rect::new(100.0, 250.0, 200.0, 100.0),
+            Props::default(),
+        );
+        let ids = every_layer(&doc);
+        let red = paint(
+            &mut doc,
+            &ids,
+            Scope::All,
+            &[(150.0, 300.0), (400.0, 300.0)],
+        );
+        assert_eq!(every_layer(&doc), vec![grey, red]);
+        let before = doc.shown_outline(red, story).unwrap().bounds().unwrap();
+        let ids = every_layer(&doc);
+        paint(
+            &mut doc,
+            &ids,
+            Scope::Format,
+            &[(400.0, 300.0), (600.0, 300.0)],
+        );
+        let wide = doc.shown_outline(red, feed).unwrap().bounds().unwrap();
+        assert!((wide.x1 - 620.0).abs() < 1.0, "{wide:?}");
+        let after = doc.shown_outline(red, story).unwrap().bounds().unwrap();
+        assert_eq!(before, after);
+    }
+
+    #[test]
+    fn a_blob_stroke_that_loops_keeps_its_hole() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let ring: Vec<(f32, f32)> = (0..=40)
+            .map(|i| {
+                let a = i as f32 / 36.0 * std::f32::consts::TAU;
+                (500.0 + 200.0 * a.cos(), 500.0 + 200.0 * a.sin())
+            })
+            .collect();
+        let id = paint(&mut doc, &[], Scope::All, &ring);
+        let path = doc.shown_outline(id, feed).unwrap();
+        assert_eq!(path.subpaths.len(), 2);
+        assert!(!path.contains(Point::new(500.0, 500.0)));
+        for angle in [0.0f64, 0.3, 2.0, 4.5] {
+            let on = Point::new(500.0 + 200.0 * angle.cos(), 500.0 + 200.0 * angle.sin());
+            assert!(path.contains(on), "gap at {angle}");
         }
     }
 

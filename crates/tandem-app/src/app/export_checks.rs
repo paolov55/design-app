@@ -1,11 +1,12 @@
 //! What to look at again before exporting: words and logos that a story app
 //! would cover, and text that runs off the edge.
 
+use design_export::slide_count;
 use tandem_core::presets::safe_insets;
 use tandem_core::render::layer_rect;
 use tandem_core::{Document, Format, FormatId, Layer, LayerKind, Rect, TextEngine};
 
-use crate::ai::checks::{COVERED, OFF_EDGE, text_problems};
+use crate::ai::checks::{COVERED, OFF_EDGE, text_ink, text_problems};
 
 /// Slack for rounding, in pixels.
 const SLACK: f32 = 1.0;
@@ -28,14 +29,10 @@ fn logo_name<'a>(doc: &'a Document, layer: &'a Layer) -> Option<&'a str> {
     found.or_else(|| says_logo(&layer.name).then_some(layer.name.as_str()))
 }
 
-/// Logos and small pictures of `format` that reach into the covered parts.
-fn covered_logos(doc: &Document, format: &Format, engine: &mut TextEngine) -> Vec<String> {
+/// The logos and small pictures of `format`, with where each one is.
+fn logos(doc: &Document, format: &Format, engine: &mut TextEngine) -> Vec<(String, Rect)> {
     let (width, height) = format.size();
-    let safe = safe_insets(&format.name, format.width, format.height);
-    if safe.top <= 0.0 && safe.bottom <= 0.0 && safe.left <= 0.0 && safe.right <= 0.0 {
-        return Vec::new();
-    }
-    let mut names = Vec::new();
+    let mut logos = Vec::new();
     for layer in &doc.layers {
         let Some(placement) = layer.placements.get(&format.id) else {
             continue;
@@ -57,28 +54,85 @@ fn covered_logos(doc: &Document, format: &Format, engine: &mut TextEngine) -> Ve
             }
             None => continue,
         };
-        let area = area.turned_bounds(placement.rotation);
-        let clear = Rect::new(
-            safe.left,
-            safe.top,
-            width - safe.left - safe.right,
-            height - safe.top - safe.bottom,
-        );
+        logos.push((name.to_string(), area.turned_bounds(placement.rotation)));
+    }
+    logos
+}
+
+/// Logos of `format` that reach into the covered parts.
+fn covered_logos(doc: &Document, format: &Format, engine: &mut TextEngine) -> Vec<String> {
+    let (width, height) = format.size();
+    let safe = safe_insets(&format.name, format.width, format.height);
+    if safe.top <= 0.0 && safe.bottom <= 0.0 && safe.left <= 0.0 && safe.right <= 0.0 {
+        return Vec::new();
+    }
+    let clear = Rect::new(
+        safe.left,
+        safe.top,
+        width - safe.left - safe.right,
+        height - safe.top - safe.bottom,
+    );
+    let mut names = Vec::new();
+    for (name, area) in logos(doc, format, engine) {
         let covered = area.x < clear.x - SLACK
             || area.y < clear.y - SLACK
             || area.right() > clear.right() + SLACK
             || area.bottom() > clear.bottom() + SLACK;
-        if covered && !names.iter().any(|n| n == name) {
-            names.push(name.to_string());
+        if covered && !names.contains(&name) {
+            names.push(name);
         }
     }
     names
+}
+
+/// Words and logos that the cuts between carousel slides would go through.
+/// Pictures and shapes often run across slides on purpose, so they are left.
+fn cut_by_slides(
+    doc: &Document,
+    format: &Format,
+    slide_width: u32,
+    engine: &mut TextEngine,
+) -> Vec<String> {
+    let count = slide_count(format.width, slide_width);
+    if count < 2 {
+        return Vec::new();
+    }
+    let mut things = Vec::new();
+    for layer in &doc.layers {
+        let props = layer.props(format.id);
+        if layer.kind == LayerKind::Text
+            && props.visible
+            && props.opacity > 0.0
+            && let Some(ink) = text_ink(engine, layer, format.id)
+        {
+            things.push((layer.name.clone(), ink));
+        }
+    }
+    things.extend(logos(doc, format, engine));
+    let mut lines = Vec::new();
+    for (name, area) in things {
+        for slide in 1..count {
+            let cut = (slide * slide_width) as f32;
+            if area.x < cut - SLACK && area.right() > cut + SLACK {
+                let line = format!(
+                    "{}: \"{name}\" is cut between slides {slide} and {}.",
+                    format.name,
+                    slide + 1
+                );
+                if !lines.contains(&line) {
+                    lines.push(line);
+                }
+            }
+        }
+    }
+    lines
 }
 
 /// One line for each thing to look at, format by format.
 pub(super) fn warnings(
     doc: &Document,
     skipped: &[FormatId],
+    slide_width: Option<u32>,
     engine: &mut TextEngine,
 ) -> Vec<String> {
     let texts = text_problems(doc, engine);
@@ -101,6 +155,9 @@ pub(super) fn warnings(
                 ));
             }
         }
+        if let Some(slide_width) = slide_width {
+            lines.extend(cut_by_slides(doc, format, slide_width, engine));
+        }
         for logo in covered_logos(doc, format, engine) {
             lines.push(format!(
                 "{name}: \"{logo}\" would be covered by the app's controls."
@@ -120,7 +177,7 @@ mod tests {
         let mut doc = sample::document();
         let mut engine = TextEngine::bundled_only();
         let story = doc.formats.iter().find(|f| f.name == "Story").unwrap().id;
-        assert!(warnings(&doc, &[], &mut engine).is_empty());
+        assert!(warnings(&doc, &[], None, &mut engine).is_empty());
 
         // The headline and a shape called a logo move to the very top.
         for layer in &mut doc.layers {
@@ -131,7 +188,7 @@ mod tests {
                 layer.name = "Brand Logo".into();
             }
         }
-        let lines = warnings(&doc, &[], &mut engine);
+        let lines = warnings(&doc, &[], None, &mut engine);
         assert_eq!(
             lines,
             [
@@ -139,6 +196,26 @@ mod tests {
                 "Story: \"Brand Logo\" would be covered by the app's controls.",
             ]
         );
-        assert!(warnings(&doc, &[story], &mut engine).is_empty());
+        assert!(warnings(&doc, &[story], None, &mut engine).is_empty());
+    }
+
+    #[test]
+    fn words_across_a_slide_cut_are_named() {
+        let mut doc = sample::document();
+        let mut engine = TextEngine::bundled_only();
+        let feed = doc.formats.iter().position(|f| f.name == "Feed").unwrap();
+        let id = doc.formats[feed].id;
+        doc.formats[feed].width = 2160;
+        let headline = doc
+            .layers
+            .iter_mut()
+            .find(|l| l.name == "Headline")
+            .unwrap();
+        let rect = &mut headline.placements.get_mut(&id).unwrap().rect;
+        rect.x = 1080.0 - rect.w / 2.0;
+
+        let cut = "Feed: \"Headline\" is cut between slides 1 and 2.".to_string();
+        assert!(warnings(&doc, &[], Some(1080), &mut engine).contains(&cut));
+        assert!(!warnings(&doc, &[], None, &mut engine).contains(&cut));
     }
 }

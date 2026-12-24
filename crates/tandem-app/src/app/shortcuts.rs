@@ -26,6 +26,7 @@ const SECTIONS: &[Section] = &[
             ("O", "Ellipse"),
             ("C, W", "Crop a picture, select part of it"),
             ("B, E, S, J", "Brush, Eraser, Clone stamp, Healing"),
+            ("Shift+B, Alt+click", "Blob Brush, pick up its colour"),
             ("[, ]", "Smaller, larger brush"),
             ("I, Alt+click", "Eyedropper, copy the whole style"),
             ("H or Space, Z", "Pan, Zoom"),

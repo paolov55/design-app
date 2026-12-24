@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use tandem_core::presets::safe_insets;
 use tandem_core::render::layer_rect;
-use tandem_core::{Document, FormatId, LayerId, LayerKind, Rect, TextEngine};
+use tandem_core::{Document, FormatId, Layer, LayerId, LayerKind, Rect, TextEngine};
 
 /// Problems with each visible text, by layer and format.
 pub type Problems = BTreeMap<(LayerId, FormatId), Vec<String>>;
@@ -17,6 +17,29 @@ pub const COVERED: &str = "reaches the part the platform covers";
 
 /// Slack for rounding, in pixels.
 const SLACK: f32 = 1.0;
+
+/// The box around the letters of a text layer in one format, or around its
+/// text box when it is turned.
+pub(crate) fn text_ink(engine: &mut TextEngine, layer: &Layer, format: FormatId) -> Option<Rect> {
+    let placement = layer.placements.get(&format)?;
+    let props = layer.props(format);
+    if props.is_on_path() {
+        return None;
+    }
+    let area = layer_rect(engine, layer, format)?;
+    let size = props.font_size * placement.scale;
+    let ink = engine.path(&props, size, area.w)?.bounds();
+    Some(if placement.rotation == 0.0 {
+        Rect::new(
+            area.x + ink.left(),
+            area.y + ink.top(),
+            ink.width(),
+            ink.height(),
+        )
+    } else {
+        area.turned_bounds(placement.rotation)
+    })
+}
 
 pub fn text_problems(doc: &Document, engine: &mut TextEngine) -> Problems {
     let mut found = Problems::new();
@@ -41,18 +64,8 @@ pub fn text_problems(doc: &Document, engine: &mut TextEngine) -> Problems {
                 continue;
             };
             let size = props.font_size * placement.scale;
-            let Some(ink) = engine.path(&props, size, area.w).map(|p| p.bounds()) else {
+            let Some(ink) = text_ink(engine, layer, format.id) else {
                 continue;
-            };
-            let ink = if placement.rotation == 0.0 {
-                Rect::new(
-                    area.x + ink.left(),
-                    area.y + ink.top(),
-                    ink.width(),
-                    ink.height(),
-                )
-            } else {
-                area.turned_bounds(placement.rotation)
             };
             let mut problems = Vec::new();
             if outside(ink, Rect::new(0.0, 0.0, width, height)) {
