@@ -6,6 +6,7 @@ pub mod asset;
 pub mod clipping;
 pub mod command;
 pub mod cut;
+pub mod effects;
 pub mod geom;
 pub mod groups;
 pub mod guides;
