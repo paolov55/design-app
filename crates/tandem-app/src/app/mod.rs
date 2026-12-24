@@ -17,6 +17,8 @@ mod actions;
 mod dialogs;
 mod export_scene;
 mod export_window;
+
+pub(crate) use export_window::{ExportOptions, export_for_ai};
 mod files;
 mod grid;
 mod import;

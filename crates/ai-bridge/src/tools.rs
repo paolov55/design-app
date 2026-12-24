@@ -30,6 +30,10 @@ the named format. Send all the changes of one request in a single edit_design ca
 can undo them in one step. After editing, call render_design and check every format: text that \
 overflows or is cut off, overlaps, poor contrast, and in tall story formats anything in the top 14% \
 or bottom 20%, which the platform covers. Fix what you find with scope \"one\". \
+To centre layers or put them against an edge, do not work out coordinates: send \
+{\"op\": \"app\", \"format\": id, \"command\": {\"command\": \"align\", \"ids\": [..], \
+\"horizontal\": \"left\"|\"center\"|\"right\", \"vertical\": \"top\"|\"middle\"|\"bottom\"}}, which places \
+them in every format at once; list_app_commands shows its margin, safe area and other options. \
 For gradients, path shapes, combining shapes and anything else edit_design has no operation \
 for, read list_app_commands and send those with the \"app\" operation. Pictures can only come \
 from the `pictures` list; if the one needed is not there, ask the person to add it in Tandem's \
@@ -126,6 +130,10 @@ struct ExportInput {
     /// Format ids. Leave out to export every format.
     #[serde(default)]
     formats: Vec<u64>,
+    /// File types, sizes and quality, as `export_settings` in list_app_commands
+    /// describes. Leave out for PNG at full size.
+    #[serde(default)]
+    settings: Option<Value>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -217,8 +225,9 @@ pub fn catalogue() -> Vec<ToolSpec> {
         ToolSpec {
             name: "export_design",
             title: "Export the design",
-            description: "Saves formats as PNG files in the folder the person chose for the AI. \
-                          Only when the person asks for files.",
+            description: "Saves formats as files (PNG, JPG, WebP, PDF or SVG) in a new folder \
+                          inside the one the person chose for the AI. Only when the person \
+                          asks for files.",
             input_schema: schema::<ExportInput>(),
             read_only: false,
         },
@@ -403,12 +412,9 @@ impl ToolRunner for HostHandle {
                 Box::new(move |h: &mut dyn DesignHost| view_picture(h, input)) as Work
             }),
             "export_design" => parse::<ExportInput>(arguments).map(|input| {
-                Box::new(
-                    move |h: &mut dyn DesignHost| match h.export(&input.formats) {
-                        Ok(files) => ToolOutput::text(format!("Saved: {}", files.join(", "))),
-                        Err(e) => ToolOutput::error(e),
-                    },
-                ) as Work
+                Box::new(move |h: &mut dyn DesignHost| {
+                    json_output(h.export(&input.formats, input.settings.as_ref()))
+                }) as Work
             }),
             "list_templates" => parse::<NoInput>(arguments)
                 .map(|_| Box::new(|h: &mut dyn DesignHost| json_output(h.templates())) as Work),
