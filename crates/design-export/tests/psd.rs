@@ -3,10 +3,9 @@
 mod common;
 
 use common::solid;
-use design_export::scene::Blend;
 use design_export::{
-    Artboard, ExportRequest, LayeredImage, Output, OutputSpec, PsdLayer, PsdSettings, Raster,
-    export, to_psd,
+    Artboard, ExportRequest, LayeredImage, Output, OutputSpec, PsdBlend, PsdLayer, PsdSettings,
+    Raster, export, to_psd,
 };
 use design_import::{BlendMode, ImportOptions, LayerKind, import_bytes};
 
@@ -17,7 +16,7 @@ fn layer(name: &str, pixels: Option<Raster>) -> PsdLayer {
         left: 0,
         top: 0,
         opacity: 1.0,
-        blend: Blend::Normal,
+        blend: PsdBlend::Normal,
         visible: true,
         clipped: false,
     }
@@ -28,7 +27,7 @@ fn sample(background: [u8; 4]) -> LayeredImage {
     badge.left = 5;
     badge.top = 7;
     badge.opacity = 0.6;
-    badge.blend = Blend::Multiply;
+    badge.blend = PsdBlend::Multiply;
     let mut shine = layer("Shine", Some(solid(4, 4, [255, 255, 255, 255])));
     shine.left = -2;
     shine.clipped = true;
@@ -105,4 +104,56 @@ fn one_file_is_written_for_each_format_and_size() {
     let read = import_bytes(&bytes, None, &ImportOptions::default()).unwrap();
     assert_eq!((read.width, read.height), (80.0, 60.0));
     let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn every_blend_mode_is_read_back() {
+    macro_rules! modes {
+        ($($mode:ident),+) => {
+            [$((PsdBlend::$mode, BlendMode::$mode)),+]
+        };
+    }
+    let modes = modes!(
+        Normal,
+        Dissolve,
+        Darken,
+        Multiply,
+        ColorBurn,
+        LinearBurn,
+        DarkerColor,
+        Lighten,
+        Screen,
+        ColorDodge,
+        LinearDodge,
+        LighterColor,
+        Overlay,
+        SoftLight,
+        HardLight,
+        VividLight,
+        LinearLight,
+        PinLight,
+        HardMix,
+        Difference,
+        Exclusion,
+        Subtract,
+        Divide,
+        Hue,
+        Saturation,
+        Color,
+        Luminosity
+    );
+    let mut image = sample([10, 120, 90, 255]);
+    image.layers = modes
+        .iter()
+        .map(|&(blend, _)| {
+            let mut l = layer("mode", Some(solid(2, 2, [1, 2, 3, 255])));
+            l.blend = blend;
+            l
+        })
+        .collect();
+    let psd = to_psd(&image, &PsdSettings::default()).unwrap();
+    let read = import_bytes(&psd.bytes, None, &ImportOptions::default()).unwrap();
+    let got: Vec<_> = read.layers.iter().map(|l| l.blend_mode).collect();
+    let want: Vec<_> = modes.iter().map(|&(_, mode)| mode).collect();
+    assert_eq!(got, want);
 }

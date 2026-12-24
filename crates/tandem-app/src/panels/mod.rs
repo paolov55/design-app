@@ -3,7 +3,9 @@
 use eframe::egui::{self, Color32};
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
-use tandem_core::{Document, FormatId, GroupId, LayerId, PathOp, Pattern, Rgba, Scope, Warp};
+use tandem_core::{
+    Document, FormatId, GroupId, LayerId, PathOp, Pattern, Rgba, Scope, Trace, Warp,
+};
 
 use crate::canvas::Canvas;
 use crate::editor::Editor;
@@ -12,6 +14,7 @@ use crate::image_edits::ImageOp;
 use crate::theme;
 
 mod context_bar;
+mod context_menu;
 mod formats;
 mod image;
 mod inspector;
@@ -27,10 +30,11 @@ use layers::layers;
 use widgets::*;
 
 pub use context_bar::context_bar;
+pub use context_menu::context_menu;
 pub use inspector::inspector;
 pub use menu::menu_bar;
 pub use status::status_bar;
-pub use tool_rail::{tool_rail, tool_rail_width};
+pub use tool_rail::tool_rail;
 
 /// Something a menu or button asks the app to do.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -65,12 +69,19 @@ pub enum Action {
     Back,
     Hide,
     Lock,
+    UnlockAll,
+    ShowAll,
     Group,
     Ungroup,
     ConvertToPath,
     Combine(BooleanOp),
     Reshape(PathOp),
+    /// Opens the settings of a Distort effect.
+    Distort(PathOp),
     Blend,
+    Trace(Trace),
+    Join,
+    CutPoints,
     Repeat(Pattern),
     TextOnPath,
     ReleaseTextPath,
@@ -159,5 +170,5 @@ pub fn left_panel(
 ) {
     formats(ui, editor, canvas, icons, state, actions);
     ui.separator();
-    layers(ui, editor, icons, state);
+    layers(ui, editor, icons, state, actions);
 }

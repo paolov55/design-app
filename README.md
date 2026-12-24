@@ -62,6 +62,9 @@ with the **clone stamp** (**S**, Alt+click what to copy), or repair it with the 
 **Content-aware fill** removes what is selected. Strokes are edits like any other, so the
 picture stays untouched and they appear in every format.
 
+Any layer can take **Effects**: drop shadow, glow, stroke, inner shadow, inner glow, colour and
+gradient overlays, and bevel. Their sizes follow each format's scale.
+
 ## AI assistant
 
 **Ask AI** (top right) opens the assistant.
@@ -86,7 +89,7 @@ Each change made by the AI is one undo step.
 | `packaging` | Windows installer and macOS disk image |
 | `crates/tandem-templates` | Starter designs, each laid out in five formats |
 | `crates/layout-adapt` | Lays a design out in another format (no UI, no app types) |
-| `crates/design-export` | PNG, JPG, WebP, PDF, SVG and layered PSD export of every format at once |
+| `crates/design-export` | PNG, JPG, WebP, TIFF, PDF, SVG and layered PSD export of every format at once |
 | `crates/raster-tools` | Photo editing: framing, adjustments, filters, masks, retouching, layer effects |
 | `crates/design-import` | Reads SVG, PSD, PDF, Illustrator and image files made in other software |
 | `crates/tandem-import` | Turns those files into Tandem designs, with artboards as formats |

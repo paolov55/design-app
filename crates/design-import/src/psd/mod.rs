@@ -12,10 +12,12 @@ mod text;
 mod vector;
 
 use crate::ImportOptions;
+use crate::color::{self, Profile};
 use crate::error::{ImportError, Result};
 use crate::report::{At, Report};
 use crate::types::*;
 use descriptor::{Descriptor, Value};
+use moxcms::DataColorSpace;
 use pixels::ColorMode;
 use reader::Reader;
 
@@ -156,6 +158,8 @@ struct Resources {
     dpi: Option<f64>,
     /// The file says its flattened image is only a blank placeholder.
     no_merged_image: bool,
+    /// The ICC profile, unless it is plain sRGB.
+    profile: Option<Vec<u8>>,
 }
 
 /// Reads the image resources section.
@@ -183,11 +187,7 @@ fn read_resources(mut r: Reader<'_>, report: &mut Report) -> Resources {
                     out.dpi = (v > 0.0).then(|| (v * 100.0).round() / 100.0);
                 }
             }
-            1039 if !crate::raster::is_srgb_profile(data) => report.approximated(
-                "psd.color-profile",
-                None,
-                "The document's color profile was not applied, so colors may shift slightly.",
-            ),
+            1039 if !color::is_srgb(data) => out.profile = Some(data.to_vec()),
             1032 => {
                 let mut g = Reader::new(data);
                 if g.skip(12).is_ok() && g.u32().is_ok_and(|n| n > 0) {
@@ -345,15 +345,44 @@ pub(crate) fn import(data: &[u8], options: &ImportOptions) -> Result<ImportedDoc
         }
         _ => None,
     };
-    if let Some(note) = mode_note {
-        report.approximated("psd.color-mode", None, note);
-    }
-
     let len = r.u32()? as usize;
     let palette = r.bytes(len)?;
     let len = r.u32()? as usize;
     let resources = read_resources(r.sub(len)?, &mut report);
     let dpi = resources.dpi;
+
+    // 32 bit files hold linear light, which their profile does not describe.
+    let profile = resources
+        .profile
+        .as_deref()
+        .filter(|_| header.depth != 32)
+        .and_then(Profile::parse)
+        .filter(|p| {
+            p.space()
+                == match header.mode {
+                    ColorMode::Cmyk => DataColorSpace::Cmyk,
+                    ColorMode::Gray | ColorMode::Duotone | ColorMode::Bitmap => {
+                        DataColorSpace::Gray
+                    }
+                    _ => DataColorSpace::Rgb,
+                }
+        });
+    if resources.profile.is_some() && profile.is_none() {
+        report.approximated(
+            "psd.color-profile",
+            None,
+            "The document's color profile was not applied, so colors may shift slightly.",
+        );
+    }
+    let (cmyk, profile) = match profile {
+        Some(p) if p.space() == DataColorSpace::Cmyk => (Some(p), None),
+        other => (None, other),
+    };
+    let mode_note = mode_note.filter(|_| cmyk.is_none());
+
+    if let Some(note) = mode_note {
+        report.approximated("psd.color-mode", None, note);
+    }
 
     let len = r.length(header.wide)?;
     let mut section = r.sub(len)?;
@@ -384,6 +413,7 @@ pub(crate) fn import(data: &[u8], options: &ImportOptions) -> Result<ImportedDoc
         palette,
         pixels: 0,
         dpi: dpi.unwrap_or(72.0),
+        cmyk,
     };
 
     // The merged image that follows the layers.
@@ -415,6 +445,11 @@ pub(crate) fn import(data: &[u8], options: &ImportOptions) -> Result<ImportedDoc
         ));
         layer.kind = LayerKind::Image(image);
         layers.push(layer);
+    }
+
+    let mut composite = composite;
+    if let Some(profile) = &profile {
+        profile.apply_to(&mut layers, composite.as_mut());
     }
 
     Ok(ImportedDocument {
@@ -558,8 +593,33 @@ fn block_descriptor(data: &[u8]) -> Option<Descriptor> {
     descriptor::read_versioned(&mut Reader::new(data)).ok()
 }
 
-fn artboard(record: &Record<'_>) -> Option<Artboard> {
-    let d = block_descriptor(record.any(&[b"artb", b"artd", b"abdd"])?)?;
+/// Rewrites every CMYK color in a descriptor as the RGB it prints as.
+fn convert_inks(d: &mut Descriptor, profile: &Profile) {
+    let ink = ["Cyn", "Mgnt", "Ylw", "Blck"].map(|key| d.number(key));
+    if let [Some(c), Some(m), Some(y), Some(k)] = ink {
+        let rgb = profile.ink([c, m, y, k].map(|v| v as f32 / 100.0));
+        d.items = ["Rd", "Grn", "Bl"]
+            .iter()
+            .zip(rgb)
+            .map(|(key, v)| (key.to_string(), Value::Number(f64::from(v))))
+            .collect();
+        return;
+    }
+    let mut pending: Vec<&mut Value> = d.items.iter_mut().map(|(_, v)| v).collect();
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Object(inner) => convert_inks(inner, profile),
+            Value::List(values) => pending.extend(values),
+            _ => {}
+        }
+    }
+}
+
+fn artboard(record: &Record<'_>, cmyk: Option<&Profile>) -> Option<Artboard> {
+    let mut d = block_descriptor(record.any(&[b"artb", b"artd", b"abdd"])?)?;
+    if let Some(profile) = cmyk {
+        convert_inks(&mut d, profile);
+    }
     let r = d.object("artboardRect")?;
     let (top, left) = (r.number("Top")?, r.number("Left")?);
     let (bottom, right) = (r.number("Btom")?, r.number("Rght")?);
@@ -583,9 +643,19 @@ struct Decoder<'a> {
     /// Pixels decoded so far.
     pixels: u64,
     dpi: f64,
+    /// The profile of a CMYK document.
+    cmyk: Option<Profile>,
 }
 
 impl Decoder<'_> {
+    /// A descriptor whose colors are ready to read.
+    fn colors(&self, mut d: Descriptor) -> Descriptor {
+        if let Some(profile) = &self.cmyk {
+            convert_inks(&mut d, profile);
+        }
+        d
+    }
+
     /// Checks a rectangle's size against the limits and counts it. A single
     /// oversized layer is left out (with a warning); too much in total fails
     /// the import.
@@ -674,6 +744,7 @@ impl Decoder<'_> {
             alpha.as_deref(),
             self.palette,
             width * height,
+            self.cmyk.as_ref(),
         );
         if alpha.is_some() {
             // Transparent areas are stored blended with white; undo that.
@@ -728,7 +799,14 @@ impl Decoder<'_> {
             return Ok(None);
         }
         let n = width as usize * height as usize;
-        let rgba = pixels::to_rgba(self.header.mode, &planes, alpha.as_deref(), self.palette, n);
+        let rgba = pixels::to_rgba(
+            self.header.mode,
+            &planes,
+            alpha.as_deref(),
+            self.palette,
+            n,
+            self.cmyk.as_ref(),
+        );
         Ok(Some(PlacedRaster {
             x: record.left,
             y: record.top,
@@ -966,7 +1044,7 @@ impl Decoder<'_> {
                 fill_rule: v.fill_rule,
             }],
         });
-        let artboard = artboard(record);
+        let artboard = artboard(record, self.cmyk.as_ref());
         layer.bounds = match &artboard {
             Some(a) => Some(a.rect),
             None => children.iter().filter_map(|c| c.bounds).reduce(Rect::union),
@@ -1009,7 +1087,8 @@ impl Decoder<'_> {
 
         if is_text {
             if let Some(data) = record.block(b"TySh")
-                && let Some((text, transform)) = text::read(data, &mut self.report, at)
+                && let Some((text, transform)) =
+                    text::read(data, self.cmyk.as_ref(), &mut self.report, at)
             {
                 layer.transform = transform;
                 layer.bounds = pixel_rect;
@@ -1143,7 +1222,11 @@ impl Decoder<'_> {
                 .any(&[b"SoCo", b"GdFl", b"PtFl"])
                 .and_then(block_descriptor),
         };
-        let stroke_data = record.block(b"vstk").and_then(block_descriptor);
+        let content = content.map(|d| self.colors(d));
+        let stroke_data = record
+            .block(b"vstk")
+            .and_then(block_descriptor)
+            .map(|d| self.colors(d));
         let (stroke, filled) = stroke_data
             .as_ref()
             .map_or((None, true), |d| vector::stroke(d, bounds, self.dpi));

@@ -1,6 +1,7 @@
 //! Channel decompression and color conversion to 8-bit RGBA.
 
 use super::reader::Reader;
+use crate::color::Profile;
 use crate::error::{ImportError, Result};
 use std::io::Read;
 
@@ -250,6 +251,7 @@ pub(super) fn to_rgba(
     alpha: Option<&[u8]>,
     palette: &[u8],
     pixels: usize,
+    cmyk: Option<&Profile>,
 ) -> Vec<u8> {
     let at = |channel: usize, i: usize| {
         color
@@ -259,6 +261,19 @@ pub(super) fn to_rgba(
             .unwrap_or(0)
     };
     let mut out = vec![0; pixels * 4];
+    if mode == ColorMode::Cmyk
+        && let Some(profile) = cmyk
+    {
+        // Stored inverted: 0 means full ink.
+        let inks: Vec<u8> = (0..pixels)
+            .flat_map(|i| [0, 1, 2, 3].map(|c| 255 - at(c, i)))
+            .collect();
+        profile.inks(&inks, &mut out);
+        for (i, px) in out.chunks_exact_mut(4).enumerate() {
+            px[3] = alpha.and_then(|a| a.get(i)).copied().unwrap_or(255);
+        }
+        return out;
+    }
     for (i, px) in out.chunks_exact_mut(4).enumerate() {
         let rgb = match mode {
             ColorMode::Rgb => [at(0, i), at(1, i), at(2, i)],

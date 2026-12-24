@@ -15,6 +15,7 @@ use crate::{sample, theme};
 
 mod actions;
 mod dialogs;
+mod distort;
 mod export_layers;
 mod export_scene;
 mod export_window;
@@ -61,6 +62,7 @@ pub struct TandemApp {
     leaving: Option<Leaving>,
     quitting: bool,
     custom_format: Option<CustomFormat>,
+    distort: Option<distort::DistortDialog>,
     templates: Option<templates::Picker>,
     chosen_template: Option<Document>,
     shortcuts_open: bool,
@@ -103,6 +105,7 @@ impl TandemApp {
             leaving: None,
             quitting: false,
             custom_format: None,
+            distort: None,
             templates: None,
             chosen_template: None,
             shortcuts_open: false,
@@ -128,10 +131,12 @@ impl eframe::App for TandemApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let dragging = ctx.input(|i| i.pointer.any_down()) || self.canvas.is_dragging();
         // Edits also wait while a file is being opened, which would replace them.
-        let busy = dragging || self.importing.is_some();
+        let busy = dragging || self.importing.is_some() || self.distort.is_some();
         self.ai
             .update(&mut self.editor, &mut self.canvas.fit_requested, busy);
-        self.autosave.update(ctx, &mut self.editor, dragging);
+        // Nothing is saved while an effect is only being previewed.
+        let unfinished = dragging || self.distort.is_some();
+        self.autosave.update(ctx, &mut self.editor, unfinished);
     }
 
     fn on_exit(&mut self) {
@@ -183,9 +188,8 @@ impl eframe::App for TandemApp {
                 panels::status_bar(ui, &self.editor, &mut self.canvas, &mut actions);
             });
         if self.show_panels {
-            let width = panels::tool_rail_width(root.available_height());
             egui::Panel::left("tools")
-                .exact_size(width)
+                .exact_size(44.0)
                 .resizable(false)
                 .frame(egui::Frame::new().fill(theme::PANEL))
                 .show(root, |ui| {
@@ -226,7 +230,10 @@ impl eframe::App for TandemApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::CANVAS))
             .show(root, |ui| {
-                self.canvas.show(ui, &mut self.editor);
+                let canvas = self.canvas.show(ui, &mut self.editor);
+                canvas.context_menu(|ui| {
+                    panels::context_menu(ui, &self.editor, &mut actions);
+                });
             });
 
         for action in actions {
@@ -235,6 +242,7 @@ impl eframe::App for TandemApp {
         self.template_picker(&ctx);
         self.dialogs(&ctx);
         self.grid_dialog(&ctx);
+        self.distort_dialog(&ctx);
         self.export_dialog(&ctx);
         // Recovering waits for an import, which would replace what came back.
         if self.importing.is_none() && self.import_notes.is_none() {
@@ -248,7 +256,9 @@ impl eframe::App for TandemApp {
         let busy = ctx.input(|i| i.pointer.any_down())
             || ctx.egui_wants_keyboard_input()
             || self.canvas.is_dragging()
-            || self.canvas.is_editing_text();
+            || self.canvas.is_editing_text()
+            // An effect being previewed is only kept on OK.
+            || self.distort.is_some();
         if !busy {
             self.editor.commit();
         }

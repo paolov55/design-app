@@ -2,15 +2,23 @@
 
 use super::descriptor;
 use super::engine::{self, Data};
+use super::pixels::cmyk_to_rgb;
 use super::reader::Reader;
+use crate::color::Profile;
 use crate::report::{At, Report};
 use crate::types::*;
 
 const MAX_CHARS: usize = 100_000;
 const MAX_RUNS: usize = 2_000;
 
-/// Editable text and the transform that places its local origin.
-pub(super) fn read(data: &[u8], report: &mut Report, at: At<'_>) -> Option<(Text, Transform)> {
+/// Editable text and the transform that places its local origin. `cmyk` is
+/// the document's profile for colors given as inks.
+pub(super) fn read(
+    data: &[u8],
+    cmyk: Option<&Profile>,
+    report: &mut Report,
+    at: At<'_>,
+) -> Option<(Text, Transform)> {
     let mut r = Reader::new(data);
     r.u16().ok()?; // Version.
     let mut m = [0.0; 6];
@@ -52,13 +60,14 @@ pub(super) fn read(data: &[u8], report: &mut Report, at: At<'_>) -> Option<(Text
     }
     let engine = text.data("EngineData").and_then(engine::parse);
     let plain = text.text("Txt").map(str::to_string);
-    build(engine.as_ref(), plain, transform, report, at)
+    build(engine.as_ref(), plain, transform, cmyk, report, at)
 }
 
 /// Settings of one style run; missing keys fall back to the document default.
 struct Sheet<'a> {
     run: Option<&'a Data>,
     default: Option<&'a Data>,
+    cmyk: Option<&'a Profile>,
 }
 
 impl<'a> Sheet<'a> {
@@ -76,17 +85,14 @@ impl<'a> Sheet<'a> {
         self.get(key).and_then(|d| d.bool(&[])) == Some(true)
     }
 
-    /// `FillColor` and friends: alpha, red, green, blue from 0 to 1.
+    /// `FillColor` and friends: alpha, then gray, RGB or CMYK from 0 to 1.
     fn color(&self, key: &str) -> Option<Color> {
         let values = self.get(key)?.array(&["Values"]);
-        let v: Vec<u8> = values
+        let values: Vec<f32> = values
             .iter()
-            .map(|d| {
-                (d.number(&[]).unwrap_or(0.0) * 255.0)
-                    .round()
-                    .clamp(0.0, 255.0) as u8
-            })
+            .map(|d| d.number(&[]).unwrap_or(0.0).clamp(0.0, 1.0) as f32)
             .collect();
+        let v: Vec<u8> = values.iter().map(|v| (v * 255.0).round() as u8).collect();
         match v.as_slice() {
             [a, r, g, b] => Some(Color {
                 r: *r,
@@ -100,6 +106,14 @@ impl<'a> Sheet<'a> {
                 b: *gray,
                 a: *a,
             }),
+            &[a, ..] if values.len() == 5 => {
+                let inks = [values[1], values[2], values[3], values[4]];
+                let [r, g, b] = self.cmyk.map_or_else(
+                    || cmyk_to_rgb(inks[0], inks[1], inks[2], inks[3]),
+                    |p| p.ink(inks),
+                );
+                Some(Color { r, g, b, a })
+            }
             _ => None,
         }
     }
@@ -109,6 +123,7 @@ fn build(
     engine: Option<&Data>,
     plain: Option<String>,
     transform: Transform,
+    cmyk: Option<&Profile>,
     report: &mut Report,
     at: At<'_>,
 ) -> Option<(Text, Transform)> {
@@ -152,6 +167,7 @@ fn build(
         let sheet = Sheet {
             run: run.at(&["StyleSheet", "StyleSheetData"]),
             default,
+            cmyk,
         };
         let length = length.number(&[]).unwrap_or(0.0).max(0.0) as usize;
         let (style, caps) = style(&sheet, &fonts, report, at);

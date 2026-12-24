@@ -1,161 +1,262 @@
-//! The tool buttons.
+//! The tool buttons. Related tools share one button, as in Photoshop and
+//! Illustrator, so that all of them fit a short window.
 
-use eframe::egui::{self};
+use eframe::egui::{self, Align2, FontId, Popup, RectAlign, SetOpenCommand, Shape, pos2, vec2};
 
 use crate::editor::{Editor, Tool};
 use crate::icons::{Icon, Icons};
+use crate::theme;
 
 use super::*;
 
-const GROUPS: &[&[(Tool, Icon, &str)]] = &[
+struct Entry {
+    tool: Tool,
+    icon: Icon,
+    name: &'static str,
+    keys: &'static str,
+}
+
+const fn entry(tool: Tool, icon: Icon, name: &'static str, keys: &'static str) -> Entry {
+    Entry {
+        tool,
+        icon,
+        name,
+        keys,
+    }
+}
+
+/// One button each. An empty slot is a dividing line.
+const SLOTS: &[&[Entry]] = &[
+    &[entry(Tool::Move, Icon::Move, "Move", "V")],
+    &[entry(Tool::Node, Icon::DirectSelect, "Edit points", "A")],
+    &[entry(Tool::Format, Icon::Format, "Format", "F")],
+    &[],
+    &[entry(Tool::Text, Icon::Text, "Text", "T")],
     &[
-        (Tool::Move, Icon::Move, "Move (V)"),
-        (Tool::Node, Icon::DirectSelect, "Edit points (A)"),
-        (Tool::Format, Icon::Format, "Format (F)"),
+        entry(Tool::Pen, Icon::Pen, "Pen", "P"),
+        entry(Tool::Pencil, Icon::Pencil, "Pencil", "Shift+P"),
+    ],
+    &[entry(Tool::Line, Icon::Line, "Line", "L")],
+    &[
+        entry(Tool::Rect, Icon::Rectangle, "Rectangle", "R or M"),
+        entry(Tool::Ellipse, Icon::Ellipse, "Ellipse", "O"),
+        entry(Tool::Polygon, Icon::Polygon, "Polygon", ""),
+        entry(Tool::Star, Icon::Star, "Star", ""),
+    ],
+    &[entry(Tool::Knife, Icon::Knife, "Knife", "K")],
+    &[entry(
+        Tool::Image,
+        Icon::Image,
+        "Place image",
+        "Ctrl+Shift+K",
+    )],
+    &[
+        entry(Tool::Crop, Icon::Crop, "Crop image", "C"),
+        entry(
+            Tool::Area,
+            Icon::SelectArea,
+            "Select part of a picture",
+            "W",
+        ),
     ],
     &[
-        (Tool::Text, Icon::Text, "Text (T)"),
-        (Tool::Pen, Icon::Pen, "Pen (P)"),
-        (Tool::Pencil, Icon::Pencil, "Pencil (Shift+P)"),
-        (Tool::Line, Icon::Line, "Line (L)"),
-        (Tool::Rect, Icon::Rectangle, "Rectangle (R or M)"),
-        (Tool::Ellipse, Icon::Ellipse, "Ellipse (O)"),
-        (Tool::Polygon, Icon::Polygon, "Polygon"),
-        (Tool::Star, Icon::Star, "Star"),
-        (Tool::Knife, Icon::Knife, "Knife (K)"),
-        (Tool::Image, Icon::Image, "Place image (Ctrl+Shift+K)"),
-        (Tool::Crop, Icon::Crop, "Crop image (C)"),
-        (Tool::Area, Icon::SelectArea, "Select part of a picture (W)"),
-        (Tool::Brush, Icon::Brush, "Brush (B)"),
-        (Tool::Eraser, Icon::Eraser, "Eraser (E)"),
-        (Tool::Clone, Icon::Stamp, "Clone stamp (S)"),
-        (Tool::Heal, Icon::Heal, "Healing (J)"),
+        entry(Tool::Brush, Icon::Brush, "Brush", "B"),
+        entry(Tool::Eraser, Icon::Eraser, "Eraser", "E"),
     ],
     &[
-        (Tool::Eyedropper, Icon::Eyedropper, "Eyedropper (I)"),
-        (Tool::Hand, Icon::Hand, "Hand (H, or hold Space)"),
-        (Tool::Zoom, Icon::Zoom, "Zoom (Z)"),
+        entry(Tool::Clone, Icon::Stamp, "Clone stamp", "S"),
+        entry(Tool::Heal, Icon::Heal, "Healing", "J"),
     ],
+    &[],
+    &[entry(Tool::Eyedropper, Icon::Eyedropper, "Eyedropper", "I")],
+    &[entry(Tool::Hand, Icon::Hand, "Hand", "H, or hold Space")],
+    &[entry(Tool::Zoom, Icon::Zoom, "Zoom", "Z")],
 ];
 
-/// How the buttons are arranged in the height there is.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct RailLayout {
-    columns: usize,
-    size: f32,
-    gap: f32,
-}
+/// How long a press takes to open the other tools of a button, in seconds.
+const HOLD: f64 = 0.3;
 
-impl RailLayout {
-    /// One column of full buttons, then of smaller ones, then two columns,
-    /// so that no tool is left out of sight in a short window.
-    fn for_height(room: f32) -> Self {
-        let layout = |columns, size, gap| Self { columns, size, gap };
-        [layout(1, 32.0, 4.0), layout(1, 28.0, 2.0)]
-            .into_iter()
-            .find(|one| one.height() <= room)
-            .unwrap_or(layout(2, 28.0, 2.0))
-    }
-
-    fn height(self) -> f32 {
-        let rows: usize = GROUPS.iter().map(|g| g.len().div_ceil(self.columns)).sum();
-        // egui's separator takes 6 points and is followed by the item gap.
-        let separators = (GROUPS.len() - 1) as f32 * (6.0 + self.gap);
-        4.0 + rows as f32 * (self.size + self.gap) + separators
-    }
-
-    fn row_width(self) -> f32 {
-        self.columns as f32 * (self.size + self.gap) - self.gap
+fn keys(entry: &Entry) -> String {
+    if cfg!(target_os = "macos") {
+        entry.keys.replace("Ctrl", "Cmd")
+    } else {
+        entry.keys.into()
     }
 }
 
-/// The width the rail needs when it is `room` points tall.
-pub fn tool_rail_width(room: f32) -> f32 {
-    match RailLayout::for_height(room).columns {
-        1 => 44.0,
-        _ => 66.0,
+/// The tool a button shows: the one in hand if it is one of them, else the
+/// one it was last used with.
+fn shown(ui: &egui::Ui, slot: &'static [Entry], at: usize, current: Tool) -> &'static Entry {
+    let id = egui::Id::unique(("tool-slot", at));
+    if let Some(entry) = slot.iter().find(|e| e.tool == current) {
+        ui.data_mut(|d| d.insert_temp(id, current));
+        return entry;
+    }
+    let last = ui.data(|d| d.get_temp::<Tool>(id));
+    slot.iter()
+        .find(|e| Some(e.tool) == last)
+        .unwrap_or(&slot[0])
+}
+
+fn pick(editor: &mut Editor, actions: &mut Vec<Action>, tool: Tool) {
+    if tool == Tool::Image {
+        actions.push(Action::PlaceImage);
+    } else {
+        editor.tool = tool;
     }
 }
 
+/// A line of the list that opens beside a button with several tools.
+fn choice(ui: &mut egui::Ui, icons: &mut Icons, entry: &Entry, on: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(210.0, 28.0), egui::Sense::click());
+    if on || response.hovered() {
+        ui.painter().rect_filled(rect, 4.0, theme::ROW_ACTIVE);
+    }
+    let icon_at =
+        egui::Rect::from_center_size(rect.left_center() + vec2(16.0, 0.0), vec2(18.0, 18.0));
+    icons.paint(ui.painter(), icon_at, entry.icon, 16.0, theme::TEXT);
+    ui.painter().text(
+        rect.left_center() + vec2(34.0, 0.0),
+        Align2::LEFT_CENTER,
+        entry.name,
+        FontId::proportional(12.5),
+        theme::TEXT,
+    );
+    ui.painter().text(
+        rect.right_center() - vec2(8.0, 0.0),
+        Align2::RIGHT_CENTER,
+        keys(entry),
+        FontId::proportional(11.0),
+        theme::DIM,
+    );
+    response.clicked()
+}
+
+/// Draws the rail and returns the height it needs.
 pub fn tool_rail(
     ui: &mut egui::Ui,
     editor: &mut Editor,
     icons: &mut Icons,
     actions: &mut Vec<Action>,
-) {
-    let layout = RailLayout::for_height(ui.available_height());
-    // Scrolling is left for windows too short even for two columns.
-    egui::ScrollArea::vertical()
+) -> f32 {
+    // Smaller buttons in a short window, and scrolling when even those do not fit.
+    let room = ui.available_height();
+    let (size, gap) = if room < SLOTS.len() as f32 * 36.0 {
+        (30.0, 2.0)
+    } else {
+        (32.0, 4.0)
+    };
+    let output = egui::ScrollArea::vertical()
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-        .show(ui, |ui| buttons(ui, editor, icons, actions, layout));
-}
-
-fn buttons(
-    ui: &mut egui::Ui,
-    editor: &mut Editor,
-    icons: &mut Icons,
-    actions: &mut Vec<Action>,
-    layout: RailLayout,
-) {
-    ui.spacing_mut().item_spacing = egui::Vec2::splat(layout.gap);
-    ui.add_space(4.0);
-    for (index, group) in GROUPS.iter().enumerate() {
-        if index > 0 {
-            ui.separator();
-        }
-        for row in group.chunks(layout.columns) {
-            ui.horizontal(|ui| {
-                ui.add_space(((ui.available_width() - layout.row_width()) / 2.0).max(0.0));
-                for &(tool, icon, tip) in row {
-                    let selected = editor.tool == tool;
-                    if icons.button(ui, icon, layout.size, selected, tip).clicked() {
-                        if tool == Tool::Image {
-                            actions.push(Action::PlaceImage);
-                        } else {
-                            editor.tool = tool;
-                        }
+        .show(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.spacing_mut().item_spacing.y = gap;
+                ui.add_space(4.0);
+                for (at, slot) in SLOTS.iter().enumerate() {
+                    if slot.is_empty() {
+                        ui.separator();
+                        continue;
                     }
+                    let entry = shown(ui, slot, at, editor.tool);
+                    let selected = editor.tool == entry.tool;
+                    let more = slot.len() > 1;
+                    let mut tip = entry.name.to_string();
+                    if !entry.keys.is_empty() {
+                        tip = format!("{tip} ({})", keys(entry));
+                    }
+                    if more {
+                        tip.push_str("\nHold or right-click for more");
+                    }
+                    let response = icons.button(ui, entry.icon, size, selected, &tip);
+                    if !more {
+                        if response.clicked() {
+                            pick(editor, actions, entry.tool);
+                        }
+                        continue;
+                    }
+                    // The corner mark that says there is more under the button.
+                    let corner = response.rect.right_bottom() - vec2(3.0, 3.0);
+                    ui.painter().add(Shape::convex_polygon(
+                        vec![
+                            corner,
+                            pos2(corner.x - 5.0, corner.y),
+                            pos2(corner.x, corner.y - 5.0),
+                        ],
+                        theme::DIM,
+                        egui::Stroke::NONE,
+                    ));
+                    let held = response.is_pointer_button_down_on()
+                        && ui.input(|i| {
+                            i.pointer
+                                .press_start_time()
+                                .is_some_and(|from| i.time - from >= HOLD)
+                        });
+                    if response.is_pointer_button_down_on() {
+                        ui.ctx().request_repaint();
+                    }
+                    // A click on the tool already in hand opens the list too.
+                    let open =
+                        held || response.secondary_clicked() || response.clicked() && selected;
+                    if response.clicked() && !selected {
+                        pick(editor, actions, entry.tool);
+                    }
+                    Popup::menu(&response)
+                        .open_memory(open.then_some(SetOpenCommand::Bool(true)))
+                        .align(RectAlign::RIGHT_START)
+                        .show(|ui| {
+                            for entry in slot.iter() {
+                                if choice(ui, icons, entry, editor.tool == entry.tool) {
+                                    pick(editor, actions, entry.tool);
+                                }
+                            }
+                        });
                 }
             });
-        }
-    }
+        });
+    output.content_size.y
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tandem_core::{Document, TextEngine};
 
-    /// The height the rail is left with in the smallest window allowed.
-    const SMALLEST: f32 = 600.0;
+    /// The window's smallest height, less the menu, context and status bars.
+    const SHORTEST: f32 = 700.0 - 40.0 - 40.0 - 28.0;
 
     #[test]
-    fn every_tool_is_in_sight_in_the_smallest_window() {
-        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
-        let mut icons = Icons::default();
+    fn every_button_fits_the_smallest_window() {
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx);
-        let layout = RailLayout::for_height(SMALLEST);
-        let width = tool_rail_width(SMALLEST);
-        let mut used = egui::Vec2::ZERO;
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            ui.allocate_ui(egui::vec2(width, SMALLEST), |ui| {
-                ui.set_max_width(width);
-                let drawn = ui.scope(|ui| {
-                    buttons(ui, &mut editor, &mut icons, &mut Vec::new(), layout);
-                });
-                used = drawn.response.rect.size();
-            });
+        let mut editor = Editor::new(
+            tandem_core::Document::new_social(),
+            tandem_core::TextEngine::bundled_only(),
+        );
+        let mut icons = Icons::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                pos2(0.0, 0.0),
+                vec2(44.0, SHORTEST),
+            )),
+            ..Default::default()
+        };
+        let mut height = 0.0;
+        let mut output = ctx.run_ui(input, |ui| {
+            height = tool_rail(ui, &mut editor, &mut icons, &mut Vec::new());
         });
         output.textures_delta.clear();
-        assert!(used.x <= width, "{} wide", used.x);
-        assert!(used.y <= SMALLEST, "{} tall", used.y);
+        assert!(height <= SHORTEST, "{height} > {SHORTEST}");
     }
 
     #[test]
-    fn one_column_when_there_is_room() {
-        assert_eq!(tool_rail_width(1000.0), 44.0);
-        assert_eq!(RailLayout::for_height(1000.0).size, 32.0);
-        assert_eq!(tool_rail_width(SMALLEST), 66.0);
+    fn every_tool_has_one_button() {
+        let listed: Vec<Tool> = SLOTS
+            .iter()
+            .flat_map(|s| s.iter())
+            .map(|e| e.tool)
+            .collect();
+        for (at, tool) in listed.iter().enumerate() {
+            assert!(!listed[at + 1..].contains(tool), "{tool:?}");
+        }
+        assert_eq!(listed.len(), 22);
     }
 }

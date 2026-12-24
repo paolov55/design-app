@@ -12,8 +12,8 @@ use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::vector_tools::{self, Affine, Point, Rect as PathRect};
 use tandem_core::{
     Asset, Clip, Command, Document, FillStyle, FormatId, GroupId, History, LayerId, LayerKind,
-    PathOp, Pattern, Props, Rect, Rgba, Scope, Target, TextEngine, Value, Warp, WarpStyle, command,
-    io, turn,
+    PathOp, Pattern, Props, Rect, Rgba, Scope, Target, TextEngine, Trace, Value, Warp, WarpStyle,
+    command, io, turn,
 };
 
 use crate::image_edits::{Area, AreaShape, BrushSettings, CloneSource};
@@ -110,6 +110,8 @@ pub struct Editor {
     pub offset: f32,
     /// How many shapes "blend" adds.
     pub blend_steps: u32,
+    /// How many colours "image trace" keeps.
+    pub trace_colors: u8,
     /// Radius for "round corners", in design units.
     pub round: f32,
     /// What "warp" does next: the envelope and its bend from -1 to 1.
@@ -157,6 +159,7 @@ impl Editor {
             reveal: None,
             offset: 20.0,
             blend_steps: 5,
+            trace_colors: 6,
             round: 24.0,
             warp: (Warp::Arc, 0.3),
             repeat_grid: (3, 3, 24.0),
@@ -770,6 +773,25 @@ impl Editor {
         }
     }
 
+    /// The selected shapes and paths that an effect can change.
+    pub fn reshapable_selection(&self) -> Vec<LayerId> {
+        let mut ids = self.unlocked_selection();
+        ids.retain(|id| {
+            let kind = self.doc.layer(*id).map(|l| l.kind);
+            !matches!(kind, None | Some(LayerKind::Text | LayerKind::Image))
+        });
+        ids
+    }
+
+    /// Reshapes layers without finishing the undo step, replacing the preview
+    /// before it. `commit` keeps the result and `cancel` drops it.
+    pub fn preview_reshape(&mut self, ids: &[LayerId], op: PathOp) {
+        self.cancel();
+        for &id in ids {
+            self.run(Command::Reshape { id, op });
+        }
+    }
+
     /// The two selected shapes, bottom first, if a blend can join them.
     pub fn blend_ends(&self) -> Option<(LayerId, LayerId)> {
         if self.selection.len() != 2 || !self.can_combine() {
@@ -782,6 +804,19 @@ impl Editor {
             .map(|l| l.id)
             .filter(|id| self.selection.contains(id));
         Some((ends.next()?, ends.next()?))
+    }
+
+    /// Joins the ends of the selected paths, or closes a single open one.
+    pub fn join_selected(&mut self) {
+        let ids = self.unlocked_selection();
+        if ids.is_empty() {
+            self.say("Select the paths to join.");
+            return;
+        }
+        let made = self.run_step([Command::Join { ids }]);
+        if !made.is_empty() {
+            self.selection = made;
+        }
     }
 
     pub fn blend_selected(&mut self) {
@@ -805,6 +840,28 @@ impl Editor {
         let ids = self.selection.clone();
         let made = self.run_step([Command::Repeat { ids, pattern }]);
         self.selection.extend(made);
+    }
+
+    /// Image Trace on the selected pictures, as one undo step. The traced
+    /// shapes become the selection.
+    pub fn trace_selected(&mut self, trace: Trace) {
+        let commands: Vec<Command> = self
+            .selected_images()
+            .into_iter()
+            .map(|(id, ..)| Command::TraceImage { id, trace })
+            .collect();
+        if commands.is_empty() {
+            self.say("Select a picture first.");
+            return;
+        }
+        let made = self.run_step(commands);
+        if !made.is_empty() {
+            self.say(format!(
+                "Traced into {} shapes. The picture is hidden under them.",
+                made.len()
+            ));
+            self.selection = made;
+        }
     }
 
     /// Cuts the selected shapes along `blade`, or with nothing selected every
@@ -1103,6 +1160,47 @@ impl Editor {
         }));
     }
 
+    pub fn any_locked(&self) -> bool {
+        self.doc.layers.iter().any(|l| l.locked)
+    }
+
+    /// Whether the active format hides any layer.
+    pub fn any_hidden(&self) -> bool {
+        let format = self.active;
+        self.doc.layers.iter().any(|l| !l.props(format).visible)
+    }
+
+    pub fn unlock_all(&mut self) {
+        let locked: Vec<LayerId> = self
+            .doc
+            .layers
+            .iter()
+            .filter(|l| l.locked)
+            .map(|l| l.id)
+            .collect();
+        self.run_step(
+            locked
+                .into_iter()
+                .map(|id| Command::SetLocked { id, locked: false }),
+        );
+    }
+
+    /// Shows what the active format hides, in the current scope.
+    pub fn show_all(&mut self) {
+        let format = self.active;
+        let hidden: Vec<LayerId> = self
+            .doc
+            .layers
+            .iter()
+            .filter(|l| !l.props(format).visible)
+            .map(|l| l.id)
+            .collect();
+        self.run_step(hidden.into_iter().map(|id| Command::Set {
+            id,
+            value: Value::Visible(true),
+        }));
+    }
+
     pub fn set_opacity(&mut self, opacity: f32) {
         self.set_selected(Value::Opacity(opacity));
         self.commit();
@@ -1368,6 +1466,30 @@ mod tests {
     }
 
     #[test]
+    fn previewing_an_effect_replaces_the_preview_before_it() {
+        let mut e = editor();
+        let id = rect(&mut e);
+        e.selection = vec![id];
+        let feed = e.doc.formats[0].id;
+        let plain = e.doc.outline_in(id, feed).unwrap();
+        let ids = e.reshapable_selection();
+        assert_eq!(ids, [id]);
+        e.commit();
+
+        e.preview_reshape(&ids, PathOp::Twirl { degrees: 30.0 });
+        e.preview_reshape(&ids, PathOp::Twirl { degrees: 60.0 });
+        let previewed = e.doc.outline_in(id, feed).unwrap();
+        e.cancel();
+        assert_eq!(e.doc.outline_in(id, feed).unwrap(), plain);
+
+        e.preview_reshape(&ids, PathOp::Twirl { degrees: 60.0 });
+        e.commit();
+        assert_eq!(e.doc.outline_in(id, feed).unwrap(), previewed);
+        e.undo();
+        assert_eq!(e.doc.outline_in(id, feed).unwrap(), plain);
+    }
+
+    #[test]
     fn path_operations_select_their_results() {
         let mut e = editor();
         let id = rect(&mut e);
@@ -1596,6 +1718,22 @@ mod tests {
             let width = e.doc.format(format).unwrap().size().0;
             let right = e.rect(id, format).unwrap().right();
             assert!((right - width).abs() < 0.01, "{right} {width}");
+        }
+    }
+
+    #[test]
+    fn unlock_all_and_show_all_bring_everything_back() {
+        let mut e = editor();
+        let id = rect(&mut e);
+        e.selection = vec![id];
+        e.toggle_hidden();
+        e.toggle_locked();
+        assert!(e.any_locked() && e.any_hidden());
+        e.unlock_all();
+        e.show_all();
+        assert!(!e.any_locked() && !e.any_hidden());
+        for format in &e.doc.formats {
+            assert!(e.doc.layer(id).unwrap().props(format.id).visible);
         }
     }
 

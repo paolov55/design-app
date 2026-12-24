@@ -32,6 +32,10 @@ pub(crate) struct ExportOptions {
     png: bool,
     jpg: bool,
     webp: bool,
+    /// Pictures for print, compressed without loss.
+    tiff: bool,
+    /// Pixels per inch written into TIFF files, 36 to 1200.
+    tiff_dpi: f32,
     pdf: bool,
     svg: bool,
     /// Photoshop files with separate layers, at the chosen sizes.
@@ -56,6 +60,10 @@ pub(crate) struct ExportOptions {
     pdf_outlines: bool,
     /// Pixels per inch of the PDF page, 36 to 1200.
     pdf_dpi: f32,
+    /// Millimetres of bleed around each PDF page, 0 to 25.
+    pdf_bleed_mm: f32,
+    /// Lines that show where to cut, outside the bleed.
+    pdf_crop_marks: bool,
     /// Text in the SVG as shapes.
     svg_outlines: bool,
     svg_embed_fonts: bool,
@@ -73,6 +81,8 @@ impl Default for ExportOptions {
             png: true,
             jpg: false,
             webp: false,
+            tiff: false,
+            tiff_dpi: 300.0,
             pdf: false,
             svg: false,
             psd: false,
@@ -88,6 +98,8 @@ impl Default for ExportOptions {
             pdf_single_file: true,
             pdf_outlines: false,
             pdf_dpi: 72.0,
+            pdf_bleed_mm: 0.0,
+            pdf_crop_marks: false,
             svg_outlines: false,
             svg_embed_fonts: false,
             pattern: naming::DEFAULT_PATTERN.to_string(),
@@ -104,7 +116,7 @@ fn is_cmyk(color: &ColorProfile) -> bool {
 
 impl ExportOptions {
     fn images(&self) -> bool {
-        self.png || self.jpg || self.webp
+        self.png || self.jpg || self.webp || self.tiff
     }
 
     fn outputs(&self) -> Vec<OutputSpec> {
@@ -121,6 +133,7 @@ impl ExportOptions {
             (self.png, ImageFormat::Png),
             (self.jpg, ImageFormat::Jpeg),
             (self.webp, ImageFormat::WebP),
+            (self.tiff, ImageFormat::Tiff),
         ] {
             if on && !scales.is_empty() {
                 let settings = ImageSettings {
@@ -130,6 +143,7 @@ impl ExportOptions {
                     color: self.color.clone(),
                     max_bytes: self.limit_size.then_some(u64::from(self.limit_kb) * 1000),
                     allow_downscale: self.allow_smaller,
+                    dpi: (format == ImageFormat::Tiff).then_some(self.tiff_dpi),
                     ..ImageSettings::default()
                 };
                 outputs.push(OutputSpec::image(settings, &scales));
@@ -148,6 +162,8 @@ impl ExportOptions {
                 text: text(self.pdf_outlines),
                 dpi: self.pdf_dpi,
                 combine: self.pdf_single_file,
+                bleed_mm: self.pdf_bleed_mm,
+                crop_marks: self.pdf_crop_marks,
             })));
         }
         if self.svg {
@@ -321,9 +337,15 @@ pub(crate) fn export_for_ai(
 ) -> Result<Exported, String> {
     let within = (1..=100).contains(&options.quality)
         && (10..=100_000).contains(&options.limit_kb)
-        && (36.0..=1200.0).contains(&options.pdf_dpi);
+        && (36.0..=1200.0).contains(&options.pdf_dpi)
+        && (36.0..=1200.0).contains(&options.tiff_dpi)
+        && (0.0..=25.0).contains(&options.pdf_bleed_mm);
     if !within {
-        return Err("quality is 1 to 100, limit_kb 10 to 100000 and pdf_dpi 36 to 1200.".into());
+        return Err(
+            "quality is 1 to 100, limit_kb 10 to 100000, pdf_dpi and tiff_dpi 36 to 1200 \
+             and pdf_bleed_mm 0 to 25."
+                .into(),
+        );
     }
     let request = options.request(name);
     if request.outputs.is_empty() {
@@ -389,6 +411,7 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
         ui.checkbox(&mut o.png, "PNG");
         ui.checkbox(&mut o.jpg, "JPG");
         ui.checkbox(&mut o.webp, "WebP");
+        ui.checkbox(&mut o.tiff, "TIFF");
         ui.checkbox(&mut o.pdf, "PDF");
         ui.checkbox(&mut o.svg, "SVG");
         ui.checkbox(&mut o.psd, "PSD");
@@ -407,6 +430,16 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
         }
         if o.jpg || (o.webp && !o.webp_lossless) {
             ui.add(egui::Slider::new(&mut o.quality, 1..=100).text("Quality"));
+        }
+        if o.tiff {
+            ui.horizontal(|ui| {
+                ui.label("TIFF print resolution");
+                ui.add(
+                    egui::DragValue::new(&mut o.tiff_dpi)
+                        .range(36.0..=1200.0)
+                        .suffix(" DPI"),
+                );
+            });
         }
         // A size limit is for pictures; a PSD keeps every layer as it is.
         if o.images() {
@@ -477,6 +510,16 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
                     .suffix(" DPI"),
             );
         });
+        ui.horizontal(|ui| {
+            ui.label("Bleed");
+            ui.add(
+                egui::DragValue::new(&mut o.pdf_bleed_mm)
+                    .range(0.0..=25.0)
+                    .speed(0.1)
+                    .suffix(" mm"),
+            );
+        });
+        ui.checkbox(&mut o.pdf_crop_marks, "Crop marks");
     }
     if o.svg {
         section(ui, "SVG");
@@ -554,6 +597,11 @@ fn limits(ui: &mut egui::Ui, doc: &Document, o: &ExportOptions) {
     line(
         o.webp,
         "WebP",
+        "one flat picture: no layers or editable text.",
+    );
+    line(
+        o.tiff,
+        "TIFF",
         "one flat picture: no layers or editable text.",
     );
     line(o.pdf, "PDF", "layer names are not kept.");
@@ -883,6 +931,9 @@ mod tests {
             pdf: true,
             svg: true,
             psd: true,
+            tiff: true,
+            pdf_bleed_mm: 3.0,
+            pdf_crop_marks: true,
             double_size: true,
             ..ExportOptions::default()
         };
@@ -895,8 +946,8 @@ mod tests {
             Control::default(),
         )
         .unwrap();
-        // Three image types and PSD at two sizes, one SVG per format and one PDF.
-        assert_eq!(finished.report.written(), formats * 9 + 1);
+        // Four image types and PSD at two sizes, one SVG per format and one PDF.
+        assert_eq!(finished.report.written(), formats * 11 + 1);
         assert!(!finished.report.lost_anything());
         std::fs::remove_dir_all(folder).unwrap();
     }
