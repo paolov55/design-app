@@ -766,3 +766,21 @@ fn quick_selection_leaves_the_backdrop_even_when_the_subject_shares_a_little_of_
     assert_eq!(mask.get(40, 30), 255);
     assert_eq!((mask.get(5, 5), mask.get(80, 30)), (0, 0));
 }
+
+#[test]
+fn thin_dark_gaps_do_not_let_the_backdrop_eat_into_a_subject() {
+    // A subject on black whose left side is striped with thin black gaps.
+    let mut picture = Image::new(90, 60);
+    picture.for_each_pixel(|x, y, p| {
+        let stripe = x < 45 && y % 6 < 2;
+        let inside = (20..70).contains(&x) && (15..45).contains(&y) && !stripe;
+        let v = if inside { [90, 60, 40] } else { [0, 0, 0] };
+        p.copy_from_slice(&[v[0], v[1], v[2], 255]);
+    });
+    let mask = MaskSpec::new(MaskShape::NotBackground { tolerance: 24 }).render(&picture, 1.0);
+    assert_eq!((mask.get(30, 24), mask.get(30, 30)), (255, 255));
+    assert_eq!(
+        (mask.get(5, 5), mask.get(80, 30), mask.get(10, 30)),
+        (0, 0, 0)
+    );
+}
