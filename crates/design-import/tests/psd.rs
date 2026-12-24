@@ -368,6 +368,56 @@ fn what_cannot_be_kept_is_reported() {
 }
 
 #[test]
+fn adjustment_layers_are_read() {
+    let adjustment = |key: &'static [u8; 4], data: Vec<u8>| {
+        let mut layer = layer("adjustment");
+        layer.blocks.push((key, data));
+        layer
+    };
+    let mut levels = Out::default();
+    levels.u16(2);
+    for [black, white, gamma] in [[10, 245, 100], [0, 255, 100], [0, 255, 100], [0, 255, 200]] {
+        levels.u16(black).u16(white).u16(0).u16(255).u16(gamma);
+    }
+    // A warming filter, stored in Lab.
+    let mut filter = Out::default();
+    filter.u16(2).u16(7).u16(6706).u16(3200).u16(12000).u16(0);
+    filter.u32(25).u8(1);
+    let doc = import(&psd(
+        10,
+        10,
+        &[
+            adjustment(b"nvrt", Vec::new()),
+            adjustment(b"levl", levels.0),
+            adjustment(b"phfl", filter.0),
+            adjustment(b"thrs", vec![0, 182, 0, 0]),
+        ],
+    ));
+
+    let read: Vec<_> = doc
+        .layers
+        .iter()
+        .map(|l| match &l.kind {
+            LayerKind::Adjustment(a) => a.clone(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(read[0], Adjustment::Invert);
+    let Adjustment::Levels { rgb, blue, .. } = &read[1] else {
+        panic!("{:?}", read[1]);
+    };
+    assert_eq!((rgb.in_black, rgb.in_white, rgb.gamma), (10.0, 245.0, 1.0));
+    assert_eq!(blue.gamma, 2.0);
+    let Adjustment::PhotoFilter { color, density, .. } = read[2] else {
+        panic!("{:?}", read[2]);
+    };
+    assert!(color[0] > 200 && color[2] < 40, "{color:?}");
+    assert_eq!(density, 25.0);
+    assert_eq!(read[3], Adjustment::Threshold { level: 182.0 });
+    assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+}
+
+#[test]
 fn damaged_and_oversized_files_are_rejected() {
     let good = psd(10, 10, &[pixels("a", 0, 0, 10, 10, [1, 2, 3, 4])]);
     for cut in [5, 30, good.len() / 2] {

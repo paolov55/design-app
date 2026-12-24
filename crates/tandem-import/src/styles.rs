@@ -16,6 +16,29 @@ pub(crate) fn effects(style: &di::LayerStyle) -> Vec<Effect> {
     style.effects.iter().map(effect).collect()
 }
 
+/// The overlays of a style, and the rest of it. Under clipping mask layers,
+/// overlays color the base alone and the rest goes around the whole run.
+pub(crate) fn split(style: &di::LayerStyle) -> (Option<di::LayerStyle>, Option<di::LayerStyle>) {
+    let (overlays, rest): (Vec<_>, Vec<_>) = style.effects.iter().cloned().partition(|e| {
+        matches!(
+            e,
+            di::Effect::ColorOverlay(_) | di::Effect::GradientOverlay(_)
+        )
+    });
+    if overlays.is_empty() {
+        return (None, Some(style.clone()));
+    }
+    let inner = di::LayerStyle {
+        fill_opacity: style.fill_opacity,
+        effects: overlays,
+    };
+    let outer = (!rest.is_empty()).then_some(di::LayerStyle {
+        fill_opacity: 1.0,
+        effects: rest,
+    });
+    (Some(inner), outer)
+}
+
 /// Whether the app can keep the style live. It cannot fade a layer apart from
 /// its effects, which only goes unnoticed under an overlay that hides it.
 pub(crate) fn stays_live(style: &di::LayerStyle) -> bool {
