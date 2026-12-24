@@ -15,6 +15,8 @@ use crate::{sample, theme};
 
 mod actions;
 mod dialogs;
+mod export_scene;
+mod export_window;
 mod files;
 mod import;
 mod keyboard;
@@ -57,6 +59,8 @@ pub struct TandemApp {
     templates: Option<templates::Picker>,
     chosen_template: Option<Document>,
     shortcuts_open: bool,
+    export_window: Option<export_window::ExportWindow>,
+    export_options: export_window::ExportOptions,
     q_down_since: Option<Instant>,
     title: String,
     ai: Ai,
@@ -96,14 +100,14 @@ impl TandemApp {
             templates: None,
             chosen_template: None,
             shortcuts_open: false,
+            export_window: None,
+            export_options: Default::default(),
             q_down_since: None,
             title: String::new(),
             ai: Ai::new(&cc.egui_ctx),
             autosave,
             importing: None,
             import_notes: None,
-            ai: Ai::new(&cc.egui_ctx),
-            autosave,
         };
         if let Some(path) = foreign {
             app.import_design(&cc.egui_ctx, path);
@@ -222,6 +226,7 @@ impl eframe::App for TandemApp {
         }
         self.template_picker(&ctx);
         self.dialogs(&ctx);
+        self.export_dialog(&ctx);
         // Recovering waits for an import, which would replace what came back.
         if self.importing.is_none() && self.import_notes.is_none() {
             self.recovery_dialog(&ctx);

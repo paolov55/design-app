@@ -10,6 +10,9 @@ use tiny_skia::{Path, PathBuilder};
 
 use crate::props::{Props, TextAlign};
 
+mod pieces;
+pub use pieces::{FAKE_ITALIC_DEGREES, FontFile, FontId, TextPiece};
+
 /// Bundled with the app, so designs look the same on Windows and macOS.
 pub const DEFAULT_FAMILY: &str = "Poppins";
 

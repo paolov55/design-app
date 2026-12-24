@@ -1,9 +1,9 @@
-//! New, open, save, images, export and drag and drop.
+//! New, open, save, images and drag and drop.
 
 use std::path::Path;
 
 use eframe::egui::{self};
-use tandem_core::{Document, FormatId, io};
+use tandem_core::{Document, io};
 
 use crate::editor::Tool;
 use crate::sample;
@@ -161,29 +161,6 @@ impl TandemApp {
                 self.editor.replace_selected_image(asset);
             }
             Err(error) => self.editor.say(error),
-        }
-    }
-
-    pub(super) fn export(&mut self, only: Option<FormatId>) {
-        let Some(folder) = rfd::FileDialog::new()
-            .set_title("Choose a folder for the PNG files")
-            .pick_folder()
-        else {
-            return;
-        };
-        let mut doc = self.editor.doc.clone();
-        if let Some(only) = only {
-            doc.formats.retain(|f| f.id == only);
-        }
-        let stem = self.editor.stem();
-        match io::export_png(&doc, &mut self.editor.text, &folder, &stem, 1.0) {
-            Ok(files) => self.editor.say(format!(
-                "Exported {} PNG file{} to {}",
-                files.len(),
-                if files.len() == 1 { "" } else { "s" },
-                folder.display()
-            )),
-            Err(error) => self.editor.say(format!("Export failed: {error}")),
         }
     }
 

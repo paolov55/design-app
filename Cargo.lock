@@ -4851,6 +4851,7 @@ name = "tandem-app"
 version = "0.1.0"
 dependencies = [
  "ai-bridge",
+ "design-export",
  "eframe",
  "rfd",
  "serde_json",

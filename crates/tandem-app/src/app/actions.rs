@@ -26,8 +26,8 @@ impl TandemApp {
             }
             Action::PlaceImage => self.pick_and_place(ctx),
             Action::ReplaceImage => self.replace_image(),
-            Action::ExportAll => self.export(None),
-            Action::ExportFormat(id) => self.export(Some(id)),
+            Action::ExportAll => self.open_export(None),
+            Action::ExportFormat(id) => self.open_export(Some(id)),
             Action::Undo => self.editor.undo(),
             Action::Redo => self.editor.redo(),
             Action::Copy => {

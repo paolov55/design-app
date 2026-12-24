@@ -66,7 +66,7 @@ fn shape_of(kind: LayerKind, rect: Rect, radius: f32) -> Path {
 }
 
 /// The outline of a rectangle or ellipse stretched over its box.
-pub(crate) fn shape_in(kind: LayerKind, rect: Rect, radius: f32) -> Path {
+pub fn shape_in(kind: LayerKind, rect: Rect, radius: f32) -> Path {
     place(&shape_of(kind, rect, radius), rect)
 }
 

@@ -10,6 +10,7 @@ path = "src/main.rs"
 [dependencies]
 tandem-core = { path = "../tandem-core", features = ["schema"] }
 tandem-import = { path = "../tandem-import" }
+design-export = { path = "../design-export" }
 tandem-templates = { path = "../tandem-templates" }
 ai-bridge = { path = "../ai-bridge" }
 eframe.workspace = true
