@@ -525,6 +525,15 @@ impl Editor {
         Some([c.red(), c.green(), c.blue(), 255])
     }
 
+    /// Alt+click with the Brush: paints from now on with the colour at a point of
+    /// `format`.
+    pub fn pick_paint(&mut self, format: FormatId, x: f32, y: f32) {
+        let Some([r, g, b, _]) = self.color_at(format, x, y) else {
+            return;
+        };
+        self.brush.color = [r, g, b];
+    }
+
     /// The eyedropper: paints the selection with the colour at a point of
     /// `format`, or with `style` copies the whole look of the layer there.
     pub fn eyedrop(&mut self, format: FormatId, x: f32, y: f32, style: bool) {

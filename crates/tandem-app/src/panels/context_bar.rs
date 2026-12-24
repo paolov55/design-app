@@ -240,11 +240,14 @@ fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
         || tool == Tool::Eraser && !editor.reshapable_selection().is_empty();
     let copies = editor.copies();
     let brush = &mut editor.brush;
-    if tool == Tool::Brush {
-        ui.color_edit_button_srgb(&mut brush.color);
-    }
-    if tool == Tool::BlobBrush {
-        ui.color_edit_button_srgb(&mut brush.blob);
+    let paint = match tool {
+        Tool::Brush => Some(&mut brush.color),
+        Tool::BlobBrush => Some(&mut brush.blob),
+        _ => None,
+    };
+    if let Some(paint) = paint {
+        ui.color_edit_button_srgb(paint)
+            .on_hover_text("Alt+click on the canvas picks a colour");
     }
     number(ui, "Size", &mut brush.size, 1.0..=2000.0, 1.0, "");
     if shapes {

@@ -452,6 +452,9 @@ impl Canvas {
             Drag::Rotate { .. } => CursorIcon::Grabbing,
             Drag::Move { moved: true, .. } => CursorIcon::Move,
             _ if self.space_held || editor.tool == Tool::Hand => CursorIcon::Grab,
+            _ if ui.input(|i| i.modifiers.command) && pointer::borrows_move(editor.tool) => {
+                CursorIcon::Move
+            }
             _ => match editor.tool {
                 Tool::Move => match hover.and_then(|p| self.handle_at(editor, p)) {
                     Some(handle) => {
