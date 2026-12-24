@@ -17,6 +17,7 @@ impl TandemApp {
             || self.custom_format.is_some()
             || self.templates.is_some()
             || self.shortcuts_open
+            || self.grid_open
             || self.export_window.is_some();
         self.canvas.space_held = !typing && !dialog && ctx.input(|i| i.key_down(Key::Space));
         if dialog {
@@ -34,6 +35,10 @@ impl TandemApp {
 
         // Commands that also work while a field has the keyboard. Those with
         // more modifiers come first, because matching ignores extra Shift.
+        // Before Open, which ignores an extra Shift.
+        if !typing && key(command_shift, Key::O) {
+            actions.push(Action::ConvertToPath);
+        }
         for (modifiers, k, action) in [
             (command_shift, Key::S, Action::SaveAs),
             (command, Key::S, Action::Save),
@@ -56,6 +61,8 @@ impl TandemApp {
                 (command_shift, Key::Z, Action::Redo),
                 (command, Key::Z, Action::Undo),
                 (command, Key::Y, Action::Redo),
+                (command_shift, Key::G, Action::Ungroup),
+                (command, Key::G, Action::Group),
                 (command_shift, Key::A, Action::Deselect),
                 (command, Key::A, Action::SelectAll),
                 (command, Key::D, Action::Duplicate),
@@ -83,6 +90,9 @@ impl TandemApp {
                 (shift, Key::Num2, Action::FitSelection),
                 (shift, Key::Num0, Action::Zoom100),
                 (command, Key::Backslash, Action::TogglePanels),
+                (command, Key::R, Action::ToggleRulers),
+                (command, Key::Semicolon, Action::ToggleGuides),
+                (command, Key::Quote, Action::ToggleGrid),
                 (none, Key::Tab, Action::TogglePanels),
                 (none, Key::Delete, Action::Delete),
                 (none, Key::Backspace, Action::Delete),
@@ -105,10 +115,23 @@ impl TandemApp {
                 self.toggle_style(false);
             }
             self.single_keys(ctx);
+            self.group_keys(ctx);
             self.arrows(ctx);
         }
         for action in actions {
             self.run(ctx, action);
+        }
+    }
+
+    /// Enter goes into the selected group, Shift+Enter back out.
+    pub(super) fn group_keys(&mut self, ctx: &egui::Context) {
+        if self.editor.tool != Tool::Move {
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::Enter)) {
+            self.editor.leave_group();
+        } else if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+            self.editor.enter_group(None);
         }
     }
 
@@ -209,6 +232,7 @@ impl TandemApp {
             (Key::A, Tool::Node),
             (Key::L, Tool::Line),
             (Key::K, Tool::Knife),
+            (Key::I, Tool::Eyedropper),
             (Key::F, Tool::Format),
             (Key::T, Tool::Text),
             (Key::R, Tool::Rect),
@@ -220,6 +244,9 @@ impl TandemApp {
             if pressed(k) {
                 self.editor.tool = tool;
             }
+        }
+        if shift && pressed(Key::X) {
+            self.editor.swap_fill_and_line();
         }
         if pressed(Key::N) {
             self.next_format(if shift { -1 } else { 1 });

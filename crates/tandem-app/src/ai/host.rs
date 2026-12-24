@@ -8,7 +8,7 @@ use ai_bridge::model::{
     PlacementInfo, Snapshot, Style, StylePatch, TextAlign as AiAlign,
 };
 use ai_bridge::{
-    ApplyReport, Color, DesignHost, EditCommand, HostError, Rendered, Scope as AiScope,
+    ApplyReport, Color, DesignHost, EditCommand, Exported, HostError, Rendered, Scope as AiScope,
     TemplateInfo,
 };
 use serde_json::json;
@@ -16,10 +16,11 @@ use tandem_core::adapt::unit;
 use tandem_core::render::{layer_rect, render_format};
 use tandem_core::{
     Asset, Blend, Command, Document, FormatId, LayerId, LayerKind, Prop, Props, Rect, Rgba, Scope,
-    Target, TextAlign, Value, io,
+    Target, TextAlign, Value,
 };
 use tandem_templates::Library;
 
+use crate::app::{ExportOptions, export_for_ai};
 use crate::editor::Editor;
 
 use super::guard::{self, Size};
@@ -274,6 +275,22 @@ impl Batch<'_> {
         }
     }
 
+    /// Says which other formats an all-formats move leaves alone.
+    fn note_kept_positions(&mut self, layers: &[LayerId], from: FormatId) {
+        let kept: Vec<FormatId> = layers
+            .iter()
+            .filter_map(|id| self.doc.layer(*id))
+            .flat_map(|l| &l.placements)
+            .filter(|(f, p)| **f != from && p.custom)
+            .map(|(f, _)| *f)
+            .collect();
+        for other in kept {
+            if let Some(f) = self.doc.format(other) {
+                self.note(format!("{} kept its own position.", f.name));
+            }
+        }
+    }
+
     fn add(&mut self, command: &EditCommand) -> Result<(), String> {
         match command {
             EditCommand::SetGeometry {
@@ -298,19 +315,7 @@ impl Batch<'_> {
                     height.unwrap_or(old.h),
                 );
                 if *scope == AiScope::All {
-                    let kept: Vec<FormatId> = self
-                        .doc
-                        .layer(*layer)
-                        .into_iter()
-                        .flat_map(|l| &l.placements)
-                        .filter(|(f, p)| *f != format && p.custom)
-                        .map(|(f, _)| *f)
-                        .collect();
-                    for other in kept {
-                        if let Some(f) = self.doc.format(other) {
-                            self.note(format!("{} kept its own position.", f.name));
-                        }
-                    }
+                    self.note_kept_positions(&[*layer], *format);
                 }
                 let scope = to_core(*scope);
                 self.push(*format, scope, Command::SetRect { id: *layer, rect })?;
@@ -574,6 +579,11 @@ impl Batch<'_> {
                     command,
                     Command::AddFormat { .. } | Command::DuplicateFormat { .. }
                 );
+                if let Command::Align { ids, .. } = &command
+                    && *scope == AiScope::All
+                {
+                    self.note_kept_positions(ids, *format);
+                }
                 let created = self.push(*format, to_core(*scope), command)?;
                 if adds_formats {
                     self.report.created_formats.extend(created);
@@ -849,6 +859,7 @@ impl DesignHost for EditorHost<'_> {
                     \"scope\": \"all\" or \"one\", \"command\": ...}. Colours are [r, g, b, a]. \
                     add_image, replace_image and paste are not sent this way.",
             "command": tandem_core::command::schema(),
+            "export_settings": schemars::schema_for!(ExportOptions).to_value(),
         }))
     }
 
@@ -923,7 +934,16 @@ impl DesignHost for EditorHost<'_> {
         encode(&small)
     }
 
-    fn export(&mut self, formats: &[FormatId]) -> Result<Vec<String>, HostError> {
+    fn export(
+        &mut self,
+        formats: &[FormatId],
+        settings: Option<&serde_json::Value>,
+    ) -> Result<Exported, HostError> {
+        let settings: ExportOptions = match settings {
+            Some(settings) => serde_json::from_value(settings.clone())
+                .map_err(|e| HostError::Rejected(format!("those are not export settings: {e}")))?,
+            None => ExportOptions::default(),
+        };
         let parent = self.shares.export_folder.as_ref().ok_or_else(|| {
             HostError::Rejected(
                 "the person has not chosen an export folder; ask them to pick one in Tandem's \
@@ -941,20 +961,26 @@ impl DesignHost for EditorHost<'_> {
         let stem = self.editor.stem();
         let folder =
             new_folder(parent, &format!("{stem} AI export")).map_err(HostError::Rejected)?;
-        let files = io::export_png(&doc, &mut self.editor.text, &folder, &stem, 1.0)
-            .map_err(HostError::Rejected)?;
+        let exported = export_for_ai(doc, &stem, &settings, folder.clone()).map_err(|error| {
+            // Nothing went into the folder that was just made.
+            let _ = std::fs::remove_dir(&folder);
+            HostError::Rejected(error)
+        })?;
         self.editor
             .say(format!("The AI exported to {}", folder.display()));
         // Names only: the full path is the person's business.
-        let name = |p: &std::path::Path| {
-            p.file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        };
-        Ok(files
-            .iter()
-            .map(|f| format!("{}/{}", name(&folder), name(f)))
-            .collect())
+        let name = folder
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Ok(Exported {
+            files: exported
+                .files
+                .iter()
+                .map(|f| format!("{name}/{f}"))
+                .collect(),
+            notes: exported.notes,
+        })
     }
 
     fn templates(&mut self) -> Result<Vec<TemplateInfo>, HostError> {
@@ -1266,6 +1292,28 @@ mod tests {
     }
 
     #[test]
+    fn one_align_command_centres_a_layer_in_every_format() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let (feed, story) = (editor.doc.formats[0].id, editor.doc.formats[1].id);
+        let mut rest = Rest::default();
+        let mut host = rest.host(&mut editor, &mut history);
+        let id = host
+            .apply(&[headline(feed)], "AI: add")
+            .unwrap()
+            .created_layers[0];
+        let right = json!({"command": "align", "ids": [id], "horizontal": "right"});
+        host.apply(&[app(story, right)], "AI: right").unwrap();
+        let centre = json!({"command": "align", "ids": [id], "horizontal": "center"});
+        host.apply(&[app(feed, centre)], "AI: centre").unwrap();
+        for format in [feed, story] {
+            let width = editor.doc.format(format).unwrap().size().0;
+            let rect = editor.doc.layer(id).unwrap().placements[&format].rect;
+            assert!((rect.center().0 - width / 2.0).abs() < 0.01);
+        }
+    }
+
+    #[test]
     fn app_commands_cannot_touch_locked_layers_or_grow_without_end() {
         let mut editor = editor();
         let mut history = AiHistory::default();
@@ -1363,14 +1411,37 @@ mod tests {
         let mut history = AiHistory::default();
         let mut rest = Rest::default();
         let feed = editor.doc.formats[0].id;
-        assert!(rest.host(&mut editor, &mut history).export(&[]).is_err());
+        let mut host = rest.host(&mut editor, &mut history);
+        assert!(host.export(&[], None).is_err());
         rest.shares.export_folder = Some(folder.clone());
         let mut host = rest.host(&mut editor, &mut history);
-        let first = host.export(&[feed]).unwrap();
-        let second = host.export(&[]).unwrap();
+        host.apply(&[headline(feed)], "AI: a").unwrap();
+        let first = host.export(&[feed], None).unwrap().files;
+        let second = host.export(&[], None).unwrap().files;
         assert_eq!((first.len(), second.len()), (1, 2));
         assert_ne!(first[0], second[0]);
         assert!(folder.join(&first[0]).is_file());
+
+        // The export window's own settings.
+        let settings = json!({"png": false, "jpg": true, "pdf": true, "quality": 70});
+        let files = host.export(&[], Some(&settings)).unwrap().files;
+        assert_eq!(
+            files.iter().filter(|f| f.ends_with(".jpg")).count(),
+            2,
+            "{files:?}"
+        );
+        assert_eq!(files.iter().filter(|f| f.ends_with(".pdf")).count(), 1);
+        let commands = host.app_commands().unwrap();
+        let offered = &commands["export_settings"]["properties"];
+        assert!(offered.get("quality").is_some());
+        // Where files go and what they are called stay with the person.
+        for own in ["folder", "pattern", "on_existing"] {
+            assert!(offered.get(own).is_none(), "{own}");
+            let settings = json!({ own: "x" });
+            assert!(host.export(&[], Some(&settings)).is_err(), "{own}");
+        }
+        let too_much = json!({"quality": 200});
+        assert!(host.export(&[], Some(&too_much)).is_err());
         std::fs::remove_dir_all(folder).unwrap();
     }
 

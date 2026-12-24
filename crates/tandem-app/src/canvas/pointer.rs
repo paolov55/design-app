@@ -37,7 +37,9 @@ impl Canvas {
             });
             self.finish_text_editing(editor);
             editor.commit();
-            self.begin(editor, pos, middle, modifiers);
+            if middle || !self.begin_guide(editor, pos) {
+                self.begin(editor, pos, middle, modifiers);
+            }
         }
         if self.is_dragging() {
             self.update(editor, pos, modifiers);
@@ -53,6 +55,7 @@ impl Canvas {
             && editor.tool == Tool::Move
             && let Some((format, x, y)) = self.format_at(&editor.doc, pos)
             && let Some(id) = editor.hit(format, x, y)
+            && !editor.enter_group(Some(id))
             && editor
                 .doc
                 .layer(id)
@@ -101,6 +104,10 @@ impl Canvas {
             | Tool::Polygon
             | Tool::Star
             | Tool::Knife => self.begin_vector(editor, pos, modifiers),
+            Tool::Eyedropper => match under {
+                Some((format, x, y)) => editor.eyedrop(format, x, y, modifiers.alt),
+                None => editor.say("Click a colour inside a format."),
+            },
             Tool::Move | Tool::Image | Tool::Hand => self.begin_move(editor, pos, under, modifiers),
         }
     }
@@ -133,6 +140,9 @@ impl Canvas {
                 };
                 return;
             }
+        }
+        if self.begin_many(editor, pos) {
+            return;
         }
         if let Some((id, center)) = self.rotate_zone(editor, pos) {
             self.drag = Drag::Rotate {
@@ -171,17 +181,22 @@ impl Canvas {
             self.drag = Drag::Marquee { start: pos, keep };
             return;
         };
+        // Ctrl (Cmd on macOS) reaches the layer inside its groups.
+        let deep = modifiers.command && !additive;
+        let picked = editor.pick(id, deep);
+        let held = picked.iter().all(|p| editor.selection.contains(p));
         let mut click_selects = None;
         if additive {
-            if let Some(i) = editor.selection.iter().position(|s| *s == id) {
-                editor.selection.remove(i);
+            if held {
+                editor.selection.retain(|s| !picked.contains(s));
                 return;
             }
-            editor.selection.push(id);
-        } else if editor.selection.contains(&id) {
+            editor.selection.retain(|s| !picked.contains(s));
+            editor.selection.extend(picked);
+        } else if held && !deep {
             click_selects = Some(id);
         } else {
-            editor.selection = vec![id];
+            editor.selection = picked;
         }
         let originals = self.originals(editor, format);
         self.drag = Drag::Move {
@@ -221,6 +236,8 @@ impl Canvas {
         let zoom = self.zoom;
         let snap = self.snapping && !modifiers.command;
         self.guides.clear();
+        self.measures.clear();
+        self.drawing = None;
         let mut drag = std::mem::replace(&mut self.drag, Drag::None);
         match &mut drag {
             Drag::Pan => {
@@ -266,26 +283,13 @@ impl Canvas {
                     if snap {
                         let moved_box = bounds.translated(delta.x, delta.y);
                         let skip: Vec<LayerId> = originals.iter().map(|o| o.0).collect();
-                        let (xs, ys) = self.snap_lines(editor, *format, &skip);
-                        let reach = SNAP_REACH / zoom;
-                        let own_x = [moved_box.x, moved_box.center().0, moved_box.right()];
-                        let own_y = [moved_box.y, moved_box.center().1, moved_box.bottom()];
-                        if let Some((adjust, line)) = best_snap(&own_x, &xs, reach) {
-                            delta.x += adjust;
-                            self.guides.push(Guide {
-                                format: *format,
-                                vertical: true,
-                                at: line,
-                            });
-                        }
-                        if let Some((adjust, line)) = best_snap(&own_y, &ys, reach) {
-                            delta.y += adjust;
-                            self.guides.push(Guide {
-                                format: *format,
-                                vertical: false,
-                                at: line,
-                            });
-                        }
+                        // Shift holds one axis still.
+                        let axes = (
+                            !modifiers.shift || delta.x != 0.0,
+                            !modifiers.shift || delta.y != 0.0,
+                        );
+                        let (dx, dy) = self.snap_move(editor, *format, moved_box, &skip, axes);
+                        delta += vec2(dx, dy);
                     }
                 }
                 for (id, placed, _) in originals.iter() {
@@ -434,15 +438,29 @@ impl Canvas {
                             }
                         }
                     }
-                    editor.selection = selected;
+                    let mut whole = selected.clone();
+                    for id in selected {
+                        for member in editor.pick(id, false) {
+                            if !whole.contains(&member) {
+                                whole.push(member);
+                            }
+                        }
+                    }
+                    editor.selection = whole;
                 }
             }
             Drag::Vector => self.update_vector(editor, pos, modifiers),
-            Drag::Create { .. }
-            | Drag::NewFormat { .. }
-            | Drag::ZoomBox { .. }
-            | Drag::Crop { .. }
-            | Drag::None => {}
+            Drag::Guide(guide) => self.update_guide(editor, guide, pos, snap),
+            Drag::ResizeMany(many) => self.update_many(editor, many, pos, modifiers),
+            Drag::Create { format, start } => {
+                // A square or a shape drawn from its centre keeps its form.
+                if snap && !modifiers.shift && !modifiers.alt && editor.tool != Tool::Text {
+                    let from = self.snap_point(editor, *format, *start);
+                    let to = self.snap_point(editor, *format, pos);
+                    self.drawing = Some((from, to));
+                }
+            }
+            Drag::NewFormat { .. } | Drag::ZoomBox { .. } | Drag::Crop { .. } | Drag::None => {}
         }
         self.drag = drag;
     }
@@ -450,13 +468,15 @@ impl Canvas {
     pub(super) fn end(&mut self, editor: &mut Editor, pos: Pos2, modifiers: Modifiers) {
         let drag = std::mem::replace(&mut self.drag, Drag::None);
         self.guides.clear();
+        self.measures.clear();
+        self.drawing = None;
         self.last_pan = None;
         match drag {
             Drag::Move {
                 moved: false,
                 click_selects: Some(id),
                 ..
-            } => editor.selection = vec![id],
+            } => editor.selection = editor.pick(id, false),
             Drag::Create { format, start } => self.create(editor, format, start, pos, modifiers),
             Drag::NewFormat { start } => {
                 let size = (pos - start) / self.zoom;
@@ -488,6 +508,7 @@ impl Canvas {
                 }
             }
             Drag::Vector => self.end_vector(editor, pos, modifiers),
+            Drag::Guide(guide) => self.end_guide(editor, &guide),
             Drag::Crop { format, id, start } => self.end_crop(editor, format, id, start, pos),
             _ => {}
         }
@@ -503,13 +524,20 @@ impl Canvas {
         modifiers: Modifiers,
     ) {
         let tool = editor.tool;
-        let a = self.in_format(&editor.doc, format, start);
-        let b = self.in_format(&editor.doc, format, end);
+        let clicked = (end - start).length() < DRAG_START;
+        let snap = self.snapping && !modifiers.command && !modifiers.shift && !modifiers.alt;
+        let (mut from, mut to) = (start, end);
+        if snap && !clicked && tool != Tool::Text {
+            from = self.snap_point(editor, format, start);
+            to = self.snap_point(editor, format, end);
+            self.guides.clear();
+        }
+        let a = self.in_format(&editor.doc, format, from);
+        let b = self.in_format(&editor.doc, format, to);
         let Some(size) = editor.doc.format(format).map(|f| f.size()) else {
             return;
         };
         let unit = tandem_core::adapt::unit(size);
-        let clicked = (end - start).length() < DRAG_START;
         let rect = if clicked {
             match tool {
                 Tool::Text => point_text(a, size.0, unit),
@@ -553,6 +581,18 @@ impl Canvas {
 
     /// Lines that moving edges and centres can stick to.
     pub(super) fn snap_lines(
+        &self,
+        editor: &mut Editor,
+        format: FormatId,
+        skip: &[LayerId],
+    ) -> (Vec<f32>, Vec<f32>) {
+        let (mut xs, mut ys) = self.content_lines(editor, format, skip);
+        self.ruled_lines(editor, format, &mut xs, &mut ys);
+        (xs, ys)
+    }
+
+    /// The lines of the format and of its layers.
+    pub(super) fn content_lines(
         &self,
         editor: &mut Editor,
         format: FormatId,

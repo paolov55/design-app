@@ -10,10 +10,13 @@ use crate::theme;
 
 mod crop;
 mod geometry;
+mod many;
 mod nodes;
 mod paint;
 mod pen;
 mod pointer;
+mod rulers;
+mod smart;
 mod text_edit;
 mod vector;
 
@@ -88,6 +91,10 @@ pub(super) enum Drag {
     },
     /// Drawing or editing a path; the details are in `VectorState`.
     Vector,
+    /// Placing a ruler guide.
+    Guide(Box<rulers::GuideDrag>),
+    /// Resizing several layers at once.
+    ResizeMany(Box<many::ManyDrag>),
     Crop {
         format: FormatId,
         id: LayerId,
@@ -126,12 +133,20 @@ pub struct Canvas {
     pub fit_selection_requested: bool,
     pub show_safe_zones: bool,
     pub snapping: bool,
+    pub show_rulers: bool,
+    pub show_guides: bool,
+    pub lock_guides: bool,
+    pub show_grid: bool,
     pub space_held: bool,
     drag: Drag,
     last_pan: Option<Pos2>,
     editing: Option<TextEditing>,
     textures: HashMap<FormatId, Cached>,
     guides: Vec<Guide>,
+    /// Gaps shown while dragging.
+    measures: Vec<smart::Measure>,
+    /// Where the shape being drawn starts and ends, once snapped.
+    drawing: Option<(Pos2, Pos2)>,
     area: Rect,
     vector: vector::VectorState,
 }
@@ -146,12 +161,18 @@ impl Default for Canvas {
             fit_selection_requested: false,
             show_safe_zones: true,
             snapping: true,
+            show_rulers: false,
+            show_guides: true,
+            lock_guides: false,
+            show_grid: true,
             space_held: false,
             drag: Drag::None,
             last_pan: None,
             editing: None,
             textures: HashMap::new(),
             guides: Vec::new(),
+            measures: Vec::new(),
+            drawing: None,
             area: Rect::ZERO,
             vector: vector::VectorState::default(),
         }
@@ -346,6 +367,7 @@ impl Canvas {
         self.paint_formats(ui.ctx(), &painter, editor);
         self.paint_overlays(&painter, &response, editor);
         self.paint_crop(&painter, editor);
+        self.paint_rulers(&painter, editor);
         self.text_editor(ui.ctx(), editor);
     }
 
@@ -371,8 +393,13 @@ impl Canvas {
             return;
         }
         let hover = ui.input(|i| i.pointer.hover_pos());
+        if let Some(icon) = hover.and_then(|p| self.guide_cursor(&editor.doc, p, editor.tool)) {
+            ui.ctx().set_cursor_icon(icon);
+            return;
+        }
         let icon = match &self.drag {
             Drag::Pan => CursorIcon::Grabbing,
+            Drag::ResizeMany(many) => handle_cursor(many.handle, 0.0),
             Drag::Resize { handle, id, .. } => {
                 handle_cursor(*handle, editor.rotation(*id, editor.active))
             }
@@ -387,6 +414,10 @@ impl Canvas {
                             .first()
                             .map_or(0.0, |id| editor.rotation(*id, editor.active));
                         handle_cursor(handle, degrees)
+                    }
+                    None if hover.is_some_and(|p| self.many_handle_at(editor, p).is_some()) => {
+                        let handle = hover.and_then(|p| self.many_handle_at(editor, p));
+                        handle.map_or(CursorIcon::Default, |h| handle_cursor(h, 0.0))
                     }
                     None if hover.is_some_and(|p| self.rotate_zone(editor, p).is_some()) => {
                         CursorIcon::Grab

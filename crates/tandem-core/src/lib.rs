@@ -1,11 +1,14 @@
 //! Tandem's document model and renderer, with no user interface.
 
 pub mod adapt;
+pub mod align;
 pub mod asset;
 pub mod clipping;
 pub mod command;
 pub mod cut;
 pub mod geom;
+pub mod groups;
+pub mod guides;
 pub mod history;
 pub mod io;
 pub mod model;
@@ -14,12 +17,16 @@ pub mod photo;
 pub mod presets;
 pub mod props;
 pub mod render;
+pub mod scale;
 pub mod text;
 pub mod textpath;
 
+pub use align::{AlignTo, AlignX, AlignY, Alignment};
 pub use asset::Asset;
 pub use command::{Command, Target};
 pub use geom::{Rect, turn, wrap_degrees};
+pub use groups::{Group, GroupId};
+pub use guides::{Anchor, Grid, Guide, GuideId};
 pub use history::History;
 pub use model::{Clip, Document, Format, FormatId, Layer, LayerId, LayerKind, Placement, Scope};
 pub use outline::PathOp;

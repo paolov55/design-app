@@ -8,8 +8,11 @@ use std::sync::Arc;
 use raster_tools::Step;
 use serde::{Deserialize, Serialize};
 
+use crate::align::{AlignTo, AlignX, AlignY, Alignment};
 use crate::asset::Asset;
 use crate::geom::Rect;
+use crate::groups::GroupId;
+use crate::guides::{Grid, GuideId};
 use crate::model::{Clip, Document, FormatId, LayerId, LayerKind, Scope};
 use crate::props::{Prop, Props, Rgba, Value};
 
@@ -68,6 +71,27 @@ pub enum Command {
         dx: f32,
         dy: f32,
     },
+    /// Centres layers or places them against an edge, in every format by that
+    /// format's own size (with scope "one", in the target format only). Use it
+    /// rather than working out coordinates. It moves layer boxes: to centre the
+    /// words inside a text box, also set the text's own alignment.
+    Align {
+        ids: Vec<LayerId>,
+        #[serde(default)]
+        horizontal: Option<AlignX>,
+        #[serde(default)]
+        vertical: Option<AlignY>,
+        /// The format's edges unless given.
+        #[serde(default)]
+        to: AlignTo,
+        /// Space to leave from the edges, in design units (pixels of a 1080 px
+        /// wide post, scaled with the format). Not used when aligning to layers.
+        #[serde(default)]
+        margin: f32,
+        /// Move the layers as one block, keeping their arrangement.
+        #[serde(default)]
+        together: bool,
+    },
     /// Replaces the shape of a path layer; `path` is in pixels of the target
     /// format.
     SetOutline {
@@ -114,7 +138,8 @@ pub enum Command {
     ReleaseTextPath {
         id: LayerId,
     },
-    /// Turns a rectangle or ellipse into an editable path.
+    /// Makes a rectangle, ellipse or text into an editable path. Text becomes
+    /// outlines of its letters, in every format.
     ConvertToPath {
         id: LayerId,
     },
@@ -212,6 +237,59 @@ pub enum Command {
     /// Background of all formats, or of the target format only.
     SetBackground {
         color: Rgba,
+    },
+    /// A ruler guide at `at` pixels of the target format. In `Scope::All`
+    /// every format shows it.
+    AddGuide {
+        vertical: bool,
+        at: f32,
+    },
+    /// Moves a guide to `at` pixels of the target format. A guide that every
+    /// format shows moves in all of them.
+    MoveGuide {
+        id: GuideId,
+        at: f32,
+    },
+    RemoveGuide {
+        id: GuideId,
+    },
+    /// Removes every guide from every format.
+    ClearGuides,
+    /// The layout grid of the document, or none.
+    SetGrid {
+        grid: Option<Grid>,
+    },
+    /// Groups the layers, and any group they cover completely. Returns the new
+    /// group. Grouping is shared by all formats.
+    Group {
+        ids: Vec<LayerId>,
+    },
+    /// Takes apart the groups whose layers are all listed.
+    Ungroup {
+        ids: Vec<LayerId>,
+    },
+    RenameGroup {
+        id: GroupId,
+        name: String,
+    },
+    /// Moves a layer into a group, or out of all groups.
+    SetLayerGroup {
+        id: LayerId,
+        #[serde(default)]
+        group: Option<GroupId>,
+    },
+    /// Moves a whole group to a position in the stack, counted from the bottom
+    /// among the layers outside it.
+    MoveGroup {
+        id: GroupId,
+        to: usize,
+    },
+    /// Resizes several layers as one by the two factors. `anchor` stays put,
+    /// as fractions of the box around them: [0, 0] top left, [0.5, 0.5] centre.
+    Scale {
+        ids: Vec<LayerId>,
+        anchor: (f32, f32),
+        factor: (f32, f32),
     },
 }
 
@@ -343,6 +421,27 @@ impl Command {
                 }
                 Vec::new()
             }
+            Command::Align {
+                ids,
+                horizontal,
+                vertical,
+                to,
+                margin,
+                together,
+            } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                let how = Alignment {
+                    horizontal: *horizontal,
+                    vertical: *vertical,
+                    to: *to,
+                    margin: *margin,
+                    together: *together,
+                };
+                doc.align(ids, format, scope, how)?;
+                Vec::new()
+            }
             Command::SetOutline { id, path } => {
                 need(doc, *id)?;
                 if doc.layer(*id).is_some_and(|l| l.kind != LayerKind::Path) {
@@ -398,7 +497,11 @@ impl Command {
             }
             Command::ConvertToPath { id } => {
                 need(doc, *id)?;
-                doc.convert_to_path(*id)?;
+                if doc.layer(*id).is_some_and(|l| l.kind == LayerKind::Text) {
+                    crate::adapt::with_text(|text| doc.create_outlines(*id, text))?;
+                } else {
+                    doc.convert_to_path(*id)?;
+                }
                 Vec::new()
             }
             Command::SetRotation { id, degrees } => {
@@ -527,7 +630,99 @@ impl Command {
                 }
                 Vec::new()
             }
+            Command::AddGuide { vertical, at } => {
+                if !at.is_finite() {
+                    return Err("The position is not a valid number.".into());
+                }
+                doc.add_guide(format, scope, *vertical, *at)
+                    .into_iter()
+                    .collect()
+            }
+            Command::MoveGuide { id, at } => {
+                if !at.is_finite() {
+                    return Err("The position is not a valid number.".into());
+                }
+                if !doc.guides_in(format).any(|g| g.id == *id) {
+                    return Err(format!("There is no guide {id} in this format."));
+                }
+                doc.move_guide(*id, format, *at);
+                Vec::new()
+            }
+            Command::RemoveGuide { id } => {
+                if doc.guide(*id).is_none() {
+                    return Err(format!("There is no guide {id}."));
+                }
+                doc.remove_guide(*id);
+                Vec::new()
+            }
+            Command::ClearGuides => {
+                doc.guides.clear();
+                Vec::new()
+            }
+            Command::SetGrid { grid } => {
+                if let Some(g) = grid
+                    && !(g.gutter.is_finite() && g.margin.is_finite())
+                {
+                    return Err("The grid has a value that is not a number.".into());
+                }
+                doc.grid = *grid;
+                Vec::new()
+            }
+            Command::Group { ids } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                vec![doc.group_layers(ids)?]
+            }
+            Command::Ungroup { ids } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                doc.ungroup_layers(ids)?;
+                Vec::new()
+            }
+            Command::RenameGroup { id, name } => {
+                let group = doc.groups.iter_mut().find(|g| g.id == *id);
+                group.ok_or(format!("There is no group {id}."))?.name = name.clone();
+                Vec::new()
+            }
+            Command::SetLayerGroup { id, group } => {
+                need(doc, *id)?;
+                if let Some(group) = group
+                    && doc.group(*group).is_none()
+                {
+                    return Err(format!("There is no group {group}."));
+                }
+                if let Some(layer) = doc.layer_mut(*id) {
+                    layer.group = *group;
+                }
+                Vec::new()
+            }
+            Command::MoveGroup { id, to } => {
+                if doc.group(*id).is_none() {
+                    return Err(format!("There is no group {id}."));
+                }
+                doc.move_group(*id, *to);
+                Vec::new()
+            }
+            Command::Scale {
+                ids,
+                anchor,
+                factor,
+            } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                let numbers = [anchor.0, anchor.1, factor.0, factor.1];
+                if numbers.iter().any(|v| !v.is_finite()) || factor.0 <= 0.0 || factor.1 <= 0.0 {
+                    return Err("The scale factors must be above zero.".into());
+                }
+                doc.scale_layers(ids, format, scope, *anchor, *factor);
+                Vec::new()
+            }
         };
+        // Whatever changed the stack, groups stay whole.
+        doc.tidy_groups();
         Ok(created)
     }
 }

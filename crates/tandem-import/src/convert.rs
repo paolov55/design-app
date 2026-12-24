@@ -25,8 +25,11 @@ pub(crate) struct Item {
     /// PNG data for image layers.
     pub image: Option<Arc<Vec<u8>>>,
     pub locked: bool,
+    /// Shows only where the first unclipped item below it has pixels.
+    pub clipped: bool,
 }
 
+#[derive(Clone)]
 pub(crate) struct Board {
     pub name: String,
     pub width: u32,
@@ -55,6 +58,8 @@ struct Cut {
 pub(crate) struct Converter<'a> {
     pub text: &'a mut TextEngine,
     pub notes: &'a mut Notes,
+    /// Use the app's clipping masks instead of cutting clipped layers out.
+    pub keep_clips: bool,
 }
 
 pub(crate) fn boards(
@@ -324,14 +329,43 @@ impl Converter<'_> {
             if clipped.is_empty() {
                 self.layer(base, area, inherited, out);
             } else if self.solid(base, area) {
-                self.layer(base, area, inherited, out);
-                for layer in clipped {
-                    self.clipped(layer, base, area, inherited, out);
-                }
+                self.clipping_run(base, clipped, area, inherited, out);
             } else {
                 self.group_of_clips(&layers[i..j], area, inherited, out);
             }
             i = j;
+        }
+    }
+
+    /// Layers clipped to a solid base. They stay editable when the app's own
+    /// clipping masks can show them, and are cut to the base's shape if not.
+    fn clipping_run(
+        &mut self,
+        base: &di::Layer,
+        clipped: &[di::Layer],
+        area: di::Rect,
+        inherited: &Inherited,
+        out: &mut Vec<Item>,
+    ) {
+        let start = out.len();
+        self.layer(base, area, inherited, out);
+        // The mask has to be exactly one layer, with no clipping of its own.
+        if self.keep_clips && out.len() == start + 1 && !out[start].clipped {
+            let mut run = Vec::new();
+            for layer in clipped {
+                let mut own = layer.clone();
+                own.clipped = false;
+                self.layer(&own, area, inherited, &mut run);
+            }
+            // A clipping mask inside a clipped group cannot be kept.
+            if run.iter().all(|item| !item.clipped) {
+                run.iter_mut().for_each(|item| item.clipped = true);
+                out.append(&mut run);
+                return;
+            }
+        }
+        for layer in clipped {
+            self.clipped(layer, base, area, inherited, out);
         }
     }
 
@@ -412,6 +446,7 @@ impl Converter<'_> {
             props: self.props(layer, inherited),
             image: None,
             locked: inherited.locked || layer.locked,
+            clipped: false,
         }
     }
 

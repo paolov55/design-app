@@ -135,10 +135,82 @@ impl Serialize for AssetRef {
 impl<'de> Deserialize<'de> for AssetRef {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         use serde::de::Error;
-        let stored = Stored::deserialize(d)?;
-        let data = STANDARD.decode(stored.data).map_err(D::Error::custom)?;
-        let mut asset = Asset::decode(&stored.name, data).map_err(D::Error::custom)?;
-        asset.id = stored.id;
+        Stored::deserialize(d)?.decode().map_err(D::Error::custom)
+    }
+}
+
+impl Stored {
+    fn decode(self) -> Result<AssetRef, String> {
+        let data = STANDARD.decode(self.data).map_err(|e| e.to_string())?;
+        let mut asset = Asset::decode(&self.name, data)?;
+        asset.id = self.id;
         Ok(AssetRef(Arc::new(asset)))
+    }
+}
+
+/// Reads a document's images side by side, one per processor core, because
+/// decoding large photos is most of the time it takes to open a design.
+pub(crate) fn decode_all<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<AssetRef>, D::Error> {
+    use serde::de::Error;
+    let stored = Vec::<Stored>::deserialize(d)?;
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let mut waiting = stored.into_iter().peekable();
+    let mut decoded = Vec::new();
+    while waiting.peek().is_some() {
+        let batch: Vec<Result<AssetRef, String>> = std::thread::scope(|scope| {
+            let started: Vec<_> = waiting
+                .by_ref()
+                .take(cores)
+                .map(|stored| scope.spawn(|| stored.decode()))
+                .collect();
+            started
+                .into_iter()
+                .map(|t| {
+                    t.join()
+                        .unwrap_or_else(|_| Err("an image is damaged".into()))
+                })
+                .collect()
+        });
+        for asset in batch {
+            decoded.push(asset.map_err(D::Error::custom)?);
+        }
+    }
+    Ok(decoded)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Deserialize)]
+    struct Images(#[serde(deserialize_with = "decode_all")] Vec<AssetRef>);
+
+    fn png(side: u32) -> String {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(side, side)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        STANDARD.encode(bytes.into_inner())
+    }
+
+    #[test]
+    fn images_decoded_side_by_side_keep_their_order() {
+        // More than any machine has cores, so several batches run.
+        let count = 2 * std::thread::available_parallelism().map_or(1, |n| n.get()) + 1;
+        let stored: Vec<Stored> = (1..=count)
+            .map(|i| Stored {
+                id: i as u64,
+                name: format!("{i}.png"),
+                data: png(i as u32),
+            })
+            .collect();
+        let json = serde_json::to_string(&stored).unwrap();
+        let Images(images) = serde_json::from_str(&json).unwrap();
+        for (i, image) in images.iter().enumerate() {
+            assert_eq!((image.0.id, image.0.width()), (i as u64 + 1, i as u32 + 1));
+        }
+        assert_eq!(images.len(), count);
+        let broken = json.replacen(&stored[count - 1].data, "AAAA", 1);
+        assert!(serde_json::from_str::<Images>(&broken).is_err());
     }
 }
