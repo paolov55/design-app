@@ -14,6 +14,8 @@ use tandem_core::{
     PathOp, Props, Rect, Rgba, Scope, Target, TextEngine, Value, command, io, turn,
 };
 
+use crate::image_edits::{Area, AreaShape};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Move,
@@ -24,6 +26,8 @@ pub enum Tool {
     Image,
     /// Drags a new crop over a picture.
     Crop,
+    /// Selects part of a picture.
+    Area,
     /// Edits the anchors and handles of a path.
     Node,
     Pen,
@@ -82,6 +86,11 @@ pub struct Editor {
     pub scope: Scope,
     pub tool: Tool,
     pub shape: ShapeSettings,
+    /// The selected part of a picture, and how the next one is drawn.
+    pub area: Option<Area>,
+    pub area_shape: AreaShape,
+    /// How far from the clicked colour the magic wand reaches, 0 to 255.
+    pub tolerance: u8,
     /// Distance for "offset path", in design units.
     pub offset: f32,
     /// How many shapes "blend" adds.
@@ -117,6 +126,9 @@ impl Editor {
             scope: Scope::All,
             tool: Tool::Move,
             shape: ShapeSettings::default(),
+            area: None,
+            area_shape: AreaShape::default(),
+            tolerance: 32,
             offset: 20.0,
             blend_steps: 5,
             reach: 6.0,

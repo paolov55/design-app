@@ -725,4 +725,64 @@ mod tests {
             shows(blend, 0.7);
         }
     }
+
+    #[test]
+    fn a_layer_mask_stays_on_the_same_part_of_the_picture() {
+        use raster_tools::{Combine, MaskPart, MaskShape, MaskSpec};
+
+        let mut doc = Document::default();
+        let format = doc.add_format("A", 100, 100);
+        let asset = doc.add_asset(two_colours());
+        let layer = doc.add_layer(
+            LayerKind::Image,
+            format,
+            Rect::new(0.0, 0.0, 100.0, 100.0),
+            Props {
+                asset: Some(asset),
+                ..Props::default()
+            },
+        );
+        // Keep the red half of the picture.
+        let size = doc.asset(asset).unwrap();
+        let (w, h) = (size.width() as f32, size.height() as f32);
+        let mask = MaskSpec {
+            parts: vec![MaskPart {
+                combine: Combine::Replace,
+                shape: MaskShape::Rect {
+                    rect: raster_tools::Rect::new(0.0, 0.0, w / 2.0, h),
+                },
+            }],
+            ..MaskSpec::default()
+        };
+        let run = |doc: &mut Document, value| {
+            let target = Target {
+                format,
+                scope: Scope::All,
+            };
+            Command::Set { id: layer, value }
+                .apply(doc, target)
+                .unwrap();
+        };
+        run(
+            &mut doc,
+            crate::props::Value::Mask(Some(std::sync::Arc::new(mask))),
+        );
+        let pixel = |doc: &Document, x| {
+            let p = render_format(doc, format, &mut TextEngine::new(), 1.0).unwrap();
+            let c = p.pixel(x, 50).unwrap();
+            [c.red(), c.green(), c.blue()]
+        };
+        assert_eq!(pixel(&doc, 20), [255, 0, 0]);
+        assert_eq!(pixel(&doc, 80), [255, 255, 255]);
+        // Flipping the picture takes the mask with it.
+        run(
+            &mut doc,
+            crate::props::Value::Framing(Framing {
+                flip_h: true,
+                ..Framing::default()
+            }),
+        );
+        assert_eq!(pixel(&doc, 80), [255, 0, 0]);
+        assert_eq!(pixel(&doc, 20), [255, 255, 255]);
+    }
 }

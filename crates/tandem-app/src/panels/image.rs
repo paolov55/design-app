@@ -2,8 +2,8 @@
 
 use eframe::egui::{self, RichText};
 use serde_json::json;
-use tandem_core::raster_tools::{Adjustment, Filter, Framing, Kind, Op, Step};
-use tandem_core::{Command, Prop, Props};
+use tandem_core::raster_tools::{Adjustment, Filter, Framing, Kind, MaskSpec, Op, Step};
+use tandem_core::{Command, LayerId, Prop, Props};
 
 use crate::editor::{Editor, Tool};
 use crate::image_edits::{
@@ -24,6 +24,8 @@ pub(super) fn image_section(
     let Some(id) = images.first().map(|i| i.0) else {
         return;
     };
+
+    selection_section(ui, editor, id, props, overridden(Prop::Mask));
 
     ui.separator();
     subheading(
@@ -106,7 +108,7 @@ pub(super) fn image_section(
             actions.push(Action::Image(ImageOp::AutoContrast));
         }
     });
-    sliders(ui, editor, props);
+    sliders(ui, editor, id, props);
     ui.horizontal(|ui| {
         for (label, tool, op) in [
             (
@@ -116,7 +118,7 @@ pub(super) fn image_section(
             ),
             ("Invert", Op::Adjust(Adjustment::Invert), ImageOp::Invert),
         ] {
-            let on = panel_step(&props.edits, &tool).is_some();
+            let on = panel_step(&props.edits, &tool, editor.area_of(id)).is_some();
             if ui.add(egui::Button::new(label).selected(on)).clicked() {
                 actions.push(Action::Image(op));
             }
@@ -130,7 +132,9 @@ pub(super) fn image_section(
         for step in &props.edits.steps {
             ui.horizontal(|ui| {
                 let mut enabled = step.enabled;
-                if ui.checkbox(&mut enabled, edit_name(&step.op)).changed() {
+                let part = if step.mask.is_some() { " (part)" } else { "" };
+                let name = format!("{}{part}", edit_name(&step.op));
+                if ui.checkbox(&mut enabled, name).changed() {
                     let mut changed = (**step).clone();
                     changed.enabled = enabled;
                     editor.run(Command::UpdateEdit {
@@ -160,6 +164,85 @@ pub(super) fn image_section(
         if ui.button("Remove all").clicked() {
             actions.push(Action::Image(ImageOp::ResetAdjustments));
         }
+    }
+}
+
+/// What can be done with the selection, and the layer's mask.
+fn selection_section(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    id: LayerId,
+    props: &Props,
+    overridden: bool,
+) {
+    ui.separator();
+    subheading(ui, "Selection and mask", overridden);
+    if editor.area_of(id).is_some() {
+        ui.label(RichText::new("Adjustments and filters apply inside the selection.").small());
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .button("Mask to selection")
+                .on_hover_text("Hide the rest of the picture, without deleting it")
+                .clicked()
+            {
+                editor.mask_to_area();
+            }
+            if ui.button("Invert selection").clicked() {
+                editor.invert_area();
+            }
+            if ui.button("Deselect").on_hover_text("Esc").clicked() {
+                editor.area = None;
+            }
+        });
+    } else if ui.button("Select part…").on_hover_text("W").clicked() {
+        editor.tool = Tool::Area;
+    }
+    ui.horizontal(|ui| {
+        if ui.button("Fade bottom").clicked() {
+            editor.fade(true);
+        }
+        if ui.button("Fade top").clicked() {
+            editor.fade(false);
+        }
+    });
+    let Some(mask) = props.mask.as_deref() else {
+        return;
+    };
+    let mut changed = None;
+    let mut feather = mask.feather;
+    let slider = egui::Slider::new(&mut feather, 0.0..=300.0)
+        .text("Feather")
+        .logarithmic(true)
+        .max_decimals(0);
+    if ui.add(slider).changed() {
+        changed = Some(MaskSpec {
+            feather,
+            ..mask.clone()
+        });
+    }
+    let mut density = mask.density * 100.0;
+    let slider = egui::Slider::new(&mut density, 0.0..=100.0)
+        .text("Mask strength")
+        .suffix("%")
+        .max_decimals(0);
+    if ui.add(slider).changed() {
+        changed = Some(MaskSpec {
+            density: density / 100.0,
+            ..mask.clone()
+        });
+    }
+    let mut invert = mask.invert;
+    if ui.checkbox(&mut invert, "Invert mask").changed() {
+        changed = Some(MaskSpec {
+            invert,
+            ..mask.clone()
+        });
+    }
+    if let Some(mask) = changed {
+        editor.set_mask(id, Some(mask));
+    }
+    if ui.button("Remove mask").clicked() {
+        editor.set_mask(id, None);
     }
 }
 
@@ -236,8 +319,9 @@ fn slider(ui: &mut egui::Ui, label: &str, value: &mut f32, min: f32, max: f32) -
     response.changed()
 }
 
-fn sliders(ui: &mut egui::Ui, editor: &mut Editor, props: &Props) {
-    let current = |op: &Op| panel_step(&props.edits, op).map(|s| s.op.clone());
+fn sliders(ui: &mut egui::Ui, editor: &mut Editor, id: LayerId, props: &Props) {
+    let area = editor.area_of(id).cloned();
+    let current = |op: &Op| panel_step(&props.edits, op, area.as_ref()).map(|s| s.op.clone());
     let set = |editor: &mut Editor, op: Op, neutral: bool| {
         editor.set_adjustment(&op, (!neutral).then(|| op.clone()));
     };

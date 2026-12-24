@@ -427,6 +427,7 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::Edits => "Adjustments",
         Prop::Framing => "Crop",
         Prop::Focus => "Picture position",
+        Prop::Mask => "Mask",
         Prop::OnPath => "Text path",
         Prop::Line => "Line style",
         Prop::FillStyle => "Gradient",
