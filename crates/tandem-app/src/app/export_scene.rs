@@ -1186,8 +1186,8 @@ impl SceneBuilder {
                     fill: paint.clone(),
                     stroke: stroke.clone(),
                     letter_spacing: props.tracking / 1000.0 * piece.size,
-                    underline: false,
-                    strikethrough: false,
+                    underline: piece.underline,
+                    strikethrough: piece.strikethrough,
                 };
                 if piece.fake_italic {
                     let slant = FAKE_ITALIC_DEGREES.to_radians().tan();

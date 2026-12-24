@@ -802,14 +802,6 @@ impl Converter<'_> {
                 &layer.name,
             );
         }
-        if text
-            .runs
-            .iter()
-            .any(|r| r.style.underline || r.style.strikethrough)
-        {
-            self.notes
-                .add("Underline and strikethrough are not kept", &layer.name);
-        }
         let mut item = self.item(layer, inherited, LayerKind::Text);
         let k = scale as f32;
         item.rect = local(rect, area);

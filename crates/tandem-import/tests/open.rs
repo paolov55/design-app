@@ -723,3 +723,26 @@ fn unnamed_shapes_that_look_alike_are_one_layer() {
     assert_eq!(on.iter().filter(|n| **n == 2).count(), 2, "{on:?}");
     assert_eq!(on.len(), 4, "{on:?}");
 }
+
+#[test]
+fn underline_and_strikethrough_are_kept() {
+    let source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">
+            <text x="100" y="200" font-family="Inter" font-size="80" text-decoration="line-through">R$ 99</text>
+            <text x="100" y="400" font-family="Inter" font-size="80" text-decoration="underline">Today</text>
+        </svg>"##,
+    );
+    let opened = convert_document(&source, "x", &mut TextEngine::bundled_only()).unwrap();
+    let doc = opened.document;
+    let got: Vec<_> = doc
+        .layers
+        .iter()
+        .map(|l| {
+            let p = l.props(doc.formats[0].id);
+            (p.underline, p.strikethrough)
+        })
+        .collect();
+    assert_eq!(got, [(false, true), (true, false)]);
+    let notes: Vec<_> = opened.notes.iter().map(|n| &n.message).collect();
+    assert!(notes.is_empty(), "{notes:?}");
+}

@@ -359,6 +359,11 @@ properties! {
     FontSize => font_size: f32,
     Bold => bold: bool,
     Italic => italic: bool,
+    /// A line under each line of the text. Not drawn on text along a path.
+    Underline => underline: bool,
+    /// A line through each line of the text, as on an old price. Not drawn on
+    /// text along a path.
+    Strikethrough => strikethrough: bool,
     Align => align: TextAlign,
     LineHeight => line_height: f32,
     Tracking => tracking: f32,
@@ -378,9 +383,9 @@ properties! {
     FillStyle => fill_style: FillStyle,
     OnPath => on_path: OnPath,
     Warp => warp: WarpStyle,
-    /// Bold, italic or colour for some characters of a text, such as one word
+    /// Bold, italic, underline, strikethrough or colour for some characters of a text, such as one word
     /// in a headline: `[{"start": 0, "end": 4, "bold": true}]`. `start` and
-    /// `end` count characters. Setting Bold, Italic or Fill on the layer takes
+    /// `end` count characters. Setting one of these on the layer takes
     /// that setting out of every run.
     Runs => runs: Vec<StyleRun>,
     /// Drop shadow, glow and other layer styles, drawn from the layer's shape.
@@ -425,6 +430,8 @@ impl Default for Props {
             font_size: 64.0,
             bold: false,
             italic: false,
+            underline: false,
+            strikethrough: false,
             align: TextAlign::Left,
             line_height: 1.2,
             tracking: 0.0,

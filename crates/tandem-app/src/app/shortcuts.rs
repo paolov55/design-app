@@ -72,6 +72,7 @@ const SECTIONS: &[Section] = &[
             ("Enter", "Type in the selected text"),
             ("Esc or Ctrl+Enter", "Finish typing"),
             ("Ctrl+B, Ctrl+I", "Bold, italic, also for selected words"),
+            ("Ctrl+Shift+U, Ctrl+Shift+/", "Underline, strikethrough"),
             ("Ctrl+Shift+>, <", "Larger, smaller"),
             ("Ctrl+Shift+O", "Create outlines from text or shapes"),
         ],

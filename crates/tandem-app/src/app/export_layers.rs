@@ -82,6 +82,14 @@ fn editable_text(
     {
         return None;
     }
+    // One style of lines for the whole text.
+    let (underline, strikethrough) = (first.underline, first.strikethrough);
+    if pieces
+        .iter()
+        .any(|p| (p.underline, p.strikethrough) != (underline, strikethrough))
+    {
+        return None;
+    }
     let name = text.font_file(font)?.postscript_name;
 
     // The same rule as the text layout uses for the distance between lines.
@@ -118,6 +126,8 @@ fn editable_text(
         size: first.size * scale,
         leading: leading * scale,
         tracking: props.tracking,
+        underline,
+        strikethrough,
         color: [props.fill[0], props.fill[1], props.fill[2]],
         align,
         transform: [cos, sin, -sin, cos, at.0 * scale, at.1 * scale],

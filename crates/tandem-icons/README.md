@@ -46,7 +46,7 @@ window icon lines were not compiled.
 | Formats | `resize-format` `safe-zones` |
 | Layers | `eye` `eye-off` `lock` `unlock` `group` `ungroup` `bring-forward` `send-backward` `bring-to-front` `send-to-back` |
 | Align | `align-left` `align-hcenter` `align-right` `align-top` `align-vcenter` `align-bottom` `distribute-h` `distribute-v` |
-| Text | `text-align-left` `text-align-center` `text-align-right` `bold` `italic` `font-size` `line-height` |
+| Text | `text-align-left` `text-align-center` `text-align-right` `bold` `italic` `underline` `strikethrough` `font-size` `line-height` |
 | Inspector | `rotation` `corner-radius` `opacity` `stroke-width` |
 | File, edit | `file-new` `file-open` `save` `save-as` `export` `export-all` `undo` `redo` `cut` `copy` `paste` `paste-in-place` `duplicate` `delete` `rename` |
 | View | `fit-all` `fit-selection` `panels` `snapping` |

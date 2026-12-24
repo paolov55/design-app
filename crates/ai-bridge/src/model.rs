@@ -156,6 +156,8 @@ pub struct Style {
     pub font_size: f32,
     pub bold: bool,
     pub italic: bool,
+    pub underline: bool,
+    pub strikethrough: bool,
     pub align: TextAlign,
     pub line_height: f32,
 }
@@ -173,6 +175,8 @@ impl Default for Style {
             font_size: 48.0,
             bold: false,
             italic: false,
+            underline: false,
+            strikethrough: false,
             align: TextAlign::Left,
             line_height: 1.2,
         }
@@ -207,6 +211,11 @@ pub struct StylePatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub italic: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub underline: Option<bool>,
+    /// A line through the text, as on an old price.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strikethrough: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub align: Option<TextAlign>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_height: Option<f32>,
@@ -225,6 +234,8 @@ macro_rules! each_style_field {
             font_size,
             bold,
             italic,
+            underline,
+            strikethrough,
             align,
             line_height
         )
