@@ -17,6 +17,7 @@ mod geometry;
 mod many;
 mod measure;
 mod nodes;
+mod outline_view;
 mod paint;
 mod pen;
 mod pointer;
@@ -160,6 +161,8 @@ pub struct Canvas {
     pub show_guides: bool,
     pub lock_guides: bool,
     pub show_grid: bool,
+    /// Draws the designs as wireframes.
+    pub outline_view: bool,
     pub space_held: bool,
     drag: Drag,
     last_pan: Option<Pos2>,
@@ -193,6 +196,7 @@ impl Default for Canvas {
             show_guides: true,
             lock_guides: false,
             show_grid: true,
+            outline_view: false,
             space_held: false,
             drag: Drag::None,
             last_pan: None,
