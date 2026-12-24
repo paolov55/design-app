@@ -124,6 +124,8 @@ pub enum Action {
     Ungroup,
     /// Keep the selected layers to use in other designs.
     SaveToLibrary,
+    /// Make the selected layers a symbol of this design.
+    MakeSymbol,
     ConvertToPath,
     Combine(BooleanOp),
     Reshape(PathOp),

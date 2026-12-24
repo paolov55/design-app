@@ -472,6 +472,16 @@ pub struct TextStyleInfo {
     pub color: Color,
 }
 
+/// A symbol: an element used in several places. `update_symbol` with a layer of
+/// one instance makes the others show what it shows.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SymbolInfo {
+    pub id: u64,
+    pub name: String,
+    /// The layers of each place it is used.
+    pub instances: Vec<Vec<LayerId>>,
+}
+
 /// The layout grid, in design units (pixels of a 1080 px wide format).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GridInfo {
@@ -504,6 +514,8 @@ pub struct Snapshot {
     pub swatches: Vec<SwatchInfo>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub text_styles: Vec<TextStyleInfo>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub symbols: Vec<SymbolInfo>,
     /// What the person wants this design work to keep to, in their words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brand_notes: Option<String>,
