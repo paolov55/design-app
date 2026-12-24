@@ -85,6 +85,11 @@ pub fn context_bar(
             };
             ui.label(RichText::new(hint).color(theme::DIM));
         }
+        if editor.tool == Tool::PaintBucket {
+            ui.color_edit_button_srgb(&mut editor.brush.blob)
+                .on_hover_text("Alt+click on the canvas picks a colour");
+            ui.separator();
+        }
         shape_settings(ui, editor);
         area_settings(ui, editor);
         brush_settings(ui, editor);
@@ -118,6 +123,7 @@ pub fn context_bar(
                 Tool::Pen => "Click for corners, drag for curves. Enter ends an open path.",
                 Tool::Curvature => "Click for curves, Alt+click for corners. Enter ends.",
                 Tool::Pencil => "Drag to draw freehand.",
+                Tool::PaintBucket => "Click an area to fill it. Alt+click picks a colour.",
                 Tool::Lasso => "Drag a loop round layers, or round points of a selected path.",
                 Tool::MagicWand => "Click to select everything of that colour.",
                 Tool::Smooth => "Drag along a path to smooth it.",

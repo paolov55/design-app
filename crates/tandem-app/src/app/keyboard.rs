@@ -404,6 +404,10 @@ impl TandemApp {
         if pressed(Key::Y) {
             self.editor.tool = Tool::MagicWand;
         }
+        // Before G, which ignores an extra Shift.
+        if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::G)) {
+            self.editor.tool = Tool::PaintBucket;
+        }
         // Before S, which ignores an extra Shift.
         if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::S)) {
             self.editor.tool = Tool::Scale;

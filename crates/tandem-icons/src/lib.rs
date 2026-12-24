@@ -121,6 +121,7 @@ icons! {
     Arc => "arc",
     Spiral => "spiral",
     Grid => "grid",
+    PaintBucket => "paint-bucket",
     Lasso => "lasso",
     MagicWand => "magic-wand",
     Smooth => "smooth",
