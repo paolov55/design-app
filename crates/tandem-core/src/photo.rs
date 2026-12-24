@@ -5,8 +5,10 @@
 use std::cell::RefCell;
 use std::sync::{Arc, Weak};
 
+use raster_tools::transform::render_framing;
 use raster_tools::{
-    EditStack, Filter, FormatView, Framing, Image, Op, Rect, Renderer, straighten_crop,
+    EditStack, Filter, FormatView, Framing, Image, MaskSpec, Op, Point, Rect, Renderer,
+    straighten_crop,
 };
 use tiny_skia::{IntSize, Pixmap};
 
@@ -20,7 +22,10 @@ const PICTURES: usize = 192 * 1024 * 1024;
 
 /// True when the image can be drawn straight from the asset.
 pub fn is_plain(props: &Props) -> bool {
-    props.edits.is_empty() && props.framing == Framing::default() && props.focus == [0.5, 0.5]
+    props.edits.is_empty()
+        && props.mask.is_none()
+        && props.framing == Framing::default()
+        && props.focus == [0.5, 0.5]
 }
 
 /// The crop that `framing` leaves of a `src_w` x `src_h` picture: all of it unless a
@@ -108,6 +113,7 @@ struct Key {
     width: u32,
     height: u32,
     edits: EditStack,
+    mask: Option<Arc<MaskSpec>>,
 }
 
 #[derive(Default)]
@@ -139,6 +145,42 @@ impl Cache {
         self.sources.push((weak, self.next, image.clone()));
         (self.next, image)
     }
+
+    /// `mask` rendered on the untouched picture, then cut and turned like it.
+    fn framed_mask(
+        &mut self,
+        source_id: u64,
+        source: &Arc<Image>,
+        mask: &MaskSpec,
+        framing: &Framing,
+        (width, height): (u32, u32),
+    ) -> Vec<u8> {
+        let crop = framing.crop_or_full(source.width, source.height);
+        let needed = (width as f32 / crop.w.max(1.0)).max(height as f32 / crop.h.max(1.0));
+        // The same halving steps as the picture, so both share the reduced copy.
+        let mut scale = 1.0f32;
+        while scale * 0.5 >= needed && scale > 1.0 / 32.0 {
+            scale *= 0.5;
+        }
+        let reference = self
+            .renderer
+            .render(source_id, source, &EditStack::default(), scale);
+        let coverage = mask.render(&reference, scale);
+        let white = Image {
+            width: coverage.width,
+            height: coverage.height,
+            data: coverage
+                .data
+                .iter()
+                .flat_map(|&a| [255, 255, 255, a])
+                .collect(),
+        };
+        render_framing(&white, framing, scale, width, height)
+            .data
+            .chunks_exact(4)
+            .map(|p| p[3])
+            .collect()
+    }
 }
 
 /// The straight-alpha pixels of an asset, for tools that look at the picture.
@@ -146,10 +188,9 @@ pub fn source(asset: &Arc<Asset>) -> Arc<Image> {
     CACHE.with_borrow_mut(|c| c.source(asset).1)
 }
 
-/// What an image layer shows in a box that covers `width` x `height` pixels on the
-/// target. Rendered no larger than that (nor than the source), so previews are cheap
-/// and exports are full size.
-pub fn picture(asset: &Arc<Asset>, props: &Props, width: f32, height: f32) -> Option<Arc<Pixmap>> {
+/// The crop a `width` x `height` box shows and the pixels it is worth rendering at:
+/// no more than the box has on the target, nor than the source can give.
+fn sized(asset: &Asset, props: &Props, width: f32, height: f32) -> Option<(Framing, u32, u32)> {
     if !(width > 0.0 && height > 0.0) {
         return None;
     }
@@ -165,10 +206,42 @@ pub fn picture(asset: &Arc<Asset>, props: &Props, width: f32, height: f32) -> Op
         .min(crop.h / height)
         .min(MAX_SIDE / width.max(height))
         .min(1.0);
-    let (w, h) = (
+    Some((
+        framing,
         (width * k).round().max(1.0) as u32,
         (height * k).round().max(1.0) as u32,
-    );
+    ))
+}
+
+/// Where the point `(u, v)` of a layer's box (0..1 across and down) lies in the
+/// picture, in its pixels. `aspect` is the box's width over its height.
+pub fn source_point(asset: &Asset, props: &Props, aspect: f32, u: f32, v: f32) -> Point {
+    let (w, h) = (asset.width(), asset.height());
+    shown(w, h, &props.framing, props.focus, aspect).output_to_source(u, v, w, h)
+}
+
+/// How much of each pixel of a layer's box a mask made on the picture lets through,
+/// as `(width, height, values)`, for drawing a selection over the layer.
+pub fn mask_view(
+    asset: &Arc<Asset>,
+    props: &Props,
+    mask: &MaskSpec,
+    width: f32,
+    height: f32,
+) -> Option<(u32, u32, Vec<u8>)> {
+    let (framing, w, h) = sized(asset, props, width, height)?;
+    CACHE.with_borrow_mut(|cache| {
+        let (source_id, source) = cache.source(asset);
+        let alpha = cache.framed_mask(source_id, &source, mask, &framing, (w, h));
+        Some((w, h, alpha))
+    })
+}
+
+/// What an image layer shows in a box that covers `width` x `height` pixels on the
+/// target. Rendered no larger than that (nor than the source), so previews are cheap
+/// and exports are full size.
+pub fn picture(asset: &Arc<Asset>, props: &Props, width: f32, height: f32) -> Option<Arc<Pixmap>> {
+    let (framing, w, h) = sized(asset, props, width, height)?;
     CACHE.with_borrow_mut(|cache| {
         let (source_id, source) = cache.source(asset);
         let key = Key {
@@ -177,6 +250,7 @@ pub fn picture(asset: &Arc<Asset>, props: &Props, width: f32, height: f32) -> Op
             width: w,
             height: h,
             edits: props.edits.clone(),
+            mask: props.mask.clone(),
         };
         if let Some(i) = cache.pictures.iter().position(|(k, _)| *k == key) {
             let entry = cache.pictures.remove(i);
@@ -197,6 +271,13 @@ pub fn picture(asset: &Arc<Asset>, props: &Props, width: f32, height: f32) -> Op
                 local_scale: 1.0,
             },
         );
+        let mut image = image;
+        if let Some(mask) = &props.mask {
+            let alpha = cache.framed_mask(source_id, &source, mask, &framing, (w, h));
+            for (pixel, a) in image.data.chunks_exact_mut(4).zip(alpha) {
+                pixel[3] = ((u32::from(pixel[3]) * u32::from(a) + 127) / 255) as u8;
+            }
+        }
         let pixmap = Arc::new(Pixmap::from_vec(
             image.to_premultiplied(),
             IntSize::from_wh(w, h)?,

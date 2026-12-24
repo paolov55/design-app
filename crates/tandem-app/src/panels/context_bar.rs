@@ -5,6 +5,7 @@ use tandem_core::{FillStyle, LayerKind, Scope, Value};
 
 use crate::editor::{Editor, Tool};
 use crate::icons::{Icon, Icons};
+use crate::image_edits::AreaShape;
 use crate::theme;
 
 use super::inspector::shown_again;
@@ -63,6 +64,7 @@ pub fn context_bar(
         ui.separator();
 
         shape_settings(ui, editor);
+        area_settings(ui, editor);
 
         // The most used properties of the selection.
         let format = editor.active;
@@ -86,6 +88,7 @@ pub fn context_bar(
                 Tool::Polygon => "Drag to draw a polygon. Shift keeps it even.",
                 Tool::Star => "Drag to draw a star. Shift keeps it even.",
                 Tool::Crop => "Drag over a picture to keep only that part.",
+                Tool::Area => "Drag on a picture to select part of it.",
                 Tool::Knife => "Drag across a shape to cut it. Shift for a straight cut.",
                 Tool::Eyedropper => {
                     "Select what to paint, then click a colour. Alt+click takes the whole style."
@@ -127,6 +130,30 @@ pub fn context_bar(
             editor.set_selected(Value::Opacity(opacity / 100.0));
         }
     });
+}
+
+/// What the selection tool draws.
+fn area_settings(ui: &mut egui::Ui, editor: &mut Editor) {
+    if editor.tool != Tool::Area {
+        return;
+    }
+    for (shape, label) in [
+        (AreaShape::Rectangle, "Rectangle"),
+        (AreaShape::Ellipse, "Ellipse"),
+        (AreaShape::Lasso, "Lasso"),
+        (AreaShape::Wand, "Magic wand"),
+    ] {
+        ui.selectable_value(&mut editor.area_shape, shape, label);
+    }
+    if editor.area_shape == AreaShape::Wand {
+        ui.add(
+            egui::DragValue::new(&mut editor.tolerance)
+                .range(0..=255)
+                .prefix("Tolerance  "),
+        );
+    }
+    ui.label(RichText::new("Shift adds, Alt removes").color(theme::DIM));
+    ui.separator();
 }
 
 /// What the polygon and star tools will draw.

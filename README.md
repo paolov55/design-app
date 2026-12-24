@@ -46,6 +46,11 @@ The **Filter** menu blurs, sharpens, adds noise and more. Each filter stays in t
 list, where its settings and strength can be changed or switched off later. Layers have all
 of Photoshop's blend modes.
 
+The selection tool (**W**) picks part of a picture with a rectangle, ellipse, lasso or magic
+wand. Adjustments and filters then apply only there, or the rest can be masked away. **Fade
+bottom** and **Fade top** make a picture fade out behind text. Masks stick to the picture, so
+they cover the same things in every format.
+
 ## AI assistant
 
 **Ask AI** (top right) opens the assistant.

@@ -1,6 +1,8 @@
 //! Layer properties that are shared by every format unless a format overrides them.
 
-use raster_tools::{BlendMode, EditStack, Framing};
+use raster_tools::{BlendMode, EditStack, Framing, MaskSpec};
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 use vector_tools::Path;
 use vector_tools::effects::Warp;
@@ -253,6 +255,9 @@ properties! {
     #[cfg_attr(feature = "schema", schemars(with = "serde_json::Value"))]
     Framing => framing: Framing,
     Focus => focus: [f32; 2],
+    // A layer mask over the picture, in the picture's own pixels.
+    #[cfg_attr(feature = "schema", schemars(with = "serde_json::Value"))]
+    Mask => mask: Option<Arc<MaskSpec>>,
     Line => line: LineStyle,
     FillStyle => fill_style: FillStyle,
     OnPath => on_path: OnPath,
@@ -299,6 +304,7 @@ impl Default for Props {
             edits: EditStack::default(),
             framing: Framing::default(),
             focus: [0.5, 0.5],
+            mask: None,
             line: LineStyle::default(),
             fill_style: FillStyle::Solid,
             on_path: OnPath::default(),
