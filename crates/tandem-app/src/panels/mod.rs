@@ -107,6 +107,8 @@ pub enum Action {
     Blend,
     Trace(Trace),
     Join,
+    /// The Align buttons: picked path points, or else the selected layers.
+    Align(crate::editor::Align),
     CutPoints,
     Repeat(Pattern),
     /// Picks a picture file to fill the selection with, tiled.

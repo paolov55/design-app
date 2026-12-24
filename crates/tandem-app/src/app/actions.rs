@@ -94,6 +94,11 @@ impl TandemApp {
             Action::Blend => self.editor.blend_selected(),
             Action::Trace(trace) => self.editor.trace_selected(trace),
             Action::Join => self.editor.join_selected(),
+            Action::Align(how) => {
+                if !self.canvas.align_points(&mut self.editor, how) {
+                    self.editor.align(how);
+                }
+            }
             Action::CutPoints => self.canvas.cut_points(&mut self.editor),
             Action::Repeat(pattern) => self.editor.repeat_selected(pattern),
             Action::TextOnPath => self.editor.put_text_on_path(),

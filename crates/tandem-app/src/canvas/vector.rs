@@ -843,6 +843,36 @@ mod tests {
     }
 
     #[test]
+    fn the_align_buttons_line_up_picked_points() {
+        let mut w = Window::new(Tool::Pen);
+        for (x, y) in [(200.0, 200.0), (600.0, 300.0), (400.0, 600.0)] {
+            w.click(x, y);
+        }
+        w.click(200.0, 200.0);
+        w.editor.commit();
+        w.editor.tool = Tool::Node;
+        w.click(200.0, 200.0);
+        assert!(
+            !w.canvas
+                .align_points(&mut w.editor, crate::editor::Align::Top)
+        );
+        let second = tandem_core::vector_tools::edit::AnchorRef {
+            subpath: 0,
+            anchor: 1,
+        };
+        w.canvas.vector.anchors.push(second);
+        assert!(
+            w.canvas
+                .align_points(&mut w.editor, crate::editor::Align::Top)
+        );
+        let path = w.path();
+        let at = |i: usize| path.subpaths[0].anchors[i].pos;
+        assert!((at(0).y - at(1).y).abs() < 0.5, "{:?} {:?}", at(0), at(1));
+        assert!((at(0).y - 200.0).abs() < 2.0 && (at(1).x - 600.0).abs() < 2.0);
+        assert!((at(2).y - 600.0).abs() < 2.0);
+    }
+
+    #[test]
     fn cutting_at_a_picked_point_opens_the_path() {
         let mut w = Window::new(Tool::Pen);
         for (x, y) in [(200.0, 200.0), (600.0, 200.0), (600.0, 600.0)] {

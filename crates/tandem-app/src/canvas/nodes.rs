@@ -9,7 +9,7 @@ use tandem_core::vector_tools::pen::snap_45;
 use tandem_core::vector_tools::{Anchor, AnchorKind, Path, Point, Rect as PathRect, Vec2};
 use tandem_core::{Command, Document, FormatId, LayerId, LayerKind};
 
-use crate::editor::{Editor, Tool};
+use crate::editor::{Align, Editor, Tool};
 
 use super::vector::Gesture;
 use super::*;
@@ -283,6 +283,39 @@ impl Canvas {
         self.vector.anchors.clear();
         Self::store(editor, id, path);
         editor.say("Cut. Drag a point to pull the ends apart.");
+    }
+
+    /// With several points picked, the Align buttons line those up with each
+    /// other instead of moving the layer. False when there are no such points.
+    pub(crate) fn align_points(&mut self, editor: &mut Editor, how: Align) -> bool {
+        if editor.tool != Tool::Node || self.vector.anchors.len() < 2 {
+            return false;
+        }
+        let Some((id, mut path)) = self.edited(editor, editor.active) else {
+            return false;
+        };
+        let picked: Vec<(AnchorRef, Point)> = (self.vector.anchors.iter())
+            .filter_map(|&r| Some((r, path.anchor(r.subpath, r.anchor).ok()?.pos)))
+            .collect();
+        let range = |of: fn(Point) -> f64| {
+            let values = picked.iter().map(|p| of(p.1));
+            let start = (f64::INFINITY, f64::NEG_INFINITY);
+            values.fold(start, |(low, high), v| (low.min(v), high.max(v)))
+        };
+        let ((left, right), (top, bottom)) = (range(|p| p.x), range(|p| p.y));
+        for &(r, at) in &picked {
+            let to = match how {
+                Align::Left => Point::new(left, at.y),
+                Align::HCenter => Point::new((left + right) / 2.0, at.y),
+                Align::Right => Point::new(right, at.y),
+                Align::Top => Point::new(at.x, top),
+                Align::VCenter => Point::new(at.x, (top + bottom) / 2.0),
+                Align::Bottom => Point::new(at.x, bottom),
+            };
+            edit::move_anchors(&mut path, &[r], to - at);
+        }
+        Self::store(editor, id, path);
+        true
     }
 
     pub(super) fn nudge_anchors(&mut self, editor: &mut Editor, dx: f64, dy: f64) {
