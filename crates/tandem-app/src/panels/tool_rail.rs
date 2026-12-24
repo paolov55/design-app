@@ -96,7 +96,15 @@ const SLOTS: &[&[Entry]] = &[
         entry(Tool::Heal, Icon::Heal, "Healing", "J"),
     ],
     &[],
-    &[entry(Tool::Gradient, Icon::Gradient, "Gradient", "G")],
+    &[
+        entry(Tool::Gradient, Icon::Gradient, "Gradient", "G"),
+        entry(
+            Tool::PaintBucket,
+            Icon::PaintBucket,
+            "Paint bucket",
+            "Shift+G",
+        ),
+    ],
     &[
         entry(Tool::Eyedropper, Icon::Eyedropper, "Eyedropper", "I"),
         entry(Tool::Measure, Icon::Measure, "Measure", "Shift+I"),
@@ -307,6 +315,6 @@ mod tests {
         for (at, tool) in listed.iter().enumerate() {
             assert!(!listed[at + 1..].contains(tool), "{tool:?}");
         }
-        assert_eq!(listed.len(), 39);
+        assert_eq!(listed.len(), 40);
     }
 }

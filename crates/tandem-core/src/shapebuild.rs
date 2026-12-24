@@ -490,6 +490,101 @@ impl Document {
         }
         Ok(made)
     }
+
+    /// The Live Paint bucket: fills the area under `point` (pixels of
+    /// `format`) that the outlines of these shapes bound. An area that is a
+    /// whole shape recolours it; any other becomes a new shape, in every
+    /// format. Returns the new layer, if one was made.
+    pub fn paint_region(
+        &mut self,
+        ids: &[LayerId],
+        format: FormatId,
+        point: (f32, f32),
+        color: Rgba,
+    ) -> Result<Option<LayerId>> {
+        // One shape is enough to paint, unlike Shape Builder.
+        let mut inputs = Vec::new();
+        for layer in self.layers.iter().filter(|l| ids.contains(&l.id)) {
+            if layer.locked {
+                return Err(format!("{} is locked.", layer.name));
+            }
+            if matches!(layer.kind, LayerKind::Text | LayerKind::Image) {
+                return Err("The paint bucket works on shapes and paths.".into());
+            }
+            inputs.push(layer.id);
+        }
+        let at = Point::new(f64::from(point.0), f64::from(point.1));
+        let shown = self.shown_shapes(&inputs, format);
+        let cover = shown.cover(at);
+        let Some(&top) = cover.last() else {
+            return Err("Click inside a shape.".into());
+        };
+        let region = boolean::split_areas(&shown.area(&cover)?)
+            .map_err(failed)?
+            .into_iter()
+            .find(|piece| piece.contains(at))
+            .ok_or("Click inside a shape.")?;
+
+        let whole = cover.iter().rev().copied().find(|&i| {
+            shown.shapes[i].as_ref().is_some_and(|shape| {
+                let all = shape.area().abs();
+                (all - region.area().abs()).abs() <= all * 0.005
+            })
+        });
+        if let Some(i) = whole {
+            let layer = self.layer_mut(inputs[i]).ok_or("The layer disappeared")?;
+            layer.shared.fill = color;
+            layer.shared.fill_style = FillStyle::Solid;
+            for p in layer.placements.values_mut() {
+                p.overrides.clear(Prop::Fill);
+                p.overrides.clear(Prop::FillStyle);
+            }
+            return Ok(None);
+        }
+
+        // Over the fills it lies on, or under bare outlines so they still show.
+        let filled = cover.iter().rev().copied().find(|&i| {
+            self.layer(inputs[i]).is_some_and(|l| {
+                let props = l.props(format);
+                props.fill[3] > 0 || props.fill_style != FillStyle::Solid
+            })
+        });
+        let index = match filled {
+            Some(i) => self.layer_index(inputs[i]).map(|at| at + 1),
+            None => cover.first().and_then(|&i| self.layer_index(inputs[i])),
+        }
+        .unwrap_or(self.layers.len());
+
+        let formats: Vec<FormatId> = self.formats.iter().map(|f| f.id).collect();
+        let mut areas = Vec::new();
+        for &f in &formats {
+            let area = if f == format {
+                region.clone()
+            } else {
+                self.shown_shapes(&inputs, f).area(&cover)?
+            };
+            areas.push((f, split(&area)));
+        }
+        let style = inputs[top];
+        let name = self
+            .layer(style)
+            .ok_or("The layer disappeared")?
+            .name
+            .clone();
+        let new = self.copy_layer(style, format!("{name} paint"), index, format, Scope::All)?;
+        self.convert_to_path(new)?;
+        let layer = self.layer_mut(new).ok_or("The layer disappeared")?;
+        layer.shared = Props {
+            fill: color,
+            ..Props::default()
+        };
+        for p in layer.placements.values_mut() {
+            p.overrides = Default::default();
+            p.rotation = 0.0;
+        }
+        self.apply_shapes(new, format, Scope::All, areas)?;
+        Ok(Some(new))
+    }
 }
 
 #[cfg(test)]
@@ -528,6 +623,31 @@ mod tests {
             path.bounds().unwrap().width()
         };
         width(a) / width(b)
+    }
+
+    #[test]
+    fn the_bucket_fills_the_overlap_alone_in_every_format() {
+        let (mut doc, feed, story, red, blue) = squares();
+        let green = [0, 255, 0, 255];
+        let made = doc.paint_region(&[red, blue], feed, (420.0, 450.0), green);
+        let made = made.unwrap().unwrap();
+        assert_eq!(doc.layers.len(), 3);
+        assert_eq!(doc.layers[2].id, made);
+        assert_eq!(doc.layer(made).unwrap().props(story).fill, green);
+        assert!(holds(&doc, made, feed, 420.0, 450.0));
+        assert!(!holds(&doc, made, feed, 250.0, 450.0));
+        assert!(widths(&doc, story, made, red) < 0.6);
+    }
+
+    #[test]
+    fn the_bucket_recolours_a_whole_shape() {
+        let (mut doc, feed, _, red, _) = squares();
+        let green = [0, 255, 0, 255];
+        let made = doc.paint_region(&[red], feed, (250.0, 450.0), green);
+        assert!(made.unwrap().is_none());
+        assert_eq!(doc.layers.len(), 2);
+        assert_eq!(doc.layer(red).unwrap().props(feed).fill, green);
+        assert!(doc.paint_region(&[red], feed, (10.0, 10.0), green).is_err());
     }
 
     #[test]
