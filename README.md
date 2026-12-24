@@ -56,6 +56,12 @@ wand. Adjustments and filters then apply only there, or the rest can be masked a
 bottom** and **Fade top** make a picture fade out behind text. Masks stick to the picture, so
 they cover the same things in every format.
 
+Paint on a picture with the **brush** (**B**) or **eraser** (**E**), copy one part over another
+with the **clone stamp** (**S**, Alt+click what to copy), or repair it with the **healing** tools
+(**J**): spot healing, healing, smudge and red eye. **[** and **]** change the brush size.
+**Content-aware fill** removes what is selected. Strokes are edits like any other, so the
+picture stays untouched and they appear in every format.
+
 ## AI assistant
 
 **Ask AI** (top right) opens the assistant.
