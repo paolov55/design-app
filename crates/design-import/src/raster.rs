@@ -236,6 +236,7 @@ pub(crate) fn import(
         mask: None,
         clip: None,
         preview: None,
+        style: None,
         kind: LayerKind::Image(raster),
     };
     Ok(ImportedDocument {
