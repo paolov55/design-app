@@ -51,7 +51,7 @@ const SECTIONS: &[Section] = &[
             ("A sum in a number field", "1080/2, 90+15*3"),
             ("1 to 9, 0", "Opacity 10% to 100%"),
             ("X or Shift+X", "Swap fill and line colours"),
-            ("Ctrl+L, Ctrl+M", "Levels, curves"),
+            ("Ctrl+L, Ctrl+M, Ctrl+U", "Levels, curves, hue"),
             ("Right click", "Commands for what is under the pointer"),
         ],
     ),

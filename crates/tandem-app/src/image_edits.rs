@@ -875,6 +875,7 @@ mod tests {
         // Every adjustment the menus offer can be added.
         for tool in [
             "levels",
+            "hue_saturation",
             "color_balance",
             "photo_filter",
             "channel_mixer",
