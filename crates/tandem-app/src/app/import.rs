@@ -26,6 +26,8 @@ pub(super) fn can_import(path: &Path) -> bool {
 
 pub(super) enum Imported {
     Design(Opened),
+    /// Several files that became the formats of one design.
+    Together(Opened, usize),
     Picture(Flattened),
     /// Layers to add to the design that is open.
     Pasted(Opened),
@@ -49,6 +51,16 @@ impl TandemApp {
     pub(super) fn import_design(&mut self, ctx: &egui::Context, path: PathBuf) {
         self.start_import(ctx, path, None, |path, text| {
             tandem_import::open(path, text).map(Imported::Design)
+        });
+    }
+
+    /// Opens files as one new design with a format for each.
+    pub(super) fn import_together(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
+        let count = paths.len();
+        let file = format!("{count} files");
+        self.read_in_background(ctx, file, None, move |text| {
+            tandem_import::open_together(&paths, text)
+                .map(|opened| Imported::Together(opened, count))
         });
     }
 
@@ -122,6 +134,16 @@ impl TandemApp {
                     .map(|s| s.to_string_lossy().into_owned());
                 self.canvas.reset();
                 self.check_fonts();
+                without_font_notes(opened.notes)
+            }
+            Ok(Imported::Together(opened, count)) => {
+                self.canvas.finish_text_editing(&mut self.editor);
+                self.editor.replace_document(opened.document, None);
+                self.canvas.reset();
+                self.check_fonts();
+                self.editor.say(format!(
+                    "Opened {count} files as one design. Layers they share change together."
+                ));
                 without_font_notes(opened.notes)
             }
             Ok(Imported::Pasted(opened)) => {

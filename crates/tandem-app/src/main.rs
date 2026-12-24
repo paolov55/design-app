@@ -20,6 +20,7 @@ use tandem_core::{TextEngine, io};
 
 const USAGE: &str = "Usage:
   tandem [design.tandem | .psd | .svg | …]  open the editor
+  tandem feed.svg story.svg …              one design with a format for each file
   tandem --sample                          open the editor with the example design
   tandem --export FOLDER design.tandem     write one PNG per format, without a window
   tandem mcp-stdio [--port N]              for AI assistants: connect to the open editor";
@@ -50,9 +51,10 @@ fn main() -> ExitCode {
             println!("{USAGE}");
             ExitCode::SUCCESS
         }
-        ["--sample"] => window(None, true),
-        [file] if !file.starts_with('-') => window(Some(PathBuf::from(file)), false),
-        [] => window(None, false),
+        ["--sample"] => window(Vec::new(), true),
+        files if files.iter().all(|f| !f.starts_with('-')) => {
+            window(files.iter().map(PathBuf::from).collect(), false)
+        }
         _ => {
             eprintln!("{USAGE}");
             ExitCode::FAILURE
@@ -73,7 +75,7 @@ fn export(folder: PathBuf, file: PathBuf) -> Result<(), String> {
     Ok(())
 }
 
-fn window(open: Option<PathBuf>, sample: bool) -> ExitCode {
+fn window(open: Vec<PathBuf>, sample: bool) -> ExitCode {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Tandem")
         .with_app_id("tandem")

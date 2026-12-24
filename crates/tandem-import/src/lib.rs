@@ -12,7 +12,7 @@ mod shapes;
 mod styles;
 mod text;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use design_import::{ImportOptions, ImportedDocument, import_bytes, import_path};
 use tandem_core::{Document, TextEngine};
@@ -51,12 +51,16 @@ impl Notes {
 
     fn from_import(doc: &ImportedDocument) -> Notes {
         let mut notes = Notes::default();
+        notes.add_warnings(doc);
+        notes
+    }
+
+    fn add_warnings(&mut self, doc: &ImportedDocument) {
         for warning in &doc.warnings {
             let layer = warning.layer_path.as_deref().unwrap_or_default();
             let layer = layer.rsplit('/').next().unwrap_or_default();
-            notes.add(&warning.message, layer);
+            self.add(&warning.message, layer);
         }
-        notes
     }
 }
 
@@ -96,21 +100,54 @@ pub fn open_bytes(data: &[u8], name: &str, text: &mut TextEngine) -> Result<Open
     convert_document(&doc, name, text)
 }
 
+/// Reads several files into one document with a format for each, such as the
+/// feed and story versions of a card saved on their own. Layers they have in
+/// common are shared, as between artboards. Formats follow the file names.
+pub fn open_together(paths: &[PathBuf], text: &mut TextEngine) -> Result<Opened, String> {
+    let mut paths: Vec<&PathBuf> = paths.iter().collect();
+    paths.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+    let files = paths
+        .into_iter()
+        .map(|path| read(path).map_err(|error| format!("{}: {error}", path.display())))
+        .collect::<Result<Vec<_>, _>>()?;
+    let files: Vec<_> = files.iter().map(|(doc, name)| (doc, &**name)).collect();
+    convert_documents(&files, text)
+}
+
 /// Turns an already imported file into a document.
 pub fn convert_document(
     doc: &ImportedDocument,
     name: &str,
     text: &mut TextEngine,
 ) -> Result<Opened, String> {
+    convert_documents(&[(doc, name)], text)
+}
+
+/// Turns already imported files, each with its name, into one document.
+pub fn convert_documents(
+    files: &[(&ImportedDocument, &str)],
+    text: &mut TextEngine,
+) -> Result<Opened, String> {
     let mut read = |keep_clips| {
-        let mut notes = Notes::from_import(doc);
-        let mut converter = convert::Converter {
-            background: Vec::new(),
-            text: &mut *text,
-            notes: &mut notes,
-            keep_clips,
-        };
-        (convert::boards(doc, name, &mut converter), notes)
+        let mut notes = Notes::default();
+        let mut boards: Vec<convert::Board> = Vec::new();
+        for (doc, name) in files {
+            notes.add_warnings(doc);
+            let mut converter = convert::Converter {
+                background: Vec::new(),
+                text: &mut *text,
+                notes: &mut notes,
+                keep_clips,
+            };
+            for mut board in convert::boards(doc, name, &mut converter) {
+                // Two files of one size would otherwise look the same.
+                if files.len() > 1 {
+                    board.name = unused_name(&boards, board.name, name);
+                }
+                boards.push(board);
+            }
+        }
+        (boards, notes)
     };
     let (mut boards, mut notes) = read(true);
     // Artboards that stack their clipping masks differently cannot share them.
@@ -121,6 +158,19 @@ pub fn convert_document(
         document: build::document(boards)?,
         notes: notes.0,
     })
+}
+
+/// `wanted` if no board has it yet, otherwise the file's name, numbered if that
+/// is taken too.
+fn unused_name(boards: &[convert::Board], wanted: String, file: &str) -> String {
+    let free = |name: &str| !boards.iter().any(|b| b.name.eq_ignore_ascii_case(name));
+    if free(&wanted) {
+        return wanted;
+    }
+    std::iter::once(file.to_string())
+        .chain((2..).map(|i| format!("{file} {i}")))
+        .find(|name| free(name))
+        .unwrap_or(wanted)
 }
 
 /// Reads a file into one picture.

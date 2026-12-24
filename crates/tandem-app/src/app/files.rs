@@ -82,6 +82,19 @@ impl TandemApp {
         }
     }
 
+    /// One file opens as it is. Several design files become one design with a
+    /// format for each.
+    fn open_paths(&mut self, ctx: &egui::Context, mut paths: Vec<PathBuf>) {
+        if paths.len() > 1 && paths.iter().all(|p| can_import(p)) {
+            self.import_together(ctx, paths);
+        } else if paths.len() > 1 {
+            self.editor
+                .say("A Tandem design opens on its own. Pick one, or only other files.");
+        } else if let Some(path) = paths.pop() {
+            self.open_path(ctx, &path);
+        }
+    }
+
     pub(super) fn open_path(&mut self, ctx: &egui::Context, path: &Path) {
         if can_import(path) {
             self.import_design(ctx, path.to_path_buf());
@@ -113,11 +126,12 @@ impl TandemApp {
                 }
             }
             Leaving::Open => {
-                if let Some(path) = self.open_dialog().pick_file() {
-                    self.open_path(ctx, &path);
+                if let Some(paths) = self.open_dialog().pick_files() {
+                    self.open_paths(ctx, paths);
                 }
             }
             Leaving::OpenPath(path) => self.open_path(ctx, &path),
+            Leaving::OpenTogether(paths) => self.import_together(ctx, paths),
             Leaving::Quit => {
                 self.quitting = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -190,8 +204,13 @@ impl TandemApp {
 
     /// Designs the system asks us to open, such as a double-click in Finder.
     pub(super) fn system_opened_files(&mut self, ctx: &egui::Context) {
+        let mut paths = tandem_macos_open::take_opened_files();
+        if paths.len() > 1 && paths.iter().all(|p| can_import(p)) {
+            self.request_leave(ctx, Leaving::OpenTogether(paths));
+            return;
+        }
         // One design is open at a time, so the last of several wins.
-        let Some(path) = tandem_macos_open::take_opened_files().pop() else {
+        let Some(path) = paths.pop() else {
             return;
         };
         // A path typed on the command line can arrive both ways.
@@ -203,6 +222,18 @@ impl TandemApp {
 
     pub(super) fn dropped_files(&mut self, ctx: &egui::Context, pointer: Option<egui::Pos2>) {
         let files = ctx.input(|i| i.raw.dropped_files.clone());
+        let at = pointer.and_then(|p| self.canvas.drop_target(&self.editor.doc, p));
+        // Several designs dropped at once become the formats of one.
+        let paths: Vec<PathBuf> = files.iter().map(|f| f.path().to_path_buf()).collect();
+        let opens = |path: &PathBuf| {
+            let extension = extension(path);
+            matches!(extension.as_str(), "psd" | "psb")
+                || (at.is_none() && can_import(path) && !IMAGE_TYPES.contains(&extension.as_str()))
+        };
+        if paths.len() > 1 && paths.iter().all(opens) {
+            self.request_leave(ctx, Leaving::OpenTogether(paths));
+            return;
+        }
         for file in files {
             let path = file.path().to_path_buf();
             let extension = extension(&path);
