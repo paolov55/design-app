@@ -63,6 +63,8 @@ pub enum Action {
     /// The format being worked on, onto the clipboard as a picture.
     CopyPicture,
     Paste,
+    /// Whatever is on the system clipboard, asked for from a menu.
+    PasteClipboard,
     PasteInPlace,
     Duplicate,
     Delete,

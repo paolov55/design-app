@@ -1206,6 +1206,39 @@ impl Editor {
         }]);
     }
 
+    /// Adds the layers of another design to the active format, centred, at
+    /// their own size where that fits. Other formats get their own layout.
+    pub fn paste_design(&mut self, design: &Document) {
+        let (Some(into), Some(from)) = (
+            self.doc.format(self.active).cloned(),
+            design.formats.first(),
+        ) else {
+            return;
+        };
+        let ids: Vec<_> = design.layers.iter().map(|l| l.id).collect();
+        let mut clip = design.copy(&ids);
+        let ((fw, fh), (w, h)) = (into.size(), from.size());
+        let k = (fw / w).min(fh / h).min(1.0);
+        let (dx, dy) = ((fw - w * k) / 2.0, (fh - h * k) / 2.0);
+        for layer in &mut clip.layers {
+            let Some(mut placed) = layer.placements.remove(&from.id) else {
+                continue;
+            };
+            let r = placed.rect;
+            placed.rect = Rect::new(r.x * k + dx, r.y * k + dy, r.w * k, r.h * k);
+            placed.scale *= k;
+            placed.custom = false;
+            layer.placements.clear();
+            layer.placements.insert(into.id, placed);
+            layer.home = into.id;
+        }
+        clip.formats = vec![into];
+        self.selection = self.run_step([Command::Paste {
+            clip: Box::new(clip),
+            offset: 0.0,
+        }]);
+    }
+
     pub fn duplicate(&mut self) {
         if self.selection.is_empty() {
             return;
@@ -1586,6 +1619,32 @@ fn path_hit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pasted_design_lands_centred_in_the_active_format() {
+        let mut design = Document::new_social();
+        design.formats.truncate(1);
+        design.formats[0].id = 900;
+        (design.formats[0].width, design.formats[0].height) = (200, 100);
+        let mut from = Editor::new(design, TextEngine::bundled_only());
+        let rect = Rect::new(20.0, 20.0, 40.0, 40.0);
+        from.add_layer(LayerKind::Rect, rect, Props::default());
+
+        let mut e = editor();
+        e.paste_design(&from.doc);
+        let [id] = e.selection[..] else {
+            panic!("one layer pasted");
+        };
+        let layer = e.doc.layer(id).unwrap();
+        let (w, h) = e.doc.format(e.active).unwrap().size();
+        let placed = layer.placements[&e.active].rect;
+        assert_eq!(
+            (placed.x, placed.y),
+            ((w - 200.0) / 2.0 + 20.0, (h - 100.0) / 2.0 + 20.0)
+        );
+        // Every format has it.
+        assert_eq!(layer.placements.len(), e.doc.formats.len());
+    }
 
     fn editor() -> Editor {
         Editor::new(Document::new_social(), TextEngine::bundled_only())
