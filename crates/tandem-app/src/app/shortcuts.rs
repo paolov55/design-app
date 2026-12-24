@@ -35,6 +35,7 @@ const SECTIONS: &[Section] = &[
             ("Shift+I", "Measure"),
             ("Shift+K", "Scissors"),
             ("Shift+R", "Rotate about a centre"),
+            ("Arrows while drawing", "Sides, rows, columns, turns"),
             ("Shift+`", "Curvature"),
             ("H or Space, Z", "Pan, Zoom"),
             ("Hold Ctrl", "Move layers, from most tools"),
