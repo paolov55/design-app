@@ -399,7 +399,10 @@ fn looks_like(a: &di::TextStyle, b: &di::TextStyle) -> bool {
 
 /// How far a line of one style moves the pen.
 fn advance(engine: &mut TextEngine, text: &di::Text) -> f64 {
-    let style = &text.runs[0].style;
+    // A stretch of no characters has no style, and moves nothing.
+    let Some(style) = text.runs.first().map(|r| &r.style) else {
+        return 0.0;
+    };
     let size = style.size as f32;
     let props = Props {
         text: text.content.clone(),

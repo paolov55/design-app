@@ -371,9 +371,46 @@ fn liquify_pushes_the_picture_the_way_the_brush_moves() {
     });
     let mut stroke = Stroke::new(Brush::default(), [(24.0, 20.0), (40.0, 20.0)]);
     stroke.brush.size = 24.0;
-    let out = Retouch::Liquify { stroke }.apply(&picture, &picture, 1.0);
+    let mode = LiquifyMode::Push;
+    let out = Retouch::Liquify { stroke, mode }.apply(&picture, &picture, 1.0);
     // The dark side has been dragged over the edge, along the stroke only.
     assert!(out.pixel(33, 20)[0] < 128, "{}", out.pixel(33, 20)[0]);
     assert_eq!(out.pixel(33, 2), picture.pixel(33, 2));
     assert_eq!(out.pixel(5, 20), picture.pixel(5, 20));
+}
+
+#[test]
+fn liquify_swells_draws_in_and_turns_under_one_click() {
+    // A light square in the middle of a dark picture.
+    let mut picture = Image::new(60, 60);
+    picture.for_each_pixel(|x, y, p| {
+        let v = if (22..38).contains(&x) && (22..38).contains(&y) {
+            255
+        } else {
+            0
+        };
+        p.copy_from_slice(&[v, v, v, 255]);
+    });
+    let light = |mode| {
+        let mut stroke = Stroke::new(Brush::default(), [(30.0, 30.0)]);
+        stroke.brush.size = 40.0;
+        let out = Retouch::Liquify { stroke, mode }.apply(&picture, &picture, 1.0);
+        let count = (0..60)
+            .flat_map(|x| (0..60).map(move |y| (x, y)))
+            .filter(|&(x, y)| out.pixel(x, y)[0] > 127)
+            .count();
+        (count, out)
+    };
+    let square = 16 * 16;
+    assert!(light(LiquifyMode::Bloat).0 > square);
+    assert!(light(LiquifyMode::Pucker).0 < square);
+    assert_eq!(
+        light(LiquifyMode::Push).1.pixel(38, 30),
+        picture.pixel(38, 30)
+    );
+    let (right, left) = (
+        light(LiquifyMode::TwirlRight).1,
+        light(LiquifyMode::TwirlLeft).1,
+    );
+    assert_ne!(right.pixel(37, 23), left.pixel(37, 23));
 }
