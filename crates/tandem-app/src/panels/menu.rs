@@ -490,7 +490,7 @@ mod tests {
                     ..RawInput::default()
                 };
                 let mut output = ctx.run_ui(input, |ui| {
-                    menu_bar(ui, &editor, &canvas, &[], &mut Vec::new());
+                    menu_bar(ui, &editor, &canvas, &[], &[], &mut Vec::new());
                 });
                 output.textures_delta.clear();
                 output
