@@ -322,7 +322,17 @@ pub(super) fn shown_again(before: Rgba, mut picked: Rgba) -> Rgba {
 
 /// Small squares of colours under a title. Returns the one clicked.
 fn swatches(ui: &mut egui::Ui, title: &str, colors: &[Rgba], hint: &str) -> Option<Rgba> {
-    let mut out = None;
+    pick_swatches(ui, title, colors, hint).0
+}
+
+/// The same squares, telling which was clicked and which right-clicked.
+fn pick_swatches(
+    ui: &mut egui::Ui,
+    title: &str,
+    colors: &[Rgba],
+    hint: &str,
+) -> (Option<Rgba>, Option<Rgba>) {
+    let (mut clicked, mut other) = (None, None);
     ui.label(RichText::new(title).small().color(theme::DIM));
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
@@ -341,15 +351,16 @@ fn swatches(ui: &mut egui::Ui, title: &str, colors: &[Rgba], hint: &str) -> Opti
                 egui::Stroke::new(1.0, edge),
                 egui::StrokeKind::Inside,
             );
-            if response
-                .on_hover_text(format!("{}\n{hint}", hex([r, g, b, a])))
-                .clicked()
-            {
-                out = Some([r, g, b, a]);
+            let response = response.on_hover_text(format!("{}\n{hint}", hex([r, g, b, a])));
+            if response.clicked() {
+                clicked = Some([r, g, b, a]);
+            }
+            if response.secondary_clicked() {
+                other = Some([r, g, b, a]);
             }
         }
     });
-    out
+    (clicked, other)
 }
 
 /// Swatch and hex code for one color.
@@ -419,6 +430,7 @@ pub fn inspector(
             if editor.selection.is_empty() {
                 format_inspector(ui, editor, canvas);
                 saved::section(ui, editor, state);
+                library::kit(ui, editor, &mut state.library);
                 recolour_section(ui, editor, state);
                 library::section(ui, editor, &mut state.library);
             } else {
