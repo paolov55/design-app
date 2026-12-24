@@ -170,6 +170,10 @@ impl Canvas {
             | Tool::Pencil
             | Tool::Polygon
             | Tool::Star
+            | Tool::Arc
+            | Tool::Spiral
+            | Tool::Grid
+            | Tool::PolarGrid
             | Tool::Knife
             | Tool::ShapeBuilder
             | Tool::BlobBrush

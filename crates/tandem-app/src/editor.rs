@@ -55,6 +55,13 @@ pub enum Tool {
     Curvature,
     Polygon,
     Star,
+    /// A quarter of an ellipse.
+    Arc,
+    Spiral,
+    /// A rectangle divided into cells.
+    Grid,
+    /// Rings and spokes.
+    PolarGrid,
     /// Cuts shapes along a drawn line.
     Knife,
     /// Cuts a path where its outline is clicked.
@@ -179,6 +186,15 @@ pub struct ShapeSettings {
     pub points: u32,
     /// Inner radius of a star as a fraction of the outer one.
     pub inner: f32,
+    /// Cells of a rectangular grid.
+    pub columns: u32,
+    pub rows: u32,
+    /// Circles and dividing lines of a polar grid.
+    pub rings: u32,
+    pub spokes: u32,
+    pub turns: f32,
+    /// How much closer a spiral is to its centre after each quarter turn.
+    pub decay: f32,
 }
 
 impl Default for ShapeSettings {
@@ -187,6 +203,12 @@ impl Default for ShapeSettings {
             sides: 6,
             points: 5,
             inner: 0.5,
+            columns: 4,
+            rows: 4,
+            rings: 4,
+            spokes: 8,
+            turns: 3.0,
+            decay: 0.8,
         }
     }
 }

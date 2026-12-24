@@ -15,6 +15,7 @@ mod crop;
 mod curvature;
 mod free_distort;
 mod geometry;
+mod line_shapes;
 mod many;
 mod measure;
 mod nodes;
