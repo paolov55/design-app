@@ -24,11 +24,7 @@ impl TandemApp {
             Action::SaveAs => {
                 self.save(true);
             }
-            Action::PlaceImage => {
-                if let Some((name, data)) = self.pick_image() {
-                    self.place_image(&name, data, None);
-                }
-            }
+            Action::PlaceImage => self.pick_and_place(ctx),
             Action::ReplaceImage => self.replace_image(),
             Action::ExportAll => self.export(None),
             Action::ExportFormat(id) => self.export(Some(id)),

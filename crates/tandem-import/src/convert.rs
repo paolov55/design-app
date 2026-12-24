@@ -1,0 +1,835 @@
+//! Sorts imported layers into artboards of app layers.
+
+use std::sync::Arc;
+
+use design_import as di;
+use tandem_core::props::Blend;
+use tandem_core::{LayerKind, Props, Rect, TextEngine};
+use tiny_skia as sk;
+
+use crate::Notes;
+use crate::paint::{Painter, View};
+use crate::text::{Block, has_family};
+
+/// Largest side of an image the app accepts.
+const MAX_SIDE: u32 = 12_000;
+
+/// One app layer to create, in the pixels of its artboard.
+#[derive(Clone)]
+pub(crate) struct Item {
+    pub name: String,
+    pub kind: LayerKind,
+    pub rect: Rect,
+    /// Lengths are artboard pixels; `asset` is filled in later.
+    pub props: Props,
+    /// PNG data for image layers.
+    pub image: Option<Arc<Vec<u8>>>,
+    pub locked: bool,
+}
+
+pub(crate) struct Board {
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub background: Option<[u8; 4]>,
+    pub items: Vec<Item>,
+}
+
+/// What a layer takes over from the groups around it.
+#[derive(Clone)]
+struct Inherited {
+    visible: bool,
+    locked: bool,
+    opacity: f32,
+    blend: di::BlendMode,
+    /// Groups whose clip or mask cuts their children.
+    cuts: Vec<Cut>,
+}
+
+#[derive(Clone)]
+struct Cut {
+    clip: Option<di::Clip>,
+    mask: Option<di::Mask>,
+}
+
+pub(crate) struct Converter<'a> {
+    pub text: &'a mut TextEngine,
+    pub notes: &'a mut Notes,
+}
+
+pub(crate) fn boards(
+    doc: &di::ImportedDocument,
+    name: &str,
+    converter: &mut Converter<'_>,
+) -> Vec<Board> {
+    fn artboard(l: &di::Layer) -> Option<&di::Artboard> {
+        match &l.kind {
+            di::LayerKind::Group(g) => g.artboard.as_ref(),
+            _ => None,
+        }
+    }
+    let start = Inherited {
+        visible: true,
+        locked: false,
+        opacity: 1.0,
+        blend: di::BlendMode::Normal,
+        cuts: Vec::new(),
+    };
+    if !doc.layers.iter().any(|l| artboard(l).is_some()) {
+        let area = di::Rect::new(0.0, 0.0, doc.width, doc.height);
+        let mut items = Vec::new();
+        converter.siblings(&doc.layers, area, &start, &mut items);
+        return vec![Board {
+            name: canvas_name(doc.width, doc.height, name),
+            width: side(doc.width),
+            height: side(doc.height),
+            background: None,
+            items,
+        }];
+    }
+    let mut boards = Vec::new();
+    // Formats sit in the order the artboards do on the canvas, left to right.
+    let mut placed: Vec<_> = doc
+        .layers
+        .iter()
+        .filter_map(|l| artboard(l).map(|a| (a.rect, l)))
+        .collect();
+    placed.sort_by(|(a, _), (b, _)| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    for (_, layer) in placed {
+        let (Some(board), di::LayerKind::Group(group)) = (artboard(layer), &layer.kind) else {
+            continue;
+        };
+        let area = board.rect;
+        let mut items = Vec::new();
+        // Layers outside every artboard show on each one they overlap.
+        for loose in doc.layers.iter().filter(|l| artboard(l).is_none()) {
+            if loose.bounds.is_some_and(|b| overlap(b, area).is_some()) {
+                converter.layer(loose, area, &start, &mut items);
+            }
+        }
+        let mut inner = start.clone();
+        inner.visible = layer.visible;
+        converter.siblings(&group.children, area, &inner, &mut items);
+        boards.push(Board {
+            name: layer.name.clone(),
+            width: side(area.width),
+            height: side(area.height),
+            background: board.background.map(|c| [c.r, c.g, c.b, c.a]),
+            items,
+        });
+    }
+    boards
+}
+
+fn side(length: f64) -> u32 {
+    length.round().clamp(16.0, 16_000.0) as u32
+}
+
+/// A familiar format name for a familiar size, else the file's name.
+fn canvas_name(width: f64, height: f64, file: &str) -> String {
+    tandem_core::presets::PRESETS
+        .iter()
+        .find(|(_, w, h)| (side(width), side(height)) == (*w, *h))
+        .map_or_else(|| file.to_string(), |(name, ..)| (*name).to_string())
+}
+
+fn overlap(a: di::Rect, b: di::Rect) -> Option<di::Rect> {
+    let x = a.x.max(b.x);
+    let y = a.y.max(b.y);
+    let right = (a.x + a.width).min(b.x + b.width);
+    let bottom = (a.y + a.height).min(b.y + b.height);
+    (right > x && bottom > y).then(|| di::Rect::new(x, y, right - x, bottom - y))
+}
+
+fn contains(outer: di::Rect, inner: di::Rect) -> bool {
+    const SLACK: f64 = 0.75;
+    inner.x >= outer.x - SLACK
+        && inner.y >= outer.y - SLACK
+        && inner.x + inner.width <= outer.x + outer.width + SLACK
+        && inner.y + inner.height <= outer.y + outer.height + SLACK
+}
+
+/// True when the transform keeps rectangles upright.
+fn upright(t: &di::Transform) -> bool {
+    let tiny = 1e-6 * (t.a.abs() + t.b.abs() + t.c.abs() + t.d.abs());
+    (t.b.abs() <= tiny && t.c.abs() <= tiny) || (t.a.abs() <= tiny && t.d.abs() <= tiny)
+}
+
+/// The rectangle a path traces, if it is one with sides along the axes.
+fn path_rect(segments: &[di::PathSegment]) -> Option<di::Rect> {
+    let mut points = Vec::new();
+    for (i, segment) in segments.iter().enumerate() {
+        match *segment {
+            di::PathSegment::MoveTo(p) if i == 0 => points.push(p),
+            di::PathSegment::LineTo(p) => points.push(p),
+            di::PathSegment::Close if i + 1 == segments.len() => {}
+            _ => return None,
+        }
+    }
+    let same = |a: f64, b: f64| (a - b).abs() < 1e-3;
+    if points.len() == 5 && same(points[4].x, points[0].x) && same(points[4].y, points[0].y) {
+        points.pop();
+    }
+    if points.len() != 4 {
+        return None;
+    }
+    // Sides must alternate between horizontal and vertical.
+    let flat = same(points[0].y, points[1].y);
+    for i in 0..4 {
+        let (a, b) = (points[i], points[(i + 1) % 4]);
+        let horizontal = (i % 2 == 0) == flat;
+        if horizontal && !same(a.y, b.y) || !horizontal && !same(a.x, b.x) {
+            return None;
+        }
+    }
+    let (p, q) = (points[0], points[2]);
+    Some(di::Rect::new(
+        p.x.min(q.x),
+        p.y.min(q.y),
+        (p.x - q.x).abs(),
+        (p.y - q.y).abs(),
+    ))
+}
+
+/// A clip that is one upright, possibly rounded, rectangle, in document
+/// coordinates with its corner radius.
+fn clip_rect(clip: &di::Clip) -> Option<(di::Rect, f64)> {
+    let [shape] = clip.shapes.as_slice() else {
+        return None;
+    };
+    if !upright(&shape.transform) {
+        return None;
+    }
+    let (rect, radius) = match &shape.geometry {
+        di::Geometry::Rect { rect, rx, ry } if (rx - ry).abs() < 0.01 => (*rect, *rx),
+        di::Geometry::Path(segments) => (path_rect(segments)?, 0.0),
+        _ => return None,
+    };
+    let t = &shape.transform;
+    let scale = (t.a * t.d - t.b * t.c).abs().sqrt();
+    Some((rect.transformed(t), radius * scale))
+}
+
+fn kind_only_vector(layer: &di::Layer) -> bool {
+    match &layer.kind {
+        di::LayerKind::Group(g) => g.artboard.is_none() && g.children.iter().all(kind_only_vector),
+        di::LayerKind::Shape(shape) => simple_shape(layer, shape).is_none(),
+        di::LayerKind::Image(_) | di::LayerKind::Text(_) => false,
+    }
+}
+
+struct Simple {
+    kind: LayerKind,
+    rect: di::Rect,
+    radius: f64,
+    fill: di::Color,
+    stroke: Option<(di::Color, f64)>,
+}
+
+/// A shape the app can keep editable as a rectangle or ellipse.
+fn simple_shape(layer: &di::Layer, shape: &di::Shape) -> Option<Simple> {
+    let t = &layer.transform;
+    if !upright(t) {
+        return None;
+    }
+    let (sx, sy) = (t.a.hypot(t.b), t.c.hypot(t.d));
+    let even = (sx - sy).abs() <= 0.01 * sx.max(sy);
+    let (kind, local, radius) = match &shape.geometry {
+        di::Geometry::Rect { rect, rx, ry } if (rx - ry).abs() < 0.01 && (*rx == 0.0 || even) => {
+            (LayerKind::Rect, *rect, *rx)
+        }
+        di::Geometry::Ellipse { center, rx, ry } => (
+            LayerKind::Ellipse,
+            di::Rect::new(center.x - rx, center.y - ry, 2.0 * rx, 2.0 * ry),
+            0.0,
+        ),
+        di::Geometry::Path(segments) => (LayerKind::Rect, path_rect(segments)?, 0.0),
+        _ => return None,
+    };
+    let fill = match &shape.fill {
+        None => di::Color {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 0,
+        },
+        Some(di::Paint::Solid(c)) => *c,
+        Some(_) => return None,
+    };
+    let stroke = match &shape.stroke {
+        None => None,
+        Some(s) => match &s.paint {
+            di::Paint::Solid(c) if s.dash.is_empty() && even => Some((*c, s.width * sx)),
+            _ => return None,
+        },
+    };
+    Some(Simple {
+        kind,
+        rect: local.transformed(t),
+        radius: radius * sx,
+        fill,
+        stroke,
+    })
+}
+
+fn blend(mode: di::BlendMode) -> Option<Blend> {
+    use di::BlendMode as B;
+    Some(match mode {
+        B::Normal => Blend::Normal,
+        B::Multiply => Blend::Multiply,
+        B::Screen => Blend::Screen,
+        B::Overlay => Blend::Overlay,
+        B::Darken => Blend::Darken,
+        B::Lighten => Blend::Lighten,
+        B::SoftLight => Blend::SoftLight,
+        B::Difference => Blend::Difference,
+        _ => return None,
+    })
+}
+
+impl Converter<'_> {
+    fn siblings(
+        &mut self,
+        layers: &[di::Layer],
+        area: di::Rect,
+        inherited: &Inherited,
+        out: &mut Vec<Item>,
+    ) {
+        // A base layer and the layers clipped to it.
+        let mut i = 0;
+        while i < layers.len() {
+            let mut j = i + 1;
+            while j < layers.len() && layers[j].clipped {
+                j += 1;
+            }
+            let (base, clipped) = (&layers[i], &layers[i + 1..j]);
+            if clipped.is_empty() {
+                self.layer(base, area, inherited, out);
+            } else if self.solid(base, area) {
+                self.layer(base, area, inherited, out);
+                for layer in clipped {
+                    self.clipped(layer, base, area, inherited, out);
+                }
+            } else {
+                self.group_of_clips(&layers[i..j], area, inherited, out);
+            }
+            i = j;
+        }
+    }
+
+    /// Whether clipped layers can sit on top of `base` as separate pictures:
+    /// only if the base hides what is under it wherever it has pixels.
+    fn solid(&mut self, base: &di::Layer, area: di::Rect) -> bool {
+        if base.opacity < 1.0 || base.blend_mode != di::BlendMode::Normal {
+            return false;
+        }
+        let mut alone = base.clone();
+        alone.visible = true;
+        let Some(region) = region(&alone, area).map_or(Some(area), |r| overlap(r, area)) else {
+            return true;
+        };
+        let Some((pixmap, _)) = self.draw(&[alone], region) else {
+            return true;
+        };
+        let painted = pixmap.pixels().iter().filter(|p| p.alpha() > 0).count();
+        let partial = pixmap
+            .pixels()
+            .iter()
+            .filter(|p| p.alpha() > 0 && p.alpha() < 250)
+            .count();
+        // Smooth edges are fine.
+        partial * 10 <= painted
+    }
+
+    /// A clipping mask over a see-through base only looks right as one picture.
+    fn group_of_clips(
+        &mut self,
+        layers: &[di::Layer],
+        area: di::Rect,
+        inherited: &Inherited,
+        out: &mut Vec<Item>,
+    ) {
+        let base = &layers[0];
+        let mut group = layers.to_vec();
+        group[0].visible = true;
+        group[0].opacity = 1.0;
+        group[0].blend_mode = di::BlendMode::Normal;
+        let Some((pixmap, origin)) = self.draw(&group, area) else {
+            return;
+        };
+        let Some((png, rect)) = trim(&pixmap, origin) else {
+            return;
+        };
+        self.notes.add(
+            "Clipping masks over see-through layers became one picture",
+            &base.name,
+        );
+        let mut item = self.item(base, inherited, LayerKind::Image);
+        item.rect = local(rect, area);
+        item.image = Some(Arc::new(png));
+        out.push(item);
+    }
+
+    fn props(&mut self, layer: &di::Layer, inherited: &Inherited) -> Props {
+        let own = if layer.blend_mode == di::BlendMode::Normal {
+            inherited.blend
+        } else {
+            layer.blend_mode
+        };
+        let blend = blend(own).unwrap_or_else(|| {
+            self.notes.add(
+                "Some blend modes are not in the app yet, so those layers use Normal",
+                &layer.name,
+            );
+            Blend::Normal
+        });
+        Props {
+            visible: inherited.visible && layer.visible,
+            opacity: (inherited.opacity * layer.opacity).clamp(0.0, 1.0),
+            blend,
+            fill: [0, 0, 0, 0],
+            ..Props::default()
+        }
+    }
+
+    fn item(&mut self, layer: &di::Layer, inherited: &Inherited, kind: LayerKind) -> Item {
+        Item {
+            name: layer.name.clone(),
+            kind,
+            rect: Rect::default(),
+            props: self.props(layer, inherited),
+            image: None,
+            locked: inherited.locked || layer.locked,
+        }
+    }
+
+    fn layer(
+        &mut self,
+        layer: &di::Layer,
+        area: di::Rect,
+        inherited: &Inherited,
+        out: &mut Vec<Item>,
+    ) {
+        match &layer.kind {
+            di::LayerKind::Group(group) => {
+                // A drawing made of paths becomes one picture, not dozens.
+                if !group.children.is_empty() && kind_only_vector(layer) {
+                    return self.rasterize(layer, area, inherited, out);
+                }
+                let mut inner = inherited.clone();
+                inner.visible &= layer.visible;
+                inner.locked |= layer.locked;
+                inner.opacity *= layer.opacity;
+                if layer.blend_mode != di::BlendMode::Normal {
+                    inner.blend = layer.blend_mode;
+                }
+                if layer.clip.is_some() || layer.mask.is_some() {
+                    inner.cuts.push(Cut {
+                        clip: layer.clip.clone(),
+                        mask: layer.mask.clone(),
+                    });
+                }
+                self.siblings(&group.children, area, &inner, out);
+            }
+            di::LayerKind::Shape(shape) => match simple_shape(layer, shape) {
+                Some(simple) if !self.is_cut(layer, inherited, simple.rect) => {
+                    let mut item = self.item(layer, inherited, simple.kind);
+                    item.rect = local(simple.rect, area);
+                    item.props.corner_radius = simple.radius as f32;
+                    item.props.fill = rgba(simple.fill);
+                    if let Some((color, width)) = simple.stroke {
+                        item.props.stroke = rgba(color);
+                        item.props.stroke_width = width as f32;
+                    }
+                    out.push(item);
+                }
+                _ => self.rasterize(layer, area, inherited, out),
+            },
+            di::LayerKind::Image(raster) => {
+                if !self.image(layer, raster, area, inherited, out) {
+                    self.rasterize(layer, area, inherited, out);
+                }
+            }
+            di::LayerKind::Text(text) => {
+                if !self.editable_text(layer, text, area, inherited, out) {
+                    self.rasterize(layer, area, inherited, out);
+                }
+            }
+        }
+    }
+
+    /// Whether a clip or mask hides part of what lies inside `bounds`.
+    fn is_cut(&self, layer: &di::Layer, inherited: &Inherited, bounds: di::Rect) -> bool {
+        let own = Cut {
+            clip: layer.clip.clone(),
+            mask: layer.mask.clone(),
+        };
+        inherited.cuts.iter().chain([&own]).any(|cut| {
+            let masked = cut.mask.as_ref().is_some_and(|m| m.enabled);
+            let clipped = cut.clip.as_ref().is_some_and(|clip| {
+                clip_rect(clip).is_none_or(|(r, radius)| radius > 0.0 || !contains(r, bounds))
+            });
+            masked || clipped
+        })
+    }
+
+    fn editable_text(
+        &mut self,
+        layer: &di::Layer,
+        text: &di::Text,
+        area: di::Rect,
+        inherited: &Inherited,
+        out: &mut Vec<Item>,
+    ) -> bool {
+        let t = &layer.transform;
+        let scale = t.a;
+        if !(t.b.abs() < 1e-6
+            && t.c.abs() < 1e-6
+            && scale > 0.0
+            && (t.d - scale).abs() < 0.01 * scale)
+        {
+            return false;
+        }
+        let Some(block) = Block::new(self.text, text) else {
+            return false;
+        };
+        let height = self.text.height(&block.props, block.size, block.width);
+        let rect = di::Rect::new(
+            f64::from(block.x),
+            f64::from(block.y),
+            f64::from(block.width),
+            f64::from(height),
+        )
+        .transformed(t);
+        // Masks and clips cannot apply to live text.
+        let cut = inherited.cuts.iter().any(|c| {
+            c.mask.is_some()
+                || c.clip
+                    .as_ref()
+                    .is_some_and(|clip| clip_rect(clip).is_none_or(|(r, _)| !contains(r, rect)))
+        }) || layer.mask.as_ref().is_some_and(|m| m.enabled);
+        if cut {
+            return false;
+        }
+        if !has_family(self.text, &block.props.font_family) {
+            self.notes.add(
+                &format!(
+                    "The font \"{}\" is not installed, so another one is used",
+                    block.props.font_family
+                ),
+                &layer.name,
+            );
+        }
+        if text.runs.len() > 1 {
+            self.notes.add(
+                "Text with mixed styles uses the most common one",
+                &layer.name,
+            );
+        }
+        if text
+            .runs
+            .iter()
+            .any(|r| r.style.letter_spacing.abs() > 0.01)
+        {
+            self.notes
+                .add("Letter spacing is not in the app yet", &layer.name);
+        }
+        let mut item = self.item(layer, inherited, LayerKind::Text);
+        let k = scale as f32;
+        item.rect = local(rect, area);
+        item.props = Props {
+            visible: item.props.visible,
+            opacity: item.props.opacity,
+            blend: item.props.blend,
+            font_size: block.props.font_size * k,
+            stroke_width: block.props.stroke_width * k,
+            ..block.props
+        };
+        out.push(item);
+        true
+    }
+
+    /// Keeps a picture as it is, cropping it where a rectangle cuts it.
+    fn image(
+        &mut self,
+        layer: &di::Layer,
+        raster: &di::Raster,
+        area: di::Rect,
+        inherited: &Inherited,
+        out: &mut Vec<Item>,
+    ) -> bool {
+        let t = &layer.transform;
+        if !(t.b.abs() < 1e-6 && t.c.abs() < 1e-6 && t.a > 0.0 && t.d > 0.0) {
+            return false;
+        }
+        // The app scales images evenly.
+        if (t.a - t.d).abs() > 0.01 * t.a.max(t.d) {
+            return false;
+        }
+        if raster.width > MAX_SIDE || raster.height > MAX_SIDE {
+            return false;
+        }
+        if layer.mask.as_ref().is_some_and(|m| m.enabled) {
+            return false;
+        }
+        let full = di::Rect::new(0.0, 0.0, f64::from(raster.width), f64::from(raster.height))
+            .transformed(t);
+        let own = Cut {
+            clip: layer.clip.clone(),
+            mask: None,
+        };
+        let mut shown = full;
+        let mut radius = 0.0;
+        for cut in inherited.cuts.iter().chain([&own]) {
+            if cut.mask.is_some() {
+                return false;
+            }
+            let Some(clip) = &cut.clip else {
+                continue;
+            };
+            let Some((rect, round)) = clip_rect(clip) else {
+                return false;
+            };
+            if round == 0.0 && contains(rect, shown) {
+                continue;
+            }
+            let Some(part) = overlap(rect, shown) else {
+                return true;
+            };
+            // Rounded corners survive only when the picture fills the frame.
+            if round > 0.0 {
+                if !contains(shown, rect) {
+                    return false;
+                }
+                radius = round;
+            }
+            shown = part;
+        }
+        // Source pixels behind the visible part.
+        let x = (((shown.x - t.e) / t.a).round().max(0.0)) as u32;
+        let y = (((shown.y - t.f) / t.d).round().max(0.0)) as u32;
+        let w = ((shown.width / t.a).round() as u32).min(raster.width.saturating_sub(x));
+        let h = ((shown.height / t.d).round() as u32).min(raster.height.saturating_sub(y));
+        if w == 0 || h == 0 {
+            return false;
+        }
+        let Some(pixmap) = crate::paint::pixmap_of(raster) else {
+            return false;
+        };
+        let pixmap = if (x, y, w, h) == (0, 0, raster.width, raster.height) {
+            Some(pixmap)
+        } else {
+            sk::IntRect::from_xywh(x as i32, y as i32, w, h)
+                .and_then(|r| pixmap.as_ref().clone_rect(r))
+        };
+        let Some(png) = pixmap.and_then(|p| p.encode_png().ok()) else {
+            return false;
+        };
+        let mut item = self.item(layer, inherited, LayerKind::Image);
+        item.rect = local(shown, area);
+        item.props.corner_radius = radius as f32;
+        item.image = Some(Arc::new(png));
+        out.push(item);
+        true
+    }
+
+    /// Draws a layer the app cannot keep editable into a picture.
+    fn rasterize(
+        &mut self,
+        layer: &di::Layer,
+        area: di::Rect,
+        inherited: &Inherited,
+        out: &mut Vec<Item>,
+    ) {
+        let mut cut = layer.clone();
+        cut.visible = true;
+        // Groups around the layer that clip or mask it, innermost first.
+        for c in inherited.cuts.iter().rev() {
+            cut = wrap(cut, c);
+        }
+        let region = region(layer, area).map_or(Some(area), |r| overlap(r, area));
+        let picture = region
+            .and_then(|region| self.draw_one(&cut, region))
+            .and_then(|(pixmap, origin)| trim(&pixmap, origin));
+        let Some((png, rect)) = picture else {
+            return;
+        };
+        if !matches!(layer.kind, di::LayerKind::Image(_)) {
+            self.notes.add(
+                "Gradients, free paths and other details the app cannot edit yet became pictures",
+                &layer.name,
+            );
+        }
+        let mut item = self.item(layer, inherited, LayerKind::Image);
+        item.rect = local(rect, area);
+        item.image = Some(Arc::new(png));
+        out.push(item);
+    }
+
+    fn clipped(
+        &mut self,
+        layer: &di::Layer,
+        base: &di::Layer,
+        area: di::Rect,
+        inherited: &Inherited,
+        out: &mut Vec<Item>,
+    ) {
+        let mut below = base.clone();
+        below.visible = true;
+        let mut top = layer.clone();
+        top.visible = true;
+        top.clipped = false;
+        let Some(region) = region(&top, area).map_or(Some(area), |r| overlap(r, area)) else {
+            return;
+        };
+        let (Some((alpha, _)), Some((mut pixmap, origin))) =
+            (self.draw(&[below], region), self.draw_one(&top, region))
+        else {
+            return;
+        };
+        for (p, a) in pixmap.pixels_mut().iter_mut().zip(alpha.pixels()) {
+            let k = a.alpha() as u32;
+            let m = |v: u8| ((v as u32 * k + 127) / 255) as u8;
+            *p = sk::PremultipliedColorU8::from_rgba(
+                m(p.red()),
+                m(p.green()),
+                m(p.blue()),
+                m(p.alpha()),
+            )
+            .unwrap_or(sk::PremultipliedColorU8::TRANSPARENT);
+        }
+        let Some((png, rect)) = trim(&pixmap, origin) else {
+            return;
+        };
+        self.notes.add(
+            "Clipping masks became pictures cut to the shape below",
+            &layer.name,
+        );
+        let mut item = self.item(layer, inherited, LayerKind::Image);
+        item.props.visible &= base.visible;
+        item.rect = local(rect, area);
+        item.image = Some(Arc::new(png));
+        out.push(item);
+    }
+
+    fn empty(region: di::Rect) -> Option<(sk::Pixmap, View)> {
+        let (x, y) = (region.x.floor(), region.y.floor());
+        let width = ((region.x + region.width).ceil() - x).min(f64::from(MAX_SIDE)) as u32;
+        let height = ((region.y + region.height).ceil() - y).min(f64::from(MAX_SIDE)) as u32;
+        Some((sk::Pixmap::new(width, height)?, View { x, y, scale: 1.0 }))
+    }
+
+    /// Draws sibling layers over `region`, and says where the picture starts.
+    fn draw(&mut self, layers: &[di::Layer], region: di::Rect) -> Option<(sk::Pixmap, (f64, f64))> {
+        let (mut pixmap, view) = Self::empty(region)?;
+        Painter { text: self.text }.layers(layers, &mut pixmap, view);
+        Some((pixmap, (view.x, view.y)))
+    }
+
+    /// Draws one layer without its opacity and blend mode, which become layer
+    /// properties.
+    fn draw_one(
+        &mut self,
+        layer: &di::Layer,
+        region: di::Rect,
+    ) -> Option<(sk::Pixmap, (f64, f64))> {
+        let (mut pixmap, view) = Self::empty(region)?;
+        Painter { text: self.text }.content(layer, &mut pixmap, view);
+        Some((pixmap, (view.x, view.y)))
+    }
+}
+
+/// Where a layer can have pixels, with room for its stroke.
+fn region(layer: &di::Layer, area: di::Rect) -> Option<di::Rect> {
+    if let Some(preview) = &layer.preview {
+        return Some(di::Rect::new(
+            f64::from(preview.x),
+            f64::from(preview.y),
+            f64::from(preview.image.width),
+            f64::from(preview.image.height),
+        ));
+    }
+    let bounds = layer.bounds?;
+    let margin = match &layer.kind {
+        di::LayerKind::Shape(shape) => shape.stroke.as_ref().map_or(2.0, |s| {
+            let t = &layer.transform;
+            let scale = t.a.hypot(t.b).max(t.c.hypot(t.d));
+            2.0 + s.width * scale * s.miter_limit.clamp(1.0, 4.0)
+        }),
+        di::LayerKind::Text(_) => return None,
+        // A group may hold strokes that reach past its bounds.
+        di::LayerKind::Group(_) => area.width.max(area.height) * 0.05,
+        di::LayerKind::Image(_) => 2.0,
+    };
+    Some(di::Rect::new(
+        bounds.x - margin,
+        bounds.y - margin,
+        bounds.width + 2.0 * margin,
+        bounds.height + 2.0 * margin,
+    ))
+}
+
+/// Puts a layer inside a group that carries a clip and mask.
+fn wrap(layer: di::Layer, cut: &Cut) -> di::Layer {
+    di::Layer {
+        clip: cut.clip.clone(),
+        mask: cut.mask.clone(),
+        opacity: 1.0,
+        blend_mode: di::BlendMode::Normal,
+        visible: true,
+        clipped: false,
+        preview: None,
+        kind: di::LayerKind::Group(di::Group {
+            children: vec![di::Layer {
+                opacity: 1.0,
+                blend_mode: di::BlendMode::Normal,
+                ..layer.clone()
+            }],
+            artboard: None,
+            pass_through: false,
+        }),
+        ..layer
+    }
+}
+
+/// Crops to the painted pixels and encodes them. `origin` is where the pixmap
+/// starts in the document.
+pub(crate) fn trim(pixmap: &sk::Pixmap, origin: (f64, f64)) -> Option<(Vec<u8>, di::Rect)> {
+    let width = pixmap.width() as usize;
+    let (mut left, mut top, mut right, mut bottom) = (width, usize::MAX, 0, 0);
+    for (i, p) in pixmap.pixels().iter().enumerate() {
+        if p.alpha() > 0 {
+            let (x, y) = (i % width, i / width);
+            left = left.min(x);
+            right = right.max(x + 1);
+            top = top.min(y);
+            bottom = bottom.max(y + 1);
+        }
+    }
+    if right == 0 {
+        return None;
+    }
+    let (w, h) = ((right - left) as u32, (bottom - top) as u32);
+    let area = sk::IntRect::from_xywh(left as i32, top as i32, w, h)?;
+    let png = pixmap.as_ref().clone_rect(area)?.encode_png().ok()?;
+    let rect = di::Rect::new(
+        origin.0 + left as f64,
+        origin.1 + top as f64,
+        f64::from(w),
+        f64::from(h),
+    );
+    Some((png, rect))
+}
+
+fn local(r: di::Rect, area: di::Rect) -> Rect {
+    Rect::new(
+        (r.x - area.x) as f32,
+        (r.y - area.y) as f32,
+        r.width as f32,
+        r.height as f32,
+    )
+}
+
+fn rgba(c: di::Color) -> [u8; 4] {
+    [c.r, c.g, c.b, c.a]
+}
