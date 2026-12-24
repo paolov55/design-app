@@ -73,7 +73,34 @@ pub struct Pdf {
 /// The scenes are drawn as they are; nothing is rasterized except images and
 /// the fallbacks of layers whose effects PDF has no vector form for.
 pub fn to_pdf(scenes: &[&Scene], title: &str, settings: &PdfSettings) -> Result<Pdf, ExportError> {
-    if scenes.is_empty() {
+    let pages: Vec<Page<'_>> = scenes.iter().map(|s| Page::whole(s)).collect();
+    pages_to_pdf(&pages, title, settings)
+}
+
+/// One page: a scene, or an upright strip of one.
+pub(crate) struct Page<'a> {
+    pub scene: &'a Scene,
+    /// Where the page starts across the scene, in the scene's pixels.
+    pub left: f32,
+    pub width: f32,
+}
+
+impl<'a> Page<'a> {
+    pub fn whole(scene: &'a Scene) -> Self {
+        Page {
+            scene,
+            left: 0.0,
+            width: scene.width,
+        }
+    }
+}
+
+pub(crate) fn pages_to_pdf(
+    pages: &[Page<'_>],
+    title: &str,
+    settings: &PdfSettings,
+) -> Result<Pdf, ExportError> {
+    if pages.is_empty() {
         return Err(ExportError::Invalid("there is nothing to export".into()));
     }
     if !(settings.dpi.is_finite() && settings.dpi >= 1.0) {
@@ -147,9 +174,9 @@ pub fn to_pdf(scenes: &[&Scene], title: &str, settings: &PdfSettings) -> Result<
         );
     }
 
-    for scene in scenes {
+    for &Page { scene, left, width } in pages {
         vector::check_scene(scene)?;
-        let (trim_w, trim_h) = (scene.width * points, scene.height * points);
+        let (trim_w, trim_h) = (width * points, scene.height * points);
         let invalid = || ExportError::Invalid("the page size is not valid".into());
         let mut size = PageSettings::from_wh(trim_w + 2.0 * margin, trim_h + 2.0 * margin)
             .ok_or_else(invalid)?;
@@ -186,10 +213,11 @@ pub fn to_pdf(scenes: &[&Scene], title: &str, settings: &PdfSettings) -> Result<
         surface.push_transform(&PdfTransform::from_translate(margin, margin));
         surface.push_transform(&PdfTransform::from_scale(points, points));
         let out = bleed / points;
+        surface.push_transform(&PdfTransform::from_translate(-left, 0.0));
         let art = Shape::Rect {
-            x: -out,
+            x: left - out,
             y: -out,
-            w: scene.width + 2.0 * out,
+            w: width + 2.0 * out,
             h: scene.height + 2.0 * out,
             radius: 0.0,
         };
@@ -207,6 +235,7 @@ pub fn to_pdf(scenes: &[&Scene], title: &str, settings: &PdfSettings) -> Result<
         if clip.is_some() {
             surface.pop();
         }
+        surface.pop();
         surface.pop();
         surface.pop();
         if settings.crop_marks {
@@ -232,7 +261,7 @@ pub fn to_pdf(scenes: &[&Scene], title: &str, settings: &PdfSettings) -> Result<
     let bytes = document
         .finish()
         .map_err(|e| ExportError::Encode(format!("PDF: {e:?}")))?;
-    if settings.text == TextMode::Editable && scenes.iter().any(|s| !s.fonts.is_empty()) {
+    if settings.text == TextMode::Editable && pages.iter().any(|p| !p.scene.fonts.is_empty()) {
         notes.info(
             NoteKind::Editability,
             None,
