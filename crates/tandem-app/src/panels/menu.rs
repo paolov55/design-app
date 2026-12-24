@@ -157,6 +157,8 @@ pub fn menu_bar(
                     true,
                     Action::PasteInPlace,
                 );
+                act(ui, "Paste in front", "Ctrl+F", true, Action::PasteFront);
+                act(ui, "Paste in back", "Ctrl+B", true, Action::PasteBack);
                 act(ui, "Duplicate", "Ctrl+D", selected, Action::Duplicate);
                 act(ui, "Delete", "Del", selected, Action::Delete);
                 ui.separator();
