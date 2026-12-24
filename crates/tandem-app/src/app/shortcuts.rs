@@ -55,7 +55,7 @@ const SECTIONS: &[Section] = &[
             ("X or Shift+X", "Swap fill and line colours"),
             ("D", "Default colours"),
             ("Alt+click an eye", "Show only that layer"),
-            ("Ctrl+L, Ctrl+M", "Levels, curves"),
+            ("Ctrl+L, Ctrl+M, Ctrl+U", "Levels, curves, hue"),
             ("Right click", "Commands for what is under the pointer"),
         ],
     ),

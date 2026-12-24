@@ -380,7 +380,12 @@ pub fn menu_bar(
                     act(ui, "Levels", "Ctrl+L", on, Action::Filter("levels"));
                     act(ui, "Curves", "Ctrl+M", on, Action::Filter("curves"));
                     for (label, tool) in MORE_ADJUSTMENTS {
-                        act(ui, label, "", on, Action::Filter(tool));
+                        let keys = if tool == "hue_saturation" {
+                            "Ctrl+U"
+                        } else {
+                            ""
+                        };
+                        act(ui, label, keys, on, Action::Filter(tool));
                     }
                 });
                 ui.menu_button("New adjustment layer", |ui| {

@@ -138,6 +138,7 @@ impl TandemApp {
                 (command, Key::F, Action::PasteFront),
                 (command, Key::L, Action::Filter("levels")),
                 (command, Key::M, Action::Filter("curves")),
+                (command, Key::U, Action::Filter("hue_saturation")),
                 (command_shift, Key::CloseBracket, Action::Front),
                 (command_shift, Key::OpenBracket, Action::Back),
                 (command, Key::CloseBracket, Action::Forward),
