@@ -186,6 +186,49 @@ pub enum FillStyle {
     Solid,
     /// Drawn instead of `fill`; its geometry is relative to the layer's box.
     Gradient(Gradient),
+    /// A picture of the design repeated over the inside, instead of `fill`.
+    Pattern(PatternFill),
+}
+
+impl FillStyle {
+    /// The picture the fill is made of, when it is one.
+    pub fn asset(&self) -> Option<u64> {
+        match self {
+            FillStyle::Pattern(p) => Some(p.asset),
+            _ => None,
+        }
+    }
+}
+
+/// How a picture tiles over a shape. The tiles start at the top left corner of
+/// the layer's box.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct PatternFill {
+    /// A picture already in the design.
+    pub asset: u64,
+    /// The size of one tile: 1 draws a picture pixel as one design unit.
+    #[serde(default = "full_size")]
+    pub scale: f32,
+    /// Turns the tiles, in degrees clockwise.
+    #[serde(default)]
+    pub angle: f32,
+}
+
+fn full_size() -> f32 {
+    1.0
+}
+
+impl PatternFill {
+    pub const SCALES: std::ops::RangeInclusive<f32> = 0.01..=100.0;
+
+    pub fn new(asset: u64) -> Self {
+        PatternFill {
+            asset,
+            scale: full_size(),
+            angle: 0.0,
+        }
+    }
 }
 
 /// The line a text layer runs along instead of wrapping in its box.

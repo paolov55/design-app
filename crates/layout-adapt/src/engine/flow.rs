@@ -882,7 +882,9 @@ pub(crate) fn run(
         .collect();
     let (visual, other): (Vec<&Block>, Vec<&Block>) = blocks.iter().partition(|b| b.visual);
     let shape = dst.w / dst.h;
-    let wide = shape > 1.25 && shape > 1.35 * (src.w / src.h);
+    // Room taken by a logo or fine print must not make a square count as wide.
+    let landscape = ctx.target.width > 1.15 * ctx.target.height;
+    let wide = landscape && shape > 1.25 && shape > 1.35 * (src.w / src.h);
     let split = wide && !visual.is_empty() && !other.is_empty();
     // A low or high card over a photo moves aside instead of covering it.
     let height = ctx.design.format.height;

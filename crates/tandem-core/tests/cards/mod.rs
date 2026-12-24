@@ -596,6 +596,25 @@ pub fn problems(
             {
                 out.push(format!("overlap: {name} and {}", other.name));
             }
+            // Words keep clear of the sides of a panel they sit on.
+            let panel = matches!(other.kind, LayerKind::Rect) && was[j].h >= 0.3 * H;
+            if words
+                && panel
+                && (was[i].x - was[j].x).min(was[j].right() - was[i].right()) >= 0.02 * W
+                && overlap(was[i], was[j]) >= 0.99 * was[i].w * was[i].h
+                && (r.x - now[j].x).min(now[j].right() - r.right()) < 0.01 * w.min(h)
+            {
+                out.push(format!("against the edge: {name} on {}", other.name));
+            }
+            // A box that was clear of some words does not cover them.
+            if words
+                && matches!(other.kind, LayerKind::Rect)
+                && other.name != "Shade"
+                && !meant
+                && share(r, now[j]) > 0.02
+            {
+                out.push(format!("overlap: {name} and {}", other.name));
+            }
             // Words that sat inside a box stay inside it.
             let boxed = matches!(other.kind, LayerKind::Rect | LayerKind::Ellipse)
                 && was[j].w * was[j].h < 0.5 * W * H;

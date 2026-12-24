@@ -14,8 +14,8 @@ use tandem_core::vector_tools::paint::Color;
 use tandem_core::vector_tools::{self, Affine, Point};
 use tandem_core::{
     Asset, Clip, Command, Document, FillStyle, FormatId, Gradient, GradientKind, GroupId, History,
-    LayerId, LayerKind, PathOp, Pattern, Props, Rect, Rgba, Scope, Target, TextEngine, Trace,
-    Value, Warp, WarpStyle, command, io, turn,
+    LayerId, LayerKind, PathOp, Pattern, PatternFill, Props, Rect, Rgba, Scope, Target, TextEngine,
+    Trace, Value, Warp, WarpStyle, command, io, turn,
 };
 
 use crate::image_edits::{Area, AreaShape, BrushSettings, CloneSource};
@@ -91,7 +91,7 @@ fn gradient_along(
     let (from, to) = (unit(from), unit(to));
     let mut gradient = match &props.fill_style {
         FillStyle::Gradient(gradient) => gradient.clone(),
-        FillStyle::Solid => {
+        FillStyle::Solid | FillStyle::Pattern(_) => {
             let [r, g, b, a] = props.fill;
             // Towards white, or towards black from a light colour.
             let light = u32::from(r) * 3 + u32::from(g) * 6 + u32::from(b) > 2000;
@@ -616,6 +616,7 @@ impl Editor {
                     match &props.fill_style {
                         FillStyle::Solid => add(props.fill),
                         FillStyle::Gradient(g) => g.stops.iter().for_each(|s| add(s.color.0)),
+                        FillStyle::Pattern(_) => {}
                     }
                 }
                 if props.stroke_width > 0.0 {
@@ -1306,6 +1307,43 @@ impl Editor {
                 value: value.clone(),
             });
         }
+    }
+
+    /// Fills the selected shapes and text with a picture of the design,
+    /// tiled, as part of the edit in progress.
+    pub fn set_pattern(&mut self, asset: u64) {
+        let format = self.active;
+        for id in self.unlocked_selection() {
+            let Some(layer) = self.doc.layer(id) else {
+                continue;
+            };
+            let Some(placed) = layer.placements.get(&format) else {
+                continue;
+            };
+            if layer.kind == LayerKind::Image {
+                continue;
+            }
+            // A picture that would not repeat is shrunk until it does.
+            let across = placed.rect.w / placed.scale.max(0.001) / 4.0;
+            let mut tile = PatternFill::new(asset);
+            if let Some(picture) = self.doc.asset(asset) {
+                let scale = across / picture.width().max(1) as f32;
+                tile.scale = scale.clamp(*PatternFill::SCALES.start(), 1.0);
+            }
+            let value = Value::FillStyle(FillStyle::Pattern(tile));
+            self.run(Command::Set { id, value });
+        }
+    }
+
+    /// Brings a picture into the design, without placing it, and fills the
+    /// selection with it.
+    pub fn pattern_from_file(&mut self, name: &str, data: Vec<u8>) -> Result<(), String> {
+        let picture = Asset::decode(name, data)?;
+        self.commit();
+        let asset = self.change(|doc, _| doc.add_asset(picture));
+        self.set_pattern(asset);
+        self.commit();
+        Ok(())
     }
 
     /// The Gradient tool: runs the selected layers' gradients from `from` to
@@ -2062,6 +2100,33 @@ mod tests {
         // One step of undo takes the copy and its move away together.
         e.undo();
         assert_eq!(e.doc.layers.len(), 3);
+    }
+
+    #[test]
+    fn a_pattern_fill_shrinks_a_large_picture_and_travels_with_a_copy() {
+        let mut e = editor();
+        let id = rect(&mut e);
+        e.selection = vec![id];
+        e.commit();
+        let feed = e.doc.formats[0].id;
+        let picture = see_through(400, 400).unwrap();
+        e.pattern_from_file("dots.png", picture).unwrap();
+        let fill = e.doc.layer(id).unwrap().props(feed).fill_style;
+        let FillStyle::Pattern(tile) = fill else {
+            panic!("no pattern");
+        };
+        // The box is 200 wide, so four tiles of 50 go across it.
+        assert!((tile.scale - 0.125).abs() < 0.001, "{}", tile.scale);
+        let clip = e.doc.copy(&[id]);
+        let mut other = Document::new_social();
+        let pasted = other.paste(&clip, 0.0)[0];
+        let copied = other.layer(pasted).unwrap().shared.fill_style.asset();
+        let here = e.doc.layer(id).unwrap().shared.fill_style.asset();
+        let picture = |doc: &Document, id: Option<u64>| doc.asset(id.unwrap()).unwrap().data.len();
+        assert_eq!(picture(&other, copied), picture(&e.doc, here));
+        // One step takes the picture and the fill away again.
+        e.undo();
+        assert!(e.doc.assets.is_empty());
     }
 
     #[test]
