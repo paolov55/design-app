@@ -373,6 +373,7 @@ impl Canvas {
         self.measures.clear();
         self.drawing = None;
         let mut drag = std::mem::replace(&mut self.drag, Drag::None);
+        self.hold_origin(editor, &mut drag, pos);
         match &mut drag {
             Drag::Pan => {
                 // Uses the movement since the last frame.
@@ -621,6 +622,24 @@ impl Canvas {
             Drag::NewFormat { .. } | Drag::ZoomBox { .. } | Drag::Crop { .. } | Drag::None => {}
         }
         self.drag = drag;
+    }
+
+    /// As in Photoshop and Illustrator, holding Space while drawing moves where
+    /// the box began along with the pointer.
+    fn hold_origin(&mut self, editor: &Editor, drag: &mut Drag, pos: Pos2) {
+        let boxed = matches!(editor.area_shape, AreaShape::Rectangle | AreaShape::Ellipse);
+        let origin = match drag {
+            Drag::Create { start, .. } | Drag::NewFormat { start } => start,
+            Drag::Area { points, .. } if boxed => match points.first_mut() {
+                Some(start) => start,
+                None => return,
+            },
+            _ => return,
+        };
+        if self.space_held {
+            *origin += pos - self.last_pan.unwrap_or(pos);
+        }
+        self.last_pan = Some(pos);
     }
 
     pub(super) fn end(&mut self, editor: &mut Editor, pos: Pos2, modifiers: Modifiers) {
