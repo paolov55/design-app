@@ -10,6 +10,7 @@ mod effects;
 mod engine;
 mod pixels;
 mod reader;
+mod soften;
 mod text;
 mod vector;
 
@@ -53,6 +54,11 @@ struct MaskInfo {
     /// The hand-painted mask, stored separately when there is also a vector
     /// mask: (top, left, bottom, right, default, flags).
     real: Option<(i32, i32, i32, i32, u8, u8)>,
+    /// Density and feather of the painted mask.
+    density: Option<u8>,
+    feather: f64,
+    /// The vector mask has a density or feather of its own.
+    soft_vector: bool,
 }
 
 struct Record<'a> {
@@ -254,7 +260,8 @@ fn read_layer_info<'a>(
         let mut extra = r.sub(extra_len)?;
 
         let mask_len = extra.u32()? as usize;
-        let mask = read_mask(extra.sub(mask_len)?);
+        let painted_too = channels.iter().any(|&(id, _)| id == -3);
+        let mask = read_mask(extra.sub(mask_len)?, painted_too);
         let ranges_len = extra.u32()? as usize;
         // Each range is "black low, black high, white low, white high".
         let blend_if = extra
@@ -298,7 +305,8 @@ fn read_layer_info<'a>(
     Ok((records, transparency))
 }
 
-fn read_mask(mut r: Reader<'_>) -> Option<MaskInfo> {
+/// `has_real` says whether the layer stores the second, painted mask.
+fn read_mask(mut r: Reader<'_>, has_real: bool) -> Option<MaskInfo> {
     let total = r.remaining();
     let mut mask = MaskInfo {
         top: r.i32().ok()?,
@@ -307,26 +315,33 @@ fn read_mask(mut r: Reader<'_>) -> Option<MaskInfo> {
         right: r.i32().ok()?,
         default_value: r.u8().ok()?,
         flags: r.u8().ok()?,
-        real: None,
+        ..MaskInfo::default()
     };
-    if total >= 36 {
-        // Optional density and feather settings come first.
-        if mask.flags & 16 != 0 {
-            let which = r.u8().ok()?;
-            let size = [1, 8, 1, 8]
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| which & (1 << i) != 0)
-                .map(|(_, s)| s)
-                .sum();
-            r.skip(size).ok()?;
+    // The second mask comes before the settings, whatever the specification
+    // says. A layer with settings alone can be this long too.
+    if has_real && total >= 36 {
+        let flags = r.u8().ok()?;
+        let default_value = r.u8().ok()?;
+        let (t, l, b, rt) = (r.i32().ok()?, r.i32().ok()?, r.i32().ok()?, r.i32().ok()?);
+        mask.real = Some((t, l, b, rt, default_value, flags));
+    }
+    if mask.flags & 16 != 0 {
+        let which = r.u8().ok()?;
+        if which & 1 != 0 {
+            mask.density = Some(r.u8().ok()?);
         }
-        if r.remaining() >= 18 {
-            let flags = r.u8().ok()?;
-            let default_value = r.u8().ok()?;
-            let (t, l, b, rt) = (r.i32().ok()?, r.i32().ok()?, r.i32().ok()?, r.i32().ok()?);
-            mask.real = Some((t, l, b, rt, default_value, flags));
+        if which & 2 != 0 {
+            mask.feather = soften::radius(r.f64().ok()?);
         }
+        let mut density = 255;
+        if which & 4 != 0 {
+            density = r.u8().ok()?;
+        }
+        let mut feather = 0.0;
+        if which & 8 != 0 {
+            feather = r.f64().ok()?;
+        }
+        mask.soft_vector = density != 255 || feather > 0.0;
     }
     Some(mask)
 }
@@ -802,12 +817,11 @@ impl Decoder<'_> {
         let Some(info) = &record.mask else {
             return Ok(None);
         };
-        // Bit 4: the mask carries density or feather settings.
-        if info.flags & 16 != 0 {
+        if info.soft_vector {
             self.report.approximated(
                 "psd.mask-settings",
                 Some(at),
-                "Mask density and feather were not applied.",
+                "The density and feather of a vector mask were not applied.",
             );
         }
         // With a vector mask, channel -2 is the two masks combined and -3 the
@@ -859,7 +873,7 @@ impl Decoder<'_> {
                 }
             }
         };
-        Ok(Some(Mask {
+        let mut mask = Mask {
             x: left,
             y: top,
             width,
@@ -867,7 +881,19 @@ impl Decoder<'_> {
             data: values,
             default_value,
             enabled: flags & 2 == 0,
-        }))
+        };
+        let pad = soften::reach(info.feather);
+        if pad > 0 && width > 0 {
+            let side = |v: u32| i32::try_from(v + 2 * pad).unwrap_or(i32::MAX);
+            if self.area(0, 0, side(height), side(width), at)? != (0, 0) {
+                let canvas = (self.header.width, self.header.height);
+                soften::feather(&mut mask, info.feather, canvas);
+            }
+        }
+        if let Some(density) = info.density {
+            soften::thin(&mut mask, density);
+        }
+        Ok(Some(mask))
     }
 
     fn vector_path(&mut self, record: &Record<'_>, at: At<'_>) -> Option<vector::VectorPath> {
