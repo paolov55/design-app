@@ -24,19 +24,18 @@ const USAGE: &str = "Usage:
   tandem feed.svg story.svg …              one design with a format for each file
   tandem --sample                          open the editor with the example design
   tandem --export FOLDER design.tandem     write one PNG per format, without a window
+  tandem --export FOLDER design.tandem --preset NAME
+                                           write what an export preset says, e.g. print
   tandem mcp-stdio [--port N]              for AI assistants: connect to the open editor";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
-        ["--export", folder, file] => match export(PathBuf::from(folder), PathBuf::from(file)) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("{error}");
-                ExitCode::FAILURE
-            }
-        },
+        ["--export", folder, file] => done(export(folder.into(), file.into(), None)),
+        ["--export", folder, file, "--preset", preset] => {
+            done(export(folder.into(), file.into(), Some(preset)))
+        }
         // Started by an AI assistant; stdout carries the protocol, so print nothing else.
         ["mcp-stdio", rest @ ..] => {
             let rest: Vec<String> = rest.iter().map(ToString::to_string).collect();
@@ -63,14 +62,28 @@ fn main() -> ExitCode {
     }
 }
 
-fn export(folder: PathBuf, file: PathBuf) -> Result<(), String> {
+fn done(result: Result<(), String>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn export(folder: PathBuf, file: PathBuf, preset: Option<&str>) -> Result<(), String> {
     let doc = io::open(&file)?;
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let stem = file
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "design".into());
-    for path in io::export_png(&doc, &mut TextEngine::new(), &folder, &stem, 1.0)? {
+    let written = match preset {
+        Some(preset) => app::export_with_preset(preset, doc, &stem, &folder)?,
+        None => io::export_png(&doc, &mut TextEngine::new(), &folder, &stem, 1.0)?,
+    };
+    for path in written {
         println!("{}", path.display());
     }
     Ok(())
