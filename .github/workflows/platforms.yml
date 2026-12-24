@@ -109,8 +109,9 @@ jobs:
   macos:
     needs: changed
     if: needs.changed.outputs.run == 'true'
-    runs-on: macos-15
-    timeout-minutes: 45
+    # Temporary, for this branch only: Apple silicon runners are not picking up jobs.
+    runs-on: macos-15-intel
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
         with:
