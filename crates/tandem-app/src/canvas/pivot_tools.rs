@@ -1,5 +1,6 @@
-//! The Rotate and Scale tools, as in Illustrator: drag to turn or resize the
-//! selection about a centre, click to put the centre somewhere else, hold Alt
+//! The Rotate, Scale and Reflect tools, as in Illustrator: drag to turn or
+//! resize the selection about a centre, or to set the line it is mirrored
+//! across; click to put the centre somewhere else, hold Alt
 //! to work on a copy. Shift keeps turns to steps of 15 degrees and keeps
 //! proportions while scaling. Ctrl+D repeats the change on a copy, so a ring
 //! of shapes, or a row that shrinks, takes one drag and a few key presses.
@@ -22,15 +23,27 @@ pub(super) struct Pivot {
     of: Vec<LayerId>,
 }
 
-/// A drag of the Rotate or Scale tool.
+/// Which of the tools a drag belongs to.
+#[derive(Clone, Copy, PartialEq)]
+enum Change {
+    Turn,
+    Scale,
+    Reflect,
+}
+
+/// Whether `tool` works about a centre.
+fn has_pivot(tool: Tool) -> bool {
+    matches!(tool, Tool::Rotate | Tool::Scale | Tool::Reflect)
+}
+
+/// A drag of one of the tools.
 pub(crate) struct Turning {
     format: FormatId,
     pivot: (f32, f32),
     press: Pos2,
     /// From the pivot to where the pointer was pressed, in format pixels.
     from: (f32, f32),
-    /// Resizing rather than turning.
-    scaling: bool,
+    change: Change,
     originals: Vec<LayerId>,
     /// The copies in the preview, while Alt is held.
     copies: Vec<LayerId>,
@@ -82,7 +95,11 @@ impl Canvas {
             pivot,
             press: pos,
             from: (at.0 - pivot.0, at.1 - pivot.1),
-            scaling: editor.tool == Tool::Scale,
+            change: match editor.tool {
+                Tool::Scale => Change::Scale,
+                Tool::Reflect => Change::Reflect,
+                _ => Change::Turn,
+            },
             originals,
             copies: Vec::new(),
             moved: false,
@@ -105,17 +122,31 @@ impl Canvas {
         let at = self.point_in(&editor.doc, turning.format, pos);
         let from = turning.from;
         let to = (at.x as f32 - turning.pivot.0, at.y as f32 - turning.pivot.1);
-        if turning.scaling {
-            // Too near the centre line to say how much that side should grow.
-            let near = HANDLE_REACH / self.zoom;
-            turning.factors = factors(from, to, near, modifiers.shift);
-        } else {
-            let angle = |v: (f32, f32)| v.1.atan2(v.0).to_degrees();
-            let mut degrees = angle(to) - angle(from);
+        let angle = |v: (f32, f32)| v.1.atan2(v.0).to_degrees();
+        let snap = |degrees: f32, step: f32| {
             if modifiers.shift {
-                degrees = (degrees / 15.0).round() * 15.0;
+                (degrees / step).round() * step
+            } else {
+                degrees
             }
-            turning.degrees = wrap_degrees(degrees);
+        };
+        match turning.change {
+            Change::Turn => turning.degrees = wrap_degrees(snap(angle(to) - angle(from), 15.0)),
+            // The line runs from the centre to the pointer.
+            Change::Reflect => {
+                let mut degrees = snap(angle(to), 45.0);
+                // A hand meaning an upright or level line is a touch off.
+                let square = (degrees / 90.0).round() * 90.0;
+                if self.snapping && (degrees - square).abs() < 1.5 {
+                    degrees = square;
+                }
+                turning.degrees = wrap_degrees(degrees);
+            }
+            Change::Scale => {
+                // Too near the centre line to say how much that side should grow.
+                let near = HANDLE_REACH / self.zoom;
+                turning.factors = factors(from, to, near, modifiers.shift);
+            }
         }
 
         // The preview starts over from the untouched design each time.
@@ -128,28 +159,32 @@ impl Canvas {
             editor.selection = turning.copies.clone();
         }
         let ids = editor.selection.clone();
-        if !turning.scaling {
-            editor.turn_layers(&ids, turning.pivot, turning.degrees);
-        } else if turning.factors != (1.0, 1.0)
-            && let Some(around) = editor.selection_bounds(turning.format)
-        {
-            // The centre as a fraction of the box, which other formats share.
-            let anchor = (
-                (turning.pivot.0 - around.x) / around.w.max(1.0),
-                (turning.pivot.1 - around.y) / around.h.max(1.0),
-            );
-            editor.run(Command::Scale {
-                ids,
-                anchor,
-                factor: turning.factors,
-            });
+        match turning.change {
+            Change::Turn => editor.turn_layers(&ids, turning.pivot, turning.degrees),
+            Change::Reflect => editor.reflect_layers(&ids, turning.pivot, turning.degrees),
+            Change::Scale => {
+                if turning.factors != (1.0, 1.0)
+                    && let Some(around) = editor.selection_bounds(turning.format)
+                {
+                    // The centre as a fraction of the box, which other formats share.
+                    let anchor = (
+                        (turning.pivot.0 - around.x) / around.w.max(1.0),
+                        (turning.pivot.1 - around.y) / around.h.max(1.0),
+                    );
+                    editor.run(Command::Scale {
+                        ids,
+                        anchor,
+                        factor: turning.factors,
+                    });
+                }
+            }
         }
     }
 
     pub(super) fn end_turn(&mut self, editor: &mut Editor, turning: Turning) {
         if turning.moved {
             editor.commit();
-            if !turning.copies.is_empty() {
+            if !turning.copies.is_empty() && turning.change != Change::Reflect {
                 let sources = editor.in_stack_order(&turning.originals);
                 editor.remember_copies(sources, turning.copies);
             }
@@ -207,7 +242,7 @@ impl Canvas {
         editor: &mut Editor,
         accent: Color32,
     ) {
-        if !matches!(editor.tool, Tool::Rotate | Tool::Scale) || editor.selection.is_empty() {
+        if !has_pivot(editor.tool) || editor.selection.is_empty() {
             return;
         }
         // Repeating a turned copy keeps the centre with the newest one.
@@ -228,6 +263,13 @@ impl Canvas {
         };
         let at = self.to_screen(board.min + vec2(pivot.0, pivot.1));
         let line = Stroke::new(1.5, accent);
+        // The line being mirrored across, over the whole format.
+        if let Some(turning) = turning.filter(|t| t.moved && t.change == Change::Reflect) {
+            let (sin, cos) = turning.degrees.to_radians().sin_cos();
+            let along = vec2(cos, sin) * board.width().hypot(board.height()) * self.zoom;
+            let dashes = egui::Shape::dashed_line(&[at - along, at + along], line, 8.0, 6.0);
+            painter.extend(dashes);
+        }
         painter.circle(at, 4.0, Color32::WHITE, line);
         for arm in [vec2(9.0, 0.0), vec2(0.0, 9.0)] {
             painter.line_segment([at - arm, at - arm * 0.5], line);
@@ -237,7 +279,7 @@ impl Canvas {
             && let Some(pos) = painter.ctx().input(|i| i.pointer.interact_pos())
         {
             let (x, y) = turning.factors;
-            let text = if !turning.scaling {
+            let text = if turning.change != Change::Scale {
                 format!("{:.1}\u{b0}", turning.degrees)
             } else if x == y {
                 format!("{:.0}%", x * 100.0)
@@ -350,6 +392,37 @@ mod tests {
         // Each copy is half as far from the centre as the one before.
         assert!(close(centre(&mut w, 1), (400.0, 600.0)));
         assert!(close(centre(&mut w, 2), (400.0, 800.0)));
+    }
+
+    #[test]
+    fn a_drag_mirrors_across_the_line_it_sets() {
+        let (mut w, (x, y)) = ring();
+        w.editor.tool = Tool::Reflect;
+        // An upright line through the centre, leaving a copy behind.
+        w.frame(vec![Event::ModifiersChanged(Modifiers::ALT)]);
+        w.drag((x, y - 200.0), (x, y - 300.0));
+        w.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+        assert_eq!(w.editor.doc.layers.len(), 2);
+        assert!(close(centre(&mut w, 0), (x + 300.0, y)));
+        assert!(close(centre(&mut w, 1), (x - 300.0, y)));
+        let id = w.editor.doc.layers[1].id;
+        assert!(w.editor.rotation(id, w.editor.active).abs() < 0.5);
+    }
+
+    #[test]
+    fn a_mirrored_path_points_the_other_way() {
+        let mut w = Window::new(Tool::Pencil);
+        w.drag((200.0, 200.0), (300.0, 300.0));
+        let id = w.editor.doc.layers[0].id;
+        w.editor.selection = vec![id];
+        w.editor.tool = Tool::Reflect;
+        w.drag((500.0, 600.0), (500.0, 600.0));
+        w.drag((500.0, 100.0), (500.0, 50.0));
+        let path = w.editor.shown_path(id, w.editor.active).unwrap();
+        let ends = &path.subpaths[0].anchors;
+        let (first, last) = (ends[0].pos, ends[ends.len() - 1].pos);
+        assert!((first.x - 800.0).abs() < 3.0 && (first.y - 200.0).abs() < 3.0);
+        assert!((last.x - 700.0).abs() < 3.0 && (last.y - 300.0).abs() < 3.0);
     }
 
     #[test]

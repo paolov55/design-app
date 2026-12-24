@@ -116,6 +116,7 @@ icons! {
     Rotation => "rotation",
     Rotate => "rotate",
     Scale => "scale",
+    Reflect => "reflect",
     Arc => "arc",
     Spiral => "spiral",
     Grid => "grid",
