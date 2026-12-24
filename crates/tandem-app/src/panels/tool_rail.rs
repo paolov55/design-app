@@ -43,7 +43,15 @@ const SLOTS: &[&[Entry]] = &[
         entry(Tool::Polygon, Icon::Polygon, "Polygon", ""),
         entry(Tool::Star, Icon::Star, "Star", ""),
     ],
-    &[entry(Tool::Knife, Icon::Knife, "Knife", "K")],
+    &[
+        entry(Tool::Knife, Icon::Knife, "Knife", "K"),
+        entry(
+            Tool::ShapeBuilder,
+            Icon::ShapeBuilder,
+            "Shape builder",
+            "Shift+M",
+        ),
+    ],
     &[entry(
         Tool::Image,
         Icon::Image,
@@ -257,6 +265,6 @@ mod tests {
         for (at, tool) in listed.iter().enumerate() {
             assert!(!listed[at + 1..].contains(tool), "{tool:?}");
         }
-        assert_eq!(listed.len(), 22);
+        assert_eq!(listed.len(), 23);
     }
 }

@@ -100,6 +100,7 @@ pub fn context_bar(
                 Tool::Brush | Tool::Eraser => "Drag on a picture. [ and ] change the size.",
                 Tool::Clone | Tool::Heal => "Drag on a picture. [ and ] change the size.",
                 Tool::Knife => "Drag across a shape to cut it. Shift for a straight cut.",
+                Tool::ShapeBuilder => "Drag across shapes to merge them. Alt erases.",
                 Tool::Eyedropper => {
                     "Select what to paint, then click a colour. Alt+click takes the whole style."
                 }
