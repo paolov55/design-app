@@ -256,7 +256,6 @@ pub(crate) fn layout(
                         } else {
                             engine::ImageFit::Cover
                         },
-                        ..engine::ImageSpec::default()
                     })
                 }
             }
