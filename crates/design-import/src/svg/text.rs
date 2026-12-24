@@ -354,6 +354,7 @@ impl<'a> Importer<'a> {
             align,
             frame: TextFrame::Point,
             line_height,
+            warp: None,
         }
     }
 

@@ -1,7 +1,8 @@
 //! Turns imported text into the app's text box.
 
 use design_import as di;
-use tandem_core::props::TextAlign;
+use tandem_core::props::{TextAlign, WarpStyle};
+use tandem_core::vector_tools::effects::Warp;
 use tandem_core::{Props, TextEngine};
 
 /// The text box that shows one piece of imported text, in the layer's local
@@ -52,7 +53,7 @@ impl Block {
             // The app draws outlines outside the letters only.
             props.stroke_width = stroke.width as f32 / 2.0;
         }
-        let block = match text.frame {
+        let mut block = match text.frame {
             di::TextFrame::Area { width, height: _ } => Block {
                 props,
                 size,
@@ -78,7 +79,27 @@ impl Block {
                 }
             }
         };
+        // Set last, so that bending does not move where the box is put.
+        if let Some(warp) = &text.warp {
+            block.props.warp = WarpStyle {
+                shape: warp_shape(warp.shape),
+                bend: warp.bend as f32,
+            };
+        }
         Some(block)
+    }
+}
+
+fn warp_shape(shape: di::WarpShape) -> Warp {
+    match shape {
+        di::WarpShape::Arc => Warp::Arc,
+        di::WarpShape::ArcLower => Warp::ArcLower,
+        di::WarpShape::ArcUpper => Warp::ArcUpper,
+        di::WarpShape::Bulge => Warp::Bulge,
+        di::WarpShape::Flag => Warp::Flag,
+        di::WarpShape::Wave => Warp::Wave,
+        di::WarpShape::Rise => Warp::Rise,
+        di::WarpShape::Squeeze => Warp::Squeeze,
     }
 }
 
@@ -89,8 +110,9 @@ pub(crate) fn split_styles(
     engine: &mut TextEngine,
     text: &di::Text,
 ) -> Option<Vec<(di::Text, f64, f64)>> {
-    // Wrapped text would need the source program's line breaks.
-    if !matches!(text.frame, di::TextFrame::Point) {
+    // Wrapped text would need the source program's line breaks, and pieces of
+    // warped text would each bend on their own.
+    if !matches!(text.frame, di::TextFrame::Point) || text.warp.is_some() {
         return None;
     }
     let first = &text.runs.first()?.style;
@@ -107,6 +129,7 @@ pub(crate) fn split_styles(
         align,
         frame: di::TextFrame::Point,
         line_height,
+        warp: None,
     };
 
     let mut pieces: Vec<(di::Text, f64, f64)> = Vec::new();

@@ -448,6 +448,7 @@ fn emit(builder: &mut Builder<'_, '_>, block: Block) {
         align,
         frame: TextFrame::Point,
         line_height: block.step,
+        warp: None,
     };
     let (path, mode) = (first.path.clone(), first.blend);
     if let Some(mut layer) = builder.layer(name, LayerKind::Text(text), transform(place), bounds) {
