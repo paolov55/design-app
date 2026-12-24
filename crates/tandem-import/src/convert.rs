@@ -826,6 +826,14 @@ impl Converter<'_> {
                 &layer.name,
             );
         }
+        // Only point text can be split to lift some of its characters.
+        let wrapped = !matches!(text.frame, di::TextFrame::Point) || text.warp.is_some();
+        if (wrapped || text.path.is_some()) && text.runs.iter().any(|r| r.style.rise != 0.0) {
+            self.notes.add(
+                "Raised or lowered characters were moved to the baseline",
+                &layer.name,
+            );
+        }
         if !holds_all_styles(text) {
             self.notes.add(
                 "Text with mixed sizes or fonts uses the most common one",
