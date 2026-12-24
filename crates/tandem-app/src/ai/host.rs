@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use ai_bridge::model::{
-    BlendMode, FormatInfo, GroupInfo, LayerInfo, LayerKind as AiKind, Paint, PictureInfo,
-    PictureSource, PlacementInfo, Snapshot, Style, StylePatch, TextAlign as AiAlign,
+    BlendMode, FormatInfo, GroupInfo, LayerInfo, LayerKind as AiKind, Paint, PhotoPatch,
+    PictureInfo, PictureSource, PlacementInfo, Snapshot, Style, StylePatch, TextAlign as AiAlign,
 };
 use ai_bridge::{
     ApplyReport, Color, DesignHost, EditCommand, Exported, HostError, Rendered, Scope as AiScope,
@@ -25,6 +25,7 @@ use crate::editor::Editor;
 
 use super::checks::{self, Problems};
 use super::guard::{self, Size};
+use super::photo;
 use super::shares::{Shares, new_folder};
 
 /// Paths with more points than this are summarised instead of listed.
@@ -256,13 +257,7 @@ impl Batch<'_> {
             self.push(format, Scope::Format, command)?;
             return Ok(());
         }
-        let preferred = self.any_format();
-        let from = format.unwrap_or_else(|| {
-            std::iter::once(preferred)
-                .chain(self.doc.formats.iter().map(|f| f.id))
-                .find(|f| !own.contains(f))
-                .unwrap_or(preferred)
-        });
+        let from = format.unwrap_or_else(|| self.source(id, prop));
         self.push(from, Scope::All, command)?;
         for other in own.into_iter().filter(|f| *f != from) {
             self.note_kept(other, prop);
@@ -569,6 +564,12 @@ impl Batch<'_> {
                 };
                 self.change(*layer, Prop::Asset, command, *scope, *format)?;
             }
+            EditCommand::AdjustPhoto {
+                layer,
+                scope,
+                format,
+                photo,
+            } => self.adjust_photo(*layer, *scope, *format, photo)?,
             EditCommand::App {
                 format,
                 scope,
@@ -601,6 +602,69 @@ impl Batch<'_> {
             }
         }
         Ok(())
+    }
+
+    fn adjust_photo(
+        &mut self,
+        id: LayerId,
+        scope: AiScope,
+        format: Option<FormatId>,
+        patch: &PhotoPatch,
+    ) -> Result<(), String> {
+        for prop in [Prop::Edits, Prop::Framing, Prop::Focus] {
+            // Read the picture as the format that the change starts from sees it.
+            let from = match (scope, format) {
+                (AiScope::One, format) => format.ok_or("A format is needed.")?,
+                (AiScope::All, _) => self.source(id, prop),
+            };
+            let layer = self
+                .doc
+                .layer(id)
+                .ok_or(format!("There is no layer {id}."))?;
+            let props = layer.props(from);
+            let asset = props
+                .asset
+                .and_then(|a| self.doc.asset(a))
+                .ok_or(format!("Layer {id} has no picture."))?
+                .clone();
+            let commands = match prop {
+                Prop::Edits => photo::edits(id, &props, patch),
+                Prop::Framing => photo::framing(&props, &asset, patch)
+                    .map(|framing| Command::Set {
+                        id,
+                        value: Value::Framing(framing),
+                    })
+                    .into_iter()
+                    .collect(),
+                _ => photo::focus(&props, &asset, patch)
+                    .map(|focus| Command::Set {
+                        id,
+                        value: Value::Focus(focus),
+                    })
+                    .into_iter()
+                    .collect(),
+            };
+            for command in commands {
+                self.change(id, prop, command, scope, Some(from))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A format to make an all-formats change of `prop` from: the active one,
+    /// unless it has a value of its own.
+    fn source(&self, id: LayerId, prop: Prop) -> FormatId {
+        let layer = self.doc.layer(id);
+        let own = |f: &FormatId| {
+            layer
+                .and_then(|l| l.placements.get(f))
+                .is_some_and(|p| p.overrides.has(prop))
+        };
+        let preferred = self.any_format();
+        std::iter::once(preferred)
+            .chain(self.doc.formats.iter().map(|f| f.id))
+            .find(|f| !own(f))
+            .unwrap_or(preferred)
     }
 
     /// A picture the AI may use, with its id in the design if it is stored there.
@@ -1069,6 +1133,7 @@ mod tests {
     use tandem_core::TextEngine;
 
     use super::*;
+    use tandem_core::raster_tools::Framing;
 
     fn editor() -> Editor {
         Editor::new(Document::new_social(), TextEngine::bundled_only())
@@ -1256,6 +1321,80 @@ mod tests {
         let mut pixmap = tiny_skia::Pixmap::new(width, height).unwrap();
         pixmap.fill(tiny_skia::Color::from_rgba8(200, 40, 40, 255));
         pixmap.encode_png().unwrap()
+    }
+
+    fn adjust(
+        layer: LayerId,
+        scope: S,
+        format: Option<FormatId>,
+        photo: PhotoPatch,
+    ) -> EditCommand {
+        EditCommand::AdjustPhoto {
+            layer,
+            scope,
+            format,
+            photo,
+        }
+    }
+
+    #[test]
+    fn the_ai_edits_photos_with_the_same_edits_as_the_sliders() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let (feed, story) = (editor.doc.formats[0].id, editor.doc.formats[1].id);
+        let id = editor.add_image("photo.png", png(40, 20), None).unwrap();
+        let mut rest = Rest::default();
+        let mut host = rest.host(&mut editor, &mut history);
+        let mut change = |editor_scope, format, photo| {
+            host.apply(&[adjust(id, editor_scope, format, photo)], "AI: photo")
+                .unwrap();
+        };
+        let brighter = PhotoPatch {
+            brightness: Some(20.0),
+            black_and_white: Some(true),
+            ..PhotoPatch::default()
+        };
+        change(S::All, None, brighter.clone());
+        // Contrast shares its step with brightness, and black and white is not doubled.
+        change(
+            S::All,
+            None,
+            PhotoPatch {
+                contrast: Some(10.0),
+                black_and_white: Some(true),
+                ..PhotoPatch::default()
+            },
+        );
+        change(
+            S::One,
+            Some(story),
+            PhotoPatch {
+                saturation: Some(-50.0),
+                crop: Some([0.5, 0.0, 0.5, 1.0]),
+                straighten: Some(3.0),
+                ..PhotoPatch::default()
+            },
+        );
+        let layer = editor.doc.layer(id).unwrap();
+        let steps = |f| layer.props(f).edits.steps.len();
+        assert_eq!((steps(feed), steps(story)), (2, 3));
+        let sliders = serde_json::to_string(&layer.props(feed).edits).unwrap();
+        assert!(
+            sliders.contains("\"brightness\":20.0,\"contrast\":10.0"),
+            "{sliders}"
+        );
+        assert_eq!(layer.props(story).framing.angle, 3.0);
+        assert_eq!(layer.props(story).framing.crop.unwrap().x, 20.0);
+        assert_eq!(layer.props(feed).framing, Framing::default());
+
+        let mut host = rest.host(&mut editor, &mut history);
+        let reset = PhotoPatch {
+            reset: true,
+            ..PhotoPatch::default()
+        };
+        host.apply(&[adjust(id, S::All, None, reset)], "AI: reset")
+            .unwrap();
+        assert!(editor.doc.layer(id).unwrap().props(feed).edits.is_empty());
     }
 
     fn app(format: FormatId, command: serde_json::Value) -> EditCommand {
