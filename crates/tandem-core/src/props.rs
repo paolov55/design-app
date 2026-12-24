@@ -95,17 +95,98 @@ pub enum LineProfile {
     TaperBoth,
     /// Narrow in the middle.
     Pinch,
+    /// Widths set by hand with the Width tool: `[position, width]` pairs, the
+    /// position from 0 at the start of the line to 1 at its end and the width
+    /// as a multiple of the line's width, such as
+    /// `{"Custom": [[0, 1], [0.5, 3], [1, 0]]}`.
+    Custom(Widths),
+}
+
+/// The most places a hand-set width can be given at.
+pub const WIDTH_POINTS: usize = 16;
+
+const AT_STEPS: f64 = 10_000.0;
+const WIDTH_STEPS: f64 = 1_000.0;
+const MAX_WIDTH: f64 = 50.0;
+
+/// Widths along a line, changing evenly from each place to the next. Held as
+/// whole numbers so that a line style stays `Copy` and `Eq`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Vec<(f64, f64)>", into = "Vec<(f64, f64)>")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Widths {
+    len: u8,
+    /// Position and width; unused places are zero.
+    places: [(u16, u16); WIDTH_POINTS],
+}
+
+impl From<Vec<(f64, f64)>> for Widths {
+    /// Sorts by position and keeps numbers in range. Of more places than fit,
+    /// evenly spread ones stay, the first and last among them.
+    fn from(mut points: Vec<(f64, f64)>) -> Self {
+        points.retain(|p| p.0.is_finite() && p.1.is_finite());
+        points.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let len = points.len().min(WIDTH_POINTS);
+        let mut widths = Widths {
+            len: len as u8,
+            ..Widths::default()
+        };
+        for (i, place) in widths.places.iter_mut().take(len).enumerate() {
+            let (at, width) = points[i * (points.len() - 1) / (len - 1).max(1)];
+            *place = (
+                (at.clamp(0.0, 1.0) * AT_STEPS).round() as u16,
+                (width.clamp(0.0, MAX_WIDTH) * WIDTH_STEPS).round() as u16,
+            );
+        }
+        widths
+    }
+}
+
+impl From<Widths> for Vec<(f64, f64)> {
+    fn from(widths: Widths) -> Self {
+        widths.places[..usize::from(widths.len).min(WIDTH_POINTS)]
+            .iter()
+            .map(|&(at, width)| (f64::from(at) / AT_STEPS, f64::from(width) / WIDTH_STEPS))
+            .collect()
+    }
 }
 
 impl LineProfile {
+    /// The same shape as places to edit by hand: `(position, width)`.
+    pub fn points(self) -> Vec<(f64, f64)> {
+        let even = vec![(0.0, 1.0), (1.0, 1.0)];
+        match self {
+            LineProfile::Uniform => even,
+            LineProfile::TaperStart => vec![(0.0, 0.0), (1.0, 1.0)],
+            LineProfile::TaperEnd => vec![(0.0, 1.0), (1.0, 0.0)],
+            LineProfile::Custom(widths) => {
+                let points = Vec::from(widths);
+                if points.is_empty() { even } else { points }
+            }
+            // Curved tapers, at fewer places so that there is room to add.
+            LineProfile::TaperBoth | LineProfile::Pinch => self
+                .widths()
+                .into_iter()
+                .step_by(2)
+                .map(|p| (p.at, p.width))
+                .collect(),
+        }
+    }
+
     /// The width along the line, as multiples of the line's width. Empty for
     /// a uniform line.
     fn widths(self) -> Vec<WidthPoint> {
+        if let LineProfile::Custom(widths) = self {
+            return Vec::from(widths)
+                .into_iter()
+                .map(|(at, width)| WidthPoint { at, width })
+                .collect();
+        }
         const STEPS: u32 = 16;
         let width = |at: f64| {
             let bulge = (at * std::f64::consts::PI).sin().max(0.0);
             match self {
-                LineProfile::Uniform => 1.0,
+                LineProfile::Uniform | LineProfile::Custom(_) => 1.0,
                 LineProfile::TaperStart => at,
                 LineProfile::TaperEnd => 1.0 - at,
                 LineProfile::TaperBoth => bulge.powf(0.7),

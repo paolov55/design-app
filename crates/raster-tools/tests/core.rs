@@ -713,3 +713,56 @@ fn a_plain_background_goes_and_the_subject_stays() {
     assert_eq!(mask.get(10, 10), 255);
     assert_eq!(mask.get(10, 19), 255);
 }
+
+#[test]
+fn quick_selection_takes_the_painted_colours_and_no_others() {
+    // A subject of two colours, side by side, on a light backdrop.
+    let mut picture = Image::new(90, 60);
+    picture.for_each_pixel(|x, y, p| {
+        let inside = (20..60).contains(&x) && (15..45).contains(&y);
+        let [r, g, b] = match (inside, x < 40) {
+            (true, true) => [30, 60, 160],
+            (true, false) => [230, 170, 30],
+            _ => [225, 222, 218],
+        };
+        p.copy_from_slice(&[r, g, b, 255]);
+    });
+    let select = |points: &[(f32, f32)]| {
+        let mut stroke = Stroke::new(Brush::default(), points.iter().copied());
+        stroke.brush.size = 8.0;
+        let quick = MaskShape::Quick {
+            stroke,
+            tolerance: 24,
+        };
+        quick.render(&picture, 1.0)
+    };
+    // A dab on one colour takes all of that colour, and only it.
+    let blue = select(&[(30.0, 30.0)]);
+    assert_eq!((blue.get(21, 16), blue.get(39, 44)), (255, 255));
+    assert_eq!((blue.get(45, 30), blue.get(5, 5)), (0, 0));
+    // A stroke over both takes both, stopping at the backdrop.
+    let both = select(&[(30.0, 30.0), (50.0, 30.0)]);
+    assert_eq!((both.get(21, 16), both.get(59, 44)), (255, 255));
+    assert_eq!((both.get(5, 5), both.get(70, 30)), (0, 0));
+}
+
+#[test]
+fn quick_selection_leaves_the_backdrop_even_when_the_subject_shares_a_little_of_it() {
+    // A brown subject on black, with a one-pixel black shadow down it.
+    let mut picture = Image::new(90, 60);
+    picture.for_each_pixel(|x, y, p| {
+        let inside = (20..70).contains(&x) && (15..45).contains(&y) && x != 40;
+        let v = if inside { [90, 60, 40] } else { [0, 0, 0] };
+        p.copy_from_slice(&[v[0], v[1], v[2], 255]);
+    });
+    let mut stroke = Stroke::new(Brush::default(), [(28.0, 30.0), (62.0, 30.0)]);
+    stroke.brush.size = 8.0;
+    let quick = MaskShape::Quick {
+        stroke,
+        tolerance: 16,
+    };
+    let mask = quick.render(&picture, 1.0);
+    assert_eq!((mask.get(21, 16), mask.get(68, 43)), (255, 255));
+    assert_eq!(mask.get(40, 30), 255);
+    assert_eq!((mask.get(5, 5), mask.get(80, 30)), (0, 0));
+}

@@ -52,6 +52,7 @@ const ALSO: &[(&str, &str)] = &[
     ("Scale", "resize transform"),
     ("Reflect", "mirror flip"),
     ("Path eraser", "erase path"),
+    ("Width", "variable width stroke profile"),
     ("Crop image", "crop tool"),
     ("Text", "type tool"),
     ("Place image", "import place embedded"),

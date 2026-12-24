@@ -39,11 +39,11 @@ pub use guides::{Anchor, Grid, Guide, GuideId};
 pub use history::History;
 pub use model::{Clip, Document, Format, FormatId, Layer, LayerId, LayerKind, Placement, Scope};
 pub use outline::{PathOp, Warp};
-pub use props::LineProfile;
 pub use props::{
     ArrowKind, Blend, Cap, Color, FillStyle, Gradient, GradientKind, Join, LineStyle, OnPath,
     PatternFill, Prop, Props, Rgba, Stop, StrokeAlign, TextAlign, Value, WarpStyle,
 };
+pub use props::{LineProfile, WIDTH_POINTS, Widths};
 pub use raster_tools;
 pub use repeat::Pattern;
 pub use runs::{CharStyle, StyleRun};

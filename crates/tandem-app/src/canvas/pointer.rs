@@ -181,6 +181,7 @@ impl Canvas {
             | Tool::PolarGrid
             | Tool::Knife
             | Tool::ShapeBuilder
+            | Tool::Width
             | Tool::BlobBrush
             | Tool::Gradient => self.begin_vector(editor, pos, modifiers),
             Tool::Eyedropper => match under {
@@ -621,8 +622,10 @@ impl Canvas {
             Drag::Area { points, .. } => {
                 // The lasso and the brush keep the whole path; the other shapes only
                 // where it began.
-                if matches!(editor.area_shape, AreaShape::Lasso | AreaShape::Brush)
-                    && points.last().is_none_or(|p| p.distance(pos) >= 3.0)
+                if matches!(
+                    editor.area_shape,
+                    AreaShape::Lasso | AreaShape::Brush | AreaShape::Quick
+                ) && points.last().is_none_or(|p| p.distance(pos) >= 3.0)
                 {
                     points.push(pos);
                 }

@@ -159,7 +159,7 @@ impl TandemApp {
                 self.editor.tool,
                 Tool::Brush | Tool::Eraser | Tool::BlobBrush | Tool::Clone | Tool::Heal
             ) || self.editor.tool == Tool::Area
-                && self.editor.area_shape == AreaShape::Brush;
+                && matches!(self.editor.area_shape, AreaShape::Brush | AreaShape::Quick);
             if brushing && !ctx.input(|i| i.modifiers.command || i.modifiers.alt) {
                 for (bracket, curly, factor, hardness) in [
                     (Key::OpenBracket, Key::OpenCurlyBracket, 0.8, -0.25),
@@ -430,6 +430,10 @@ impl TandemApp {
         // Before K, which ignores an extra Shift.
         if shift && pressed(Key::K) {
             self.editor.tool = Tool::Scissors;
+        }
+        // Before W, which ignores an extra Shift.
+        if shift && pressed(Key::W) {
+            self.editor.tool = Tool::Width;
         }
         if shift && pressed(Key::Backtick) {
             self.editor.tool = Tool::Curvature;
