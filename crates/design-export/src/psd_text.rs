@@ -31,6 +31,73 @@ pub struct PsdText {
     /// `[a, b, c, d, tx, ty]`: places the first line's anchor (its left, middle
     /// or right end, on the baseline) at `tx, ty` of the image.
     pub transform: [f32; 6],
+    /// Stretches with a font or color of their own, such as one word of a
+    /// headline, one after the other from the start of `content`. Empty when
+    /// all of it has `font` and `color`; what they leave at the end has them too.
+    pub spans: Vec<PsdSpan>,
+}
+
+/// Part of a text that looks its own way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PsdSpan {
+    /// How many characters of the content, line breaks included.
+    pub chars: usize,
+    /// PostScript name.
+    pub font: String,
+    /// sRGB.
+    pub color: [u8; 3],
+}
+
+/// A stretch of the text as the file says it.
+struct Run {
+    /// In UTF-16 units.
+    length: usize,
+    /// Place in the font set.
+    font: usize,
+    color: [u8; 3],
+}
+
+/// The fonts of `text`, and its runs over `lines`, which ends in one `\r` more
+/// than the content.
+fn runs<'a>(text: &'a PsdText, lines: &str) -> (Vec<&'a str>, Vec<Run>) {
+    let mut fonts = vec![text.font.as_str()];
+    let mut runs: Vec<Run> = Vec::new();
+    let mut units = lines.chars().map(char::len_utf16);
+    let rest = PsdSpan {
+        chars: usize::MAX,
+        font: text.font.clone(),
+        color: text.color,
+    };
+    for span in &text.spans {
+        let length: usize = units.by_ref().take(span.chars).sum();
+        if length == 0 {
+            continue;
+        }
+        let font = match fonts.iter().position(|f| *f == span.font) {
+            Some(at) => at,
+            None => {
+                fonts.push(&span.font);
+                fonts.len() - 1
+            }
+        };
+        runs.push(Run {
+            length,
+            font,
+            color: span.color,
+        });
+    }
+    let left: usize = units.take(rest.chars).sum();
+    // What is left is the closing return and, without spans, all the text.
+    match runs.last_mut() {
+        Some(last) if left <= 1 => last.length += left,
+        _ if left > 0 => runs.push(Run {
+            length: left,
+            font: 0,
+            color: rest.color,
+        }),
+        _ => {}
+    }
+    (fonts, runs)
 }
 
 fn u16_be(out: &mut Vec<u8>, v: u16) {
@@ -229,7 +296,7 @@ fn color(e: &mut Engine, key: &str, rgb: [u8; 3]) {
 }
 
 /// Fonts and default styles, which the engine wants to find twice.
-fn resources(e: &mut Engine, font: &str, justification: &str) {
+fn resources(e: &mut Engine, fonts: &[&str], justification: &str) {
     // Line breaking rules for Japanese text, which Photoshop expects.
     const HARD_NO_START: &str = "、。，．・：；？！ー―’”）〕］｝〉》」』】ヽヾゝゞ々ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ゛゜?!)]},.:;℃℉¢％‰";
     const SOFT_NO_START: &str = "、。，．・：；？！’”）〕］｝〉》」』】ヽヾゝゞ々";
@@ -313,8 +380,8 @@ fn resources(e: &mut Engine, font: &str, justification: &str) {
         });
     });
     e.array("FontSet", |e| {
-        // Photoshop's own placeholder comes first; runs use the second.
-        for name in ["AdobeInvisFont", font] {
+        // Photoshop's own placeholder comes first; runs use the ones after it.
+        for name in ["AdobeInvisFont"].into_iter().chain(fonts.iter().copied()) {
             e.dict("", |e| {
                 e.string("Name", name);
                 e.values(&[("Script", "0"), ("FontType", "0"), ("Synthetic", "0")]);
@@ -331,7 +398,8 @@ fn resources(e: &mut Engine, font: &str, justification: &str) {
 }
 
 /// `lines` is the text with `\r` after every line, as Photoshop keeps it.
-fn engine_data(text: &PsdText, color_in_file: [u8; 3], lines: &str) -> Vec<u8> {
+fn engine_data(text: &PsdText, lines: &str) -> Vec<u8> {
+    let (fonts, style_runs) = runs(text, lines);
     let justification = match text.align {
         PsdAlign::Left => "0",
         PsdAlign::Right => "1",
@@ -341,7 +409,6 @@ fn engine_data(text: &PsdText, color_in_file: [u8; 3], lines: &str) -> Vec<u8> {
         .split_inclusive('\r')
         .map(|line| line.encode_utf16().count().to_string())
         .collect();
-    let length = lines.encode_utf16().count().to_string();
 
     let mut e = Engine::default();
     e.line("");
@@ -376,25 +443,29 @@ fn engine_data(text: &PsdText, color_in_file: [u8; 3], lines: &str) -> Vec<u8> {
                     e.dict("StyleSheet", |e| e.dict("StyleSheetData", |_| {}));
                 });
                 e.array("RunArray", |e| {
-                    e.dict("", |e| {
-                        e.dict("StyleSheet", |e| {
-                            e.dict("StyleSheetData", |e| {
-                                e.values(&[
-                                    ("Font", "1"),
-                                    ("FontSize", &number(text.size)),
-                                    ("AutoLeading", "false"),
-                                    ("Leading", &number(text.leading)),
-                                    ("Tracking", &format!("{}", text.tracking.round() as i32)),
-                                    ("AutoKerning", "true"),
-                                    ("Kerning", "0"),
-                                ]);
-                                color(e, "FillColor", color_in_file);
+                    for run in &style_runs {
+                        e.dict("", |e| {
+                            e.dict("StyleSheet", |e| {
+                                e.dict("StyleSheetData", |e| {
+                                    e.values(&[
+                                        ("Font", &(run.font + 1).to_string()),
+                                        ("FontSize", &number(text.size)),
+                                        ("AutoLeading", "false"),
+                                        ("Leading", &number(text.leading)),
+                                        ("Tracking", &format!("{}", text.tracking.round() as i32)),
+                                        ("AutoKerning", "true"),
+                                        ("Kerning", "0"),
+                                    ]);
+                                    color(e, "FillColor", run.color);
+                                });
                             });
                         });
-                    });
+                    }
                 });
-                let runs = format!("[ {length} ]");
-                e.values(&[("RunLengthArray", &runs), ("IsJoinable", "2")]);
+                let lengths: Vec<String> =
+                    style_runs.iter().map(|r| r.length.to_string()).collect();
+                let lengths = format!("[ {} ]", lengths.join(" "));
+                e.values(&[("RunLengthArray", &lengths), ("IsJoinable", "2")]);
             });
             e.dict("GridInfo", |e| {
                 e.values(&[
@@ -437,17 +508,15 @@ fn engine_data(text: &PsdText, color_in_file: [u8; 3], lines: &str) -> Vec<u8> {
                 });
             });
         });
-        e.dict("ResourceDict", |e| resources(e, &text.font, justification));
-        e.dict("DocumentResources", |e| {
-            resources(e, &text.font, justification)
-        });
+        e.dict("ResourceDict", |e| resources(e, &fonts, justification));
+        e.dict("DocumentResources", |e| resources(e, &fonts, justification));
     });
     e.out
 }
 
-/// The body of the layer's `TySh` block. `color_in_file` is the text color in
-/// the file's color profile.
-pub(crate) fn type_tool(text: &PsdText, color_in_file: [u8; 3]) -> Vec<u8> {
+/// The body of the layer's `TySh` block. The colors of `text` are those of the
+/// file's color profile.
+pub(crate) fn type_tool(text: &PsdText) -> Vec<u8> {
     let mut lines = text.content.replace("\r\n", "\r").replace('\n', "\r");
     let typed = lines.clone();
     lines.push('\r');
@@ -458,7 +527,7 @@ pub(crate) fn type_tool(text: &PsdText, color_in_file: [u8; 3]) -> Vec<u8> {
         out.extend_from_slice(&f64::from(v).to_be_bytes());
     }
     u16_be(&mut out, 50); // text version
-    let engine = engine_data(text, color_in_file, &lines);
+    let engine = engine_data(text, &lines);
     descriptor(
         &mut out,
         "TxLr",
