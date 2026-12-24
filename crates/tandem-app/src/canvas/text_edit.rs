@@ -685,7 +685,7 @@ mod tests {
         let (mut window, id) = Window::new();
         window.canvas.edit_text(&mut window.editor, id);
         window.frame(Vec::new());
-        let field = egui::Id::new("size-field");
+        let field = egui::Id::unique("size-field");
         window.ctx.memory_mut(|m| m.request_focus(field));
         window.frame(Vec::new());
         window.ctx.memory_mut(|m| m.surrender_focus(field));
