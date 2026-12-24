@@ -1,6 +1,7 @@
 //! The scope switch and quick properties.
 
 use eframe::egui::{self, Rect, RichText, Sense, Stroke, StrokeKind, pos2, vec2};
+use tandem_core::raster_tools::LiquifyMode;
 use tandem_core::{FillStyle, LayerKind, Props, Scope, TextAlign, Value};
 
 use crate::editor::{Editor, Tool};
@@ -309,6 +310,9 @@ fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
         ] {
             ui.selectable_value(&mut editor.brush.heal, kind, label);
         }
+        if editor.brush.heal == HealKind::Liquify {
+            liquify_mode(ui, &mut editor.brush.liquify);
+        }
     }
     // Shapes are cut and painted clean, so only the size counts.
     let shapes = tool == Tool::BlobBrush
@@ -352,6 +356,25 @@ fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
         ui.label(RichText::new("Alt+click sets what to copy").color(theme::DIM));
     }
     ui.separator();
+}
+
+/// Push, swell, draw in or twirl.
+fn liquify_mode(ui: &mut egui::Ui, mode: &mut LiquifyMode) {
+    const MODES: [(LiquifyMode, &str); 5] = [
+        (LiquifyMode::Push, "Push"),
+        (LiquifyMode::Bloat, "Bloat"),
+        (LiquifyMode::Pucker, "Pucker"),
+        (LiquifyMode::TwirlRight, "Twirl right"),
+        (LiquifyMode::TwirlLeft, "Twirl left"),
+    ];
+    let name = MODES.iter().find(|m| m.0 == *mode).map_or("", |m| m.1);
+    egui::ComboBox::from_id_salt("liquify mode")
+        .selected_text(name)
+        .show_ui(ui, |ui| {
+            for (value, label) in MODES {
+                ui.selectable_value(mode, value, label);
+            }
+        });
 }
 
 /// What the polygon and star tools will draw.

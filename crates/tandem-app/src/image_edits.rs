@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use serde_json::json;
 use tandem_core::raster_tools::{
-    Adjustment, Brush, Combine, EditStack, Filter, Framing, Kind, MaskPart, MaskShape, MaskSpec,
-    Op, Param, Point, Rect, Retouch, Step, Stroke, StrokePoint, auto_contrast, auto_tone, catalog,
-    create_step, suggest_focus,
+    Adjustment, Brush, Combine, EditStack, Filter, Framing, Kind, LiquifyMode, MaskPart, MaskShape,
+    MaskSpec, Op, Param, Point, Rect, Retouch, Step, Stroke, StrokePoint, auto_contrast, auto_tone,
+    catalog, create_step, suggest_focus,
 };
 use tandem_core::{
     Asset, Command, FormatId, LayerId, LayerKind, Prop, Props, Scope, Target, Value, photo,
@@ -50,6 +50,8 @@ pub struct BrushSettings {
     pub heal: HealKind,
     /// Whether the sponge adds colour instead of taking it out.
     pub saturate: bool,
+    /// What the Liquify brush does.
+    pub liquify: LiquifyMode,
 }
 
 impl Default for BrushSettings {
@@ -62,6 +64,7 @@ impl Default for BrushSettings {
             blob: [20, 20, 20],
             heal: HealKind::Spot,
             saturate: false,
+            liquify: LiquifyMode::default(),
         }
     }
 }
@@ -400,7 +403,10 @@ impl Editor {
                 HealKind::Dodge => Retouch::Dodge { stroke },
                 HealKind::Blur => Retouch::BlurBrush { stroke },
                 HealKind::Sharpen => Retouch::SharpenBrush { stroke },
-                HealKind::Liquify => Retouch::Liquify { stroke },
+                HealKind::Liquify => Retouch::Liquify {
+                    stroke,
+                    mode: settings.liquify,
+                },
                 HealKind::Burn => Retouch::Burn { stroke },
                 HealKind::Sponge => Retouch::Sponge {
                     stroke,

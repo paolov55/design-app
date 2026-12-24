@@ -20,6 +20,23 @@ fn half() -> f32 {
     0.5
 }
 
+/// What the Liquify brush does to the picture under it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LiquifyMode {
+    /// Forward Warp: pushes the picture the way the brush moves.
+    #[default]
+    Push,
+    /// Swells what is under the brush.
+    Bloat,
+    /// Draws it in toward the middle of the brush.
+    Pucker,
+    /// Turns it clockwise around the middle of the brush.
+    TwirlRight,
+    /// The same, counterclockwise.
+    TwirlLeft,
+}
+
 /// In JSON: `{"type": "spot_healing", "stroke": {...}}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -53,8 +70,12 @@ pub enum Retouch {
     BlurBrush { stroke: Stroke },
     /// The Sharpen tool: brings out detail under the stroke.
     SharpenBrush { stroke: Stroke },
-    /// Liquify's Forward Warp: pushes what is under the brush the way it moves.
-    Liquify { stroke: Stroke },
+    /// Liquify: warps what is under the brush, as `mode` says.
+    Liquify {
+        stroke: Stroke,
+        #[serde(default)]
+        mode: LiquifyMode,
+    },
     /// Turns the red of a flash-lit pupil into a dark neutral inside the circle.
     RedEye {
         center: Point,
@@ -103,7 +124,7 @@ impl Retouch {
             }
             Retouch::BlurBrush { stroke } => detail(input, &mut out, stroke, scale, false),
             Retouch::SharpenBrush { stroke } => detail(input, &mut out, stroke, scale, true),
-            Retouch::Liquify { stroke } => liquify(input, &mut out, stroke, scale),
+            Retouch::Liquify { stroke, mode } => liquify(input, &mut out, stroke, *mode, scale),
             Retouch::RedEye { center, radius } => red_eye(input, &mut out, *center, *radius, scale),
         }
         out
@@ -1190,7 +1211,7 @@ fn detail(input: &Image, out: &mut Image, stroke: &Stroke, scale: f32, sharpen: 
     }
 }
 
-fn liquify(input: &Image, out: &mut Image, stroke: &Stroke, scale: f32) {
+fn liquify(input: &Image, out: &mut Image, stroke: &Stroke, mode: LiquifyMode, scale: f32) {
     let mut stroke = sanitize(stroke, input, scale);
     // Small steps, so the picture follows the brush without tearing.
     stroke.brush.spacing = stroke.brush.spacing.min(0.1);
@@ -1203,8 +1224,11 @@ fn liquify(input: &Image, out: &mut Image, stroke: &Stroke, scale: f32) {
     let mut from = vec![[0.0f32; 2]; area.len()];
     let mut next = Vec::new();
     let falloff = 1.0 + 2.0 * (1.0 - stroke.brush.hardness);
-    for pair in dabs.windows(2) {
-        let (before, d) = (pair[0].center, pair[1]);
+    // Pushing needs a movement, so it starts at the second dab. The others
+    // work where the brush is, a single click included.
+    let first = usize::from(mode == LiquifyMode::Push);
+    for (n, d) in dabs.iter().enumerate().skip(first) {
+        let before = dabs[n.saturating_sub(1)].center;
         let (mx, my) = (d.center.x - before.x, d.center.y - before.y);
         let r = d.radius;
         let (lx, ly) = (d.center.x - area.x as f32, d.center.y - area.y as f32);
@@ -1221,9 +1245,26 @@ fn liquify(input: &Image, out: &mut Image, stroke: &Stroke, scale: f32) {
                     continue;
                 }
                 let k = (1.0 - (dist / r).powi(2)).powf(falloff) * stroke.brush.opacity;
+                // Where this dab takes the pixel's colour from, relative to it.
+                let (vx, vy) = (x as f32 + 0.5 - lx, y as f32 + 0.5 - ly);
+                let (dx, dy) = match mode {
+                    LiquifyMode::Push => (-mx * k, -my * k),
+                    LiquifyMode::Bloat => (-vx * k * 0.1, -vy * k * 0.1),
+                    LiquifyMode::Pucker => (vx * k * 0.1, vy * k * 0.1),
+                    LiquifyMode::TwirlRight | LiquifyMode::TwirlLeft => {
+                        // Reading from behind turns the picture forward.
+                        let way = if mode == LiquifyMode::TwirlRight {
+                            -0.12
+                        } else {
+                            0.12
+                        };
+                        let (sin, cos) = (way * k).sin_cos();
+                        (vx * cos - vy * sin - vx, vx * sin + vy * cos - vy)
+                    }
+                };
                 let (sx, sy) = (
-                    (x as f32 - mx * k).clamp(0.0, (w - 1) as f32),
-                    (y as f32 - my * k).clamp(0.0, (h - 1) as f32),
+                    (x as f32 + dx).clamp(0.0, (w - 1) as f32),
+                    (y as f32 + dy).clamp(0.0, (h - 1) as f32),
                 );
                 // What the warp so far shows there.
                 let (ix, iy) = (sx as usize, sy as usize);
@@ -1234,7 +1275,7 @@ fn liquify(input: &Image, out: &mut Image, stroke: &Stroke, scale: f32) {
                     let bottom = from[jy * w + ix][c] * (1.0 - tx) + from[jy * w + jx][c] * tx;
                     top * (1.0 - ty) + bottom * ty
                 };
-                next.push((y * w + x, [mix(0) - mx * k, mix(1) - my * k]));
+                next.push((y * w + x, [mix(0) + dx, mix(1) + dy]));
             }
         }
         for &(i, value) in &next {
