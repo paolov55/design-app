@@ -51,11 +51,29 @@ fn reads_as_text(text: &str) -> bool {
     if letters < 2 {
         return false;
     }
+    if is_keys(text) {
+        return false;
+    }
     let capital = text.starts_with(|c: char| c.is_uppercase());
     let lower = text.chars().any(char::is_lowercase);
     // Shortcuts such as "Ctrl+Shift+N" and names such as "PNG" stay as they are.
     let shortcut = words == 1 && text.contains('+');
     !shortcut && ((words > 1 && lower) || (capital && lower))
+}
+
+/// Whether a text is only key names, such as "Ctrl+Z, Ctrl+Shift+Z".
+fn is_keys(text: &str) -> bool {
+    text.split([' ', ','])
+        .filter(|word| !word.is_empty() && *word != "or")
+        .all(|word| {
+            word.split('+').all(|key| {
+                key.chars().count() <= 1
+                    || ["Ctrl", "Cmd", "Shift", "Alt", "Enter", "Tab", "Esc", "Delete", "Space"]
+                        .contains(&key)
+                    || (key.starts_with('F') && key[1..].parse::<u8>().is_ok())
+                    || key == "Ctrl"
+            })
+        })
 }
 
 /// The text of a string literal, or `None` for another kind of literal.
