@@ -50,6 +50,13 @@ the layer tree and warnings.
   natural "format" (feed, story, …) in a multi-format document.
 * `composite` is the whole PSD flattened, when the file has one.
 
+## Layer styles
+
+Photoshop's shadows, glows, stroke, color and gradient overlays and bevel are
+in `Layer::style`, in document pixels and with the shared light angle already
+applied. When a style is present, `opacity` leaves out Fill, which is in
+`style.fill_opacity`.
+
 ## Color
 
 Everything comes out in sRGB. Embedded ICC profiles of PNG, JPEG (CMYK
@@ -60,7 +67,8 @@ and in 32 bit PSD files, are ignored.
 
 ## Not carried over (always reported in `warnings`)
 
-Layer effects (shadows, glows…), adjustment layers, smart object contents
+Satin and pattern effects, contours and noise in other effects, the old `lrFX`
+effects block, adjustment layers, smart object contents
 (pixels are kept), SVG filters and masks, SVG patterns other than a single
 image, text warp and text on a path, animation.
 

@@ -5,6 +5,7 @@
 //! and other things that have no counterpart are reported.
 
 mod descriptor;
+mod effects;
 mod engine;
 mod pixels;
 mod reader;
@@ -160,6 +161,7 @@ struct Resources {
     no_merged_image: bool,
     /// The ICC profile, unless it is plain sRGB.
     profile: Option<Vec<u8>>,
+    light: effects::Light,
 }
 
 /// Reads the image resources section.
@@ -188,6 +190,16 @@ fn read_resources(mut r: Reader<'_>, report: &mut Report) -> Resources {
                 }
             }
             1039 if !color::is_srgb(data) => out.profile = Some(data.to_vec()),
+            1037 => {
+                if let Ok(v) = Reader::new(data).i32() {
+                    out.light.angle = v as f32;
+                }
+            }
+            1049 => {
+                if let Ok(v) = Reader::new(data).i32() {
+                    out.light.altitude = v as f32;
+                }
+            }
             1032 => {
                 let mut g = Reader::new(data);
                 if g.skip(12).is_ok() && g.u32().is_ok_and(|n| n > 0) {
@@ -414,6 +426,7 @@ pub(crate) fn import(data: &[u8], options: &ImportOptions) -> Result<ImportedDoc
         pixels: 0,
         dpi: dpi.unwrap_or(72.0),
         cmyk,
+        light: resources.light,
     };
 
     // The merged image that follows the layers.
@@ -477,6 +490,7 @@ fn blank_layer(id: u32, name: String) -> Layer {
         mask: None,
         clip: None,
         preview: None,
+        style: None,
         kind: LayerKind::Group(Group {
             children: Vec::new(),
             artboard: None,
@@ -545,49 +559,6 @@ fn adjustment_name(record: &Record<'_>) -> Option<&'static str> {
         .map(|(_, n)| *n)
 }
 
-/// Names of the effects switched on in a layer's style.
-fn effects(record: &Record<'_>) -> Vec<&'static str> {
-    const KINDS: &[(&[&str], &str)] = &[
-        (&["DrSh", "dropShadowMulti"], "drop shadow"),
-        (&["IrSh", "innerShadowMulti"], "inner shadow"),
-        (&["OrGl"], "outer glow"),
-        (&["IrGl"], "inner glow"),
-        (&["ebbl"], "bevel and emboss"),
-        (&["ChFX"], "satin"),
-        (&["SoFi", "solidFillMulti"], "color overlay"),
-        (&["GrFl", "gradientFillMulti"], "gradient overlay"),
-        (&["patternFill"], "pattern overlay"),
-        (&["FrFX", "frameFXMulti"], "stroke"),
-    ];
-    let Some(data) = record.any(&[b"lmfx", b"lfx2"]) else {
-        // The old format does not say which are on without more decoding.
-        return if record.block(b"lrFX").is_some() {
-            vec!["layer effects"]
-        } else {
-            Vec::new()
-        };
-    };
-    let mut r = Reader::new(data);
-    let Ok(d) = r.u32().and_then(|_| descriptor::read_versioned(&mut r)) else {
-        return vec!["layer effects"];
-    };
-    if d.bool("masterFXSwitch") == Some(false) {
-        return Vec::new();
-    }
-    let on = |v: &Value| matches!(v, Value::Object(o) if o.bool("enab") == Some(true));
-    KINDS
-        .iter()
-        .filter(|(keys, _)| {
-            keys.iter().any(|k| match d.get(k) {
-                Some(Value::List(items)) => items.iter().any(on),
-                Some(v) => on(v),
-                None => false,
-            })
-        })
-        .map(|(_, name)| *name)
-        .collect()
-}
-
 /// A block holding a version number followed by a descriptor.
 fn block_descriptor(data: &[u8]) -> Option<Descriptor> {
     descriptor::read_versioned(&mut Reader::new(data)).ok()
@@ -645,6 +616,7 @@ struct Decoder<'a> {
     dpi: f64,
     /// The profile of a CMYK document.
     cmyk: Option<Profile>,
+    light: effects::Light,
 }
 
 impl Decoder<'_> {
@@ -912,6 +884,44 @@ impl Decoder<'_> {
         path
     }
 
+    /// The layer's styles, reporting those that cannot be carried over.
+    fn effects(&mut self, record: &Record<'_>, at: At<'_>) -> Vec<Effect> {
+        let found = match record.any(&[b"lmfx", b"lfx2"]).map(effects::parse) {
+            Some(Some(d)) => effects::read(&self.colors(d), self.light),
+            // Unreadable, or the old format, which needs more decoding.
+            Some(None) => effects::Effects {
+                dropped: vec!["layer effects"],
+                ..Default::default()
+            },
+            None if record.block(b"lrFX").is_some() => effects::Effects {
+                dropped: vec!["layer effects"],
+                ..Default::default()
+            },
+            None => Default::default(),
+        };
+        if !found.dropped.is_empty() {
+            self.report.dropped(
+                "psd.layer-effects",
+                Some(at),
+                format!(
+                    "Layer effects were not imported: {}.",
+                    found.dropped.join(", ")
+                ),
+            );
+        }
+        if !found.approximated.is_empty() {
+            self.report.approximated(
+                "psd.layer-effects-detail",
+                Some(at),
+                format!(
+                    "Layer effects lost some detail: {}.",
+                    found.approximated.join(", ")
+                ),
+            );
+        }
+        found.effects
+    }
+
     /// Settings shared by groups and ordinary layers.
     fn common(&mut self, record: &Record<'_>, id: u32, path: &str, blend: [u8; 4]) -> Layer {
         let at = At { id, path };
@@ -936,13 +946,14 @@ impl Decoder<'_> {
                 "An unknown blend mode became Normal.",
             ),
         }
-        let effects = effects(record);
-        if !effects.is_empty() {
-            self.report.dropped(
-                "psd.layer-effects",
-                Some(at),
-                format!("Layer effects were not imported: {}.", effects.join(", ")),
-            );
+        let found = self.effects(record, at);
+        if !found.is_empty() {
+            // Fill fades the layer but not its effects.
+            layer.opacity = f32::from(record.opacity) / 255.0;
+            layer.style = Some(LayerStyle {
+                fill_opacity: f32::from(fill) / 255.0,
+                effects: found,
+            });
         }
         if record.blend_if {
             self.report.dropped(

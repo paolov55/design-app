@@ -10,6 +10,7 @@ use tiny_skia as sk;
 use crate::Notes;
 use crate::paint::{Painter, View};
 use crate::shapes::{self, Frame, affine, local};
+use crate::styles;
 use crate::text::{Block, has_family};
 
 /// Largest side of an image the app accepts.
@@ -258,7 +259,7 @@ fn blends_inside(layer: &di::Layer) -> bool {
         .any(|c| c.blend_mode != di::BlendMode::Normal || blends_inside(c)))
 }
 
-fn blend(mode: di::BlendMode) -> Blend {
+pub(crate) fn blend(mode: di::BlendMode) -> Blend {
     use di::BlendMode as B;
     match mode {
         B::Normal => Blend::Normal,
@@ -358,6 +359,7 @@ impl Converter<'_> {
         }
         let mut alone = base.clone();
         alone.visible = true;
+        alone.style = None;
         let Some(region) = region(&alone, area).map_or(Some(area), |r| overlap(r, area)) else {
             return true;
         };
@@ -384,6 +386,8 @@ impl Converter<'_> {
     ) {
         let base = &layers[0];
         let mut group = layers.to_vec();
+        // The base's effects go on the finished picture, as app effects.
+        group[0].style = None;
         group[0].visible = true;
         group[0].opacity = 1.0;
         group[0].blend_mode = di::BlendMode::Normal;
@@ -410,10 +414,16 @@ impl Converter<'_> {
             layer.blend_mode
         };
         let blend = blend(own);
+        let effects = layer
+            .style
+            .as_ref()
+            .map(styles::effects)
+            .unwrap_or_default();
         Props {
             visible: inherited.visible && layer.visible,
             opacity: (inherited.opacity * layer.opacity).clamp(0.0, 1.0),
             blend,
+            effects,
             fill: [0, 0, 0, 0],
             ..Props::default()
         }
@@ -440,10 +450,20 @@ impl Converter<'_> {
         inherited: &Inherited,
         out: &mut Vec<Item>,
     ) {
+        if layer.style.as_ref().is_some_and(|s| !styles::stays_live(s))
+            && !matches!(layer.kind, di::LayerKind::Group(_))
+        {
+            return self.styled_picture(layer, area, inherited, out);
+        }
         match &layer.kind {
             di::LayerKind::Group(group) => {
                 if one_picture(layer) {
                     return self.rasterize(layer, area, inherited, out);
+                }
+                // The app's groups cannot carry effects.
+                if layer.style.is_some() {
+                    self.notes
+                        .add("Effects on layer groups were not carried over", &layer.name);
                 }
                 let mut inner = inherited.clone();
                 inner.groups.push((layer.id, layer.name.clone()));
@@ -470,6 +490,7 @@ impl Converter<'_> {
                         visible: item.props.visible,
                         opacity: item.props.opacity,
                         blend: item.props.blend,
+                        effects: item.props.effects,
                         ..found.props
                     };
                     out.push(item);
@@ -570,6 +591,7 @@ impl Converter<'_> {
             visible: item.props.visible,
             opacity: item.props.opacity,
             blend: item.props.blend,
+            effects: item.props.effects,
             font_size: block.props.font_size * k,
             stroke_width: block.props.stroke_width * k,
             ..block.props
@@ -707,6 +729,8 @@ impl Converter<'_> {
     ) {
         let mut cut = layer.clone();
         cut.visible = true;
+        // Added to the picture as app effects.
+        cut.style = None;
         // Groups around the layer that clip or mask it, innermost first.
         for c in inherited.cuts.iter().rev() {
             cut = wrap(cut, c);
@@ -730,6 +754,38 @@ impl Converter<'_> {
         out.push(item);
     }
 
+    /// A picture of a layer with its effects drawn in, for a style the app
+    /// cannot keep.
+    fn styled_picture(
+        &mut self,
+        layer: &di::Layer,
+        area: di::Rect,
+        inherited: &Inherited,
+        out: &mut Vec<Item>,
+    ) {
+        let mut alone = layer.clone();
+        alone.visible = true;
+        alone.opacity = 1.0;
+        alone.blend_mode = di::BlendMode::Normal;
+        alone.clipped = false;
+        // The whole artboard, so that shadows and glows are not cut off.
+        let picture = self
+            .draw(&[alone], area)
+            .and_then(|(pixmap, origin)| trim(&pixmap, origin));
+        let Some((png, rect)) = picture else {
+            return;
+        };
+        self.notes.add(
+            "Effects on layers with reduced Fill became part of the picture",
+            &layer.name,
+        );
+        let mut item = self.item(layer, inherited, LayerKind::Image);
+        item.props.effects = Vec::new();
+        item.rect = local(rect, area);
+        item.image = Some(Arc::new(png));
+        out.push(item);
+    }
+
     fn clipped(
         &mut self,
         layer: &di::Layer,
@@ -740,6 +796,8 @@ impl Converter<'_> {
     ) {
         let mut below = base.clone();
         below.visible = true;
+        // Only the base's own pixels cut the layer, not its shadows.
+        below.style = None;
         let mut top = layer.clone();
         top.visible = true;
         top.clipped = false;
@@ -843,6 +901,7 @@ fn wrap(layer: di::Layer, cut: &Cut) -> di::Layer {
         visible: true,
         clipped: false,
         preview: None,
+        style: None,
         kind: di::LayerKind::Group(di::Group {
             children: vec![di::Layer {
                 opacity: 1.0,
