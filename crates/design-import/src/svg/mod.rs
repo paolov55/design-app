@@ -259,6 +259,7 @@ pub(super) fn blank_layer(id: u32, name: String) -> Layer {
         bounds: None,
         mask: None,
         soft_mask: None,
+        blur: 0.0,
         clip: None,
         preview: None,
         style: None,
@@ -686,7 +687,7 @@ impl<'a> Importer<'a> {
             path: &path,
         };
         self.unsupported_effects(&props, at);
-        layer.style = self.filter(&props, &ctx.transform, at);
+        (layer.style, layer.blur) = self.filter(&props, &ctx.transform, at);
         if let Some(value) = props.get("clip-path").filter(|v| **v != "none") {
             layer.clip = self.clip(value, node, &ctx, at);
         }
@@ -737,7 +738,16 @@ impl<'a> Importer<'a> {
                         }
                         (Some(_), _) => {}
                     }
-                    if layer.style.is_none() {
+                    // So can a blur, which comes before a clip or mask.
+                    match &mut children[..] {
+                        [only]
+                            if only.blur <= 0.0 && only.clip.is_none() && only.mask.is_none() =>
+                        {
+                            only.blur = std::mem::take(&mut layer.blur)
+                        }
+                        _ => {}
+                    }
+                    if layer.style.is_none() && layer.blur <= 0.0 {
                         out.extend(children);
                         return Ok(());
                     }
@@ -786,14 +796,16 @@ impl<'a> Importer<'a> {
         path
     }
 
-    /// The shadows of an element's filter, as layer effects.
+    /// The shadows of an element's filter, as layer effects, and its blur.
     fn filter(
         &mut self,
         props: &style::Props<'_>,
         transform: &Transform,
         at: At<'_>,
-    ) -> Option<LayerStyle> {
-        let value = props.get("filter").filter(|v| **v != "none")?;
+    ) -> (Option<LayerStyle>, f64) {
+        let Some(value) = props.get("filter").filter(|v| **v != "none") else {
+            return (None, 0.0);
+        };
         let reading = match value
             .strip_prefix("url(")
             .and_then(|v| v.strip_suffix(')'))
@@ -809,7 +821,8 @@ impl<'a> Importer<'a> {
             None => filter::css(value),
         };
         let style = reading.style(transform);
-        if style.is_none() {
+        let blur = reading.blur(transform);
+        if style.is_none() && blur <= 0.0 {
             self.report.approximated(
                 "svg.filter",
                 Some(at),
@@ -819,10 +832,10 @@ impl<'a> Importer<'a> {
             self.report.approximated(
                 "svg.filter",
                 Some(at),
-                "Only the shadows of a filter effect were imported.",
+                "Only part of a filter effect was imported.",
             );
         }
-        style
+        (style, blur)
     }
 
     fn unsupported_effects(&mut self, props: &style::Props<'_>, at: At<'_>) {
