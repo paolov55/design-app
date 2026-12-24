@@ -35,6 +35,8 @@ pub enum Tool {
     Brush,
     /// Rubs a picture out, without losing its pixels.
     Eraser,
+    /// Paints filled shapes that run into each other.
+    BlobBrush,
     /// Paints a copy of another part of the picture.
     Clone,
     /// Repairs blemishes, smudges and red eyes.
@@ -971,6 +973,33 @@ impl Editor {
         let width = self.brush.size;
         self.run_step([Command::Erase { ids, points, width }]);
         self.selection.retain(|id| self.doc.layer(*id).is_some());
+    }
+
+    /// The Blob Brush, in its own colour. It joins shapes of that colour that
+    /// it touches: among the selected ones, or with nothing selected any.
+    pub fn blob(&mut self, points: Vec<(f32, f32)>) {
+        let selected = !self.selection.is_empty();
+        let ids = if selected {
+            self.reshapable_selection()
+        } else {
+            self.doc.layers.iter().map(|l| l.id).collect()
+        };
+        let [r, g, b] = self.brush.blob;
+        let made = self.run_step([Command::Blob {
+            ids,
+            points,
+            width: self.brush.size,
+            color: [r, g, b, 255],
+        }]);
+        // With nothing selected it stays so, for the next stroke to join any.
+        if selected {
+            self.selection.retain(|id| self.doc.layer(*id).is_some());
+            for id in made {
+                if !self.selection.contains(&id) {
+                    self.selection.push(id);
+                }
+            }
+        }
     }
 
     /// Shape Builder on the selected shapes, along a drag over the active
