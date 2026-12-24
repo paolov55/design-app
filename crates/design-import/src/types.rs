@@ -37,6 +37,15 @@ data! {
 }
 
 data! {
+    /// A ruler guide across the whole canvas.
+    pub struct Guide {
+        /// A vertical guide has a position along x.
+        pub vertical: bool,
+        pub position: f64,
+    }
+}
+
+data! {
     /// Everything read from one file.
     pub struct ImportedDocument {
         pub format: SourceFormat,
@@ -50,6 +59,8 @@ data! {
         /// Flattened rendering saved by the source application (PSD only).
         /// Useful as a thumbnail or to compare against.
         pub composite: Option<Raster>,
+        /// Ruler guides, in canvas pixels (PSD only).
+        pub guides: Vec<Guide>,
         /// Everything that could not be carried over exactly.
         pub warnings: Vec<Warning>,
     }

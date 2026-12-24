@@ -248,6 +248,7 @@ pub(crate) fn import(
         dpi: dpi(data, format),
         layers: vec![layer],
         composite: None,
+        guides: Vec::new(),
         warnings: report.finish(),
     })
 }

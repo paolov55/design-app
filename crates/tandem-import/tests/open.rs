@@ -925,3 +925,32 @@ fn two_sizes_on_one_line_become_two_layers() {
         .collect();
     assert_eq!(words, ["R$", "99"]);
 }
+
+#[test]
+fn each_artboard_gets_the_guides_that_cross_it() {
+    let guide = |vertical, position| design_import::Guide { vertical, position };
+    let mut one =
+        import(r##"<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080"/>"##);
+    one.guides = vec![guide(true, 1000.0), guide(false, 2000.0)];
+    let doc = convert_document(&one, "x", &mut TextEngine::bundled_only())
+        .unwrap()
+        .document;
+    // The one below the canvas is left out; the other keeps to the right edge
+    // in every format.
+    assert_eq!(doc.guides.len(), 1);
+    assert_eq!(doc.guides[0].format, None);
+    assert_eq!(doc.guides[0].position((1080.0, 1920.0)), 1000.0);
+}
+
+#[test]
+fn a_blend_mode_over_an_empty_canvas_keeps_showing() {
+    let source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+            <rect width="100" height="100" fill="#f00" style="mix-blend-mode:screen"/>
+        </svg>"##,
+    );
+    let doc = convert_document(&source, "x", &mut TextEngine::bundled_only())
+        .unwrap()
+        .document;
+    assert_eq!(doc.background[3], 0);
+}

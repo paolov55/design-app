@@ -106,6 +106,26 @@ fn psd(width: u32, height: u32, layers: &[TestLayer]) -> Vec<u8> {
     psd_with(width, height, layers, None)
 }
 
+/// The file with ruler guides, each a position and whether it lies across.
+fn with_guides(file: Vec<u8>, guides: &[(i32, u8)]) -> Vec<u8> {
+    let mut data = Out::default();
+    data.u32(1).u32(576).u32(576).u32(guides.len() as u32);
+    for &(at, direction) in guides {
+        data.u32((at * 32) as u32).u8(direction);
+    }
+    let mut entry = Out::default();
+    entry.bytes(b"8BIM").u16(1032).u16(0).sized(&data.0);
+    entry.bytes(&[0][..data.0.len() % 2]);
+    // The resources follow the header and the empty colour table.
+    let at = 26 + 4;
+    let len = u32::from_be_bytes(file[at..at + 4].try_into().unwrap());
+    let mut out = file[..at].to_vec();
+    out.extend((len + entry.0.len() as u32).to_be_bytes());
+    out.extend(&entry.0);
+    out.extend(&file[at + 4..]);
+    out
+}
+
 fn psd_with(width: u32, height: u32, layers: &[TestLayer], profile: Option<&[u8]>) -> Vec<u8> {
     let mut records = Out::default();
     let mut channel_data = Out::default();
@@ -275,6 +295,19 @@ fn layers_groups_and_their_settings() {
     };
     assert_eq!((image.width, image.height), (4, 5));
     assert_eq!(&image.rgba[..4], [10, 20, 30, 40]);
+    assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+}
+
+#[test]
+fn ruler_guides_are_read() {
+    let file = psd(60, 40, &[pixels("a", 0, 0, 60, 40, [1, 2, 3, 255])]);
+    let doc = import(&with_guides(file, &[(12, 0), (30, 1)]));
+    let guides: Vec<_> = doc
+        .guides
+        .iter()
+        .map(|g| (g.vertical, g.position))
+        .collect();
+    assert_eq!(guides, [(true, 12.0), (false, 30.0)]);
     assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
 }
 

@@ -1,5 +1,5 @@
-//! The layer effects after drop shadow and glow: stroke, inner shadow, inner
-//! glow, colour and gradient overlays, and bevel. Sizes are design units.
+//! Layer effects: the settings for those after drop shadow and glow, and
+//! adding or removing any of them by name. Sizes are design units.
 
 use eframe::egui;
 use tandem_core::raster_tools::Effect;
@@ -9,9 +9,12 @@ use tandem_core::raster_tools::effects::{
 };
 
 use super::{effect_color, field, pair};
+use crate::editor::Editor;
 
-/// The effects this module shows, in the order they are listed.
-const KINDS: [&str; 6] = [
+/// Every layer effect, in the order the panel lists them.
+pub const EFFECTS: [&str; 8] = [
+    "Drop shadow",
+    "Glow",
     "Stroke around",
     "Inner shadow",
     "Inner glow",
@@ -20,38 +23,49 @@ const KINDS: [&str; 6] = [
     "Bevel and emboss",
 ];
 
-/// Which of `KINDS` an effect is, if it is one of them.
-fn kind(effect: &Effect) -> Option<usize> {
+/// The place of an effect in `EFFECTS`.
+fn kind(effect: &Effect) -> usize {
     match effect {
-        Effect::Stroke(_) => Some(0),
-        Effect::InnerShadow(_) => Some(1),
-        Effect::InnerGlow(_) => Some(2),
-        Effect::ColorOverlay(_) => Some(3),
-        Effect::GradientOverlay(_) => Some(4),
-        Effect::BevelEmboss(_) => Some(5),
-        Effect::DropShadow(_) | Effect::OuterGlow(_) => None,
+        Effect::DropShadow(_) => 0,
+        Effect::OuterGlow(_) => 1,
+        Effect::Stroke(_) => 2,
+        Effect::InnerShadow(_) => 3,
+        Effect::InnerGlow(_) => 4,
+        Effect::ColorOverlay(_) => 5,
+        Effect::GradientOverlay(_) => 6,
+        Effect::BevelEmboss(_) => 7,
     }
 }
 
 /// An effect as ticking its box first adds it.
-fn new_effect(kind: usize) -> Effect {
-    match kind {
-        0 => Effect::Stroke(StrokeStyle {
+pub(super) fn new_effect(which: usize) -> Effect {
+    match which {
+        0 => Effect::DropShadow(Shadow {
+            opacity: 0.35,
+            distance: 12.0,
+            size: 24.0,
+            ..Shadow::default()
+        }),
+        1 => Effect::OuterGlow(Glow {
+            size: 30.0,
+            ..Glow::default()
+        }),
+        2 => Effect::Stroke(StrokeStyle {
             width: 6.0,
             ..StrokeStyle::default()
         }),
-        1 => Effect::InnerShadow(Shadow {
+        3 => Effect::InnerShadow(Shadow {
             opacity: 0.5,
             distance: 8.0,
             size: 16.0,
             ..Shadow::default()
         }),
-        2 => Effect::InnerGlow(Glow {
+        4 => Effect::InnerGlow(Glow {
             size: 20.0,
             ..Glow::default()
         }),
-        3 => Effect::ColorOverlay(ColorOverlay::default()),
-        4 => Effect::GradientOverlay(GradientOverlay {
+        5 => Effect::ColorOverlay(ColorOverlay::default()),
+        6 => Effect::GradientOverlay(GradientOverlay {
             stops: vec![(0.0, [0, 0, 0]), (1.0, [255, 255, 255])],
             // Half, so that the layer still shows when the box is first ticked.
             opacity: 0.5,
@@ -64,10 +78,47 @@ fn new_effect(kind: usize) -> Effect {
     }
 }
 
+/// Whether the first selected layer has the effect.
+pub fn has_effect(editor: &Editor, which: usize) -> bool {
+    let first = editor.selection.first();
+    let layer = first.and_then(|id| editor.doc.layer(*id));
+    layer.is_some_and(|l| {
+        l.props(editor.active)
+            .effects
+            .iter()
+            .any(|e| kind(e) == which)
+    })
+}
+
+/// Removes the effect from the selected layers if the first of them has it,
+/// and otherwise adds it to those that do not.
+pub fn toggle_effect(editor: &mut Editor, which: usize) {
+    let remove = has_effect(editor, which);
+    for id in editor.selection.clone() {
+        let Some(layer) = editor.doc.layer(id) else {
+            continue;
+        };
+        let mut effects = layer.props(editor.active).effects.clone();
+        let found = effects.iter().position(|e| kind(e) == which);
+        match found {
+            Some(i) if remove => {
+                effects.remove(i);
+            }
+            None if !remove => effects.push(new_effect(which)),
+            _ => continue,
+        }
+        editor.run(tandem_core::Command::Set {
+            id,
+            value: tandem_core::Value::Effects(effects),
+        });
+    }
+    editor.commit();
+}
+
 /// A checkbox per effect, with its settings under it while it is on.
 pub(super) fn more_effects(ui: &mut egui::Ui, effects: &mut Vec<Effect>) {
-    for (which, label) in KINDS.into_iter().enumerate() {
-        let found = effects.iter().position(|e| kind(e) == Some(which));
+    for (which, label) in EFFECTS.into_iter().enumerate().skip(2) {
+        let found = effects.iter().position(|e| kind(e) == which);
         let mut on = found.is_some();
         if ui.checkbox(&mut on, label).changed() {
             match found {
@@ -207,9 +258,9 @@ mod tests {
     #[test]
     fn each_box_adds_its_own_effect_and_showing_it_changes_nothing() {
         let ctx = egui::Context::default();
-        let mut effects: Vec<Effect> = (0..KINDS.len()).map(new_effect).collect();
+        let mut effects: Vec<Effect> = (0..EFFECTS.len()).map(new_effect).collect();
         for (i, effect) in effects.iter().enumerate() {
-            assert_eq!(kind(effect), Some(i));
+            assert_eq!(kind(effect), i);
         }
         let before = effects.clone();
         for _ in 0..2 {

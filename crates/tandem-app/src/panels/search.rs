@@ -44,6 +44,10 @@ const ALSO: &[(&str, &str)] = &[
     ("Clone stamp", "rubber stamp"),
     ("Measure", "ruler tool"),
     ("Hand", "pan"),
+    (
+        "Save to library",
+        "add to creative cloud libraries logo asset",
+    ),
     ("Paint bucket", "live paint bucket fill"),
     ("Scale", "resize transform"),
     ("Reflect", "mirror flip"),
@@ -101,6 +105,14 @@ const ALSO: &[(&str, &str)] = &[
     ("Keyboard shortcuts", "hotkeys keys"),
     ("AI assistant", "generative prompt firefly"),
     ("Open sample", "example demo"),
+    ("Drop shadow", "layer style effects stylize"),
+    ("Glow", "layer style effects outer glow"),
+    ("Stroke around", "layer style effects stroke outline"),
+    ("Inner shadow", "layer style effects"),
+    ("Inner glow", "layer style effects"),
+    ("Color overlay", "layer style effects colour"),
+    ("Gradient overlay", "layer style effects"),
+    ("Bevel and emboss", "layer style effects 3d"),
 ];
 
 fn also(name: &str) -> &'static str {

@@ -132,15 +132,17 @@ impl Layer {
     }
 }
 
-/// Layers on the clipboard.
-#[derive(Clone, Debug)]
+/// Layers on the clipboard, or saved in the library.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Clip {
     pub layers: Vec<Layer>,
+    #[serde(default, deserialize_with = "crate::asset::decode_all")]
     pub assets: Vec<AssetRef>,
     pub formats: Vec<Format>,
     /// The groups the layers are in, and whether all of each was copied.
     pub groups: Vec<(Group, bool)>,
     /// The text styles the layers follow.
+    #[serde(default)]
     pub text_styles: Vec<TextStyle>,
 }
 
@@ -492,6 +494,10 @@ impl Document {
         props.corner_radius /= scale;
         props.line.dash /= scale;
         props.line.gap /= scale;
+        for extra in &mut props.appearance {
+            extra.width /= scale;
+            extra.offset = extra.offset.map(|v| v / scale);
+        }
         let mut placements = BTreeMap::new();
         placements.insert(
             home,

@@ -292,15 +292,33 @@ fn backdrop(image: &Image, seeds: &Mask) -> Vec<bool> {
 /// by `spread` pixels. Square corners, and quick enough for a whole photo.
 pub fn close(mask: &mut Mask, gap: usize, spread: usize) {
     let (w, h) = (mask.width as usize, mask.height as usize);
-    reach(&mut mask.data, w, h, 255, gap + spread);
-    reach(&mut mask.data, w, h, 0, gap);
+    if w == 0 || h == 0 {
+        return;
+    }
+    // Worked on with the rim repeated outwards, so the picture's edge does not
+    // count as one side of a gap.
+    let pad = 2 * gap + spread + 1;
+    let (wide, high) = (w + 2 * pad, h + 2 * pad);
+    let mut grown = vec![0; wide * high];
+    for (y, row) in grown.chunks_exact_mut(wide).enumerate() {
+        let from = &mask.data[y.saturating_sub(pad).min(h - 1) * w..][..w];
+        row[..pad].fill(from[0]);
+        row[pad..pad + w].copy_from_slice(from);
+        row[pad + w..].fill(from[w - 1]);
+    }
+    reach(&mut grown, wide, high, 255, gap + spread);
+    reach(&mut grown, wide, high, 0, gap);
+    for (row, from) in mask
+        .data
+        .chunks_exact_mut(w)
+        .zip(grown.chunks_exact(wide).skip(pad))
+    {
+        row.copy_from_slice(&from[pad..pad + w]);
+    }
 }
 
 /// Gives `value` to every pixel within `radius` across and down of one that has it.
 fn reach(data: &mut [u8], w: usize, h: usize, value: u8, radius: usize) {
-    if w == 0 || h == 0 {
-        return;
-    }
     let before = data.to_vec();
     for (row, from) in data.chunks_exact_mut(w).zip(before.chunks_exact(w)) {
         let mut since = usize::MAX;

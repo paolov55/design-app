@@ -1026,6 +1026,8 @@ fn fill_hole(input: &Image, out: &mut Image, hole: &Mask) {
     let Some((hx, hy, hw, hh)) = hole.bounds() else {
         return;
     };
+    // A little beyond what was picked is rebuilt too and faded into, so no seam shows.
+    let band = (hw.min(hh) as f32 / 12.0).clamp(2.0, 24.0);
     // Look for texture up to about one hole-size away.
     let margin = hw.max(hh).clamp(64, 512) as f32;
     let (x0, y0) = (hx as f32 - margin, hy as f32 - margin);
@@ -1033,6 +1035,14 @@ fn fill_hole(input: &Image, out: &mut Image, hole: &Mask) {
     let Some(area) = Area::clipped(x0, y0, x1, y1, input) else {
         return;
     };
+    let mut picked = Mask::new(area.w, area.h);
+    for (i, v) in picked.data.iter_mut().enumerate() {
+        let (x, y) = area.at(i);
+        *v = hole.get(x, y);
+    }
+    let wide = select::grow(&picked, band);
+    let mut fade = blur::gaussian_mask(&select::grow(&picked, band / 2.0), band / 4.0);
+    select::combine(&mut fade, &picked, select::Combine::Add);
     let pixels = (0..area.len()).map(|i| area.at(i));
     let level = Level {
         w: area.w as usize,
@@ -1041,7 +1051,7 @@ fn fill_hole(input: &Image, out: &mut Image, hole: &Mask) {
             .clone()
             .map(|(x, y)| premultiply(input.pixel(x, y)))
             .collect(),
-        hole: pixels.map(|(x, y)| hole.get(x, y) > 0).collect(),
+        hole: wide.data.iter().map(|&v| v > 0).collect(),
     };
     if level.hole.iter().all(|&h| h) {
         return;
@@ -1049,7 +1059,7 @@ fn fill_hole(input: &Image, out: &mut Image, hole: &Mask) {
     let filled = synthesize(level);
     for (i, &value) in filled.iter().enumerate() {
         let (x, y) = area.at(i);
-        mix_into(out, x, y, value, hole.get(x, y) as f32 / 255.0);
+        mix_into(out, x, y, value, f32::from(fade.data[i]) / 255.0);
     }
 }
 

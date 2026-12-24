@@ -45,6 +45,8 @@ pub(crate) struct Board {
     pub height: u32,
     pub background: Option<[u8; 4]>,
     pub items: Vec<Item>,
+    /// Ruler guides: whether vertical, and the position in artboard pixels.
+    pub guides: Vec<(bool, f32)>,
 }
 
 /// What a layer takes over from the groups around it.
@@ -112,6 +114,7 @@ pub(crate) fn boards(
             height: side(doc.height),
             background: see_through(&items),
             items,
+            guides: guides_in(doc, area),
         }];
     }
     let mut boards = Vec::new();
@@ -157,17 +160,39 @@ pub(crate) fn boards(
             height: side(area.height),
             background: background.or_else(|| see_through(&items)),
             items,
+            guides: guides_in(doc, area),
         });
     }
     boards
 }
 
+/// The guides that cross `area`, measured from its top left corner.
+fn guides_in(doc: &di::ImportedDocument, area: di::Rect) -> Vec<(bool, f32)> {
+    doc.guides
+        .iter()
+        .filter_map(|g| {
+            let (from, length) = if g.vertical {
+                (area.x, area.width)
+            } else {
+                (area.y, area.height)
+            };
+            let at = g.position - from;
+            (0.0..=length)
+                .contains(&at)
+                .then_some((g.vertical, at as f32))
+        })
+        .collect()
+}
+
 /// A canvas with no color of its own has to stay see-through under adjustment
-/// layers: they would change the app's white, and leave empty pixels alone.
+/// layers and blend modes. Both leave empty pixels alone, but would change the
+/// app's white: a screen layer over it disappears.
 fn see_through(items: &[Item]) -> Option<[u8; 4]> {
     items
         .iter()
-        .any(|item| item.kind == LayerKind::Adjustment && !item.clipped)
+        .any(|item| {
+            item.props.blend != Blend::Normal || item.kind == LayerKind::Adjustment && !item.clipped
+        })
         .then_some([255, 255, 255, 0])
 }
 
