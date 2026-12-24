@@ -203,6 +203,29 @@ pub(super) fn layered(
                 continue;
             }
             let props = layer.props(format.id);
+            // PSD readers would not apply our adjustment, so its layer holds the
+            // picture as adjusted so far. Hiding it shows the originals.
+            if layer.kind == LayerKind::Adjustment && props.visible {
+                let mut upto = doc.clone();
+                upto.layers.truncate(i + 1);
+                let pixels = render_format(&upto, format.id, text, scale).ok_or(too_large)?;
+                let (pixels, left, top) = match cropped(&pixels) {
+                    Some((pixels, left, top)) => (Some(pixels), left, top),
+                    None => (None, 0, 0),
+                };
+                layers.push(PsdLayer {
+                    name: format!("{} (applied)", layer.name),
+                    pixels,
+                    left,
+                    top,
+                    opacity: 1.0,
+                    blend: PsdBlend::Normal,
+                    visible: i == index || has_mask,
+                    clipped: i > index,
+                    text: None,
+                });
+                continue;
+            }
             let full = at_full_strength(layer, format);
             // What is clipped to a layer would also show on its shadow or glow
             // if they shared its pixels, so those go in a layer below it.

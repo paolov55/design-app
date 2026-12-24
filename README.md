@@ -51,6 +51,10 @@ of Photoshop's blend modes.
 Image → Adjustments, has colour balance, photo filter, channel mixer, gradient map, black and
 white, posterize and threshold.
 
+**Image → New adjustment layer** adds one as a layer instead, which changes everything below
+it. Its opacity, blend mode and box say how much and where; it can fade towards the top or
+bottom, or be limited to the layer under it.
+
 The selection tool (**W**) picks part of a picture with a rectangle, ellipse, lasso or magic
 wand. Adjustments and filters then apply only there, or the rest can be masked away. **Fade
 bottom** and **Fade top** make a picture fade out behind text. Masks stick to the picture, so

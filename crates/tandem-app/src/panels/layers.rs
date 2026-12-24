@@ -16,6 +16,7 @@ fn kind_icon(kind: LayerKind) -> Icon {
         LayerKind::Text => Icon::Text,
         LayerKind::Path => Icon::Pen,
         LayerKind::Image => Icon::Image,
+        LayerKind::Adjustment => Icon::Opacity,
     }
 }
 
