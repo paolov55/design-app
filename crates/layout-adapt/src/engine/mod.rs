@@ -481,10 +481,24 @@ fn layout(
             _ => None,
         });
 
+    // Where ornaments ended up, leaving out those the content was drawn over.
+    let ornaments: Vec<Rect> = classes
+        .iter()
+        .enumerate()
+        .filter(|&(i, c)| {
+            matches!(c, Class::Decoration)
+                && flow_items.iter().all(|&j| {
+                    let item = ctx.bounds(j);
+                    ctx.bounds(i).intersection_area(&item) < 0.5 * item.area()
+                })
+        })
+        .filter_map(|(i, _)| slots[i].map(|s| s.rect))
+        .collect();
     let arrangement = flow::run(
         ctx,
         flow::Input {
             items: &flow_items,
+            ornaments: &ornaments,
             src: flow_src,
             dst: flow_tgt,
             open: tgt_frame,
@@ -841,6 +855,7 @@ fn restack_in_panel(
         ctx,
         flow::Input {
             items: children,
+            ornaments: &[],
             src,
             dst,
             open: dst,
