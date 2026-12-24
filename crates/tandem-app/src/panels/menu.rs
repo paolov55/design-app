@@ -11,6 +11,7 @@ use crate::editor::Editor;
 use crate::image_edits::ImageOp;
 use crate::theme;
 
+use super::image::MORE_ADJUSTMENTS;
 use super::*;
 
 fn item(ui: &mut egui::Ui, label: &str, keys: &str, enabled: bool) -> bool {
@@ -218,6 +219,14 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                 ] {
                     act(ui, label, "", on, Action::Image(op));
                 }
+                ui.separator();
+                ui.menu_button("Adjustments", |ui| {
+                    act(ui, "Levels", "Ctrl+L", on, Action::Filter("levels"));
+                    act(ui, "Curves", "Ctrl+M", on, Action::Filter("curves"));
+                    for (label, tool) in MORE_ADJUSTMENTS {
+                        act(ui, label, "", on, Action::Filter(tool));
+                    }
+                });
             });
             ui.menu_button("Filter", |ui| {
                 let on = !editor.selected_images().is_empty();

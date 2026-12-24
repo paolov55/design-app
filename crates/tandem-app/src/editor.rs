@@ -91,6 +91,8 @@ pub struct Editor {
     pub area_shape: AreaShape,
     /// How far from the clicked colour the magic wand reaches, 0 to 255.
     pub tolerance: u8,
+    /// An edit whose settings the panel should open, once.
+    pub reveal: Option<u64>,
     /// Distance for "offset path", in design units.
     pub offset: f32,
     /// How many shapes "blend" adds.
@@ -129,6 +131,7 @@ impl Editor {
             area: None,
             area_shape: AreaShape::default(),
             tolerance: 32,
+            reveal: None,
             offset: 20.0,
             blend_steps: 5,
             reach: 6.0,

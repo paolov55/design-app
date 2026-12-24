@@ -18,6 +18,7 @@ mod inspector;
 mod layers;
 mod menu;
 mod status;
+mod tone;
 mod tool_rail;
 mod widgets;
 

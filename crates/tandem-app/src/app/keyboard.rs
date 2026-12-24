@@ -75,6 +75,8 @@ impl TandemApp {
                 (command, Key::Num3, Action::Hide),
                 (command_shift, Key::L, Action::Lock),
                 (command, Key::Num2, Action::Lock),
+                (command, Key::L, Action::Filter("levels")),
+                (command, Key::M, Action::Filter("curves")),
                 (command_shift, Key::CloseBracket, Action::Front),
                 (command_shift, Key::OpenBracket, Action::Back),
                 (command, Key::CloseBracket, Action::Forward),
