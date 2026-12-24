@@ -452,7 +452,7 @@ impl Editor {
         self.add_layer(LayerKind::Path, rect, props)
     }
 
-    /// Turns the selected rectangles and ellipses into editable paths.
+    /// Turns the selected rectangles, ellipses and text into editable paths.
     pub fn convert_selected_to_path(&mut self) {
         let shapes: Vec<_> = self
             .selection
@@ -460,16 +460,32 @@ impl Editor {
             .copied()
             .filter(|id| {
                 self.doc.layer(*id).is_some_and(|l| {
-                    !l.locked && matches!(l.kind, LayerKind::Rect | LayerKind::Ellipse)
+                    !l.locked
+                        && matches!(
+                            l.kind,
+                            LayerKind::Rect | LayerKind::Ellipse | LayerKind::Text
+                        )
                 })
             })
             .map(|id| Command::ConvertToPath { id })
             .collect();
         if shapes.is_empty() {
-            self.say("Only rectangles and ellipses can become paths.");
-        } else {
-            self.run_step(shapes);
+            self.say("Only shapes and text can become paths.");
+            return;
         }
+        let words = self.has_text_selected();
+        self.run_step(shapes);
+        if words {
+            self.say("The text is now shapes, in every format. Undo to edit the words.");
+        }
+    }
+
+    pub fn has_text_selected(&self) -> bool {
+        self.selection.iter().any(|id| {
+            self.doc
+                .layer(*id)
+                .is_some_and(|l| l.kind == LayerKind::Text)
+        })
     }
 
     /// Whether the selection is something the pathfinder accepts.

@@ -34,6 +34,10 @@ impl TandemApp {
 
         // Commands that also work while a field has the keyboard. Those with
         // more modifiers come first, because matching ignores extra Shift.
+        // Before Open, which ignores an extra Shift.
+        if !typing && key(command_shift, Key::O) {
+            actions.push(Action::ConvertToPath);
+        }
         for (modifiers, k, action) in [
             (command_shift, Key::S, Action::SaveAs),
             (command, Key::S, Action::Save),
