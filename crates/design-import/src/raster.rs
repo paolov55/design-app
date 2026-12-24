@@ -15,7 +15,9 @@ fn image_format(format: SourceFormat) -> Option<ImageFormat> {
         SourceFormat::WebP => ImageFormat::WebP,
         SourceFormat::Tiff => ImageFormat::Tiff,
         SourceFormat::Bmp => ImageFormat::Bmp,
-        SourceFormat::Svg | SourceFormat::Psd => return None,
+        SourceFormat::Svg | SourceFormat::Psd | SourceFormat::Pdf | SourceFormat::Ai => {
+            return None;
+        }
     })
 }
 

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use vector_tools::Path;
+use vector_tools::effects::Warp;
 pub use vector_tools::paint::{Color, Gradient, GradientKind, Stop};
 pub use vector_tools::stroke::{Align as StrokeAlign, ArrowKind, Cap, Join};
 
@@ -128,6 +129,25 @@ pub struct OnPath {
     pub flip: bool,
 }
 
+/// Text bent into a shape while its words stay editable.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct WarpStyle {
+    pub shape: Warp,
+    /// From -1 to 1; 0 leaves the text straight.
+    pub bend: f32,
+}
+
+impl Default for WarpStyle {
+    fn default() -> Self {
+        WarpStyle {
+            shape: Warp::Arc,
+            bend: 0.0,
+        }
+    }
+}
+
 /// Declares the shared properties once and derives the matching override set.
 macro_rules! properties {
     ($( $(#[$schema:meta])* $variant:ident => $field:ident : $ty:ty ),+ $(,)?) => {
@@ -207,7 +227,8 @@ macro_rules! properties {
 }
 
 // Lengths (stroke width, corner radius, font size) are design units. A format
-// multiplies them by its placement scale to get pixels.
+// multiplies them by its placement scale to get pixels. Tracking, the space
+// added between letters, is in thousandths of the font size.
 properties! {
     Visible => visible: bool,
     Text => text: String,
@@ -224,6 +245,7 @@ properties! {
     Italic => italic: bool,
     Align => align: TextAlign,
     LineHeight => line_height: f32,
+    Tracking => tracking: f32,
     Outline => outline: Option<Path>,
     // Image layers only. The picture itself is never changed: these say how it is
     // edited, which part shows and where it sits in a box of another shape.
@@ -239,12 +261,18 @@ properties! {
     Line => line: LineStyle,
     FillStyle => fill_style: FillStyle,
     OnPath => on_path: OnPath,
+    Warp => warp: WarpStyle,
 }
 
 impl Props {
     /// Whether this is text running along a path.
     pub fn is_on_path(&self) -> bool {
         !self.on_path.path.is_empty()
+    }
+
+    /// Whether this is bent text. Text on a path follows its line instead.
+    pub fn is_warped(&self) -> bool {
+        self.warp.bend != 0.0 && self.warp.bend.is_finite() && !self.is_on_path()
     }
 
     /// Whether the inside is painted at all.
@@ -271,6 +299,7 @@ impl Default for Props {
             italic: false,
             align: TextAlign::Left,
             line_height: 1.2,
+            tracking: 0.0,
             outline: None,
             edits: EditStack::default(),
             framing: Framing::default(),
@@ -279,6 +308,7 @@ impl Default for Props {
             line: LineStyle::default(),
             fill_style: FillStyle::Solid,
             on_path: OnPath::default(),
+            warp: WarpStyle::default(),
         }
     }
 }

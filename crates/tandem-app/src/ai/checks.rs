@@ -1,0 +1,113 @@
+//! Text that does not fit, found without drawing, so the AI does not have to
+//! look at every format to notice.
+
+use std::collections::BTreeMap;
+
+use tandem_core::presets::safe_insets;
+use tandem_core::render::layer_rect;
+use tandem_core::{Document, FormatId, LayerId, LayerKind, Rect, TextEngine};
+
+/// Problems with each visible text, by layer and format.
+pub type Problems = BTreeMap<(LayerId, FormatId), Vec<String>>;
+
+/// Slack for rounding, in pixels.
+const SLACK: f32 = 1.0;
+
+pub fn text_problems(doc: &Document, engine: &mut TextEngine) -> Problems {
+    let mut found = Problems::new();
+    for format in &doc.formats {
+        let (width, height) = format.size();
+        let safe = safe_insets(&format.name, format.width, format.height);
+        // The texts of this format, with the area their letters cover.
+        let mut texts: Vec<(LayerId, &str, Rect)> = Vec::new();
+        for layer in &doc.layers {
+            let Some(placement) = layer.placements.get(&format.id) else {
+                continue;
+            };
+            let props = layer.props(format.id);
+            if layer.kind != LayerKind::Text
+                || props.is_on_path()
+                || !props.visible
+                || props.opacity <= 0.0
+            {
+                continue;
+            }
+            let Some(area) = layer_rect(engine, layer, format.id) else {
+                continue;
+            };
+            let size = props.font_size * placement.scale;
+            let Some(ink) = engine.path(&props, size, area.w).map(|p| p.bounds()) else {
+                continue;
+            };
+            let ink = if placement.rotation == 0.0 {
+                Rect::new(
+                    area.x + ink.left(),
+                    area.y + ink.top(),
+                    ink.width(),
+                    ink.height(),
+                )
+            } else {
+                area.turned_bounds(placement.rotation)
+            };
+            let mut problems = Vec::new();
+            if outside(ink, Rect::new(0.0, 0.0, width, height)) {
+                problems.push("runs outside the format".to_string());
+            } else if outside(
+                ink,
+                Rect::new(
+                    safe.left,
+                    safe.top,
+                    width - safe.left - safe.right,
+                    height - safe.top - safe.bottom,
+                ),
+            ) {
+                problems.push("reaches the part the platform covers".to_string());
+            }
+            // Chinese and Japanese wrap between characters as a matter of course.
+            let broken = props
+                .text
+                .split_whitespace()
+                .filter(|word| word.chars().all(|c| u32::from(c) < 0x2E80))
+                .any(|word| {
+                    let mut alone = props.clone();
+                    alone.text = word.to_string();
+                    let wide: f32 = engine.glyphs(&alone, size).iter().map(|g| g.0).sum();
+                    wide > area.w + SLACK
+                });
+            if broken {
+                problems.push("has a word wider than its box, which breaks it apart".to_string());
+            }
+            if !problems.is_empty() {
+                found.insert((layer.id, format.id), problems);
+            }
+            texts.push((layer.id, &layer.name, ink));
+        }
+        for (i, (id, name, ink)) in texts.iter().enumerate() {
+            for (other_id, other_name, other) in &texts[i + 1..] {
+                if overlap(*ink, *other) {
+                    let mut add = |id: LayerId, with: &str| {
+                        found
+                            .entry((id, format.id))
+                            .or_default()
+                            .push(format!("overlaps the text \"{with}\""));
+                    };
+                    add(*id, other_name);
+                    add(*other_id, name);
+                }
+            }
+        }
+    }
+    found
+}
+
+fn outside(inner: Rect, frame: Rect) -> bool {
+    inner.x < frame.x - SLACK
+        || inner.y < frame.y - SLACK
+        || inner.right() > frame.right() + SLACK
+        || inner.bottom() > frame.bottom() + SLACK
+}
+
+fn overlap(a: Rect, b: Rect) -> bool {
+    a.right().min(b.right()) - a.x.max(b.x) > SLACK
+        && a.bottom().min(b.bottom()) - a.y.max(b.y) > SLACK
+}

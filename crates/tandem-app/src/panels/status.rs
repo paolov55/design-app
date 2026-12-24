@@ -37,16 +37,11 @@ pub fn status_bar(
             .filter(|(_, at)| at.elapsed().as_secs() < 5);
         let sentence = match recent {
             Some((message, _)) => message.clone(),
-            None => match editor.scope {
-                Scope::All => format!(
-                    "Editing all {} formats. Press Q to edit one.",
-                    editor.doc.formats.len()
-                ),
-                Scope::Format => format!(
-                    "Editing {} only. Press Q to edit all formats.",
-                    editor.format_name(editor.active)
-                ),
-            },
+            None => scope_sentence(
+                editor.scope,
+                editor.doc.formats.len(),
+                &editor.format_name(editor.active),
+            ),
         };
         ui.label(RichText::new(sentence).color(theme::DIM));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -60,4 +55,35 @@ pub fn status_bar(
             }
         });
     });
+}
+
+/// Says which formats a change will reach.
+fn scope_sentence(scope: Scope, formats: usize, active: &str) -> String {
+    match scope {
+        // With one format there is nothing to choose between.
+        _ if formats == 1 => format!("Editing {active}. Add a format to design two at once."),
+        Scope::All => format!("Editing all {formats} formats. Press Q to edit one."),
+        Scope::Format => format!("Editing {active} only. Press Q to edit all formats."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_scope_sentence_counts_formats() {
+        assert_eq!(
+            scope_sentence(Scope::All, 1, "Feed"),
+            "Editing Feed. Add a format to design two at once."
+        );
+        assert_eq!(
+            scope_sentence(Scope::All, 2, "Feed"),
+            "Editing all 2 formats. Press Q to edit one."
+        );
+        assert_eq!(
+            scope_sentence(Scope::Format, 2, "Story"),
+            "Editing Story only. Press Q to edit all formats."
+        );
+    }
 }

@@ -126,6 +126,7 @@ fn check_props(doc: &Document, old: Option<&Props>, new: &Props) -> Result<(), S
         5.0,
     )?;
     range(changed!(font_size), "font_size", new.font_size, 1.0, 4000.0)?;
+    range(changed!(tracking), "tracking", new.tracking, -500.0, 2000.0)?;
     range(
         changed!(stroke_width),
         "stroke_width",

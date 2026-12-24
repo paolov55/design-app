@@ -128,7 +128,7 @@ fn image_paint(pixels: &Pixmap, place: Transform, opacity: f32, mode: BlendMode)
 }
 
 /// A vector path in format pixels as a tiny-skia path.
-fn skia_path(path: &vector_tools::Path) -> Option<Path> {
+pub(crate) fn skia_path(path: &vector_tools::Path) -> Option<Path> {
     use vector_tools::PathEl;
     let mut b = PathBuilder::new();
     let f = |p: vector_tools::Point| (p.x as f32, p.y as f32);
@@ -388,6 +388,36 @@ fn blend_over(target: &mut [u8], layer: &Pixmap, blend: Blend) {
         }
         under[3] = mixed[3];
     }
+}
+
+/// Draws one layer by itself, placed as `format` has it and without its blend
+/// mode, for an exporter that needs the pixels of a single layer.
+pub fn render_layer(
+    doc: &Document,
+    layer: &Layer,
+    format: FormatId,
+    text: &mut TextEngine,
+    target: &mut PixmapMut<'_>,
+    view: Transform,
+) {
+    let Some((props, placement)) = shown(layer, format) else {
+        return;
+    };
+    let view = turned(view, text, layer, format, placement);
+    let plain = Props {
+        blend: Blend::Normal,
+        ..props
+    };
+    draw_layer(
+        doc,
+        layer.kind,
+        &plain,
+        placement.rect,
+        placement.scale,
+        text,
+        target,
+        view,
+    );
 }
 
 /// `view` turned the way the layer is, about the centre of its box.

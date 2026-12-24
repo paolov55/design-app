@@ -58,6 +58,7 @@ impl TandemApp {
             .add_filter("All designs and images", &all)
             .add_filter("Tandem design", &[io::EXTENSION])
             .add_filter("Photoshop", &["psd", "psb"])
+            .add_filter("PDF and Illustrator", &["pdf", "ai"])
             .add_filter("SVG", &["svg", "svgz"]);
         match self.editor.path.as_ref().and_then(|p| p.parent()) {
             Some(folder) => dialog.set_directory(folder),
@@ -199,7 +200,7 @@ impl TandemApp {
                 }
             } else {
                 self.editor
-                    .say("Drop a Tandem, Photoshop or SVG design, or an image.");
+                    .say("Drop a Tandem, Photoshop, PDF, Illustrator or SVG design, or an image.");
             }
         }
     }
