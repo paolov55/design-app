@@ -1,11 +1,17 @@
 //! PNG, JPEG, GIF, WebP, TIFF and BMP.
 
 use crate::ImportOptions;
+use crate::color::{self, Profile};
 use crate::error::{ImportError, Result};
 use crate::report::Report;
 use crate::types::*;
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage};
+use moxcms::DataColorSpace;
 use std::io::Cursor;
+use zune_core::bytestream::ZCursor;
+use zune_core::colorspace::ColorSpace;
+use zune_core::options::DecoderOptions;
+use zune_jpeg::JpegDecoder;
 
 fn image_format(format: SourceFormat) -> Option<ImageFormat> {
     Some(match format {
@@ -49,16 +55,35 @@ pub(crate) fn decode(
             "The image has more than 8 bits per channel; it was reduced to 8.",
         );
     }
-    if matches!(original, image::ExtendedColorType::Cmyk8) {
+    // The decoder reports CMYK JPEGs as ordinary RGB, so the header is asked.
+    let cmyk = matches!(original, image::ExtendedColorType::Cmyk8)
+        || format == SourceFormat::Jpeg && is_cmyk_jpeg(data);
+    let gray = matches!(
+        decoder.color_type(),
+        image::ColorType::L8
+            | image::ColorType::La8
+            | image::ColorType::L16
+            | image::ColorType::La16
+    );
+    let icc = decoder.icc_profile().ok().flatten();
+    let icc = icc.filter(|icc| !color::is_srgb(icc));
+    // The profile has to describe the kind of pixels the file holds.
+    let profile = icc
+        .as_deref()
+        .and_then(Profile::parse)
+        .filter(|p| match p.space() {
+            DataColorSpace::Cmyk => cmyk && format == SourceFormat::Jpeg,
+            DataColorSpace::Gray => gray,
+            _ => !gray && !cmyk,
+        });
+    if cmyk && profile.is_none() {
         report.approximated(
             "image.cmyk",
             at,
             "CMYK colors were converted to RGB without a color profile.",
         );
     }
-    if let Ok(Some(profile)) = decoder.icc_profile()
-        && !is_srgb_profile(&profile)
-    {
+    if icc.is_some() && profile.is_none() {
         report.approximated(
             "image.color-profile",
             at,
@@ -66,7 +91,15 @@ pub(crate) fn decode(
         );
     }
     let orientation = decoder.orientation().ok();
-    let mut img = DynamicImage::from_decoder(decoder).map_err(malformed)?;
+    // The decoder turns CMYK into RGB by itself, so the inks are read again.
+    let inks = match &profile {
+        Some(p) if p.space() == DataColorSpace::Cmyk => Some(cmyk_jpeg(data, w, h, p)?),
+        _ => None,
+    };
+    let mut img = match inks {
+        Some(rgba) => DynamicImage::ImageRgba8(rgba),
+        None => DynamicImage::from_decoder(decoder).map_err(malformed)?,
+    };
     if let Some(o) = orientation {
         img.apply_orientation(o);
     }
@@ -79,7 +112,10 @@ pub(crate) fn decode(
         );
     }
 
-    let rgba = img.into_rgba8();
+    let mut rgba = img.into_rgba8();
+    if let Some(p) = &profile {
+        p.apply(&mut rgba);
+    }
     Ok(Raster {
         width: rgba.width(),
         height: rgba.height(),
@@ -95,11 +131,31 @@ fn malformed(e: image::ImageError) -> ImportError {
     }
 }
 
-pub(crate) fn is_srgb_profile(profile: &[u8]) -> bool {
-    // The description tag of every common sRGB profile contains "sRGB",
-    // either as ASCII or as UTF-16BE.
-    let wide = b"\0s\0R\0G\0B";
-    profile.windows(4).any(|w| w == b"sRGB") || profile.windows(wide.len()).any(|w| w == wide)
+fn is_cmyk_jpeg(data: &[u8]) -> bool {
+    let mut decoder = JpegDecoder::new(ZCursor::new(data));
+    decoder.decode_headers().is_ok()
+        && matches!(
+            decoder.input_colorspace(),
+            Some(ColorSpace::CMYK | ColorSpace::YCCK)
+        )
+}
+
+/// A CMYK JPEG converted through its own profile.
+fn cmyk_jpeg(data: &[u8], w: u32, h: u32, profile: &Profile) -> Result<RgbaImage> {
+    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::CMYK);
+    let mut ink = JpegDecoder::new_with_options(ZCursor::new(data), options)
+        .decode()
+        .map_err(|e| ImportError::Malformed(e.to_string()))?;
+    if ink.len() != w as usize * h as usize * 4 {
+        return Err(ImportError::Malformed("short CMYK image".into()));
+    }
+    // Adobe programs, which write these files, store no ink as 255.
+    for v in &mut ink {
+        *v = 255 - *v;
+    }
+    let mut out = RgbaImage::from_pixel(w, h, image::Rgba([0, 0, 0, 255]));
+    profile.inks(&ink, &mut out);
+    Ok(out)
 }
 
 fn is_animated(data: &[u8], format: SourceFormat) -> bool {

@@ -12,6 +12,7 @@
 //! Nothing is dropped silently: whatever cannot be carried over exactly is
 //! listed in [`ImportedDocument::warnings`].
 
+mod color;
 mod error;
 mod fonts;
 mod pdf;

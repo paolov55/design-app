@@ -1151,11 +1151,14 @@ dependencies = [
  "flate2",
  "hayro-interpret",
  "image",
+ "moxcms 0.9.3",
  "roxmltree",
  "serde",
  "simplecss",
  "svgtypes",
  "thiserror 2.0.24",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
