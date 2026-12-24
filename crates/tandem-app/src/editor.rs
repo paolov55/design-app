@@ -1298,6 +1298,24 @@ impl Editor {
         }));
     }
 
+    /// Makes the selected text larger or smaller, each layer from its own size.
+    pub fn step_font_size(&mut self, step: f32) {
+        let format = self.active;
+        let commands: Vec<Command> = self
+            .selection
+            .iter()
+            .filter_map(|id| self.doc.layer(*id))
+            .filter(|l| l.kind == LayerKind::Text && !l.locked)
+            .map(|l| Command::Set {
+                id: l.id,
+                value: Value::FontSize((l.props(format).font_size + step).max(1.0)),
+            })
+            .collect();
+        if !commands.is_empty() {
+            self.run_step(commands);
+        }
+    }
+
     pub fn set_opacity(&mut self, opacity: f32) {
         self.set_selected(Value::Opacity(opacity));
         self.commit();
@@ -1855,6 +1873,28 @@ mod tests {
         for format in &e.doc.formats {
             assert!(e.doc.layer(id).unwrap().props(format.id).visible);
         }
+    }
+
+    #[test]
+    fn text_size_steps_from_each_layers_own_size() {
+        let mut e = editor();
+        let mut text = |size: f32| {
+            let props = Props {
+                text: "Sale".into(),
+                font_size: size,
+                ..Props::default()
+            };
+            e.add_layer(LayerKind::Text, Rect::new(0.0, 0.0, 300.0, 80.0), props)
+                .unwrap()
+        };
+        let (a, b) = (text(40.0), text(90.0));
+        e.commit();
+        e.selection = vec![a, b];
+        e.step_font_size(2.0);
+        let size = |e: &Editor, id| e.doc.layer(id).unwrap().props(e.active).font_size;
+        assert_eq!((size(&e, a), size(&e, b)), (42.0, 92.0));
+        e.undo();
+        assert_eq!((size(&e, a), size(&e, b)), (40.0, 90.0));
     }
 
     #[test]

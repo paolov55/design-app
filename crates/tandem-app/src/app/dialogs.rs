@@ -97,50 +97,8 @@ impl TandemApp {
             }
         }
 
-        if self.shortcuts_open {
-            let modal = egui::Modal::new(egui::Id::unique("shortcuts")).show(ctx, |ui| {
-                ui.set_width(420.0);
-                ui.label(egui::RichText::new("Keyboard shortcuts").font(theme::semibold(14.0)));
-                ui.label("Ctrl means Cmd on macOS.");
-                egui::Grid::new("keys").striped(true).show(ui, |ui| {
-                    for (keys, what) in [
-                        ("Q", "All formats / this format (hold to switch briefly)"),
-                        ("V, F, T, R, O", "Move, Format, Text, Rectangle, Ellipse"),
-                        (
-                            "A, P, Shift+P, L, K",
-                            "Edit points, Pen, Pencil, Line, Knife",
-                        ),
-                        ("Shift+X", "Swap fill and line colours"),
-                        ("Ctrl+Shift+O", "Create outlines from text or shapes"),
-                        ("I, Alt+click", "Eyedropper, copy the whole style"),
-                        ("Ctrl+7, Ctrl+Alt+7", "Make or release a clipping mask"),
-                        ("H or Space, Z", "Pan, Zoom"),
-                        ("Ctrl+Z, Ctrl+Shift+Z", "Undo, redo"),
-                        ("Ctrl+C, X, V, D", "Copy, cut, paste, duplicate"),
-                        ("Alt+drag", "Drag a copy"),
-                        ("Arrows, Shift+arrows", "Move 1 px, 10 px"),
-                        ("Ctrl+], Ctrl+[", "Forward, backward"),
-                        ("Ctrl+G, Ctrl+Shift+G", "Group, ungroup"),
-                        ("Enter, Shift+Enter", "Go into or out of a group"),
-                        ("1 to 9, 0", "Opacity 10% to 100%"),
-                        ("N, Shift+N", "Next, previous format"),
-                        ("Ctrl+0, Ctrl+1", "Fit all, actual size"),
-                        ("Ctrl+R, Ctrl+;, Ctrl+'", "Rulers, guides, grid"),
-                        ("Alt over a layer", "Show distances"),
-                        ("Tab", "Show or hide panels"),
-                        ("Ctrl+Shift+N", "New from template"),
-                        ("Ctrl+Shift+E", "Export all formats"),
-                    ] {
-                        ui.label(keys);
-                        ui.label(what);
-                        ui.end_row();
-                    }
-                });
-                ui.button("Close").clicked()
-            });
-            if modal.inner || modal.should_close() {
-                self.shortcuts_open = false;
-            }
+        if self.shortcuts_open && shortcuts::window(ctx) {
+            self.shortcuts_open = false;
         }
     }
 }
