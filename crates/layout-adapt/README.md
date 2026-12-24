@@ -50,6 +50,7 @@ overrides.record(&presets::instagram_story(), element, story.placement(&element.
 | Sits on such a panel | Keeps its relative spot on it; on a large panel where that would collide or push text to the side, it is restacked with the same margins |
 | Sticker straddling a panel edge | Keeps straddling it, at a readable size, sliding along if it would cover text |
 | Strip across the canvas with a label on it | Stays edge to edge, label and all |
+| Pictures tiled with thin gutters (a collage) | Stay one grid; its frame may be cropped to fit |
 | Accent bar beside a text | The text rewraps and the bar follows its height |
 | Small picture or badge with words beside it (speaker and name, number and list item) | Moves and scales as one, never stacked or pulled apart |
 | Small picture on its own (an avatar) | Keeps its shape and never becomes a column |
