@@ -7,6 +7,7 @@ use crate::editor::Editor;
 use crate::icons::{Icon, Icons};
 use crate::theme;
 
+use super::thumbs;
 use super::*;
 
 fn kind_icon(kind: LayerKind) -> Icon {
@@ -102,10 +103,57 @@ fn fill_of(editor: &Editor, selected: bool) -> Color32 {
     }
 }
 
-/// A click on a row, adding to the selection with Shift or Ctrl.
-fn select(ui: &egui::Ui, editor: &mut Editor, ids: &[LayerId]) {
-    let additive = ui.input(|i| i.modifiers.shift || i.modifiers.command);
-    if !additive {
+/// The layers a row stands for.
+fn holds(line: &Line) -> &[LayerId] {
+    match &line.item {
+        Item::Layer { id, .. } => std::slice::from_ref(id),
+        Item::Group { members, .. } => members,
+    }
+}
+
+/// Every layer from the row of `anchor` to the row that stands for `ids`.
+fn range(list: &[Line], anchor: LayerId, ids: &[LayerId]) -> Option<Vec<LayerId>> {
+    let from = list
+        .iter()
+        .position(|line| matches!(&line.item, Item::Layer { id, .. } if *id == anchor))
+        .or_else(|| list.iter().position(|line| holds(line).contains(&anchor)))?;
+    let to = list.iter().position(|line| holds(line) == ids)?;
+    let mut out = Vec::new();
+    for line in &list[from.min(to)..=from.max(to)] {
+        // An open group's header is followed by its rows, so only those of
+        // them inside the range are taken. A closed group is taken whole.
+        if matches!(line.item, Item::Group { open: true, .. }) {
+            continue;
+        }
+        for id in holds(line) {
+            if !out.contains(id) {
+                out.push(*id);
+            }
+        }
+    }
+    Some(out)
+}
+
+/// A click on a row. Shift selects every row from the one clicked before it,
+/// and Ctrl adds or takes away a row, as in other editors.
+fn select(
+    ui: &egui::Ui,
+    editor: &mut Editor,
+    list: &[Line],
+    anchor: &mut Option<LayerId>,
+    ids: &[LayerId],
+) {
+    let (shift, toggle) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
+    if shift && let Some(found) = anchor.and_then(|from| range(list, from, ids)) {
+        if !toggle {
+            editor.selection.clear();
+        }
+        editor.selection.retain(|id| !found.contains(id));
+        editor.selection.extend(found);
+        return;
+    }
+    *anchor = ids.first().copied();
+    if !(shift || toggle) {
         editor.selection = ids.to_vec();
         return;
     }
@@ -169,11 +217,18 @@ pub(super) fn layers(
                                     .line_segment([at + from, at + vec2(0.0, 3.0)], line);
                             }
                         }
-                        let icon_at = Rect::from_center_size(
-                            pos2(rect.left() + 14.0 + indent, rect.center().y),
-                            vec2(16.0, 16.0),
+                        let picture_at = Rect::from_center_size(
+                            pos2(rect.left() + 15.0 + indent, rect.center().y),
+                            vec2(22.0, 22.0),
                         );
-                        icons.paint(ui.painter(), icon_at, kind_icon(kind), 15.0, theme::DIM);
+                        let format = editor.active;
+                        let pictured = thumbs::has_picture(kind)
+                            && ui.is_rect_visible(picture_at)
+                            && state.thumbs.paint(ui, picture_at, editor, id, format);
+                        if !pictured {
+                            let icon_at = picture_at.shrink(3.0);
+                            icons.paint(ui.painter(), icon_at, kind_icon(kind), 15.0, theme::DIM);
+                        }
                         let eye_icon = if visible { Icon::Eye } else { Icon::EyeOff };
                         icons.paint(ui.painter(), eye.rect, eye_icon, 15.0, theme::DIM);
                         if locked || response.hovered() || lock.hovered() {
@@ -188,7 +243,7 @@ pub(super) fn layers(
                             );
                         }
                         let name_rect = Rect::from_min_max(
-                            pos2(rect.left() + 28.0 + indent, rect.top() + 3.0),
+                            pos2(rect.left() + 30.0 + indent, rect.top() + 3.0),
                             pos2(rect.right() - 62.0, rect.bottom() - 3.0),
                         );
                         if let Some(new) =
@@ -214,7 +269,7 @@ pub(super) fn layers(
                             }]);
                         } else if response.clicked() {
                             editor.entered = line.path.last().copied();
-                            select(ui, editor, &[id]);
+                            select(ui, editor, &list, &mut state.anchor, &[id]);
                         }
                         if response.double_clicked() {
                             state.renaming = Some((Renamed::Layer(id), name.clone(), true));
@@ -310,7 +365,7 @@ pub(super) fn layers(
                             }));
                         } else if response.clicked() {
                             editor.entered = line.path.last().copied();
-                            select(ui, editor, &members);
+                            select(ui, editor, &list, &mut state.anchor, &members);
                         }
                         if response.double_clicked() {
                             state.renaming = Some((Renamed::Group(id), name.clone(), true));
@@ -424,5 +479,43 @@ fn drop_row(
     if !down {
         state.dragged_layer = None;
         state.dragged_group = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tandem_core::{Document, Props, Rect as DocRect, TextEngine};
+
+    #[test]
+    fn shift_takes_every_row_between_two_clicks() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let ids: Vec<LayerId> = (0..5)
+            .map(|i| {
+                let rect = DocRect::new(10.0 * i as f32, 10.0, 50.0, 50.0);
+                editor
+                    .add_layer(LayerKind::Rect, rect, Props::default())
+                    .unwrap()
+            })
+            .collect();
+        editor.selection = vec![ids[1], ids[2]];
+        editor.run_step([Command::Group {
+            ids: editor.selection.clone(),
+        }]);
+        let mut state = PanelState::default();
+        let list = lines(&editor, &state);
+        // Topmost first: 4, 3, the group of 2 and 1, then 0.
+        let got = range(&list, ids[3], &[ids[1]]).unwrap();
+        assert_eq!(got, [ids[3], ids[2], ids[1]]);
+        // Either end can be clicked first.
+        let back = range(&list, ids[0], &[ids[4]]).unwrap();
+        assert_eq!(back, [ids[4], ids[3], ids[2], ids[1], ids[0]]);
+
+        // Closed, the group is taken whole.
+        let group = editor.doc.layer(ids[1]).unwrap().group.unwrap();
+        state.collapsed.insert(group);
+        let list = lines(&editor, &state);
+        let got = range(&list, ids[3], &editor.doc.group_members(group)).unwrap();
+        assert_eq!(got.len(), 3);
     }
 }
