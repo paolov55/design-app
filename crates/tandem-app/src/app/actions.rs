@@ -79,6 +79,11 @@ impl TandemApp {
                 }
             }
             Action::Delete => self.editor.delete_selected(),
+            Action::FillSelection => {
+                if !self.editor.fill_selection() {
+                    self.editor.say("Select part of a picture first (W).");
+                }
+            }
             Action::Clear => {
                 if !self.editor.clear_selection() {
                     self.editor.delete_selected();

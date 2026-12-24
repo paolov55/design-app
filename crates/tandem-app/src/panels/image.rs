@@ -447,6 +447,11 @@ fn selection_section(
             {
                 editor.copy_selection_to_layer();
             }
+            ui.color_edit_button_srgb(&mut editor.brush.color)
+                .on_hover_text("The brush's colour");
+            if ui.button("Fill").on_hover_text("Alt+Delete").clicked() {
+                editor.fill_selection();
+            }
             if ui.button("Invert selection").clicked() {
                 editor.invert_area();
             }

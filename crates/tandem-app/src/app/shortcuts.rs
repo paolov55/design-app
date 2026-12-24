@@ -48,6 +48,10 @@ const SECTIONS: &[Section] = &[
             ("Ctrl+D or Ctrl+J", "Duplicate; repeats a moved copy's step"),
             ("Ctrl+Alt+Shift+D", "Transform each"),
             ("Delete with a selection", "Clear what is selected"),
+            (
+                "Alt+Delete with a selection",
+                "Fill it with the brush's colour",
+            ),
             ("Ctrl+J with a selection", "Copy it to a new layer"),
             ("Ctrl+Shift+C", "Copy the format as a picture"),
             ("Alt+drag", "Drag a copy"),
