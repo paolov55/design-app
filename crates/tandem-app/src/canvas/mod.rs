@@ -363,7 +363,7 @@ impl Canvas {
 
     // ----- frame ---------------------------------------------------------
 
-    pub fn show(&mut self, ui: &mut egui::Ui, editor: &mut Editor) {
+    pub fn show(&mut self, ui: &mut egui::Ui, editor: &mut Editor) -> egui::Response {
         let area = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(area, Sense::click_and_drag());
         self.area = area;
@@ -393,6 +393,7 @@ impl Canvas {
         self.paint_brush(&painter, &response, editor);
         self.paint_rulers(&painter, editor);
         self.text_editor(ui.ctx(), editor);
+        response
     }
 
     pub(super) fn navigate(&mut self, ui: &egui::Ui, response: &egui::Response, doc: &Document) {

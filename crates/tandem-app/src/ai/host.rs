@@ -14,6 +14,7 @@ use ai_bridge::{
 };
 use serde_json::json;
 use tandem_core::adapt::unit;
+use tandem_core::raster_tools::Effect;
 use tandem_core::render::{layer_rect, render_format};
 use tandem_core::{
     Asset, Blend, Command, Document, FormatId, LayerId, LayerKind, Prop, Props, Rect, Rgba, Scope,
@@ -86,6 +87,21 @@ pub struct EditorHost<'a> {
     pub brand_notes: Option<&'a str>,
     /// Set when the canvas should show the whole design again.
     pub fit: &'a mut bool,
+}
+
+/// One of every layer effect with its starting settings, so the assistant knows
+/// their names and fields.
+fn effect_defaults() -> [Effect; 8] {
+    [
+        Effect::DropShadow(Default::default()),
+        Effect::InnerShadow(Default::default()),
+        Effect::OuterGlow(Default::default()),
+        Effect::InnerGlow(Default::default()),
+        Effect::Stroke(Default::default()),
+        Effect::ColorOverlay(Default::default()),
+        Effect::GradientOverlay(Default::default()),
+        Effect::BevelEmboss(Default::default()),
+    ]
 }
 
 const PERSONS_STEP: &str = "a change by the person";
@@ -1027,6 +1043,12 @@ impl DesignHost for EditorHost<'_> {
             "export_settings": schemars::schema_for!(ExportOptions).to_value(),
             "photo_filters": photo::filter_tools(),
             "photo_filter_data": photo::data_settings(),
+            "layer_effects": {
+                "how": "Command {\"command\": \"set\", \"id\": layer, \"value\": {\"effects\": \
+                        [...]}}. The list replaces the layer's effects, which get_layer shows. \
+                        A field left out takes the value shown here.",
+                "types": effect_defaults(),
+            },
         }))
     }
 
@@ -1170,9 +1192,10 @@ impl DesignHost for EditorHost<'_> {
             ));
         }
         let library = self.templates.get_or_insert_with(Library::new);
-        let doc = library
+        let mut doc = library
             .document(template)
             .ok_or_else(|| HostError::Rejected(format!("there is no template {template:?}")))?;
+        doc.brand = self.editor.doc.brand.clone();
         self.editor.replace_in_one_step(doc);
         self.editor.say(label);
         *self.fit = true;
@@ -1803,6 +1826,32 @@ mod tests {
     }
 
     #[test]
+    fn every_layer_effect_listed_for_the_assistant_can_be_set_and_read_back() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let mut rest = Rest::default();
+        let feed = editor.doc.formats[0].id;
+        let mut host = rest.host(&mut editor, &mut history);
+        let layer = host
+            .apply(&[headline(feed)], "AI: a")
+            .unwrap()
+            .created_layers[0];
+        let listed = host.app_commands().unwrap()["layer_effects"]["types"].clone();
+        let set = json!({"command": "set", "id": layer, "value": {"effects": listed}});
+        host.apply(&[app(feed, set)], "AI: effects").unwrap();
+        let effects = host.layer_details(layer).unwrap()["shared"]["effects"].clone();
+        assert_eq!(effects, listed);
+        assert_eq!(effects.as_array().unwrap().len(), 8);
+        // Fields may be left out, as the note says.
+        let short = json!({"command": "set", "id": layer,
+            "value": {"effects": [{"type": "stroke", "width": 8}]}});
+        host.apply(&[app(feed, short)], "AI: stroke").unwrap();
+        let effects = host.layer_details(layer).unwrap()["shared"]["effects"].clone();
+        assert_eq!(effects[0]["position"], "outside");
+        assert_eq!(effects[0]["width"], 8.0);
+    }
+
+    #[test]
     fn app_commands_cannot_touch_locked_layers_or_grow_without_end() {
         let mut editor = editor();
         let mut history = AiHistory::default();
@@ -1937,6 +1986,9 @@ mod tests {
     #[test]
     fn a_template_fills_an_empty_design_as_one_step() {
         let mut editor = editor();
+        editor.run_step([Command::SetBrand {
+            brand: Some("Acme".into()),
+        }]);
         let mut history = AiHistory::default();
         let mut rest = Rest::default();
         let mut host = rest.host(&mut editor, &mut history);
@@ -1944,6 +1996,7 @@ mod tests {
         host.start_from_template(&name, "AI: new from template")
             .unwrap();
         assert!(!host.editor.doc.layers.is_empty());
+        assert_eq!(host.editor.doc.brand.as_deref(), Some("Acme"));
         assert!(host.start_from_template(&name, "AI: again").is_err());
         host.undo().unwrap();
         assert!(host.editor.doc.layers.is_empty());

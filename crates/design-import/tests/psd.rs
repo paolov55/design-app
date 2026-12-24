@@ -90,6 +90,10 @@ fn section(name: &'static str, kind: u32, blend: &[u8; 4]) -> TestLayer {
 
 /// An RGB document with the given layers, listed bottom to top.
 fn psd(width: u32, height: u32, layers: &[TestLayer]) -> Vec<u8> {
+    psd_with(width, height, layers, None)
+}
+
+fn psd_with(width: u32, height: u32, layers: &[TestLayer], profile: Option<&[u8]>) -> Vec<u8> {
     let mut records = Out::default();
     let mut channel_data = Out::default();
     for l in layers {
@@ -161,6 +165,14 @@ fn psd(width: u32, height: u32, layers: &[TestLayer]) -> Vec<u8> {
         .u16(1005)
         .u16(0)
         .sized(&resolution.0);
+    if let Some(profile) = profile {
+        resources
+            .bytes(b"8BIM")
+            .u16(1039)
+            .u16(0)
+            .sized(profile)
+            .bytes(&[0][..profile.len() % 2]);
+    }
 
     let mut file = Out::default();
     file.bytes(b"8BPS")
@@ -376,4 +388,21 @@ fn damaged_and_oversized_files_are_rejected() {
     let mixed = psd(5, 5, &[pixels("big", 0, 0, 10, 10, [0; 4])]);
     let doc = import_bytes(&mixed, None, &small).unwrap();
     assert_eq!(doc.warnings[0].code, "psd.layer-too-large");
+}
+
+#[test]
+fn the_documents_profile_converts_every_color() {
+    let icc = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+    let layers = [pixels("photo", 0, 0, 2, 2, [200, 100, 50, 255])];
+    let doc = import(&psd_with(4, 4, &layers, Some(&icc)));
+    let LayerKind::Image(image) = &doc.layers[0].kind else {
+        panic!()
+    };
+    let want = [215u8, 93, 32];
+    assert!(
+        image.rgba.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 2),
+        "{:?}",
+        &image.rgba[..4]
+    );
+    assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
 }

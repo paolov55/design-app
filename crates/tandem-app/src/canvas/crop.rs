@@ -214,7 +214,9 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let mut output = ctx.run_ui(input, |ui| canvas.show(ui, editor));
+            let mut output = ctx.run_ui(input, |ui| {
+                canvas.show(ui, editor);
+            });
             output.textures_delta.clear();
         };
         frame(&mut canvas, &mut editor, Vec::new());

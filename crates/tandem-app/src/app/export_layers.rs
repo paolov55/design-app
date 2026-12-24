@@ -1,10 +1,42 @@
 //! A format's layers as separate pictures, for PSD files.
 
-use design_export::{LayeredImage, PsdLayer, Raster};
+use design_export::{LayeredImage, PsdBlend, PsdLayer, Raster};
+use tandem_core::raster_tools::Effect;
 use tandem_core::render::{Part, render_format, render_layer};
-use tandem_core::{Document, Format, Layer, Prop, TextEngine};
+use tandem_core::{Blend, Document, Format, Layer, Prop, TextEngine};
 
-use super::export_scene::blend;
+/// The same mode as Photoshop names it.
+fn psd_blend(blend: Blend) -> PsdBlend {
+    match blend {
+        Blend::Normal => PsdBlend::Normal,
+        Blend::Dissolve => PsdBlend::Dissolve,
+        Blend::Darken => PsdBlend::Darken,
+        Blend::Multiply => PsdBlend::Multiply,
+        Blend::ColorBurn => PsdBlend::ColorBurn,
+        Blend::LinearBurn => PsdBlend::LinearBurn,
+        Blend::DarkerColor => PsdBlend::DarkerColor,
+        Blend::Lighten => PsdBlend::Lighten,
+        Blend::Screen => PsdBlend::Screen,
+        Blend::ColorDodge => PsdBlend::ColorDodge,
+        Blend::LinearDodge => PsdBlend::LinearDodge,
+        Blend::LighterColor => PsdBlend::LighterColor,
+        Blend::Overlay => PsdBlend::Overlay,
+        Blend::SoftLight => PsdBlend::SoftLight,
+        Blend::HardLight => PsdBlend::HardLight,
+        Blend::VividLight => PsdBlend::VividLight,
+        Blend::LinearLight => PsdBlend::LinearLight,
+        Blend::PinLight => PsdBlend::PinLight,
+        Blend::HardMix => PsdBlend::HardMix,
+        Blend::Difference => PsdBlend::Difference,
+        Blend::Exclusion => PsdBlend::Exclusion,
+        Blend::Subtract => PsdBlend::Subtract,
+        Blend::Divide => PsdBlend::Divide,
+        Blend::Hue => PsdBlend::Hue,
+        Blend::Saturation => PsdBlend::Saturation,
+        Blend::Color => PsdBlend::Color,
+        Blend::Luminosity => PsdBlend::Luminosity,
+    }
+}
 
 /// The pixels of `pixmap` that are not empty, and where they start.
 fn cropped(pixmap: &tiny_skia::Pixmap) -> Option<(Raster, i32, i32)> {
@@ -67,7 +99,7 @@ pub(super) fn layered(
             left: 0,
             top: 0,
             opacity: 1.0,
-            blend: design_export::scene::Blend::Normal,
+            blend: PsdBlend::Normal,
             visible: true,
             clipped: false,
         });
@@ -85,31 +117,47 @@ pub(super) fn layered(
                 continue;
             }
             let props = layer.props(format.id);
-            let mut alone = tiny_skia::Pixmap::new(width, height).ok_or(too_large)?;
-            render_layer(
-                doc,
-                &at_full_strength(layer, format),
-                format.id,
-                Part::Styled,
-                text,
-                &mut alone.as_mut(),
-                tiny_skia::Transform::from_scale(scale, scale),
-            );
-            let (pixels, left, top) = match cropped(&alone) {
-                Some((pixels, left, top)) => (Some(pixels), left, top),
-                None => (None, 0, 0),
+            let full = at_full_strength(layer, format);
+            // What is clipped to a layer would also show on its shadow or glow
+            // if they shared its pixels, so those go in a layer below it.
+            let behind = i == index
+                && end > index + 1
+                && !props.effects.is_empty()
+                && props
+                    .effects
+                    .iter()
+                    .all(|e| matches!(e, Effect::DropShadow(_) | Effect::OuterGlow(_)));
+            let parts: &[(Part, &str)] = if behind {
+                &[(Part::Effects, " effects"), (Part::Shape, "")]
+            } else {
+                &[(Part::Styled, "")]
             };
-            layers.push(PsdLayer {
-                name: layer.name.clone(),
-                pixels,
-                left,
-                top,
-                opacity: props.opacity,
-                // The modes PDF and SVG lack are not carried into PSD yet either.
-                blend: blend(props.blend).unwrap_or(design_export::scene::Blend::Normal),
-                visible: props.visible && (i == index || has_mask),
-                clipped: i > index,
-            });
+            for &(part, suffix) in parts {
+                let mut alone = tiny_skia::Pixmap::new(width, height).ok_or(too_large)?;
+                render_layer(
+                    doc,
+                    &full,
+                    format.id,
+                    part,
+                    text,
+                    &mut alone.as_mut(),
+                    tiny_skia::Transform::from_scale(scale, scale),
+                );
+                let (pixels, left, top) = match cropped(&alone) {
+                    Some((pixels, left, top)) => (Some(pixels), left, top),
+                    None => (None, 0, 0),
+                };
+                layers.push(PsdLayer {
+                    name: format!("{}{suffix}", layer.name),
+                    pixels,
+                    left,
+                    top,
+                    opacity: props.opacity,
+                    blend: psd_blend(props.blend),
+                    visible: props.visible && (i == index || has_mask),
+                    clipped: i > index,
+                });
+            }
         }
         index = end;
     }
@@ -149,5 +197,25 @@ mod tests {
             assert!(named("Headline").pixels.is_some());
             to_psd(&image, &PsdSettings::default()).unwrap();
         }
+    }
+
+    #[test]
+    fn a_shadow_under_a_clipping_mask_gets_its_own_layer() {
+        let mut doc = sample::document();
+        let at = doc.layers.iter().position(|l| l.name == "Cup rim").unwrap();
+        doc.layers[at].clipped = true;
+        let base = &mut doc.layers[at - 1];
+        base.shared.effects = vec![Effect::DropShadow(Default::default())];
+        base.shared.blend = Blend::LinearBurn;
+        let name = base.name.clone();
+        let mut text = TextEngine::bundled_only();
+        let image = layered(&doc, &doc.formats[0], &mut text, 0.5).unwrap();
+        let found = image.layers.iter().position(|l| l.name == name).unwrap();
+        let shadow = &image.layers[found - 1];
+        assert_eq!(shadow.name, format!("{name} effects"));
+        assert!(!shadow.clipped && shadow.pixels.is_some());
+        assert_eq!(shadow.blend, PsdBlend::LinearBurn);
+        assert_eq!(image.layers[found].blend, PsdBlend::LinearBurn);
+        assert!(image.layers[found + 1].clipped);
     }
 }

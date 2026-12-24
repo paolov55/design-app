@@ -3,7 +3,7 @@
 use ai_bridge::agent::MODELS;
 use eframe::egui::{self, Align2, Key, Modifiers, RichText, vec2};
 
-use super::{Ai, Line, ideas, notes};
+use super::{Ai, Line, brands, ideas};
 use crate::theme;
 
 const KEYS_PAGE: &str = "https://platform.claude.com/keys/api-keys";
@@ -38,9 +38,15 @@ impl Ai {
             self.key_entry(ui);
         }
         ui.separator();
-        egui::CollapsingHeader::new("About this brand").show(ui, |ui| {
-            self.brand(ui);
-        });
+        let title = match &self.design_brand {
+            Some(name) => format!("Brand: {name}"),
+            None => "Brand: none".into(),
+        };
+        egui::CollapsingHeader::new(title)
+            .id_salt("ai-brand-section")
+            .show(ui, |ui| {
+                self.brand(ui);
+            });
         egui::CollapsingHeader::new("Pictures and export").show(ui, |ui| {
             self.sharing(ui);
         });
@@ -67,23 +73,95 @@ impl Ai {
     fn brand(&mut self, ui: &mut egui::Ui) {
         ui.label(
             RichText::new(
-                "Colours, fonts, tone, language. Sent with your requests and shown to \
-                 assistants you connect, for every design.",
+                "Each design can be made for one brand. What you write about it is sent \
+                 with your requests and shown to assistants you connect. It stays on this \
+                 computer; the design file only holds the brand's name.",
             )
             .small()
             .color(theme::DIM),
         );
-        let field = egui::TextEdit::multiline(&mut self.notes.text)
-            .desired_rows(4)
-            .desired_width(f32::INFINITY)
-            .char_limit(notes::MAX_CHARS)
-            .hint_text("Our green is #173C36. Headlines in Poppins. Write in Portuguese.");
-        if ui.add(field).changed() {
-            self.notes_problem = self.notes.save().err();
+        let chosen = self.design_brand.clone();
+        let mut picked = chosen.clone();
+        egui::ComboBox::from_id_salt("ai-brand")
+            .selected_text(chosen.as_deref().unwrap_or("None"))
+            .width(260.0)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut picked, None, "None");
+                for name in self.brands.names() {
+                    ui.selectable_value(&mut picked, Some(name.to_string()), name);
+                }
+            });
+        if picked != chosen {
+            self.pick_brand = Some(picked);
+            ui.ctx().request_repaint();
         }
-        if let Some(problem) = &self.notes_problem {
+        if let Some(name) = &chosen {
+            match self.brands.get(name).map(|b| b.notes.clone()) {
+                Some(mut notes) => self.brand_notes(ui, name, &mut notes),
+                None => {
+                    ui.colored_label(
+                        theme::LOCAL,
+                        format!("“{name}” is not on this computer, so nothing about it is sent."),
+                    );
+                    if ui.button("Add it here").clicked() {
+                        self.brands.add(name);
+                    }
+                }
+            }
+        }
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut self.new_brand)
+                    .desired_width(200.0)
+                    .char_limit(brands::MAX_NAME_CHARS)
+                    .hint_text("New brand or client"),
+            );
+            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if (ui.button("Add").clicked() || entered)
+                && let Some(name) = self.brands.add(&self.new_brand)
+            {
+                self.new_brand.clear();
+                self.pick_brand = Some(Some(name));
+                ui.ctx().request_repaint();
+            }
+        });
+        if let Some(problem) = &self.brands.problem {
             ui.colored_label(theme::LOCAL, problem);
         }
+    }
+
+    fn brand_notes(&mut self, ui: &mut egui::Ui, name: &str, notes: &mut String) {
+        let field = egui::TextEdit::multiline(notes)
+            // Its own id, so one brand's typing history never reaches another's.
+            .id(egui::Id::unique(("ai-brand-notes", name)))
+            .desired_rows(4)
+            .desired_width(f32::INFINITY)
+            .char_limit(brands::MAX_CHARS)
+            .hint_text(
+                "Colours, fonts, tone, language. Our green is #173C36. Write in Portuguese.",
+            );
+        if ui.add(field).changed() {
+            self.brands.set_notes(name, notes);
+        }
+        ui.horizontal(|ui| {
+            if !self.delete_asked {
+                self.delete_asked = ui.small_button("Delete this brand").clicked();
+                return;
+            }
+            if ui
+                .small_button("Delete it and its notes for good")
+                .clicked()
+            {
+                self.brands.remove(name);
+                self.pick_brand = Some(None);
+                self.delete_asked = false;
+                ui.ctx().request_repaint();
+            }
+            if ui.small_button("Keep").clicked() {
+                self.delete_asked = false;
+            }
+        });
     }
 
     fn key_entry(&mut self, ui: &mut egui::Ui) {

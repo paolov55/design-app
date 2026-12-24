@@ -148,6 +148,10 @@ pub struct Document {
     pub guides: Vec<Guide>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grid: Option<Grid>,
+    /// Name of the brand this design is made for. What the brand asks for is kept
+    /// by the app, not in the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brand: Option<String>,
     next_id: u64,
 }
 
@@ -161,6 +165,7 @@ impl Default for Document {
             groups: Vec::new(),
             guides: Vec::new(),
             grid: None,
+            brand: None,
             next_id: 1,
         }
     }

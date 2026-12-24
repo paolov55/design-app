@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 use vector_tools::boolean::{self, BooleanOp};
-use vector_tools::edit::round_corners;
+use vector_tools::edit::{AnchorRef, join, round_corners};
 pub use vector_tools::effects::Warp;
 use vector_tools::effects::{pucker_bloat, roughen, twirl, warp, zig_zag};
 use vector_tools::offset::offset;
@@ -222,6 +222,52 @@ impl PathOp {
             PathOp::Warp { shape, bend } => warp(path, shape, f64::from(bend)),
         })
     }
+}
+
+/// Joins the two closest ends of open subpaths until one open subpath is left,
+/// or closes that one when `close` is set.
+fn join_ends(path: &mut Path, close: bool) -> vector_tools::Result<()> {
+    loop {
+        let ends: Vec<(AnchorRef, Point)> = path
+            .subpaths
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !s.closed && !s.anchors.is_empty())
+            .flat_map(|(subpath, s)| {
+                [0, s.anchors.len() - 1]
+                    .map(|anchor| (AnchorRef { subpath, anchor }, s.anchors[anchor].pos))
+            })
+            .collect();
+        if ends.len() <= 2 {
+            break;
+        }
+        let nearest = ends
+            .iter()
+            .enumerate()
+            .flat_map(|(i, a)| ends[i + 1..].iter().map(move |b| (a, b)))
+            .filter(|(a, b)| a.0.subpath != b.0.subpath)
+            .min_by(|x, y| x.0.1.distance(x.1.1).total_cmp(&y.0.1.distance(y.1.1)));
+        let Some((a, b)) = nearest else { break };
+        join(path, a.0, b.0)?;
+    }
+    if close {
+        let open = path
+            .subpaths
+            .iter()
+            .position(|s| !s.closed && s.anchors.len() > 2);
+        if let Some(subpath) = open {
+            let last = path.subpaths[subpath].anchors.len() - 1;
+            let (first, last) = (
+                AnchorRef { subpath, anchor: 0 },
+                AnchorRef {
+                    subpath,
+                    anchor: last,
+                },
+            );
+            join(path, first, last)?;
+        }
+    }
+    Ok(())
 }
 
 /// One format's share of a combined shape.
@@ -500,6 +546,16 @@ impl Document {
             });
         }
 
+        self.store_combined(keep, &inputs, results)
+    }
+
+    /// Replaces the `inputs` with `keep`, shaped as worked out for each format.
+    fn store_combined(
+        &mut self,
+        keep: LayerId,
+        inputs: &[LayerId],
+        results: Vec<Combined>,
+    ) -> Result<LayerId, String> {
         let home = self.layer(keep).ok_or("The layer disappeared")?.home;
         let shared = results
             .iter()
@@ -536,6 +592,72 @@ impl Document {
         self.layers
             .retain(|l| l.id == keep || !inputs.contains(&l.id));
         Ok(keep)
+    }
+
+    /// Object > Join: connects the nearest ends of the open paths in the given
+    /// layers into one path, keeping the style of the top layer. A single open
+    /// path is closed. Works in every format.
+    pub fn join_paths(&mut self, ids: &[LayerId]) -> Result<LayerId, String> {
+        let inputs: Vec<LayerId> = self
+            .layers
+            .iter()
+            .filter(|l| ids.contains(&l.id))
+            .map(|l| l.id)
+            .collect();
+        let Some(&keep) = inputs.last() else {
+            return Err("Select a path to join.".into());
+        };
+        for id in &inputs {
+            let layer = self.layer(*id).ok_or("The layer disappeared")?;
+            if layer.locked {
+                return Err(format!("{} is locked.", layer.name));
+            }
+            if layer.kind != LayerKind::Path {
+                return Err("Only paths can be joined.".into());
+            }
+        }
+        let home = self.layer(keep).ok_or("The layer disappeared")?.home;
+        let open = |path: &Path| path.subpaths.iter().filter(|s| !s.closed).count();
+        let total: usize = inputs
+            .iter()
+            .filter_map(|id| self.shown_outline(*id, home))
+            .map(|p| open(&p))
+            .sum();
+        if total == 0 {
+            return Err("Only open paths can be joined.".into());
+        }
+
+        let mut results = Vec::new();
+        for format in &self.formats {
+            let format = format.id;
+            let shown: Vec<LayerId> = inputs
+                .iter()
+                .copied()
+                .filter(|id| self.layer(*id).is_some_and(|l| l.props(format).visible))
+                .collect();
+            let used = if shown.is_empty() { &inputs } else { &shown };
+            let mut all = Vec::new();
+            for id in used {
+                if let Some(path) = self.shown_outline(*id, format) {
+                    all.extend(path.subpaths);
+                }
+            }
+            let mut joined = Path::new(all);
+            // One piece is only closed when it was all there was to join.
+            join_ends(&mut joined, total == 1)
+                .map_err(|e| format!("Those paths could not be joined: {e}"))?;
+            let custom = inputs.iter().any(|id| {
+                self.layer(*id)
+                    .and_then(|l| l.placements.get(&format))
+                    .is_some_and(|p| p.custom)
+            });
+            results.push(Combined {
+                format,
+                shape: split(&joined).filter(|_| !shown.is_empty()),
+                custom,
+            });
+        }
+        self.store_combined(keep, &inputs, results)
     }
 
     /// Makes a rectangle or ellipse an editable path. Each format keeps the
@@ -895,6 +1017,39 @@ mod tests {
         let (doc, _, _, id) = setup();
         let back = crate::io::from_json(&crate::io::to_json(&doc).unwrap()).unwrap();
         assert_eq!(back.layer(id), doc.layer(id));
+    }
+
+    fn line(doc: &mut Document, format: FormatId, points: &[(f64, f64)]) -> LayerId {
+        let anchors = points
+            .iter()
+            .map(|&(x, y)| vector_tools::Anchor::corner(Point::new(x, y)))
+            .collect();
+        let path = Path::new(vec![vector_tools::Subpath::new(anchors, false)]);
+        let (unit, rect) = split(&path).unwrap();
+        let props = Props {
+            outline: Some(unit),
+            ..Props::default()
+        };
+        doc.add_layer(LayerKind::Path, format, rect, props)
+    }
+
+    #[test]
+    fn joining_two_lines_makes_one_path_and_joining_it_again_closes_it() {
+        let (mut doc, feed, story, _) = setup();
+        let a = line(&mut doc, feed, &[(100.0, 100.0), (300.0, 100.0)]);
+        // Drawn the other way round: the nearest ends still meet.
+        let b = line(&mut doc, feed, &[(100.0, 300.0), (300.0, 120.0)]);
+        let joined = doc.join_paths(&[a, b]).unwrap();
+        assert!(doc.layer(a).is_none() || joined == a);
+        for f in [feed, story] {
+            let path = doc.outline_in(joined, f).unwrap();
+            assert_eq!(path.subpaths.len(), 1);
+            assert!(!path.subpaths[0].closed);
+            assert_eq!(path.subpaths[0].anchors.len(), 4);
+        }
+        doc.join_paths(&[joined]).unwrap();
+        assert!(doc.outline_in(joined, story).unwrap().subpaths[0].closed);
+        assert!(doc.join_paths(&[joined]).is_err());
     }
 
     #[test]

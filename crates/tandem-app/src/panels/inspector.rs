@@ -23,6 +23,8 @@ use super::*;
 
 use super::image;
 
+mod layer_styles;
+
 /// Marks a field whose value differs in this format.
 fn dot(ui: &egui::Ui, response: &egui::Response, on: bool) {
     if on {
@@ -947,6 +949,22 @@ fn layer_inspector(
         if button.clicked() {
             actions.push(Action::ReplaceImage);
         }
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::DragValue::new(&mut editor.trace_colors)
+                    .range(2..=tandem_core::trace::MAX_COLORS)
+                    .speed(0.1)
+                    .prefix("Colours  "),
+            );
+            if ui.button("Image trace").clicked() {
+                let count = editor.trace_colors;
+                actions.push(Action::Trace(Trace::Colors { count }));
+            }
+        });
+        if ui.button("Trace black and white").clicked() {
+            let trace = Trace::BlackAndWhite { threshold: 128 };
+            actions.push(Action::Trace(trace));
+        }
         image::image_section(ui, editor, &props, over, actions);
     }
     repeat_section(ui, editor, actions);
@@ -1111,8 +1129,8 @@ fn text_section(
     });
 }
 
-/// Drop shadow and glow. Sizes are design units, so each format gets them at
-/// its own scale.
+/// Layer effects. Sizes are design units, so each format gets them at its own
+/// scale.
 fn effects_section(ui: &mut egui::Ui, editor: &mut Editor, props: &Props, overridden: bool) {
     ui.separator();
     heading(ui, "Effects");
@@ -1175,6 +1193,8 @@ fn effects_section(ui: &mut egui::Ui, editor: &mut Editor, props: &Props, overri
             field(b, "Size", &mut g.size, 0.0..=250.0, false, "");
         });
     }
+
+    layer_styles::more_effects(ui, &mut effects);
 
     if effects != props.effects {
         editor.set_selected(Value::Effects(effects));

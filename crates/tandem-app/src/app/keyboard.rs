@@ -15,6 +15,7 @@ impl TandemApp {
         let typing = ctx.egui_wants_keyboard_input() || self.canvas.is_editing_text();
         let dialog = self.leaving.is_some()
             || self.custom_format.is_some()
+            || self.distort.is_some()
             || self.templates.is_some()
             || self.shortcuts_open
             || self.grid_open
@@ -83,6 +84,8 @@ impl TandemApp {
                 (command | Modifiers::ALT, Key::Num7, Action::ReleaseMask),
                 (command, Key::Num7, Action::ClipMask),
                 (command | Modifiers::ALT, Key::G, Action::ToggleMask),
+                (command | Modifiers::ALT, Key::Num2, Action::UnlockAll),
+                (command | Modifiers::ALT, Key::Num3, Action::ShowAll),
                 (command_shift, Key::H, Action::Hide),
                 (command, Key::Num3, Action::Hide),
                 (command_shift, Key::L, Action::Lock),

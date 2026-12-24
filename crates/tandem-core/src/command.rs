@@ -109,6 +109,12 @@ pub enum Command {
         ids: Vec<LayerId>,
         op: vector_tools::boolean::BooleanOp,
     },
+    /// Connects the nearest ends of the open paths in these layers into one
+    /// path, or closes a single open path. Applies to every format. Returns the
+    /// layer holding the result.
+    Join {
+        ids: Vec<LayerId>,
+    },
     /// Offsets, outlines, simplifies or distorts a shape or path. Returns the
     /// layer holding the result.
     Reshape {
@@ -139,6 +145,12 @@ pub enum Command {
     SetClipped {
         ids: Vec<LayerId>,
         clipped: bool,
+    },
+    /// Image Trace: turns a picture layer into grouped path layers, one for
+    /// each colour, above the picture, which is hidden. Returns the new layers.
+    TraceImage {
+        id: LayerId,
+        trace: crate::trace::Trace,
     },
     /// Makes a text layer run along a shape or path, which it takes over.
     TextOnPath {
@@ -244,6 +256,12 @@ pub enum Command {
         id: FormatId,
         width: u32,
         height: u32,
+    },
+    /// Which brand the design is made for, for every format. The person's to
+    /// choose, so it cannot be sent in as data.
+    #[serde(skip)]
+    SetBrand {
+        brand: Option<String>,
     },
     /// Background of all formats, or of the target format only.
     SetBackground {
@@ -478,6 +496,12 @@ impl Command {
                 }
                 vec![doc.combine(ids, *op)?]
             }
+            Command::Join { ids } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                vec![doc.join_paths(ids)?]
+            }
             Command::Reshape { id, op } => {
                 need(doc, *id)?;
                 vec![doc.reshape(*id, format, scope, op)?]
@@ -508,6 +532,10 @@ impl Command {
                 }
                 doc.set_clipped(ids, *clipped)?;
                 Vec::new()
+            }
+            Command::TraceImage { id, trace } => {
+                need(doc, *id)?;
+                doc.trace(*id, *trace, format, scope)?
             }
             Command::TextOnPath { text, path } => {
                 need(doc, *text)?;
@@ -641,6 +669,10 @@ impl Command {
             }
             Command::ReplaceColor { from, to } => {
                 doc.replace_color(*from, *to, format, scope);
+                Vec::new()
+            }
+            Command::SetBrand { brand } => {
+                doc.brand = brand.clone();
                 Vec::new()
             }
             Command::SetBackground { color } => {
@@ -788,6 +820,25 @@ mod tests {
         assert!(apply_all(&mut doc, &[(target, add.clone()), (target, bad)]).is_err());
         assert!(doc.layers.is_empty());
         assert_eq!(apply_all(&mut doc, &[(target, add)]).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_brand_is_kept_in_the_file_and_only_chosen_by_the_person() {
+        let mut doc = Document::new_social();
+        let target = Target {
+            format: doc.formats[0].id,
+            scope: Scope::Format,
+        };
+        let without = crate::io::to_json(&doc).unwrap();
+        assert!(!without.contains("\"brand\""));
+        let brand = Some("Acme".to_string());
+        apply_all(&mut doc, &[(target, Command::SetBrand { brand })]).unwrap();
+        let reopened = crate::io::from_json(&crate::io::to_json(&doc).unwrap()).unwrap();
+        assert_eq!(reopened.brand.as_deref(), Some("Acme"));
+        // Not something an AI client or a script can send.
+        let sent: Result<Command, _> =
+            serde_json::from_str(r#"{"command": "set_brand", "brand": "Other"}"#);
+        assert!(sent.is_err());
     }
 
     #[test]

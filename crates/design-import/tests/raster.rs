@@ -58,3 +58,56 @@ fn losses_are_reported() {
     .unwrap();
     assert_eq!(doc.warnings[0].code, "image.bit-depth");
 }
+
+fn assert_near(got: &[u8], want: [u8; 3]) {
+    assert!(
+        got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 2),
+        "{got:?} is not {want:?}"
+    );
+}
+
+#[test]
+fn an_embedded_profile_is_applied() {
+    let icc = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+    let mut png = Vec::new();
+    let mut encoder = image::codecs::png::PngEncoder::new(&mut png);
+    image::ImageEncoder::set_icc_profile(&mut encoder, icc).unwrap();
+    image::ImageEncoder::write_image(
+        encoder,
+        &[200, 100, 50, 255],
+        1,
+        1,
+        image::ExtendedColorType::Rgba8,
+    )
+    .unwrap();
+
+    let doc = import_bytes(&png, None, &ImportOptions::default()).unwrap();
+    let LayerKind::Image(image) = &doc.layers[0].kind else {
+        panic!()
+    };
+    assert_near(&image.rgba[..3], [215, 93, 32]);
+    assert_eq!(image.rgba[3], 255);
+    assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+}
+
+/// The fixture holds patches of cyan, magenta, black and a brown, with a
+/// press profile (CC0, from saucecontrol's Compact-ICC-Profiles). The expected
+/// colors are what LittleCMS makes of them.
+#[test]
+fn cmyk_jpegs_are_converted_through_their_profile() {
+    let doc = import_bytes(
+        include_bytes!("fixtures/cmyk.jpg"),
+        None,
+        &ImportOptions::default(),
+    )
+    .unwrap();
+    let LayerKind::Image(image) = &doc.layers[0].kind else {
+        panic!()
+    };
+    let patch = |n: usize| &image.rgba[(4 * image.width as usize + n * 8 + 4) * 4..][..3];
+    assert_near(patch(0), [0, 174, 239]);
+    assert_near(patch(1), [236, 0, 140]);
+    assert_near(patch(2), [35, 31, 32]);
+    assert_near(patch(3), [173, 123, 77]);
+    assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+}
