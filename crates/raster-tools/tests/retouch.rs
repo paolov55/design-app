@@ -360,3 +360,20 @@ fn the_blur_and_sharpen_tools_work_on_detail_under_the_stroke() {
         assert_eq!(out.pixel(19, 25), picture.pixel(19, 25));
     }
 }
+
+#[test]
+fn liquify_pushes_the_picture_the_way_the_brush_moves() {
+    // A dark left half and a light right half.
+    let mut picture = Image::new(60, 40);
+    picture.for_each_pixel(|x, _, p| {
+        let v = if x < 30 { 0 } else { 255 };
+        p.copy_from_slice(&[v, v, v, 255]);
+    });
+    let mut stroke = Stroke::new(Brush::default(), [(24.0, 20.0), (40.0, 20.0)]);
+    stroke.brush.size = 24.0;
+    let out = Retouch::Liquify { stroke }.apply(&picture, &picture, 1.0);
+    // The dark side has been dragged over the edge, along the stroke only.
+    assert!(out.pixel(33, 20)[0] < 128, "{}", out.pixel(33, 20)[0]);
+    assert_eq!(out.pixel(33, 2), picture.pixel(33, 2));
+    assert_eq!(out.pixel(5, 20), picture.pixel(5, 20));
+}

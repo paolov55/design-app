@@ -237,6 +237,7 @@ fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
             (HealKind::Sponge, "Sponge"),
             (HealKind::Blur, "Blur"),
             (HealKind::Sharpen, "Sharpen"),
+            (HealKind::Liquify, "Liquify"),
         ] {
             ui.selectable_value(&mut editor.brush.heal, kind, label);
         }
@@ -270,6 +271,7 @@ fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
         Some(HealKind::Smudge | HealKind::Blur | HealKind::Sharpen) => "Strength",
         Some(HealKind::Dodge | HealKind::Burn) => "Exposure",
         Some(HealKind::Sponge) => "Flow",
+        Some(HealKind::Liquify) => "Pressure",
         _ => "Opacity",
     };
     if number(ui, label, &mut opacity, 1.0..=100.0, 1.0, "%") {
