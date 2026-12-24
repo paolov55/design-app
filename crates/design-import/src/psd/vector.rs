@@ -8,6 +8,7 @@ use crate::types::*;
 
 const MAX_KNOTS: usize = 200_000;
 
+#[derive(Clone)]
 pub(super) struct VectorPath {
     pub segments: Vec<PathSegment>,
     pub fill_rule: FillRule,
