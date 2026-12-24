@@ -10,8 +10,8 @@ use tandem_core::vector_tools::arrange::{Axis, distribute_spacing};
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::vector_tools::{self, Affine, Point, Rect as PathRect};
 use tandem_core::{
-    Asset, Clip, Command, Document, FillStyle, FormatId, History, LayerId, LayerKind, PathOp,
-    Props, Rect, Rgba, Scope, Target, TextEngine, Value, command, io, turn,
+    Asset, Clip, Command, Document, FillStyle, FormatId, GroupId, History, LayerId, LayerKind,
+    PathOp, Props, Rect, Rgba, Scope, Target, TextEngine, Value, command, io, turn,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +75,8 @@ pub struct Editor {
     pub doc: Document,
     pub text: TextEngine,
     pub selection: Vec<LayerId>,
+    /// The group that clicks reach into; see `selection`.
+    pub entered: Option<GroupId>,
     /// The format that was last clicked or edited.
     pub active: FormatId,
     pub scope: Scope,
@@ -98,6 +100,8 @@ pub struct Editor {
     history: History,
     /// The document before the edit that is in progress.
     pending: Option<Document>,
+    /// Whether there was unsaved work before that edit.
+    was_dirty: bool,
     clipboard: Option<Clip>,
 }
 
@@ -108,6 +112,7 @@ impl Editor {
             doc,
             text,
             selection: Vec::new(),
+            entered: None,
             active,
             scope: Scope::All,
             tool: Tool::Move,
@@ -123,6 +128,7 @@ impl Editor {
             generation: 0,
             history: History::default(),
             pending: None,
+            was_dirty: false,
             clipboard: None,
         }
     }
@@ -136,6 +142,7 @@ impl Editor {
     /// Applies an edit. Edits until the next `commit` undo as one step.
     pub fn change<R>(&mut self, edit: impl FnOnce(&mut Document, &mut TextEngine) -> R) -> R {
         if self.pending.is_none() {
+            self.was_dirty = self.dirty;
             self.pending = Some(self.doc.clone());
         }
         let result = edit(&mut self.doc, &mut self.text);
@@ -201,6 +208,7 @@ impl Editor {
     /// Replaces the document as part of the edit in progress.
     pub fn replace(&mut self, doc: Document) {
         if self.pending.is_none() {
+            self.was_dirty = self.dirty;
             self.pending = Some(std::mem::replace(&mut self.doc, doc));
         } else {
             self.doc = doc;
@@ -211,6 +219,15 @@ impl Editor {
     pub fn commit(&mut self) {
         if let Some(before) = self.pending.take() {
             self.history.push(before);
+        }
+    }
+
+    /// Drops the edit in progress, as if it had never started.
+    pub fn cancel(&mut self) {
+        if let Some(before) = self.pending.take() {
+            self.doc = before;
+            self.dirty = self.was_dirty;
+            self.revision += 1;
         }
     }
 
@@ -993,7 +1010,7 @@ impl Editor {
         }]);
     }
 
-    fn note_shared_only(&mut self, what: &str) {
+    pub(crate) fn note_shared_only(&mut self, what: &str) {
         if self.scope == Scope::Format {
             self.say(format!("{what} is always shared by all formats."));
         }
@@ -1084,6 +1101,7 @@ impl Editor {
         self.path = path;
         self.name = None;
         self.selection.clear();
+        self.entered = None;
         self.history = History::default();
         self.pending = None;
         self.scope = Scope::All;

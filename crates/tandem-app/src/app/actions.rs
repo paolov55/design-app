@@ -1,7 +1,7 @@
 //! What menu items and buttons do.
 
 use eframe::egui::{self};
-use tandem_core::Scope;
+use tandem_core::{Command, Scope};
 
 use crate::panels::Action;
 
@@ -47,13 +47,18 @@ impl TandemApp {
             Action::Duplicate => self.editor.duplicate(),
             Action::Delete => self.editor.delete_selected(),
             Action::SelectAll => self.editor.select_all(),
-            Action::Deselect => self.editor.selection.clear(),
+            Action::Deselect => {
+                self.editor.selection.clear();
+                self.editor.entered = None;
+            }
             Action::Forward => self.editor.reorder(true, false),
             Action::Backward => self.editor.reorder(false, false),
             Action::Front => self.editor.reorder(true, true),
             Action::Back => self.editor.reorder(false, true),
             Action::Hide => self.editor.toggle_hidden(),
             Action::Lock => self.editor.toggle_locked(),
+            Action::Group => self.editor.group_selected(),
+            Action::Ungroup => self.editor.ungroup_selected(),
             Action::ConvertToPath => self.editor.convert_selected_to_path(),
             Action::Combine(op) => self.editor.combine_selected(op),
             Action::Reshape(op) => self.editor.reshape_selected(op),
@@ -77,6 +82,17 @@ impl TandemApp {
                 self.canvas.show_safe_zones = !self.canvas.show_safe_zones;
             }
             Action::ToggleSnapping => self.canvas.snapping = !self.canvas.snapping,
+            Action::ToggleRulers => self.canvas.show_rulers = !self.canvas.show_rulers,
+            Action::ToggleGuides => self.canvas.show_guides = !self.canvas.show_guides,
+            Action::LockGuides => self.canvas.lock_guides = !self.canvas.lock_guides,
+            Action::ClearGuides => {
+                self.editor.run_step([Command::ClearGuides]);
+            }
+            Action::ToggleGrid => self.toggle_grid(),
+            Action::GridSettings => {
+                self.show_grid();
+                self.grid_open = true;
+            }
             Action::TogglePanels => self.show_panels = !self.show_panels,
             Action::Shortcuts => self.shortcuts_open = true,
             Action::Assistant => self.ai.open = !self.ai.open,

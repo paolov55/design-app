@@ -9,6 +9,7 @@ mod icons;
 mod image_edits;
 mod panels;
 mod sample;
+mod selection;
 mod theme;
 
 use std::path::PathBuf;
