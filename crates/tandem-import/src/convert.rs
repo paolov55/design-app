@@ -185,11 +185,14 @@ fn guides_in(doc: &di::ImportedDocument, area: di::Rect) -> Vec<(bool, f32)> {
 }
 
 /// A canvas with no color of its own has to stay see-through under adjustment
-/// layers: they would change the app's white, and leave empty pixels alone.
+/// layers and blend modes. Both leave empty pixels alone, but would change the
+/// app's white: a screen layer over it disappears.
 fn see_through(items: &[Item]) -> Option<[u8; 4]> {
     items
         .iter()
-        .any(|item| item.kind == LayerKind::Adjustment && !item.clipped)
+        .any(|item| {
+            item.props.blend != Blend::Normal || item.kind == LayerKind::Adjustment && !item.clipped
+        })
         .then_some([255, 255, 255, 0])
 }
 
