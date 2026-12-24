@@ -85,8 +85,13 @@ pub fn menu_bar(
                 });
                 ui.add_enabled_ui(!editor.selection.is_empty(), |ui| {
                     ui.menu_button("Export selection", |ui| {
-                        act(ui, "PNG…", "", true, Action::ExportSelection(1));
-                        act(ui, "PNG at 2x…", "", true, Action::ExportSelection(2));
+                        for (label, file) in [
+                            ("PNG…", SelectionFile::Png(1)),
+                            ("PNG at 2x…", SelectionFile::Png(2)),
+                            ("SVG…", SelectionFile::Svg),
+                        ] {
+                            act(ui, label, "", true, Action::ExportSelection(file));
+                        }
                     });
                 });
                 ui.separator();

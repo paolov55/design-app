@@ -36,6 +36,14 @@ pub use menu::menu_bar;
 pub use status::status_bar;
 pub use tool_rail::tool_rail;
 
+/// What to make of the selected layers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionFile {
+    /// A transparent picture, this many times the size of the design.
+    Png(u8),
+    Svg,
+}
+
 /// Something a menu or button asks the app to do.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
@@ -58,8 +66,8 @@ pub enum Action {
     /// Every format with the saved export settings at this place in the list,
     /// without the window.
     ExportPreset(usize),
-    /// The selected layers as a transparent PNG, this many times their size.
-    ExportSelection(u8),
+    /// The selected layers on their own, as a file.
+    ExportSelection(SelectionFile),
     ExportFormat(FormatId),
     Quit,
     Undo,
