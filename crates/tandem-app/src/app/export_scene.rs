@@ -9,13 +9,14 @@ use design_export::scene::{
     Align, Blend as SceneBlend, Content, FontFace, ImageBox, ImageData, LineCap, LineJoin, Node,
     Paint, PathCmd, Scene, Shape, Stop, Stroke, Text, TextRun, Transform,
 };
-use tandem_core::render::layer_rect;
+use tandem_core::render::{layer_rect, render_layer};
 use tandem_core::text::{FAKE_ITALIC_DEGREES, FontId, TextPiece};
+use tandem_core::textpath::glyphs_on_path;
 use tandem_core::vector_tools::stroke::{Arrowhead, StrokeStyle, render_outline};
 use tandem_core::vector_tools::{Path as VectorPath, PathEl};
 use tandem_core::{
-    Asset, Blend, Cap, Document, FillStyle, Format, Gradient, GradientKind, Join, LayerKind,
-    LineStyle, Props, Rect, Rgba, StrokeAlign, TextAlign, TextEngine, outline, photo,
+    Asset, Blend, Cap, Document, FillStyle, Format, Gradient, GradientKind, Join, Layer, LayerKind,
+    LineStyle, Props, Rect, Rgba, StrokeAlign, TextAlign, TextEngine, outline, photo, turn,
 };
 
 /// Builds scenes, sharing fonts and images between formats.
@@ -34,6 +35,127 @@ enum Fill {
     /// A radial gradient on a box that is not square. It is round only in the
     /// box's own space, where the box is 1 by 1.
     Unit(Paint),
+}
+
+/// What a clipping mask lets through.
+enum Mask {
+    Nothing,
+    /// Everything inside one outline, equally.
+    Shape {
+        outline: Vec<PathCmd>,
+        opacity: f32,
+    },
+    /// Soft edges, see-through parts or a line, which the files can only take
+    /// as pixels.
+    Pixels,
+}
+
+/// How many times the format's size the pixels of a masked layer are kept at.
+const PICTURE_SCALE: f32 = 2.0;
+
+fn shows(layer: &Layer, format: &Format) -> bool {
+    let props = layer.props(format.id);
+    layer.placements.contains_key(&format.id) && props.visible && props.opacity > 0.0
+}
+
+/// The alpha of a fill that is the same everywhere, if it is.
+fn even_alpha(props: &Props) -> Option<u8> {
+    match &props.fill_style {
+        // The canvas paints a conic gradient as the plain colour.
+        FillStyle::Gradient(g) if !matches!(g.kind, GradientKind::Conic { .. }) => {
+            (!g.stops.is_empty() && g.stops.iter().all(|s| s.color.0[3] == 255)).then_some(255)
+        }
+        _ => Some(props.fill[3]),
+    }
+}
+
+/// The shape and strength of the mask `layer` makes for those clipped to it.
+fn mask_of(doc: &Document, format: &Format, layer: &Layer, text: &mut TextEngine) -> Mask {
+    let Some(placement) = layer.placements.get(&format.id) else {
+        return Mask::Nothing;
+    };
+    let props = layer.props(format.id);
+    let (rect, scale) = (placement.rect, placement.scale);
+    if props.stroke_width * scale > 0.0 && props.stroke[3] > 0 {
+        return Mask::Pixels;
+    }
+    let asset = props.asset.and_then(|id| doc.asset(id));
+    let alpha = match (layer.kind, asset) {
+        (LayerKind::Image, Some(asset)) => {
+            let opaque = asset
+                .mips
+                .first()
+                .is_some_and(|m| m.pixels().iter().all(|p| p.alpha() == 255));
+            opaque.then_some(255)
+        }
+        _ => even_alpha(&props),
+    };
+    let Some(alpha) = alpha else {
+        return Mask::Pixels;
+    };
+    if alpha == 0 {
+        return Mask::Nothing;
+    }
+    let size = props.font_size * scale;
+    let radius = props.corner_radius * scale;
+    let mut commands = match layer.kind {
+        LayerKind::Text if props.is_on_path() => {
+            let Some(path) = glyphs_on_path(text, &props, size, rect) else {
+                return Mask::Nothing;
+            };
+            path_commands(&path, 0.0, 0.0)
+        }
+        LayerKind::Text => {
+            let Some(path) = text.path(&props, size, rect.w) else {
+                return Mask::Nothing;
+            };
+            path_commands(&path, rect.x, rect.y)
+        }
+        LayerKind::Path => {
+            let Some(unit) = &props.outline else {
+                return Mask::Nothing;
+            };
+            let placed = outline::place(unit, rect);
+            if outline::even_odd(&placed) {
+                return Mask::Pixels;
+            }
+            vector_commands(&placed)
+        }
+        LayerKind::Rect | LayerKind::Ellipse | LayerKind::Image => {
+            if rect.w <= 0.0 || rect.h <= 0.0 {
+                return Mask::Nothing;
+            }
+            vector_commands(&outline::shape_in(layer.kind, rect, radius))
+        }
+    };
+    if placement.rotation != 0.0
+        && let Some(upright) = layer_rect(text, layer, format.id)
+    {
+        turn_commands(&mut commands, upright.center(), placement.rotation);
+    }
+    Mask::Shape {
+        outline: commands,
+        opacity: f32::from(alpha) / 255.0 * props.opacity.clamp(0.0, 1.0),
+    }
+}
+
+fn turn_commands(commands: &mut [PathCmd], center: (f32, f32), degrees: f32) {
+    let turned = |x: &mut f32, y: &mut f32| (*x, *y) = turn((*x, *y), center, degrees);
+    for command in commands {
+        match command {
+            PathCmd::MoveTo(x, y) | PathCmd::LineTo(x, y) => turned(x, y),
+            PathCmd::QuadTo(a, b, x, y) => {
+                turned(a, b);
+                turned(x, y);
+            }
+            PathCmd::CubicTo(a, b, c, d, x, y) => {
+                turned(a, b);
+                turned(c, d);
+                turned(x, y);
+            }
+            PathCmd::Close => {}
+        }
+    }
 }
 
 /// A gradient over `area`, laid as the canvas lays it. `None` where the canvas
@@ -289,6 +411,32 @@ fn path_commands(path: &tiny_skia::Path, dx: f32, dy: f32) -> Vec<PathCmd> {
         .collect()
 }
 
+/// The layers clipped to one mask. Layers that blend keep their own group, so
+/// that they still blend with what is under the mask.
+fn clipped(name: String, inside: Vec<Node>, clip: Shape, opacity: f32) -> Vec<Node> {
+    let wrap = |name: String, nodes: Vec<Node>, blend: SceneBlend| {
+        let mut group = Node::new(name, Content::Group(nodes));
+        group.clip = Some(clip.clone());
+        group.opacity = opacity;
+        group.blend = blend;
+        group
+    };
+    if inside.is_empty() {
+        Vec::new()
+    } else if inside.iter().all(|n| n.blend == SceneBlend::Normal) {
+        vec![wrap(name, inside, SceneBlend::Normal)]
+    } else {
+        inside
+            .into_iter()
+            .map(|mut node| {
+                let (name, blend) = (node.name.clone(), node.blend);
+                node.blend = SceneBlend::Normal;
+                wrap(name, vec![node], blend)
+            })
+            .collect()
+    }
+}
+
 impl SceneBuilder {
     pub fn scene(&mut self, doc: &Document, format: &Format, text: &mut TextEngine) -> Scene {
         let (width, height) = format.size();
@@ -301,68 +449,227 @@ impl SceneBuilder {
         };
         // Which entry of `scene.fonts` each font has.
         let mut used: HashMap<FontId, usize> = HashMap::new();
-        for layer in &doc.layers {
-            let Some(placement) = layer.placements.get(&format.id) else {
-                continue;
-            };
-            let props = layer.props(format.id);
-            if !props.visible || props.opacity <= 0.0 {
+        // Layers that show on their own, and the runs clipped to the one below.
+        let mut index = 0;
+        while index < doc.layers.len() {
+            let end = index + 1 + doc.clipped_above(index);
+            let base = &doc.layers[index];
+            let run = &doc.layers[index + 1..end];
+            index = end;
+            // A hidden mask hides what it clips.
+            if !shows(base, format) {
                 continue;
             }
-            let node = if layer.kind == LayerKind::Text {
-                let Some(rect) = layer_rect(text, layer, format.id) else {
-                    continue;
-                };
-                let pieces =
-                    text.pieces(&props, props.font_size * placement.scale, placement.rect.w);
-                self.text_node(
-                    &layer.name,
-                    &props,
-                    rect,
-                    placement.rect,
-                    placement.scale,
-                    pieces,
-                    text,
-                    &mut scene.fonts,
-                    &mut used,
-                )
-            } else {
-                self.shape_node(
-                    doc,
-                    &layer.name,
-                    layer.kind,
-                    &props,
-                    placement.rect,
-                    placement.scale,
-                )
-            };
-            if let Some(mut node) = node {
-                // The canvas turns a layer about the middle of the box it fills.
-                if placement.rotation != 0.0
-                    && let Some(rect) = layer_rect(text, layer, format.id)
-                {
-                    let (cx, cy) = rect.center();
-                    let turn = Transform::rotate_about(placement.rotation, cx, cy);
-                    // Fills that are already transformed keep theirs inside.
-                    if !node.transform.is_identity() {
-                        node = Node::new(layer.name.clone(), Content::Group(vec![node]));
+            let node = self.layer_node(doc, format, base, text, &mut scene.fonts, &mut used);
+            scene.nodes.extend(node);
+            let run: Vec<&Layer> = run.iter().filter(|l| shows(l, format)).collect();
+            if run.is_empty() {
+                continue;
+            }
+            match mask_of(doc, format, base, text) {
+                Mask::Nothing => {}
+                Mask::Shape { outline, opacity } => {
+                    let inside: Vec<Node> = run
+                        .iter()
+                        .filter_map(|l| {
+                            self.layer_node(doc, format, l, text, &mut scene.fonts, &mut used)
+                        })
+                        .collect();
+                    // The canvas fades the clipped layers together.
+                    if opacity < 1.0
+                        && inside.len() > 1
+                        && inside.iter().any(|n| n.blend != SceneBlend::Normal)
+                    {
+                        self.note(
+                            &base.name,
+                            "what is clipped to it may look a little different in PDF and SVG",
+                        );
                     }
-                    node.transform = turn;
+                    let name = format!("Clipped to {}", base.name);
+                    let clip = Shape::Path(outline);
+                    scene.nodes.extend(clipped(name, inside, clip, opacity));
                 }
-                match blend(props.blend) {
-                    Some(mode) => node.blend = mode,
-                    None => self.note(
-                        &layer.name,
-                        &format!(
-                            "PDF and SVG have no {} blending, so it exports as Normal",
-                            props.blend.label()
-                        ),
-                    ),
+                Mask::Pixels => {
+                    for layer in run {
+                        let node = self.masked_picture(doc, format, base, layer, text);
+                        scene.nodes.extend(node);
+                    }
                 }
-                scene.nodes.push(node);
             }
         }
         scene
+    }
+
+    /// One layer as an object of the scene.
+    fn layer_node(
+        &mut self,
+        doc: &Document,
+        format: &Format,
+        layer: &Layer,
+        text: &mut TextEngine,
+        fonts: &mut Vec<FontFace>,
+        used: &mut HashMap<FontId, usize>,
+    ) -> Option<Node> {
+        let placement = layer.placements.get(&format.id)?;
+        let props = layer.props(format.id);
+        let node = if layer.kind != LayerKind::Text {
+            self.shape_node(
+                doc,
+                &layer.name,
+                layer.kind,
+                &props,
+                placement.rect,
+                placement.scale,
+            )
+        } else if props.is_on_path() {
+            self.path_text_node(&layer.name, &props, placement.rect, placement.scale, text)
+        } else {
+            let rect = layer_rect(text, layer, format.id)?;
+            let pieces = text.pieces(&props, props.font_size * placement.scale, placement.rect.w);
+            self.text_node(
+                &layer.name,
+                &props,
+                rect,
+                placement.rect,
+                placement.scale,
+                pieces,
+                text,
+                fonts,
+                used,
+            )
+        };
+        let mut node = node?;
+        // The canvas turns a layer about the middle of the box it fills.
+        if placement.rotation != 0.0
+            && let Some(rect) = layer_rect(text, layer, format.id)
+        {
+            let (cx, cy) = rect.center();
+            let turn = Transform::rotate_about(placement.rotation, cx, cy);
+            // Fills that are already transformed keep theirs inside.
+            if !node.transform.is_identity() {
+                node = Node::new(layer.name.clone(), Content::Group(vec![node]));
+            }
+            node.transform = turn;
+        }
+        self.set_blend(&mut node, &layer.name, props.blend);
+        Some(node)
+    }
+
+    /// Text along a path, as the shapes of its letters.
+    fn path_text_node(
+        &mut self,
+        name: &str,
+        props: &Props,
+        rect: Rect,
+        scale: f32,
+        text: &mut TextEngine,
+    ) -> Option<Node> {
+        let path = glyphs_on_path(text, props, props.font_size * scale, rect)?;
+        self.note(name, "its text on a path became shapes in PDF and SVG");
+        let shape = Shape::Path(path_commands(&path, 0.0, 0.0));
+        let mut nodes = Vec::new();
+        // The outline goes behind the fill, twice as wide, as for other text.
+        let width = props.stroke_width * scale;
+        if width > 0.0 && props.stroke[3] > 0 {
+            let mut stroke = Stroke::new(with_opacity(props.stroke, props.opacity), width * 2.0);
+            stroke.join = LineJoin::Round;
+            nodes.push(Node::new(
+                format!("{name} outline"),
+                Content::Shape {
+                    shape: shape.clone(),
+                    fill: None,
+                    even_odd: false,
+                    stroke: Some(stroke),
+                },
+            ));
+        }
+        if let Some(fill) = fill_of(props, rect) {
+            nodes.push(filled(name, shape, false, fill, rect));
+        }
+        match nodes.len() {
+            0 => None,
+            1 => nodes.pop().map(|mut node| {
+                node.name = name.to_string();
+                node
+            }),
+            _ => Some(Node::new(name, Content::Group(nodes))),
+        }
+    }
+
+    /// A clipped layer as the pixels its mask lets through.
+    fn masked_picture(
+        &mut self,
+        doc: &Document,
+        format: &Format,
+        base: &Layer,
+        layer: &Layer,
+        text: &mut TextEngine,
+    ) -> Option<Node> {
+        let (width, height) = format.size();
+        let (w, h) = (
+            (width * PICTURE_SCALE).round() as u32,
+            (height * PICTURE_SCALE).round() as u32,
+        );
+        let view = tiny_skia::Transform::from_scale(PICTURE_SCALE, PICTURE_SCALE);
+        let mut mask = tiny_skia::Pixmap::new(w, h)?;
+        render_layer(doc, base, format.id, text, &mut mask.as_mut(), view);
+        let mut picture = tiny_skia::Pixmap::new(w, h)?;
+        render_layer(doc, layer, format.id, text, &mut picture.as_mut(), view);
+
+        // Keep what the mask lets through, and only the box that holds it.
+        let (mut left, mut top, mut right, mut bottom) = (w, h, 0, 0);
+        let pixels = picture.data_mut().chunks_exact_mut(4);
+        for (i, (pixel, m)) in pixels.zip(mask.data().chunks_exact(4)).enumerate() {
+            for channel in pixel.iter_mut() {
+                *channel = ((u32::from(*channel) * u32::from(m[3]) + 127) / 255) as u8;
+            }
+            if pixel[3] > 0 {
+                let (x, y) = (i as u32 % w, i as u32 / w);
+                (left, top) = (left.min(x), top.min(y));
+                (right, bottom) = (right.max(x + 1), bottom.max(y + 1));
+            }
+        }
+        if right <= left || bottom <= top {
+            return None;
+        }
+        let mut cropped = Vec::with_capacity(((right - left) * (bottom - top) * 4) as usize);
+        for y in top..bottom {
+            let row = (y * w) as usize * 4;
+            cropped.extend_from_slice(
+                &picture.data()[row + left as usize * 4..row + right as usize * 4],
+            );
+        }
+        let raster = Raster::from_premultiplied_rgba8(right - left, bottom - top, cropped).ok()?;
+        self.note(
+            &layer.name,
+            "became a picture in PDF and SVG, to clip it as on screen",
+        );
+        let mut node = Node::new(
+            layer.name.clone(),
+            Content::Image(ImageBox {
+                data: ImageData::Pixels(Arc::new(raster)),
+                x: left as f32 / PICTURE_SCALE,
+                y: top as f32 / PICTURE_SCALE,
+                w: (right - left) as f32 / PICTURE_SCALE,
+                h: (bottom - top) as f32 / PICTURE_SCALE,
+            }),
+        );
+        self.set_blend(&mut node, &layer.name, layer.props(format.id).blend);
+        Some(node)
+    }
+
+    /// Gives `node` the layer's blend mode, where PDF and SVG have it.
+    fn set_blend(&mut self, node: &mut Node, layer: &str, mode: Blend) {
+        match blend(mode) {
+            Some(mode) => node.blend = mode,
+            None => self.note(
+                layer,
+                &format!(
+                    "PDF and SVG have no {} blending, so it exports as Normal",
+                    mode.label()
+                ),
+            ),
+        }
     }
 
     fn note(&mut self, layer: &str, what: &str) {
@@ -647,7 +954,12 @@ impl SceneBuilder {
             let mut runs = Vec::new();
             for piece in &pieces {
                 if let Some(path) = &piece.outline {
-                    self.note(name, "its variable font became shapes in PDF and SVG");
+                    let why = if props.is_warped() {
+                        "its warped text became shapes in PDF and SVG"
+                    } else {
+                        "its variable font became shapes in PDF and SVG"
+                    };
+                    self.note(name, why);
                     nodes.push(Node::new(
                         label.clone(),
                         Content::Shape {
@@ -850,6 +1162,64 @@ mod tests {
         assert_eq!(
             builder.changed,
             ["Handle: its line became a shape in PDF and SVG"]
+        );
+    }
+
+    #[test]
+    fn clipping_masks_and_text_on_a_path_reach_the_files() {
+        let mut doc = sample::document();
+        let mut text = TextEngine::bundled_only();
+        let id =
+            |doc: &Document, name: &str| doc.layers.iter().find(|l| l.name == name).unwrap().id;
+        for layer in &mut doc.layers {
+            match layer.name.as_str() {
+                // Two layers inside the cup, one of them blending with it.
+                "Cup rim" | "Coffee" => layer.clipped = true,
+                // A line on the mask, which only pixels can follow.
+                "Button" => {
+                    layer.shared.stroke = [255, 255, 255, 255];
+                    layer.shared.stroke_width = 6.0;
+                }
+                "Button label" => {
+                    layer.clipped = true;
+                    layer.shared.font_size = 90.0;
+                }
+                _ => {}
+            }
+            if layer.name == "Coffee" {
+                layer.shared.blend = Blend::Multiply;
+            }
+        }
+        let headline = id(&doc, "Headline");
+        let circle = tandem_core::vector_tools::shapes::Shape::Ellipse {
+            rect: tandem_core::vector_tools::kurbo::Rect::new(0.0, 0.0, 1.0, 1.0),
+        };
+        for layer in &mut doc.layers {
+            if layer.id == headline {
+                layer.shared.on_path.path = circle.to_path();
+                layer.shared.font_size = 64.0;
+                for placement in layer.placements.values_mut() {
+                    placement.rect = Rect::new(240.0, 120.0, 600.0, 420.0);
+                }
+            }
+        }
+        let mut builder = SceneBuilder::default();
+        for format in &doc.formats {
+            let scene = builder.scene(&doc, format, &mut text);
+            let clip = scene.nodes.iter().filter(|n| n.clip.is_some()).count();
+            assert_eq!(clip, 2, "the rim and the blending coffee");
+            let pdf = to_pdf(&[&scene], "Sample", &PdfSettings::default()).unwrap();
+            let svg = to_svg(&scene, &SvgSettings::default()).unwrap();
+            for note in pdf.notes.iter().chain(&svg.notes) {
+                assert!(note.severity != Severity::Lost, "{}", note.message);
+            }
+        }
+        assert_eq!(
+            builder.changed,
+            [
+                "Headline: its text on a path became shapes in PDF and SVG",
+                "Button label: became a picture in PDF and SVG, to clip it as on screen",
+            ]
         );
     }
 }

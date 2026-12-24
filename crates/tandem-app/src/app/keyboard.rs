@@ -229,6 +229,7 @@ impl TandemApp {
         for (k, tool) in [
             (Key::V, Tool::Move),
             (Key::C, Tool::Crop),
+            (Key::W, Tool::Area),
             (Key::A, Tool::Node),
             (Key::L, Tool::Line),
             (Key::K, Tool::Knife),
@@ -252,7 +253,9 @@ impl TandemApp {
             self.next_format(if shift { -1 } else { 1 });
         }
         if pressed(Key::Escape) {
-            if self.editor.tool == Tool::Move {
+            if self.editor.area.take().is_some() {
+                // First the selection inside the picture, then the rest.
+            } else if self.editor.tool == Tool::Move {
                 self.editor.selection.clear();
             } else {
                 self.editor.tool = Tool::Move;

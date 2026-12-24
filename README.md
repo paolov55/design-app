@@ -31,7 +31,8 @@ keeps its distance to the same edge in every format. **View > Layout grid** adds
 and rows that scale with each format.
 
 Ctrl+G groups layers. A click takes the whole group, a double-click (or Enter) goes into
-it and Ctrl+click reaches a layer directly. Grouping is the same in every format.
+it and Ctrl+click reaches a layer directly. A group aligns and distributes as one. Grouping
+is the same in every format.
 
 Unsaved work is copied aside every few seconds. If the app stops without closing,
 it offers that copy at the next start. Your own file is only written when you save.
@@ -45,6 +46,11 @@ the same picture to its own shape; **Position** chooses which part stays in view
 The **Filter** menu blurs, sharpens, adds noise and more. Each filter stays in the panel's
 list, where its settings and strength can be changed or switched off later. Layers have all
 of Photoshop's blend modes.
+
+The selection tool (**W**) picks part of a picture with a rectangle, ellipse, lasso or magic
+wand. Adjustments and filters then apply only there, or the rest can be masked away. **Fade
+bottom** and **Fade top** make a picture fade out behind text. Masks stick to the picture, so
+they cover the same things in every format.
 
 ## AI assistant
 

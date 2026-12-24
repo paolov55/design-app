@@ -5,6 +5,7 @@ use tandem_core::presets::story_safe_area;
 use tandem_core::{Command, FormatId, LayerId, LayerKind, Props, Rect as DocRect, turn};
 
 use crate::editor::{Editor, Tool};
+use crate::image_edits::AreaShape;
 
 use super::*;
 
@@ -88,6 +89,7 @@ impl Canvas {
         match editor.tool {
             Tool::Zoom => self.drag = Drag::ZoomBox { start: pos },
             Tool::Crop => self.begin_crop(editor, pos),
+            Tool::Area => self.begin_area(editor, pos, modifiers),
             Tool::Format => self.drag = Drag::NewFormat { start: pos },
             Tool::Rect | Tool::Ellipse | Tool::Text => {
                 if let Some((format, ..)) = under {
@@ -460,6 +462,14 @@ impl Canvas {
                     self.drawing = Some((from, to));
                 }
             }
+            Drag::Area { points, .. } => {
+                // The lasso keeps the whole path; the other shapes only where it began.
+                if editor.area_shape == AreaShape::Lasso
+                    && points.last().is_none_or(|p| p.distance(pos) >= 3.0)
+                {
+                    points.push(pos);
+                }
+            }
             Drag::NewFormat { .. } | Drag::ZoomBox { .. } | Drag::Crop { .. } | Drag::None => {}
         }
         self.drag = drag;
@@ -510,6 +520,12 @@ impl Canvas {
             Drag::Vector => self.end_vector(editor, pos, modifiers),
             Drag::Guide(guide) => self.end_guide(editor, &guide),
             Drag::Crop { format, id, start } => self.end_crop(editor, format, id, start, pos),
+            Drag::Area {
+                format,
+                id,
+                combine,
+                points,
+            } => self.end_area(editor, format, id, combine, points, pos),
             _ => {}
         }
         editor.commit();

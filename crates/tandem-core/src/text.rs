@@ -8,7 +8,9 @@ use cosmic_text::{
 };
 use tiny_skia::{Path, PathBuilder};
 
-use crate::props::{Props, TextAlign};
+use vector_tools::effects::warp;
+
+use crate::props::{Props, TextAlign, WarpStyle};
 
 mod pieces;
 pub use pieces::{FAKE_ITALIC_DEGREES, FontFile, FontId, TextPiece};
@@ -151,7 +153,8 @@ impl TextEngine {
         glyphs
     }
 
-    /// Outline of the text, relative to the top left corner of its box.
+    /// Outline of the text, warped if the layer asks, relative to the top left
+    /// corner of its box.
     pub fn path(&mut self, props: &Props, size: f32, width: f32) -> Option<Path> {
         let buffer = self.layout(props, size, width);
         let mut path = PathBuilder::new();
@@ -166,7 +169,13 @@ impl TextEngine {
                 add_outline(&mut path, commands, x, y);
             }
         }
-        path.finish()
+        let path = path.finish()?;
+        if !props.is_warped() {
+            return Some(path);
+        }
+        let straight = crate::textpath::editable(&path);
+        let WarpStyle { shape, bend } = props.warp;
+        crate::render::skia_path(&warp(&straight, shape, f64::from(bend)))
     }
 }
 
