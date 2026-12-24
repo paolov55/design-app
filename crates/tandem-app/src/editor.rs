@@ -16,7 +16,7 @@ use tandem_core::{
     io, turn,
 };
 
-use crate::image_edits::{Area, AreaShape};
+use crate::image_edits::{Area, AreaShape, BrushSettings, CloneSource};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -30,6 +30,14 @@ pub enum Tool {
     Crop,
     /// Selects part of a picture.
     Area,
+    /// Paints on a picture.
+    Brush,
+    /// Rubs a picture out, without losing its pixels.
+    Eraser,
+    /// Paints a copy of another part of the picture.
+    Clone,
+    /// Repairs blemishes, smudges and red eyes.
+    Heal,
     /// Edits the anchors and handles of a path.
     Node,
     Pen,
@@ -93,6 +101,9 @@ pub struct Editor {
     pub area_shape: AreaShape,
     /// How far from the clicked colour the magic wand reaches, 0 to 255.
     pub tolerance: u8,
+    pub brush: BrushSettings,
+    /// Where the clone stamp and healing brush copy from.
+    pub clone_from: Option<CloneSource>,
     /// An edit whose settings the panel should open, once.
     pub reveal: Option<u64>,
     /// Distance for "offset path", in design units.
@@ -141,6 +152,8 @@ impl Editor {
             area: None,
             area_shape: AreaShape::default(),
             tolerance: 32,
+            brush: BrushSettings::default(),
+            clone_from: None,
             reveal: None,
             offset: 20.0,
             blend_steps: 5,
