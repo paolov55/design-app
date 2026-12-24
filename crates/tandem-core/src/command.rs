@@ -8,7 +8,7 @@ use std::sync::Arc;
 use raster_tools::Step;
 use serde::{Deserialize, Serialize};
 
-use crate::align::{AlignTo, AlignX, AlignY, Alignment};
+use crate::align::{AlignTo, AlignX, AlignY, Alignment, Spread};
 use crate::asset::Asset;
 use crate::geom::Rect;
 use crate::groups::GroupId;
@@ -94,6 +94,17 @@ pub enum Command {
         together: bool,
         /// The id of a group, to line up the layers inside it with each other.
         /// Otherwise a group whose layers are all named moves as one.
+        #[serde(default)]
+        within: Option<GroupId>,
+    },
+    /// Makes the gaps between three or more layers or groups equal. The outer
+    /// two stay. With scope all, every format is spaced from where the layers
+    /// sit in that format. Use this rather than working out coordinates.
+    Distribute {
+        ids: Vec<LayerId>,
+        axis: Spread,
+        /// The id of a group, to space the layers inside it. Otherwise a group
+        /// whose layers are all named moves as one.
         #[serde(default)]
         within: Option<GroupId>,
     },
@@ -471,6 +482,13 @@ impl Command {
                     finite(&rect)?;
                     doc.set_rect(*id, format, scope, rect);
                 }
+                Vec::new()
+            }
+            Command::Distribute { ids, axis, within } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                doc.distribute(ids, format, scope, *axis, *within)?;
                 Vec::new()
             }
             Command::Align {
