@@ -113,7 +113,8 @@ pub enum Command {
     ReleaseTextPath {
         id: LayerId,
     },
-    /// Turns a rectangle or ellipse into an editable path.
+    /// Makes a rectangle, ellipse or text into an editable path. Text becomes
+    /// outlines of its letters, in every format.
     ConvertToPath {
         id: LayerId,
     },
@@ -368,7 +369,11 @@ impl Command {
             }
             Command::ConvertToPath { id } => {
                 need(doc, *id)?;
-                doc.convert_to_path(*id)?;
+                if doc.layer(*id).is_some_and(|l| l.kind == LayerKind::Text) {
+                    crate::adapt::with_text(|text| doc.create_outlines(*id, text))?;
+                } else {
+                    doc.convert_to_path(*id)?;
+                }
                 Vec::new()
             }
             Command::SetRotation { id, degrees } => {

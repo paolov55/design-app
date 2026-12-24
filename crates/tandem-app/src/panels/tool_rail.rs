@@ -29,6 +29,7 @@ pub fn tool_rail(
         Some((Tool::Knife, Icon::Knife, "Knife (K)")),
         Some((Tool::Image, Icon::Image, "Place image (Ctrl+Shift+K)")),
         None,
+        Some((Tool::Eyedropper, Icon::Eyedropper, "Eyedropper (I)")),
         Some((Tool::Hand, Icon::Hand, "Hand (H, or hold Space)")),
         Some((Tool::Zoom, Icon::Zoom, "Zoom (Z)")),
     ];

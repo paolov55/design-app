@@ -31,6 +31,8 @@ pub enum Tool {
     Star,
     /// Cuts shapes along a drawn line.
     Knife,
+    /// Picks up colours and styles from the design.
+    Eyedropper,
     Hand,
     Zoom,
 }
@@ -325,6 +327,82 @@ impl Editor {
         }
     }
 
+    /// The colour showing at a point of a format, photos included.
+    fn color_at(&mut self, format: FormatId, x: f32, y: f32) -> Option<Rgba> {
+        let mut pixel = tiny_skia::Pixmap::new(1, 1)?;
+        let view = tiny_skia::Transform::from_translate(-x.floor(), -y.floor());
+        tandem_core::render::render(&self.doc, format, &mut self.text, &mut pixel.as_mut(), view);
+        let c = pixel.pixel(0, 0)?.demultiply();
+        Some([c.red(), c.green(), c.blue(), 255])
+    }
+
+    /// The eyedropper: paints the selection with the colour at a point of
+    /// `format`, or with `style` copies the whole look of the layer there.
+    pub fn eyedrop(&mut self, format: FormatId, x: f32, y: f32, style: bool) {
+        if self.selection.is_empty() {
+            self.say("Select what to paint first, then click a colour.");
+            return;
+        }
+        let source = if style {
+            let Some(id) = self.hit(format, x, y) else {
+                self.say("There is no layer there to copy the style from.");
+                return;
+            };
+            // A photo has no style to give, only its colours.
+            self.doc
+                .layer(id)
+                .filter(|l| l.kind != LayerKind::Image)
+                .map(|l| (id, l.kind, l.props(format)))
+        } else {
+            None
+        };
+        let color = self.color_at(format, x, y);
+
+        let mut commands = Vec::new();
+        for &id in &self.selection {
+            let Some(layer) = self.doc.layer(id) else {
+                continue;
+            };
+            if layer.locked || layer.kind == LayerKind::Image {
+                continue;
+            }
+            let mut set = |value| commands.push(Command::Set { id, value });
+            if let Some((from, kind, look)) = &source {
+                if *from == id {
+                    continue;
+                }
+                set(Value::Fill(look.fill));
+                set(Value::FillStyle(look.fill_style.clone()));
+                set(Value::Stroke(look.stroke));
+                set(Value::StrokeWidth(look.stroke_width));
+                set(Value::Line(look.line));
+                set(Value::Opacity(look.opacity));
+                set(Value::BlendMode(look.blend));
+                if *kind == LayerKind::Text && layer.kind == LayerKind::Text {
+                    set(Value::FontFamily(look.font_family.clone()));
+                    set(Value::FontSize(look.font_size));
+                    set(Value::Bold(look.bold));
+                    set(Value::Italic(look.italic));
+                    set(Value::LineHeight(look.line_height));
+                }
+            } else if let Some(color) = color {
+                let props = layer.props(self.active);
+                // Something drawn only as a line takes the colour there.
+                if !props.has_fill() && props.stroke_width > 0.0 {
+                    set(Value::Stroke(color));
+                } else {
+                    set(Value::Fill(color));
+                    set(Value::FillStyle(FillStyle::Solid));
+                }
+            }
+        }
+        if commands.is_empty() {
+            self.say("Nothing selected can take a colour.");
+            return;
+        }
+        self.run_step(commands);
+    }
+
     /// The colours the design already uses, most used first.
     pub fn design_colors(&self) -> Vec<Rgba> {
         let mut used: Vec<(Rgba, usize)> = Vec::new();
@@ -548,7 +626,7 @@ impl Editor {
         self.add_layer(LayerKind::Path, rect, props)
     }
 
-    /// Turns the selected rectangles and ellipses into editable paths.
+    /// Turns the selected rectangles, ellipses and text into editable paths.
     pub fn convert_selected_to_path(&mut self) {
         let shapes: Vec<_> = self
             .selection
@@ -556,16 +634,32 @@ impl Editor {
             .copied()
             .filter(|id| {
                 self.doc.layer(*id).is_some_and(|l| {
-                    !l.locked && matches!(l.kind, LayerKind::Rect | LayerKind::Ellipse)
+                    !l.locked
+                        && matches!(
+                            l.kind,
+                            LayerKind::Rect | LayerKind::Ellipse | LayerKind::Text
+                        )
                 })
             })
             .map(|id| Command::ConvertToPath { id })
             .collect();
         if shapes.is_empty() {
-            self.say("Only rectangles and ellipses can become paths.");
-        } else {
-            self.run_step(shapes);
+            self.say("Only shapes and text can become paths.");
+            return;
         }
+        let words = self.has_text_selected();
+        self.run_step(shapes);
+        if words {
+            self.say("The text is now shapes, in every format. Undo to edit the words.");
+        }
+    }
+
+    pub fn has_text_selected(&self) -> bool {
+        self.selection.iter().any(|id| {
+            self.doc
+                .layer(*id)
+                .is_some_and(|l| l.kind == LayerKind::Text)
+        })
     }
 
     /// Whether the selection is something the pathfinder accepts.
@@ -1251,6 +1345,46 @@ mod tests {
         assert_eq!(e.hit(e.active, 400.0, 270.0), Some(words));
         e.release_text_from_path();
         assert!(!e.doc.layer(words).unwrap().props(e.active).is_on_path());
+    }
+
+    #[test]
+    fn the_eyedropper_takes_a_colour_or_a_whole_style() {
+        let mut e = editor();
+        let red = e
+            .add_layer(
+                LayerKind::Rect,
+                Rect::new(100.0, 100.0, 200.0, 200.0),
+                Props {
+                    fill: [200, 0, 0, 255],
+                    stroke: [0, 0, 0, 255],
+                    stroke_width: 8.0,
+                    ..Props::default()
+                },
+            )
+            .unwrap();
+        let other = e
+            .add_layer(
+                LayerKind::Ellipse,
+                Rect::new(500.0, 100.0, 200.0, 200.0),
+                Props::default(),
+            )
+            .unwrap();
+        e.selection = vec![other];
+        let look = |e: &Editor| e.doc.layer(other).unwrap().props(e.active);
+
+        e.eyedrop(e.active, 200.0, 200.0, false);
+        assert_eq!(look(&e).fill, [200, 0, 0, 255]);
+        assert_eq!(look(&e).stroke_width, 0.0);
+        // The empty background is a colour too.
+        e.eyedrop(e.active, 900.0, 900.0, false);
+        assert_eq!(look(&e).fill, [255, 255, 255, 255]);
+
+        e.eyedrop(e.active, 200.0, 200.0, true);
+        let source = e.doc.layer(red).unwrap().props(e.active);
+        assert_eq!(look(&e).fill, source.fill);
+        assert_eq!(look(&e).stroke_width, source.stroke_width);
+        e.undo();
+        assert_eq!(look(&e).fill, [255, 255, 255, 255]);
     }
 
     #[test]

@@ -121,7 +121,13 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                     selected,
                     Action::ReleaseMask,
                 );
-                act(ui, "Convert to path", "", selected, Action::ConvertToPath);
+                // Designers know the text version of this by its own name.
+                let label = if editor.has_text_selected() {
+                    "Create outlines"
+                } else {
+                    "Convert to path"
+                };
+                act(ui, label, "Ctrl+Shift+O", selected, Action::ConvertToPath);
                 let combine = editor.can_combine();
                 ui.menu_button("Pathfinder", |ui| {
                     for (label, op) in [
