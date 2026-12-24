@@ -35,6 +35,7 @@ mod fonts;
 mod grid;
 mod import;
 mod keyboard;
+pub(crate) mod library;
 mod recent;
 mod recovery;
 mod shortcuts;

@@ -44,6 +44,10 @@ const ALSO: &[(&str, &str)] = &[
     ("Clone stamp", "rubber stamp"),
     ("Measure", "ruler tool"),
     ("Hand", "pan"),
+    (
+        "Save to library",
+        "add to creative cloud libraries logo asset",
+    ),
     ("Paint bucket", "live paint bucket fill"),
     ("Scale", "resize transform"),
     ("Reflect", "mirror flip"),

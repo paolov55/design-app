@@ -24,6 +24,8 @@ use super::*;
 use super::image;
 
 mod layer_styles;
+mod library;
+pub use library::Shelf;
 mod saved;
 
 /// Marks a field whose value differs in this format.
@@ -417,6 +419,7 @@ pub fn inspector(
                 format_inspector(ui, editor, canvas);
                 saved::section(ui, editor, state);
                 recolour_section(ui, editor, state);
+                library::section(ui, editor, &mut state.library);
             } else {
                 state.recolour = None;
                 layer_inspector(ui, editor, icons, state, actions);
