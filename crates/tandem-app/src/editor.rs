@@ -1172,14 +1172,26 @@ impl Editor {
         data: Vec<u8>,
         center: Option<(f32, f32)>,
     ) -> Result<LayerId, String> {
+        self.add_image_sized(name, data, center, None)
+    }
+
+    /// Like [`Self::add_image`], for a picture whose own size is not its number
+    /// of pixels, such as a drawing painted large to stay sharp.
+    pub fn add_image_sized(
+        &mut self,
+        name: &str,
+        data: Vec<u8>,
+        center: Option<(f32, f32)>,
+        size: Option<(f32, f32)>,
+    ) -> Result<LayerId, String> {
         let asset = Asset::decode(name, data)?;
-        let (iw, ih) = (asset.width() as f32, asset.height() as f32);
+        let (iw, ih) = size.unwrap_or((asset.width() as f32, asset.height() as f32));
         let Some(format) = self.doc.format(self.active) else {
             return Err("No format selected".into());
         };
         let (fw, fh) = format.size();
         let fit = (fw * 0.8 / iw).min(fh * 0.8 / ih).min(1.0);
-        let (w, h) = ((iw * fit).round(), (ih * fit).round());
+        let (w, h) = ((iw * fit).round().max(1.0), (ih * fit).round().max(1.0));
         let (cx, cy) = center.unwrap_or((fw / 2.0, fh / 2.0));
         let rect = Rect::new((cx - w / 2.0).round(), (cy - h / 2.0).round(), w, h);
         let title = Path::new(name)
@@ -1705,6 +1717,19 @@ mod tests {
         );
         // Every format has it.
         assert_eq!(layer.placements.len(), e.doc.formats.len());
+    }
+
+    #[test]
+    fn a_drawing_painted_large_is_placed_at_its_own_size() {
+        let mut e = editor();
+        let png = tiny_skia::Pixmap::new(40, 20)
+            .unwrap()
+            .encode_png()
+            .unwrap();
+        let size = Some((8.0, 4.0));
+        let id = e.add_image_sized("logo.svg", png, None, size).unwrap();
+        let rect = e.doc.layer(id).unwrap().placements[&e.active].rect;
+        assert_eq!((rect.w, rect.h), (8.0, 4.0));
     }
 
     #[test]

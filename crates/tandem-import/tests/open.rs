@@ -84,6 +84,20 @@ fn the_opened_document_looks_like_the_file() {
     );
 }
 
+#[test]
+fn a_small_drawing_is_painted_large_enough_to_stay_sharp() {
+    let mut text = TextEngine::bundled_only();
+    let logo = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40">
+            <rect width="120" height="40" fill="#c33"/>
+        </svg>"##,
+    );
+    let picture = flatten_document(&logo, "logo".into(), &mut text).unwrap();
+    assert_eq!(picture.size, (120.0, 40.0));
+    let pixels = tiny_skia::Pixmap::decode_png(&picture.png).unwrap();
+    assert_eq!((pixels.width(), pixels.height()), (2040, 680));
+}
+
 const BOARDS: [(&str, u32); 2] = [("Feed", 1350), ("Story", 1920)];
 
 /// Two artboards, built from two SVGs, the way a PSD with artboards arrives.
