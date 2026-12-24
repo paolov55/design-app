@@ -7,6 +7,7 @@ use crate::color::{ColorProfile, Model, Target};
 use crate::error::ExportError;
 use crate::psd_adjustment::{self, Blocks};
 use crate::psd_effects;
+use crate::psd_shape::{self, PsdShape};
 use crate::psd_text::{self, PsdText};
 use crate::raster::{Raster, check_size};
 use crate::report::{Note, NoteKind, Notes};
@@ -132,6 +133,8 @@ pub struct PsdLayer {
     /// them. Lengths are in pixels of the image.
     /// [`psd_can_style`](crate::psd_can_style) says which ones it has.
     pub effects: Vec<Effect>,
+    /// Makes this a shape layer, with `pixels` as the picture of it.
+    pub shape: Option<PsdShape>,
 }
 
 /// A layer mask: gray values, row by row, over a part of the image. Black
@@ -170,6 +173,9 @@ pub struct PsdSettings {
     /// The same for layer effects: layer styles Photoshop draws, rather than
     /// effects that are part of the pixels.
     pub editable_effects: bool,
+    /// The same for shapes: shape layers with their outlines, rather than
+    /// pixels alone.
+    pub editable_shapes: bool,
 }
 
 impl Default for PsdSettings {
@@ -180,6 +186,7 @@ impl Default for PsdSettings {
             editable_text: false,
             editable_adjustments: false,
             editable_effects: false,
+            editable_shapes: false,
         }
     }
 }
@@ -417,15 +424,26 @@ pub fn to_psd(image: &LayeredImage, settings: &PsdSettings) -> Result<Psd, Expor
              can look a little different",
         );
     }
+    let shapes = image.layers.iter().any(|l| l.shape.is_some());
     notes.changed(
         NoteKind::Editability,
         None,
-        if editable {
-            "plain text stays editable in PSD (Photoshop needs the same fonts); shapes and \
-             styled text are pixels"
-        } else {
-            "text and shapes are pixels in PSD; layers, names, blend modes, opacity \
-             and clipping masks are kept"
+        match (editable, shapes) {
+            (true, true) => {
+                "plain text and simple shapes stay editable in PSD (Photoshop needs the same \
+                 fonts); the rest is pixels"
+            }
+            (true, false) => {
+                "plain text stays editable in PSD (Photoshop needs the same fonts); shapes and \
+                 styled text are pixels"
+            }
+            (false, true) => {
+                "simple shapes stay editable in PSD; text and the rest of the drawing are pixels"
+            }
+            (false, false) => {
+                "text and shapes are pixels in PSD; layers, names, blend modes, opacity \
+                 and clipping masks are kept"
+            }
         },
     );
     let mut target = settings.color.target()?;
@@ -512,6 +530,9 @@ pub fn to_psd(image: &LayeredImage, settings: &PsdSettings) -> Result<Psd, Expor
                 return Err(ExportError::Invalid(message));
             }
             blocks.push(psd_effects::block(&source.effects, convert));
+        }
+        if let Some(shape) = &source.shape {
+            blocks.extend(psd_shape::blocks(shape, width, height, convert));
         }
         layer(
             &mut records,
