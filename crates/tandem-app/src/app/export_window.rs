@@ -336,6 +336,38 @@ fn outlines_of(doc: &Document) -> Vec<Artboard<'static>> {
         .collect()
 }
 
+/// A text engine for each file being drawn at the same time, so that formats
+/// don't wait for one another.
+struct Engines {
+    first: Mutex<TextEngine>,
+    spare: Mutex<Vec<TextEngine>>,
+}
+
+impl Engines {
+    fn new(first: TextEngine) -> Self {
+        Engines {
+            first: Mutex::new(first),
+            spare: Mutex::default(),
+        }
+    }
+
+    fn with<R>(&self, draw: impl FnOnce(&mut TextEngine) -> R) -> R {
+        let spare = self
+            .spare
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop();
+        let mut engine = spare.unwrap_or_else(|| {
+            let first = self.first.lock().unwrap_or_else(PoisonError::into_inner);
+            first.fork()
+        });
+        let drawn = draw(&mut engine);
+        let mut spare = self.spare.lock().unwrap_or_else(PoisonError::into_inner);
+        spare.push(engine);
+        drawn
+    }
+}
+
 /// Draws and writes everything. Runs off the interface thread.
 pub(super) fn run_export(
     doc: Document,
@@ -360,8 +392,8 @@ pub(super) fn run_export(
         _ => None,
     });
     let layers = &layers.unwrap_or_default();
-    let text = Mutex::new(text);
-    let (doc, text) = (&doc, &text);
+    let text = &Engines::new(text);
+    let doc = &doc;
     let boards: Vec<Artboard<'_>> = doc
         .formats
         .iter()
@@ -369,15 +401,14 @@ pub(super) fn run_export(
         .map(|(format, scene)| {
             let board = Artboard::new(format.name.clone(), format.width, format.height)
                 .with_renderer(move |size| {
-                    let mut text = text.lock().unwrap_or_else(PoisonError::into_inner);
-                    let pixels = render_format(doc, format.id, &mut text, size.scale)
+                    let pixels = text
+                        .with(|text| render_format(doc, format.id, text, size.scale))
                         .ok_or("too large to draw")?;
                     let (w, h) = (pixels.width(), pixels.height());
                     Raster::from_premultiplied_rgba8(w, h, pixels.take()).map_err(|e| e.to_string())
                 });
             let board = board.with_layers(move |size| {
-                let mut text = text.lock().unwrap_or_else(PoisonError::into_inner);
-                export_layers::layered(doc, format, &mut text, size.scale, layers)
+                text.with(|text| export_layers::layered(doc, format, text, size.scale, layers))
             });
             match scene {
                 Some(scene) => board.with_scene(scene),

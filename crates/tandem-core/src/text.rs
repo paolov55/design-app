@@ -64,6 +64,17 @@ impl TextEngine {
         Self::from_font_system(FontSystem::new_with_locale_and_db("en-US".into(), db))
     }
 
+    /// Another engine with the same fonts, to draw with on another thread.
+    pub fn fork(&self) -> Self {
+        let locale = self.fonts.locale().to_string();
+        let fonts = FontSystem::new_with_locale_and_db(locale, self.fonts.db().clone());
+        TextEngine {
+            fonts,
+            swash: SwashCache::new(),
+            families: self.families.clone(),
+        }
+    }
+
     fn from_font_system(fonts: FontSystem) -> Self {
         let mut families: Vec<String> = fonts
             .db()
@@ -543,6 +554,20 @@ impl Default for TextEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_forked_engine_draws_the_same_letters() {
+        let mut first = TextEngine::bundled_only();
+        let mut second = first.fork();
+        assert_eq!(first.families(), second.families());
+        let props = Props {
+            text: "Winter blend".into(),
+            ..Props::default()
+        };
+        let drawn = |engine: &mut TextEngine| engine.coloured_paths(&props, 40.0, 400.0);
+        let letters = drawn(&mut first);
+        assert!(!letters.is_empty() && letters == drawn(&mut second));
+    }
 
     #[test]
     fn lines_run_under_and_through_the_letters_and_fill_where_they_cross() {

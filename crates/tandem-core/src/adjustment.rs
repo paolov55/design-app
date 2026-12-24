@@ -86,16 +86,20 @@ pub(crate) fn apply(
     let mut below = Image::new(w, h);
     for (y, row) in below.data.chunks_exact_mut(w as usize * 4).enumerate() {
         row.copy_from_slice(&target.data_mut()[row_of(y as u32)]);
-        for p in row.chunks_exact_mut(4) {
-            let a = u32::from(p[3]);
-            for c in &mut p[..3] {
-                *c = (u32::from(*c) * 255 + a / 2)
-                    .checked_div(a)
-                    .unwrap_or(0)
-                    .min(255) as u8;
-            }
-        }
     }
+    below.for_each_pixel(|_, _, p| {
+        let a = u32::from(p[3]);
+        // Most of a card is opaque, where both kinds of color are the same.
+        if a == 255 {
+            return;
+        }
+        for c in &mut p[..3] {
+            *c = (u32::from(*c) * 255 + a / 2)
+                .checked_div(a)
+                .unwrap_or(0)
+                .min(255) as u8;
+        }
+    });
     let edited = raster_tools::render(&below, &stack, 1.0);
 
     let mixed = raster_tools::blend::mix(
@@ -116,6 +120,10 @@ pub(crate) fn apply(
                 continue;
             }
             let a = u32::from(from[3]);
+            if a == 255 {
+                to.copy_from_slice(from);
+                continue;
+            }
             for i in 0..3 {
                 to[i] = ((u32::from(from[i]) * a + 127) / 255) as u8;
             }
