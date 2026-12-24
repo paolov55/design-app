@@ -8,6 +8,12 @@ use crate::theme;
 
 use super::*;
 
+const FINISH: &str = if cfg!(target_os = "macos") {
+    "Esc or Cmd+Enter to finish"
+} else {
+    "Esc or Ctrl+Enter to finish"
+};
+
 impl Canvas {
     pub(super) fn text_editor(&mut self, ctx: &egui::Context, editor: &mut Editor) {
         let Some(editing) = &mut self.editing else {
@@ -34,7 +40,9 @@ impl Canvas {
                 .clamp(self.area.left() + 8.0, self.area.right() - width - 24.0),
             (screen.bottom() + 10.0).min(self.area.bottom() - 90.0),
         );
-        let mut done = false;
+        // Ctrl+Enter finishes, as in Photoshop and Figma. Taken before the
+        // field sees it, so that it does not add a line.
+        let mut done = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter));
         egui::Area::new(egui::Id::unique("canvas-text"))
             .fixed_pos(at)
             .order(egui::Order::Foreground)
@@ -66,11 +74,7 @@ impl Canvas {
                             value: Value::Text(text.clone()),
                         });
                     }
-                    ui.label(
-                        egui::RichText::new("Esc to finish")
-                            .small()
-                            .color(theme::DIM),
-                    );
+                    ui.label(egui::RichText::new(FINISH).small().color(theme::DIM));
                 });
             });
         if done || ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {

@@ -3,6 +3,7 @@
 
 use crate::color::{ColorProfile, Model, Target};
 use crate::error::ExportError;
+use crate::psd_text::{self, PsdText};
 use crate::raster::{Raster, check_size};
 use crate::report::{Note, NoteKind, Notes};
 use crate::scene::Blend;
@@ -114,6 +115,9 @@ pub struct PsdLayer {
     pub visible: bool,
     /// Shows only where the first unclipped layer below it has pixels.
     pub clipped: bool,
+    /// Set for a layer that is plain text. Written as editable text when
+    /// [`PsdSettings::editable_text`] asks for it.
+    pub text: Option<PsdText>,
 }
 
 /// An image with its layers, at the size it is written.
@@ -132,6 +136,8 @@ pub struct PsdSettings {
     /// RGB profiles only; a CMYK profile is replaced by sRGB.
     pub color: ColorProfile,
     pub dpi: f32,
+    /// Keep plain text layers editable. Photoshop needs the same fonts.
+    pub editable_text: bool,
 }
 
 impl Default for PsdSettings {
@@ -139,6 +145,7 @@ impl Default for PsdSettings {
         Self {
             color: ColorProfile::Srgb,
             dpi: 72.0,
+            editable_text: false,
         }
     }
 }
@@ -226,7 +233,7 @@ fn plane(raster: &Raster, channel: usize) -> Vec<u8> {
 }
 
 /// The layer's record, and its channels in the order the record lists them.
-fn layer(record: &mut Vec<u8>, pixels: &mut Vec<u8>, layer: &PsdLayer) {
+fn layer(record: &mut Vec<u8>, pixels: &mut Vec<u8>, layer: &PsdLayer, text: Option<Vec<u8>>) {
     let (width, height) = layer
         .pixels
         .as_ref()
@@ -287,6 +294,10 @@ fn layer(record: &mut Vec<u8>, pixels: &mut Vec<u8>, layer: &PsdLayer) {
                 u16_be(data, unit);
             }
         });
+        if let Some(text) = text {
+            extra.extend_from_slice(b"8BIMTySh");
+            block(extra, 2, |data| data.extend(text));
+        }
     });
 }
 
@@ -319,11 +330,17 @@ pub fn to_psd(image: &LayeredImage, settings: &PsdSettings) -> Result<Psd, Expor
         return Err(ExportError::Invalid("DPI must be at least 1".into()));
     }
     let mut notes = Notes::default();
+    let editable = settings.editable_text && image.layers.iter().any(|l| l.text.is_some());
     notes.changed(
         NoteKind::Editability,
         None,
-        "text and shapes are pixels in PSD; layers, names, blend modes, opacity \
-         and clipping masks are kept",
+        if editable {
+            "plain text stays editable in PSD (Photoshop needs the same fonts); shapes and \
+             styled text are pixels"
+        } else {
+            "text and shapes are pixels in PSD; layers, names, blend modes, opacity \
+             and clipping masks are kept"
+        },
     );
     let mut target = settings.color.target()?;
     if matches!(target.model, Model::Cmyk) {
@@ -367,10 +384,21 @@ pub fn to_psd(image: &LayeredImage, settings: &PsdSettings) -> Result<Psd, Expor
     let mut records = Vec::new();
     let mut pixels = Vec::new();
     for source in &image.layers {
+        let text = match &source.text {
+            Some(text) if settings.editable_text => {
+                // The text color has to match the converted pixels.
+                let [r, g, b] = text.color;
+                let color = target.convert_rgba(Raster::from_rgba8(1, 1, vec![r, g, b, 255])?)?;
+                let color = [color.data()[0], color.data()[1], color.data()[2]];
+                Some(psd_text::type_tool(text, color))
+            }
+            _ => None,
+        };
         layer(
             &mut records,
             &mut pixels,
             &converted(&target, source.clone())?,
+            text,
         );
     }
     block(&mut out, 1, |section| {

@@ -203,14 +203,18 @@ pub(super) fn image_section(
                 // Open for what was just added from a menu, not for what a slider above made.
                 let open = newest == Some(step.id) && (own || matches!(step.op, Op::Filter(_)));
                 let reveal = editor.reveal == Some(step.id);
+                let scrolling = egui::Id::unique(("reveal", step.id));
                 if reveal {
                     editor.reveal = None;
+                    ui.data_mut(|d| d.insert_temp(scrolling, true));
                 }
-                egui::CollapsingHeader::new("Settings")
+                let section = egui::CollapsingHeader::new("Settings")
                     .id_salt(("edit", step.id))
                     .default_open(open)
                     .open(reveal.then_some(true))
                     .show(ui, |ui| {
+                        // Short sliders leave room for long names without widening the panel.
+                        ui.spacing_mut().slider_width = 80.0;
                         if let Some(changed) = edit_settings(ui, &asset, step) {
                             editor.run(Command::UpdateEdit {
                                 id,
@@ -218,6 +222,13 @@ pub(super) fn image_section(
                             });
                         }
                     });
+                // Followed until the section has opened, when the panel knows its full height.
+                if ui.data(|d| d.get_temp(scrolling)) == Some(true) {
+                    section.header_response.scroll_to_me(Some(egui::Align::Min));
+                    if section.openness >= 1.0 {
+                        ui.data_mut(|d| d.remove::<bool>(scrolling));
+                    }
+                }
             }
         }
         if ui.button("Remove all").clicked() {
@@ -590,5 +601,132 @@ mod tests {
         }
         assert!(actions.is_empty());
         assert_eq!(*editor.doc.layer(id).unwrap(), before);
+    }
+
+    /// Opening an adjustment's settings must not push the side panel wider.
+    #[test]
+    fn adjustment_settings_fit_the_side_panel() {
+        // The default 280 point panel less its margins.
+        const WIDTH: f32 = 256.0;
+        for tool in [
+            "levels",
+            "curves",
+            "color_balance",
+            "black_and_white",
+            "gradient_map",
+            "channel_mixer",
+        ] {
+            let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+            let mut png = Vec::new();
+            {
+                let mut encoder = png::Encoder::new(&mut png, 8, 4);
+                encoder.set_color(png::ColorType::Rgba);
+                encoder.set_depth(png::BitDepth::Eight);
+                encoder
+                    .write_header()
+                    .unwrap()
+                    .write_image_data(&[128u8; 8 * 4 * 4])
+                    .unwrap();
+            }
+            editor.add_image("photo.png", png, None).unwrap();
+            editor.add_filter(tool);
+            editor.commit();
+
+            let ctx = egui::Context::default();
+            crate::theme::apply(&ctx);
+            let (mut canvas, mut icons) = (Canvas::default(), Icons::default());
+            let (mut state, mut actions) = (PanelState::default(), Vec::new());
+            let mut width = 0.0;
+            // Enough frames for the section to finish opening.
+            for _ in 0..30 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(WIDTH, 3000.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    inspector(
+                        ui,
+                        &mut editor,
+                        &mut canvas,
+                        &mut icons,
+                        &mut state,
+                        &mut actions,
+                    );
+                    width = ui.min_rect().width();
+                });
+                output.textures_delta.clear();
+            }
+            assert!(width <= WIDTH, "{tool} needs {width}");
+        }
+    }
+
+    /// An adjustment added from a menu lands at the bottom of a long panel.
+    #[test]
+    fn a_new_adjustment_is_scrolled_into_view() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let mut png = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png, 8, 4);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(&[128u8; 8 * 4 * 4])
+                .unwrap();
+        }
+        editor.add_image("photo.png", png, None).unwrap();
+
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let (mut canvas, mut icons) = (Canvas::default(), Icons::default());
+        let (mut state, mut actions) = (PanelState::default(), Vec::new());
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(256.0, 600.0));
+        let mut frames = |editor: &mut Editor, count: usize| {
+            let mut shown = String::new();
+            for _ in 0..count {
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    inspector(
+                        ui,
+                        editor,
+                        &mut canvas,
+                        &mut icons,
+                        &mut state,
+                        &mut actions,
+                    );
+                });
+                shown = visible_text(&output.shapes, screen);
+                output.textures_delta.clear();
+            }
+            shown
+        };
+        assert!(!frames(&mut editor, 4).contains("Applied edits"));
+        editor.add_filter("curves");
+        editor.commit();
+        let shown = frames(&mut editor, 60);
+        assert!(shown.contains("Curves"), "{shown}");
+        assert!(shown.contains("Settings"), "{shown}");
+    }
+
+    /// The text drawn inside the screen and not clipped away.
+    fn visible_text(shapes: &[egui::epaint::ClippedShape], screen: egui::Rect) -> String {
+        let mut text = String::new();
+        for clipped in shapes {
+            if let egui::Shape::Text(shape) = &clipped.shape {
+                let at = shape.pos + egui::vec2(1.0, 1.0);
+                if screen.contains(at) && clipped.clip_rect.contains(at) {
+                    text.push_str(shape.galley.text());
+                    text.push('\n');
+                }
+            }
+        }
+        text
     }
 }
