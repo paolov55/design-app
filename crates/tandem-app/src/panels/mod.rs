@@ -65,6 +65,7 @@ pub enum Action {
     Duplicate,
     Delete,
     SelectAll,
+    SelectSame(crate::editor::Same),
     Deselect,
     Forward,
     Backward,

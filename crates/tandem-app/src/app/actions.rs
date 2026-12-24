@@ -49,6 +49,7 @@ impl TandemApp {
             Action::Duplicate => self.editor.duplicate(),
             Action::Delete => self.editor.delete_selected(),
             Action::SelectAll => self.editor.select_all(),
+            Action::SelectSame(what) => self.editor.select_same(what),
             Action::Deselect => {
                 self.editor.selection.clear();
                 self.editor.entered = None;
