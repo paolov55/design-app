@@ -3,13 +3,14 @@
 use ai_bridge::agent::MODELS;
 use eframe::egui::{self, Align2, Key, Modifiers, RichText, vec2};
 
-use super::{Ai, Line};
+use super::{Ai, Line, ideas};
 use crate::theme;
 
 const KEYS_PAGE: &str = "https://platform.claude.com/keys/api-keys";
 
 impl Ai {
-    pub fn window(&mut self, ctx: &egui::Context) {
+    /// `format` is the name of the format being worked on.
+    pub fn window(&mut self, ctx: &egui::Context, format: &str) {
         if !self.open {
             return;
         }
@@ -19,11 +20,11 @@ impl Ai {
             .default_width(340.0)
             .resizable(true)
             .anchor(Align2::RIGHT_BOTTOM, vec2(-296.0, -40.0))
-            .show(ctx, |ui| self.contents(ui));
+            .show(ctx, |ui| self.contents(ui, format));
         self.open = open;
     }
 
-    fn contents(&mut self, ui: &mut egui::Ui) {
+    fn contents(&mut self, ui: &mut egui::Ui, format: &str) {
         if self.service.is_none() {
             ui.label("The AI features could not be started on this computer.");
             return;
@@ -32,7 +33,7 @@ impl Ai {
             .has_key
             .get_or_insert_with(|| self.service.as_ref().is_some_and(|s| s.has_api_key()));
         if has_key {
-            self.conversation(ui);
+            self.conversation(ui, format);
         } else {
             self.key_entry(ui);
         }
@@ -91,7 +92,8 @@ impl Ai {
         }
     }
 
-    fn conversation(&mut self, ui: &mut egui::Ui) {
+    fn conversation(&mut self, ui: &mut egui::Ui, format: &str) {
+        let mut picked = None;
         let busy = self.service.as_ref().is_some_and(|s| s.is_busy());
         egui::ScrollArea::vertical()
             .max_height(280.0)
@@ -106,6 +108,7 @@ impl Ai {
                         )
                         .color(theme::DIM),
                     );
+                    ui.horizontal_wrapped(|ui| picked = ideas::buttons(ui, format));
                 }
                 for line in &self.lines {
                     match line {
@@ -148,14 +151,22 @@ impl Ai {
                 if ui.button("Send").clicked() || send_key {
                     self.send();
                 }
-                if !self.lines.is_empty() && ui.button("New conversation").clicked() {
-                    if let Some(service) = &mut self.service {
-                        service.new_conversation();
+                if !self.lines.is_empty() {
+                    if ui.button("New conversation").clicked() {
+                        if let Some(service) = &mut self.service {
+                            service.new_conversation();
+                        }
+                        self.lines.clear();
                     }
-                    self.lines.clear();
+                    ui.menu_button("Ideas", |ui| picked = ideas::buttons(ui, format));
                 }
             }
         });
+        // Put in the box, not sent, so it can be read and changed first.
+        if let Some(prompt) = picked {
+            self.prompt = prompt;
+            ui.memory_mut(|m| m.request_focus(id));
+        }
     }
 
     fn sharing(&mut self, ui: &mut egui::Ui) {

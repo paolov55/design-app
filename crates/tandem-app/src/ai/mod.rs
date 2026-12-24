@@ -14,6 +14,7 @@ use shares::Shares;
 mod checks;
 mod guard;
 mod host;
+mod ideas;
 mod photo;
 mod shares;
 mod window;
