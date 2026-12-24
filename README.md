@@ -62,7 +62,8 @@ brush over and the brush brings it back.
 
 The selection tool (**W**) picks part of a picture with a rectangle, ellipse, lasso or magic
 wand, and **Expand** and **Soft edge** in the panel move or soften its edge. Adjustments and filters then apply only there, or the rest can be masked away. **Fade
-bottom** and **Fade top** make a picture fade out behind text. Masks stick to the picture, so
+bottom** and **Fade top** make a picture fade out behind text. **Remove background** cuts a
+subject out from a plain background, with a slider for how much goes. Masks stick to the picture, so
 they cover the same things in every format.
 
 Paint on a picture with the **brush** (**B**) or **eraser** (**E**), copy one part over another
