@@ -321,3 +321,76 @@ fn cmyk_tiff_says_when_transparency_is_filled() {
     let file = encode_image(&common::solid(8, 8, [200, 40, 90, 90]), &settings).unwrap();
     assert!(file.notes.iter().any(|n| n.severity == Severity::Lost));
 }
+
+fn read_gif(bytes: &[u8]) -> image::RgbaImage {
+    image::load_from_memory_with_format(bytes, image::ImageFormat::Gif)
+        .unwrap()
+        .to_rgba8()
+}
+
+#[test]
+fn gif_keeps_a_flat_picture_exactly() {
+    let settings = ImageSettings {
+        format: ImageFormat::Gif,
+        ..ImageSettings::default()
+    };
+    let file = encode_image(&common::solid(30, 20, [200, 40, 90, 255]), &settings).unwrap();
+    assert_eq!(
+        read_gif(&file.bytes).get_pixel(29, 19).0,
+        [200, 40, 90, 255]
+    );
+    assert!(file.reduced_colors.is_none() && file.notes.is_empty());
+
+    let file = encode_image(&common::solid(8, 8, [200, 40, 90, 40]), &settings).unwrap();
+    assert_eq!(read_gif(&file.bytes).get_pixel(0, 0).0[3], 0);
+    assert!(file.notes.iter().any(|n| n.severity == Severity::Lost));
+}
+
+#[test]
+fn gif_dithers_a_picture_with_many_colors() {
+    let (w, h) = (128u32, 96u32);
+    let data: Vec<u8> = (0..w * h)
+        .flat_map(|i| {
+            let (x, y) = (i % w, i / w);
+            [(x * 2) as u8, (y * 2) as u8, (x + y) as u8, 255]
+        })
+        .collect();
+    let raster = Raster::from_rgba8(w, h, data.clone()).unwrap();
+    let settings = ImageSettings {
+        format: ImageFormat::Gif,
+        ..ImageSettings::default()
+    };
+    let file = encode_image(&raster, &settings).unwrap();
+    assert_eq!(file.reduced_colors, Some(256));
+    let read = read_gif(&file.bytes);
+    // Close to the original on average, whatever the dots do.
+    let off: u64 = read
+        .as_raw()
+        .iter()
+        .zip(&data)
+        .map(|(a, b)| u64::from(a.abs_diff(*b)))
+        .sum();
+    assert!(off / (u64::from(w * h) * 3) < 8, "{off}");
+}
+
+#[test]
+fn avif_is_written_and_a_size_limit_lowers_its_quality() {
+    let mut settings = ImageSettings {
+        format: ImageFormat::Avif,
+        ..ImageSettings::default()
+    };
+    let raster = common::solid(64, 48, [200, 40, 90, 255]);
+    let file = encode_image(&raster, &settings).unwrap();
+    assert_eq!(&file.bytes[4..12], b"ftypavif");
+    assert_eq!(file.quality, Some(90));
+
+    settings.color = ColorProfile::DisplayP3;
+    let converted = encode_image(&raster, &settings).unwrap();
+    assert!(converted.notes.iter().any(|n| n.message.contains("sRGB")));
+
+    settings.max_bytes = Some(1);
+    settings.min_quality = 30;
+    let small = encode_image(&raster, &settings).unwrap();
+    assert_eq!(small.quality, Some(30));
+    assert!(!small.met_target);
+}
