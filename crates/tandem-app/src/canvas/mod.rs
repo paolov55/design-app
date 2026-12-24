@@ -10,6 +10,7 @@ use crate::theme;
 
 mod area;
 mod brush;
+mod bucket;
 mod corners;
 mod crop;
 mod curvature;
