@@ -28,6 +28,12 @@ O ellipse, H or Space pan, Z zoom, Ctrl (Cmd on macOS) + Z, C, V, D, Alt+drag to
 Unsaved work is copied aside every few seconds. If the app stops without closing,
 it offers that copy at the next start. Your own file is only written when you save.
 
+## Pictures
+
+Select an image to crop it (**C**), rotate, flip, straighten and adjust its colours, from the
+panel on the right or the Image menu. The picture itself is never changed. Every format crops
+the same picture to its own shape; **Position** chooses which part stays in view.
+
 ## AI assistant
 
 **Ask AI** (top right) opens the assistant.

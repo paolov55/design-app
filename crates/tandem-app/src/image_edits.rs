@@ -1,0 +1,344 @@
+//! What the image controls, menu and crop tool do to the selected pictures. Everything
+//! goes through commands, so it follows the scope, undoes and is open to AI tools.
+
+use std::mem::discriminant;
+use std::sync::Arc;
+
+use tandem_core::raster_tools::{
+    Adjustment, EditStack, Filter, Framing, Op, Rect, Step, auto_contrast, auto_tone, suggest_focus,
+};
+use tandem_core::{Asset, Command, LayerId, LayerKind, Props, Value, photo};
+
+use crate::editor::Editor;
+
+/// A change that the menu or a button asks for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ImageOp {
+    FlipHorizontal,
+    FlipVertical,
+    RotateLeft,
+    RotateRight,
+    AutoTone,
+    AutoContrast,
+    BlackAndWhite,
+    Invert,
+    ResetCrop,
+    ResetAdjustments,
+}
+
+/// The degrees past the nearest quarter turn, -45..=45.
+pub fn straighten_of(angle: f32) -> f32 {
+    angle - (angle / 90.0).round() * 90.0
+}
+
+/// True for two edits of the same tool.
+fn same_tool(a: &Op, b: &Op) -> bool {
+    match (a, b) {
+        (Op::Adjust(a), Op::Adjust(b)) => discriminant(a) == discriminant(b),
+        (Op::Filter(a), Op::Filter(b)) => discriminant(a) == discriminant(b),
+        _ => false,
+    }
+}
+
+/// The edit that the panel's control for `op` changes: the first of that tool that
+/// applies to the whole picture.
+pub fn panel_step<'a>(edits: &'a EditStack, op: &Op) -> Option<&'a Step> {
+    edits
+        .steps
+        .iter()
+        .map(Arc::as_ref)
+        .find(|s| s.mask.is_none() && same_tool(&s.op, op))
+}
+
+fn turned(mut framing: Framing, mut focus: [f32; 2], clockwise: bool) -> (Framing, [f32; 2]) {
+    // Under a single flip the picture turns the other way round.
+    let mirrored = framing.flip_h != framing.flip_v;
+    framing.angle = (framing.angle + if clockwise == mirrored { -90.0 } else { 90.0 }) % 360.0;
+    if let Some(c) = framing.crop {
+        framing.crop = Some(Rect::new(
+            c.x + (c.w - c.h) / 2.0,
+            c.y + (c.h - c.w) / 2.0,
+            c.h,
+            c.w,
+        ));
+    }
+    focus = if clockwise {
+        [1.0 - focus[1], focus[0]]
+    } else {
+        [focus[1], 1.0 - focus[0]]
+    };
+    (framing, focus)
+}
+
+impl Editor {
+    /// The selected image layers that have a picture.
+    pub fn selected_images(&self) -> Vec<(LayerId, Props, Arc<Asset>)> {
+        self.selection
+            .iter()
+            .filter_map(|id| {
+                let layer = self.doc.layer(*id)?;
+                if layer.kind != LayerKind::Image || layer.locked {
+                    return None;
+                }
+                let props = layer.props(self.active);
+                let asset = self.doc.asset(props.asset?)?.clone();
+                Some((*id, props, asset))
+            })
+            .collect()
+    }
+
+    /// Sets the panel's edit of one tool on every selected image. `None` removes it,
+    /// which is what a control does when it is back at its neutral value.
+    pub fn set_adjustment(&mut self, tool: &Op, value: Option<Op>) {
+        for (id, props, _) in self.selected_images() {
+            let existing = panel_step(&props.edits, tool);
+            match (existing, &value) {
+                (Some(old), Some(op)) => {
+                    let step = Step {
+                        op: op.clone(),
+                        enabled: true,
+                        ..old.clone()
+                    };
+                    self.run(Command::UpdateEdit {
+                        id,
+                        step: Box::new(step),
+                    });
+                }
+                (Some(old), None) => {
+                    let step = old.id;
+                    self.run(Command::RemoveEdit { id, step });
+                }
+                (None, Some(op)) => {
+                    self.run(Command::AddEdit {
+                        id,
+                        step: Box::new(Step::new(op.clone())),
+                    });
+                }
+                (None, None) => {}
+            }
+        }
+    }
+
+    pub fn set_framing(&mut self, id: LayerId, framing: Framing) {
+        self.run(Command::Set {
+            id,
+            value: Value::Framing(framing),
+        });
+    }
+
+    pub fn set_focus(&mut self, id: LayerId, focus: [f32; 2]) {
+        self.run(Command::Set {
+            id,
+            value: Value::Focus(focus),
+        });
+    }
+
+    /// Moves the part that shows towards what looks like the subject.
+    pub fn focus_on_subject(&mut self) {
+        for (id, _, asset) in self.selected_images() {
+            let at = suggest_focus(&photo::source(&asset));
+            self.set_focus(id, [at.x, at.y]);
+        }
+    }
+
+    pub fn image_op(&mut self, op: ImageOp) {
+        let images = self.selected_images();
+        if images.is_empty() {
+            self.say("Select an image first.");
+            return;
+        }
+        self.commit();
+        match op {
+            ImageOp::BlackAndWhite => {
+                let tool = Op::Adjust(black_and_white());
+                let on = panel_step(&images[0].1.edits, &tool).is_some();
+                self.set_adjustment(&tool, (!on).then(|| tool.clone()));
+            }
+            ImageOp::Invert => {
+                let tool = Op::Adjust(Adjustment::Invert);
+                let on = panel_step(&images[0].1.edits, &tool).is_some();
+                self.set_adjustment(&tool, (!on).then(|| tool.clone()));
+            }
+            _ => {
+                for (id, props, asset) in images {
+                    self.image_op_on(op, id, &props, &asset);
+                }
+            }
+        }
+        self.commit();
+    }
+
+    fn image_op_on(&mut self, op: ImageOp, id: LayerId, props: &Props, asset: &Arc<Asset>) {
+        let (framing, focus) = (props.framing, props.focus);
+        match op {
+            ImageOp::FlipHorizontal => {
+                self.set_framing(
+                    id,
+                    Framing {
+                        flip_h: !framing.flip_h,
+                        ..framing
+                    },
+                );
+                self.set_focus(id, [1.0 - focus[0], focus[1]]);
+            }
+            ImageOp::FlipVertical => {
+                self.set_framing(
+                    id,
+                    Framing {
+                        flip_v: !framing.flip_v,
+                        ..framing
+                    },
+                );
+                self.set_focus(id, [focus[0], 1.0 - focus[1]]);
+            }
+            ImageOp::RotateLeft | ImageOp::RotateRight => {
+                let (framing, focus) = turned(framing, focus, op == ImageOp::RotateRight);
+                self.set_framing(id, framing);
+                self.set_focus(id, focus);
+                // The box turns with the picture, about its middle.
+                let placed = self
+                    .doc
+                    .layer(id)
+                    .and_then(|l| l.placements.get(&self.active))
+                    .map(|p| p.rect);
+                if let Some(r) = placed {
+                    let (cx, cy) = r.center();
+                    let rect = tandem_core::Rect::new(cx - r.h / 2.0, cy - r.w / 2.0, r.h, r.w);
+                    self.run(Command::SetRect { id, rect });
+                }
+            }
+            ImageOp::AutoTone | ImageOp::AutoContrast => {
+                let source = photo::source(asset);
+                let levels = if op == ImageOp::AutoTone {
+                    auto_tone(&source)
+                } else {
+                    auto_contrast(&source)
+                };
+                let levels = Op::Adjust(levels);
+                let selection = std::mem::replace(&mut self.selection, vec![id]);
+                self.set_adjustment(&levels, Some(levels.clone()));
+                self.selection = selection;
+            }
+            ImageOp::ResetCrop => {
+                self.set_framing(id, Framing::default());
+                self.set_focus(id, [0.5, 0.5]);
+            }
+            ImageOp::ResetAdjustments => {
+                for step in &props.edits.steps {
+                    self.run(Command::RemoveEdit { id, step: step.id });
+                }
+            }
+            ImageOp::BlackAndWhite | ImageOp::Invert => {}
+        }
+    }
+}
+
+pub fn black_and_white() -> Adjustment {
+    Adjustment::BlackAndWhite {
+        reds: 40.0,
+        yellows: 60.0,
+        greens: 40.0,
+        cyans: 60.0,
+        blues: 20.0,
+        magentas: 80.0,
+        tint: None,
+    }
+}
+
+/// What an edit is called in the list of edits.
+pub fn edit_name(op: &Op) -> String {
+    let (kind, fallback) = match op {
+        Op::Adjust(a) => (serde_kind(a), "Adjustment"),
+        Op::Filter(f) => (serde_kind(f), "Filter"),
+        Op::Retouch(r) => (serde_kind(r), "Retouch"),
+        Op::Fill { .. } => (None, "Colour fill"),
+        Op::Gradient { .. } => (None, "Gradient"),
+        Op::Paint { .. } => (None, "Brush"),
+        Op::Erase { .. } => (None, "Eraser"),
+    };
+    kind.and_then(|k| {
+        tandem_core::raster_tools::catalog()
+            .into_iter()
+            .find(|t| t.id == k)
+            .map(|t| t.label.to_string())
+    })
+    .unwrap_or_else(|| fallback.to_string())
+}
+
+/// The `type` tag an edit is saved with.
+fn serde_kind<T: serde::Serialize>(value: &T) -> Option<String> {
+    Some(
+        serde_json::to_value(value)
+            .ok()?
+            .get("type")?
+            .as_str()?
+            .to_string(),
+    )
+}
+
+/// The filter the Sharpen slider drives.
+pub fn sharpen(amount: f32) -> Op {
+    Op::Filter(Filter::Sharpen { amount })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tandem_core::{Document, Scope, TextEngine};
+
+    fn editor_with_photo() -> (Editor, LayerId) {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::new());
+        let mut png = Vec::new();
+        {
+            let pixels = [128u8; 8 * 4 * 4];
+            let mut encoder = png::Encoder::new(&mut png, 8, 4);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(&pixels)
+                .unwrap();
+        }
+        let id = editor.add_image("photo.png", png, None).unwrap();
+        (editor, id)
+    }
+
+    fn props(editor: &Editor, id: LayerId) -> Props {
+        editor.doc.layer(id).unwrap().props(editor.active)
+    }
+
+    #[test]
+    fn a_control_adds_changes_and_removes_one_edit() {
+        let (mut editor, id) = editor_with_photo();
+        let tool = Op::Adjust(Adjustment::Invert);
+        editor.set_adjustment(&tool, Some(tool.clone()));
+        editor.set_adjustment(&tool, Some(tool.clone()));
+        assert_eq!(props(&editor, id).edits.steps.len(), 1);
+        editor.set_adjustment(&tool, None);
+        assert!(props(&editor, id).edits.is_empty());
+    }
+
+    #[test]
+    fn rotating_turns_the_box_and_undoes_in_one_step() {
+        let (mut editor, id) = editor_with_photo();
+        let rect = |e: &Editor| e.doc.layer(id).unwrap().placements[&e.active].rect;
+        let before = rect(&editor);
+        editor.image_op(ImageOp::RotateRight);
+        assert_eq!((rect(&editor).w, rect(&editor).h), (before.h, before.w));
+        assert_eq!(props(&editor, id).framing.angle, 90.0);
+        editor.undo();
+        assert_eq!(rect(&editor), before);
+        assert_eq!(props(&editor, id).framing, Framing::default());
+    }
+
+    #[test]
+    fn edits_in_one_format_stay_there() {
+        let (mut editor, id) = editor_with_photo();
+        editor.scope = Scope::Format;
+        editor.image_op(ImageOp::Invert);
+        let other = editor.doc.formats[1].id;
+        assert_eq!(props(&editor, id).edits.steps.len(), 1);
+        assert!(editor.doc.layer(id).unwrap().props(other).edits.is_empty());
+    }
+}

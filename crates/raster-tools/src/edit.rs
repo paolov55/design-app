@@ -112,10 +112,11 @@ impl From<Retouch> for Step {
     }
 }
 
-/// Edits in the order they apply (the first is at the bottom of the layer list).
+/// Edits in the order they apply (the first is at the bottom of the layer list). Steps are
+/// shared between clones, so copying a stack is cheap however many strokes it holds.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct EditStack {
-    pub steps: Vec<Step>,
+    pub steps: Vec<Arc<Step>>,
 }
 
 impl EditStack {
@@ -134,22 +135,26 @@ impl EditStack {
             .unwrap_or(0)
             .saturating_add(1);
         step.id = id;
-        self.steps.push(step);
+        self.steps.push(Arc::new(step));
         id
     }
 
     pub fn get_mut(&mut self, id: u64) -> Option<&mut Step> {
-        self.steps.iter_mut().find(|s| s.id == id)
+        self.steps
+            .iter_mut()
+            .find(|s| s.id == id)
+            .map(Arc::make_mut)
     }
 
     pub fn remove(&mut self, id: u64) -> Option<Step> {
         let i = self.steps.iter().position(|s| s.id == id)?;
-        Some(self.steps.remove(i))
+        Some(Arc::unwrap_or_clone(self.steps.remove(i)))
     }
 
     /// Moves a step to position `index` in the list.
     pub fn reorder(&mut self, id: u64, index: usize) {
-        if let Some(step) = self.remove(id) {
+        if let Some(i) = self.steps.iter().position(|s| s.id == id) {
+            let step = self.steps.remove(i);
             self.steps.insert(index.min(self.steps.len()), step);
         }
     }

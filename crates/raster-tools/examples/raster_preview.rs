@@ -1,5 +1,5 @@
 //! Writes a contact sheet of tools applied to a synthetic photo (or to a PNG you pass):
-//! `cargo run --example preview -- [photo.png] [out.png]`
+//! `cargo run --example raster_preview -- [photo.png] [out.png]`
 
 use raster_tools::*;
 
@@ -57,7 +57,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => synthetic(),
     };
     let (w, h) = (photo.width, photo.height);
-    let one = |step: Step| render(&photo, &EditStack { steps: vec![step] }, 1.0);
+    let one = |step: Step| {
+        render(
+            &photo,
+            &EditStack {
+                steps: vec![step.into()],
+            },
+            1.0,
+        )
+    };
     let tool = |id: &str, params: serde_json::Value| one(create_step(id, &params).expect(id));
     let centre = Point::new(w as f32 * 0.36, h as f32 * 0.6);
 

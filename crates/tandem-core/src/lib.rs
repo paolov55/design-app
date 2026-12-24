@@ -10,6 +10,7 @@ pub mod history;
 pub mod io;
 pub mod model;
 pub mod outline;
+pub mod photo;
 pub mod presets;
 pub mod props;
 pub mod render;
@@ -26,6 +27,7 @@ pub use props::{
     ArrowKind, Blend, Cap, Color, FillStyle, Gradient, GradientKind, Join, LineStyle, OnPath, Prop,
     Props, Rgba, Stop, StrokeAlign, TextAlign, Value,
 };
+pub use raster_tools;
 pub use text::TextEngine;
 /// The vector library, for building paths to put in `Props::outline`.
 pub use vector_tools;

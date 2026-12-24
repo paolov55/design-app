@@ -22,6 +22,8 @@ pub enum Tool {
     Rect,
     Ellipse,
     Image,
+    /// Drags a new crop over a picture.
+    Crop,
     /// Edits the anchors and handles of a path.
     Node,
     Pen,
