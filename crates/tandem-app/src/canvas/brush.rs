@@ -120,8 +120,8 @@ impl Canvas {
         };
     }
 
-    /// Starts a stroke on the mask of an adjustment layer: the eraser keeps the
-    /// adjustment off what it covers, and the brush brings it back.
+    /// Starts a stroke on a layer's mask: the eraser hides what it covers (or
+    /// keeps an adjustment off it), and the brush brings it back.
     fn begin_mask(&mut self, editor: &mut Editor, id: LayerId, pos: Pos2) {
         let Some((format, ..)) = self.format_at(&editor.doc, pos) else {
             return;
@@ -152,23 +152,33 @@ impl Canvas {
         points: &[Pos2],
         step: Option<u64>,
     ) -> Option<u64> {
-        let rect = editor.rect(id, format)?;
-        let degrees = editor.rotation(id, format);
-        // A mask runs 0 to `side` across the layer's box.
-        let side = MASK_SIDE as f32;
-        let spots = points.iter().map(|&p| {
-            let at = turn(
-                self.in_format(&editor.doc, format, p),
-                rect.center(),
-                -degrees,
-            );
-            (
-                (at.0 - rect.x) / rect.w.max(1.0) * side,
-                (at.1 - rect.y) / rect.h.max(1.0) * side,
-            )
-        });
+        let (spots, size) = if editor.doc.layer(id)?.kind == LayerKind::Adjustment {
+            let rect = editor.rect(id, format)?;
+            let degrees = editor.rotation(id, format);
+            // A mask runs 0 to `side` across the layer's box.
+            let side = MASK_SIDE as f32;
+            let spots: Vec<_> = points
+                .iter()
+                .map(|&p| {
+                    let at = turn(
+                        self.in_format(&editor.doc, format, p),
+                        rect.center(),
+                        -degrees,
+                    );
+                    (
+                        (at.0 - rect.x) / rect.w.max(1.0) * side,
+                        (at.1 - rect.y) / rect.h.max(1.0) * side,
+                    )
+                })
+                .collect();
+            (spots, editor.brush.size / rect.w.max(1.0) * side)
+        } else {
+            // A picture's mask is in the picture's own pixels.
+            let (pixels, size) = self.picture_stroke(editor, format, id, points)?;
+            (pixels.iter().map(|p| (p.x, p.y)).collect(), size)
+        };
         let brush = Brush {
-            size: editor.brush.size / rect.w.max(1.0) * side,
+            size,
             hardness: editor.brush.hardness,
             opacity: editor.brush.opacity,
             ..Brush::default()
@@ -236,9 +246,22 @@ impl Canvas {
         points: &[Pos2],
         step: Option<u64>,
     ) -> Option<u64> {
-        if editor.doc.layer(id)?.kind == LayerKind::Adjustment {
+        if editor.painted_mask() == Some(id) {
             return self.put_mask(editor, format, id, points, step);
         }
+        let (pixels, size) = self.picture_stroke(editor, format, id, points)?;
+        let op = editor.stroke_edit(pixels, size)?;
+        editor.put_stroke(id, step, op)
+    }
+
+    /// `points` and the brush's size, in the picture's own pixels.
+    fn picture_stroke(
+        &self,
+        editor: &mut Editor,
+        format: FormatId,
+        id: LayerId,
+        points: &[Pos2],
+    ) -> Option<(Vec<Point>, f32)> {
         let first = *points.first()?;
         // The brush's size is in pixels of the design; find what that is in the
         // picture's pixels here.
@@ -249,8 +272,7 @@ impl Canvas {
             .iter()
             .map(|p| self.in_picture(editor, format, id, *p))
             .collect::<Option<Vec<_>>>()?;
-        let op = editor.stroke_edit(pixels, size)?;
-        editor.put_stroke(id, step, op)
+        Some((pixels, size))
     }
 
     /// The brush's outline under the pointer, the stroke being drawn when it

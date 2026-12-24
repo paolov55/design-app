@@ -65,7 +65,8 @@ wand, and **Expand** and **Soft edge** in the panel move or soften its edge. Adj
 filters then apply only there, or the rest can be masked away. **Ctrl+J** copies what is selected
 to a new layer, with the picture left as it was. **Fade bottom** and **Fade top** make a picture
 fade out behind text. **Remove background** cuts a subject out from a plain background, with a
-slider for how much goes. Masks stick to the picture, so
+slider for how much goes. **Brush the mask** fixes the
+rest by hand: the brush brings back and the eraser hides. Masks stick to the picture, so
 they cover the same things in every format. With a selection, **Delete** clears what is selected
 and keeps the layer, and **Alt+Delete** fills it with the brush's colour.
 
