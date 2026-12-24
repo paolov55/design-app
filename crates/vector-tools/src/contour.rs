@@ -254,7 +254,7 @@ fn rings(field: &[f32], width: usize, height: usize) -> Vec<Vec<Point>> {
     }
     let crossing = |edge: usize| {
         let (x, y) = (edge / 2 % w, edge / 2 / w);
-        let (x1, y1) = if edge % 2 == 0 {
+        let (x1, y1) = if edge.is_multiple_of(2) {
             (x + 1, y)
         } else {
             (x, y + 1)
