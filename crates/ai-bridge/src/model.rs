@@ -287,9 +287,6 @@ pub struct LayerInfo {
     pub kind: LayerKind,
     pub locked: bool,
     pub style: Style,
-    /// The group the layer is in: an id from `groups`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub group: Option<u64>,
     /// One entry per format the layer exists in.
     pub placements: Vec<PlacementInfo>,
     /// The picture shown by an image layer: an id from `pictures`.
@@ -323,15 +320,6 @@ pub struct FormatInfo {
     pub width: u32,
     pub height: u32,
     pub background: Color,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GroupInfo {
-    pub id: u64,
-    pub name: String,
-    /// The group this one is inside.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent: Option<u64>,
 }
 
 /// A ruler guide and where it falls.
@@ -375,9 +363,6 @@ pub struct Snapshot {
     pub redo_label: Option<String>,
     #[serde(default)]
     pub pictures: Vec<PictureInfo>,
-    /// Layer groups; a layer names its group.
-    #[serde(default)]
-    pub groups: Vec<GroupInfo>,
     #[serde(default)]
     pub guides: Vec<GuideInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use ai_bridge::model::{
-    BlendMode, FormatInfo, GridInfo, GroupInfo, GuideInfo, GuidePosition, LayerInfo,
-    LayerKind as AiKind, Paint, PictureInfo, PictureSource, PlacementInfo, Snapshot, Style,
-    StylePatch, TextAlign as AiAlign,
+    BlendMode, FormatInfo, GridInfo, GuideInfo, GuidePosition, LayerInfo, LayerKind as AiKind,
+    Paint, PictureInfo, PictureSource, PlacementInfo, Snapshot, Style, StylePatch,
+    TextAlign as AiAlign,
 };
 use ai_bridge::{
     ApplyReport, Color, DesignHost, EditCommand, Exported, HostError, Rendered, Scope as AiScope,
@@ -698,7 +698,6 @@ impl DesignHost for EditorHost<'_> {
                 kind,
                 locked: layer.locked,
                 style,
-                group: layer.group,
                 placements,
                 picture: layer
                     .shared
@@ -724,16 +723,6 @@ impl DesignHost for EditorHost<'_> {
                     .iter()
                     .map(|(id, a)| picture(*id, a, PictureSource::SharedByPerson)),
             )
-            .collect();
-        let groups = editor
-            .doc
-            .groups
-            .iter()
-            .map(|g| GroupInfo {
-                id: g.id,
-                name: g.name.clone(),
-                parent: g.parent,
-            })
             .collect();
         let guides = editor
             .doc
@@ -779,7 +768,6 @@ impl DesignHost for EditorHost<'_> {
                 .cloned()
                 .filter(|_| editor.can_redo()),
             pictures,
-            groups,
             guides,
             grid,
         }
@@ -1119,17 +1107,10 @@ mod tests {
     }
 
     #[test]
-    fn the_snapshot_lists_groups_guides_and_the_grid() {
+    fn the_snapshot_lists_guides_and_the_grid() {
         let mut editor = editor();
         let mut history = AiHistory::default();
         let feed = editor.doc.formats[0].id;
-        let a = editor.add_layer(
-            LayerKind::Rect,
-            Rect::new(0.0, 0.0, 10.0, 10.0),
-            Props::default(),
-        );
-        editor.selection = vec![a.unwrap()];
-        editor.group_selected();
         editor.run_step([
             Command::AddGuide {
                 vertical: true,
@@ -1141,7 +1122,6 @@ mod tests {
         ]);
         let mut rest = Rest::default();
         let snapshot = rest.host(&mut editor, &mut history).snapshot();
-        assert_eq!(snapshot.layers[0].group, Some(snapshot.groups[0].id));
         let guide = &snapshot.guides[0];
         assert_eq!(guide.positions.len(), 2);
         assert_eq!(
