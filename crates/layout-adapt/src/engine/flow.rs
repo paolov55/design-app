@@ -217,6 +217,53 @@ fn under(ctx: &Ctx<'_>, clusters: Vec<(Vec<usize>, bool)>) -> Vec<(Vec<usize>, b
     out
 }
 
+/// Joins a timeline: an upright line with marks strung on it and the words
+/// beside them, which only reads while all of it keeps its arrangement.
+fn timeline(ctx: &Ctx<'_>, clusters: Vec<(Vec<usize>, bool)>) -> Vec<(Vec<usize>, bool)> {
+    let f = &ctx.design.format;
+    let shape = |i: usize| matches!(ctx.el(i).kind, ElementKind::Shape);
+    let line = clusters.iter().flat_map(|c| &c.0).copied().find(|&i| {
+        let b = ctx.bounds(i);
+        let marks = clusters
+            .iter()
+            .flat_map(|c| &c.0)
+            .filter(|&&m| m != i && shape(m))
+            .filter(|&&m| {
+                let r = ctx.bounds(m);
+                r.x <= b.x && r.right() >= b.right() && r.cy() >= b.y && r.cy() <= b.bottom()
+            })
+            .count();
+        shape(i) && b.w <= 0.02 * f.width && b.h >= 0.25 * f.height && marks >= 2
+    });
+    let Some(line) = line else { return clusters };
+    let rail = ctx.bounds(line);
+    let along: Vec<bool> = clusters
+        .iter()
+        .map(|c| {
+            let Some(b) = union_of(ctx, c.0.iter().copied()) else {
+                return false;
+            };
+            let gap = (b.x - rail.right()).max(rail.x - b.right());
+            let reach = 0.03 * f.height;
+            c.0.contains(&line)
+                || (b.cy() >= rail.y - reach
+                    && b.cy() <= rail.bottom() + reach
+                    && gap <= 0.1 * f.width)
+        })
+        .collect();
+    let mut all = Vec::new();
+    let mut out = Vec::new();
+    for (c, along) in clusters.into_iter().zip(along) {
+        if along {
+            all.extend(c.0);
+        } else {
+            out.push(c);
+        }
+    }
+    out.push((all, true));
+    out
+}
+
 /// Joins shapes of one height set close together, with whatever is on them
 /// (buttons, tags, a strip of partner logos), so a set keeps its arrangement.
 fn chips(ctx: &Ctx<'_>, clusters: Vec<(Vec<usize>, bool)>) -> Vec<(Vec<usize>, bool)> {
@@ -230,7 +277,7 @@ fn chips(ctx: &Ctx<'_>, clusters: Vec<(Vec<usize>, bool)>) -> Vec<(Vec<usize>, b
                 && !is_band(ctx.design, i)
                 && ctx.bounds(i).area() >= 0.6 * b.area()
         });
-        (!joined && shape && b.area() <= 0.08 * f.width * f.height).then_some(b)
+        (!joined && shape && b.area() <= 0.15 * f.width * f.height).then_some(b)
     };
     let found: Vec<Option<Rect>> = clusters.iter().map(chip).collect();
     let neighbours = |a: Rect, b: Rect| {
@@ -461,9 +508,8 @@ fn measure(ctx: &Ctx<'_>, region: &Region<'_>, b: &Block, s: f32) -> Size {
                 unreachable!("text block holds a text element")
             };
             let mut width = text_width(region, r.w, r.w, dst.w, s);
-            // A paragraph spread across a wide canvas is hard to read.
-            let landscape = ctx.target.width > 1.15 * ctx.target.height;
-            if landscape && source_lines(t, r.h) >= 3 {
+            // A paragraph spread much wider than it was is hard to read.
+            if source_lines(t, r.h) >= 3 {
                 width = width.min(r.w * s * LONGEST_LINE);
             }
             fit_text(ctx, t, r, width, s)
@@ -1106,9 +1152,10 @@ fn columns<'a>(
     let (left, right) = (take(top), take(rest));
     let (l, r) = (union_bounds(&left), union_bounds(&right));
     // A headline, with clearly smaller words after it.
-    let quieter = rest.iter().all(|row| size(row) * 1.6 <= headline);
-    (rest.len() >= 2 && quieter && r.h >= 0.75 * l.h && r.h >= 0.35 * src.h)
-        .then_some((left, right))
+    let quieter = rest.iter().all(|row| size(row) * 1.5 <= headline);
+    // Enough to hold a column: a few rows, or one tall thing like a timeline.
+    let enough = rest.len() >= 2 || (!rest.is_empty() && r.h >= 0.5 * src.h);
+    (enough && quieter && r.h >= 0.75 * l.h && r.h >= 0.35 * src.h).then_some((left, right))
 }
 
 /// Moves the second of two columns under the first, for a canvas too narrow to
@@ -1199,7 +1246,7 @@ pub(crate) fn run(
 ) -> Arrangement {
     let dst = input.dst;
     let clusters = captioned(ctx, cluster(ctx.design, input.items));
-    let mut blocks: Vec<Block> = chips(ctx, under(ctx, clusters))
+    let mut blocks: Vec<Block> = chips(ctx, under(ctx, timeline(ctx, clusters)))
         .into_iter()
         .map(|(m, joined)| make_block(ctx, m, joined))
         .collect();
