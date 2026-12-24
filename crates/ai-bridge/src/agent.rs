@@ -199,6 +199,12 @@ fn describe(call: &BetaToolUseBlock) -> String {
         "render_design" => "Looking at the result".into(),
         "undo_ai_edit" => "Undoing".into(),
         "redo_ai_edit" => "Redoing".into(),
+        "list_app_commands" => "Checking what the app can do".into(),
+        "get_layer" => "Reading a layer".into(),
+        "view_picture" => "Looking at a picture".into(),
+        "export_design" => "Exporting".into(),
+        "list_templates" => "Looking at the templates".into(),
+        "start_from_template" => "Starting from a template".into(),
         _ => call
             .input
             .get("summary")

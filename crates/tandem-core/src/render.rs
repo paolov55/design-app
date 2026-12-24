@@ -8,7 +8,8 @@ use tiny_skia::{
 };
 
 use crate::geom::Rect;
-use crate::model::{Document, FormatId, Layer, LayerKind};
+use crate::model::{Document, FormatId, Layer, LayerKind, Placement};
+use crate::photo;
 use crate::props::{Blend, Cap, FillStyle, Gradient, GradientKind, Join, LineStyle, Props, Rgba};
 use crate::text::TextEngine;
 use vector_tools::stroke::{Arrowhead, StrokeStyle, render_outline};
@@ -17,8 +18,10 @@ use vector_tools::stroke::{Arrowhead, StrokeStyle, render_outline};
 pub fn layer_rect(text: &mut TextEngine, layer: &Layer, format: FormatId) -> Option<Rect> {
     let placement = layer.placements.get(&format)?;
     let mut rect = placement.rect;
-    if layer.kind == LayerKind::Text {
-        let props = layer.props(format);
+    if layer.kind == LayerKind::Text
+        && let props = layer.props(format)
+        && !props.is_on_path()
+    {
         rect.h = text.height(&props, props.font_size * placement.scale, rect.w);
     }
     Some(rect)
@@ -94,6 +97,22 @@ fn shape(kind: LayerKind, r: Rect, radius: f32) -> Option<Path> {
     match kind {
         LayerKind::Ellipse => PathBuilder::from_oval(SkRect::from_xywh(r.x, r.y, r.w, r.h)?),
         _ => rounded_rect(r, radius),
+    }
+}
+
+/// Fills with `pixels`, placed by `place`.
+fn image_paint(pixels: &Pixmap, place: Transform, opacity: f32, mode: BlendMode) -> Paint<'_> {
+    Paint {
+        shader: Pattern::new(
+            pixels.as_ref(),
+            SpreadMode::Pad,
+            FilterQuality::Bilinear,
+            opacity,
+            place,
+        ),
+        anti_alias: true,
+        blend_mode: mode,
+        ..Paint::default()
     }
 }
 
@@ -228,31 +247,114 @@ pub fn render(
     if let Some(board) = SkRect::from_xywh(0.0, 0.0, w, h) {
         target.fill_rect(board, &solid(doc.background_of(format), 1.0), view, None);
     }
-    for layer in &doc.layers {
-        let Some(placement) = layer.placements.get(&format) else {
+    // Layers that show on their own, and the runs clipped to the one below.
+    let mut index = 0;
+    while index < doc.layers.len() {
+        let end = index + 1 + doc.clipped_above(index);
+        let base = &doc.layers[index];
+        let Some((props, placement)) = shown(base, format) else {
+            // A hidden mask hides what it clips.
+            index = end;
             continue;
         };
-        let props = layer.props(format);
-        if !props.visible || props.opacity <= 0.0 {
-            continue;
-        }
-        let view = match layer_rect(text, layer, format) {
-            Some(r) if placement.rotation != 0.0 => {
-                let (cx, cy) = r.center();
-                view.pre_concat(Transform::from_rotate_at(placement.rotation, cx, cy))
-            }
-            _ => view,
-        };
+        let upright = turned(view, text, base, format, placement);
         draw_layer(
             doc,
-            layer.kind,
+            base.kind,
             &props,
             placement.rect,
             placement.scale,
             text,
             target,
-            view,
+            upright,
         );
+        let run: Vec<_> = doc.layers[index + 1..end]
+            .iter()
+            .filter_map(|l| shown(l, format).map(|(props, p)| (l, props, p)))
+            .collect();
+        index = end;
+        if run.is_empty() {
+            continue;
+        }
+        // The mask is the base's own shape: no blend mode, and no effects.
+        let (Some(mut mask), Some(mut inside)) = (
+            Pixmap::new(target.width(), target.height()),
+            Pixmap::new(target.width(), target.height()),
+        ) else {
+            continue;
+        };
+        let plain = Props {
+            blend: Blend::Normal,
+            ..props
+        };
+        draw_layer(
+            doc,
+            base.kind,
+            &plain,
+            placement.rect,
+            placement.scale,
+            text,
+            &mut mask.as_mut(),
+            upright,
+        );
+        // Clipped layers blend with what is really under them.
+        inside.data_mut().copy_from_slice(target.data_mut());
+        for (layer, props, p) in run {
+            let upright = turned(view, text, layer, format, p);
+            draw_layer(
+                doc,
+                layer.kind,
+                &props,
+                p.rect,
+                p.scale,
+                text,
+                &mut inside.as_mut(),
+                upright,
+            );
+        }
+        through_mask(target.data_mut(), inside.data(), mask.data());
+    }
+}
+
+/// `view` turned the way the layer is, about the centre of its box.
+fn turned(
+    view: Transform,
+    text: &mut TextEngine,
+    layer: &Layer,
+    format: FormatId,
+    placement: &Placement,
+) -> Transform {
+    match layer_rect(text, layer, format) {
+        Some(r) if placement.rotation != 0.0 => {
+            let (cx, cy) = r.center();
+            view.pre_concat(Transform::from_rotate_at(placement.rotation, cx, cy))
+        }
+        _ => view,
+    }
+}
+
+/// A layer as `format` shows it, if it shows at all.
+fn shown(layer: &Layer, format: FormatId) -> Option<(Props, &Placement)> {
+    let placement = layer.placements.get(&format)?;
+    let props = layer.props(format);
+    (props.visible && props.opacity > 0.0).then_some((props, placement))
+}
+
+/// Moves `target` towards `inside` by the alpha of `mask`. All are
+/// premultiplied RGBA of one size.
+fn through_mask(target: &mut [u8], inside: &[u8], mask: &[u8]) {
+    let pixels = target
+        .chunks_exact_mut(4)
+        .zip(inside.chunks_exact(4))
+        .zip(mask.chunks_exact(4));
+    for ((t, i), m) in pixels {
+        let a = u32::from(m[3]);
+        if a == 0 {
+            continue;
+        }
+        for (t, i) in t.iter_mut().zip(i) {
+            *t = ((u32::from(*t) * (255 - a) + u32::from(*i) * a + 127) / 255) as u8;
+        }
     }
 }
 
@@ -278,7 +380,7 @@ fn draw_layer(
         ..solid(c, props.opacity)
     };
     // A gradient is laid over the layer's box; text is drawn from its corner.
-    let area = if kind == LayerKind::Text {
+    let area = if kind == LayerKind::Text && !props.is_on_path() {
         Rect::new(0.0, 0.0, rect.w, rect.h)
     } else {
         rect
@@ -314,10 +416,20 @@ fn draw_layer(
     }
 
     if kind == LayerKind::Text {
-        let Some(path) = text.path(props, props.font_size * scale, rect.w) else {
+        let size = props.font_size * scale;
+        // Text on a path is built in format pixels, other text from its box.
+        let (path, at) = if props.is_on_path() {
+            (
+                crate::textpath::glyphs_on_path(text, props, size, rect),
+                view,
+            )
+        } else {
+            let at = view.pre_translate(rect.x, rect.y);
+            (text.path(props, size, rect.w), at)
+        };
+        let Some(path) = path else {
             return;
         };
-        let at = view.pre_translate(rect.x, rect.y);
         // Outline behind the fill, so it does not eat into the letters.
         if stroked {
             let outline = Stroke {
@@ -336,38 +448,47 @@ fn draw_layer(
     };
     let asset = props.asset.and_then(|id| doc.asset(id));
     if let (LayerKind::Image, Some(asset)) = (kind, asset) {
-        // Cover the box, cropping what does not fit.
-        let (iw, ih) = (asset.width() as f32, asset.height() as f32);
-        let cover = (rect.w / iw).max(rect.h / ih);
-        let on_target = cover * (view.sx * view.sx + view.ky * view.ky).sqrt();
-        let mut level = 0;
-        while level + 1 < asset.mips.len() && on_target * (1 << (level + 1)) as f32 <= 1.0 {
-            level += 1;
+        let to_target = (view.sx * view.sx + view.ky * view.ky).sqrt();
+        if !photo::is_plain(props) {
+            // Cropped or edited: the processed picture fills the box exactly.
+            let Some(picture) =
+                photo::picture(asset, props, rect.w * to_target, rect.h * to_target)
+            else {
+                return;
+            };
+            let place = Transform::from_row(
+                rect.w / picture.width() as f32,
+                0.0,
+                0.0,
+                rect.h / picture.height() as f32,
+                rect.x,
+                rect.y,
+            );
+            let paint = image_paint(&picture, place, props.opacity, mode);
+            target.fill_path(&path, &paint, FillRule::Winding, view, None);
+        } else {
+            // Cover the box, cropping what does not fit.
+            let (iw, ih) = (asset.width() as f32, asset.height() as f32);
+            let cover = (rect.w / iw).max(rect.h / ih);
+            let on_target = cover * to_target;
+            let mut level = 0;
+            while level + 1 < asset.mips.len() && on_target * (1 << (level + 1)) as f32 <= 1.0 {
+                level += 1;
+            }
+            let mip: &Pixmap = &asset.mips[level];
+            let sx = iw * cover / mip.width() as f32;
+            let sy = ih * cover / mip.height() as f32;
+            let place = Transform::from_row(
+                sx,
+                0.0,
+                0.0,
+                sy,
+                rect.x + (rect.w - iw * cover) / 2.0,
+                rect.y + (rect.h - ih * cover) / 2.0,
+            );
+            let paint = image_paint(mip, place, props.opacity, mode);
+            target.fill_path(&path, &paint, FillRule::Winding, view, None);
         }
-        let mip: &Pixmap = &asset.mips[level];
-        let sx = iw * cover / mip.width() as f32;
-        let sy = ih * cover / mip.height() as f32;
-        let place = Transform::from_row(
-            sx,
-            0.0,
-            0.0,
-            sy,
-            rect.x + (rect.w - iw * cover) / 2.0,
-            rect.y + (rect.h - ih * cover) / 2.0,
-        );
-        let paint = Paint {
-            shader: Pattern::new(
-                mip.as_ref(),
-                SpreadMode::Pad,
-                FilterQuality::Bilinear,
-                props.opacity,
-                place,
-            ),
-            anti_alias: true,
-            blend_mode: mode,
-            ..Paint::default()
-        };
-        target.fill_path(&path, &paint, FillRule::Winding, view, None);
     } else if filled {
         target.fill_path(&path, &fill_paint, FillRule::Winding, view, None);
     }
@@ -400,4 +521,87 @@ pub fn render_format(
         Transform::from_scale(factor, factor),
     );
     Some(pixmap)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::asset::Asset;
+    use crate::command::{Command, Target};
+    use crate::model::Scope;
+    use raster_tools::{Adjustment, Framing, Step};
+
+    /// A 40 x 20 picture, red on the left half and blue on the right.
+    fn two_colours() -> Asset {
+        let img = image::RgbaImage::from_fn(40, 20, |x, _| {
+            image::Rgba(if x < 20 {
+                [255, 0, 0, 255]
+            } else {
+                [0, 0, 255, 255]
+            })
+        });
+        let mut png = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        Asset::decode("two.png", png.into_inner()).unwrap()
+    }
+
+    #[test]
+    fn edits_and_framing_reach_the_pixels_of_each_format() {
+        let mut doc = Document::default();
+        let a = doc.add_format("A", 100, 100);
+        let b = doc.add_format("B", 100, 100);
+        let asset = doc.add_asset(two_colours());
+        let layer = doc.add_layer(
+            LayerKind::Image,
+            a,
+            Rect::new(0.0, 0.0, 100.0, 100.0),
+            Props {
+                asset: Some(asset),
+                ..Props::default()
+            },
+        );
+        let pixel = |doc: &Document, format, x, y| {
+            let p = render_format(doc, format, &mut TextEngine::new(), 1.0).unwrap();
+            let c = p.pixel(x, y).unwrap();
+            [c.red(), c.green(), c.blue()]
+        };
+        let run = |doc: &mut Document, format, scope, command: Command| {
+            command.apply(doc, Target { format, scope }).unwrap()
+        };
+        assert_eq!(pixel(&doc, a, 20, 50), [255, 0, 0]);
+
+        let invert = Box::new(Step::from(Adjustment::Invert));
+        run(
+            &mut doc,
+            a,
+            Scope::All,
+            Command::AddEdit {
+                id: layer,
+                step: invert,
+            },
+        );
+        assert_eq!(pixel(&doc, a, 20, 50), [0, 255, 255]);
+        assert_eq!(pixel(&doc, b, 80, 50), [255, 255, 0]);
+
+        // Flipped in one format only.
+        let flipped = Framing {
+            flip_h: true,
+            ..Framing::default()
+        };
+        run(
+            &mut doc,
+            b,
+            Scope::Format,
+            Command::Set {
+                id: layer,
+                value: crate::props::Value::Framing(flipped),
+            },
+        );
+        assert_eq!(pixel(&doc, b, 80, 50), [0, 255, 255]);
+        assert_eq!(pixel(&doc, a, 80, 50), [255, 255, 0]);
+
+        let json = crate::io::to_json(&doc).unwrap();
+        let back = crate::io::from_json(&json).unwrap();
+        assert_eq!(back.layers, doc.layers);
+    }
 }

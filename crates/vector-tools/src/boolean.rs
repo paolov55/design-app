@@ -11,6 +11,7 @@ use crate::{Error, FillRule, Path, Result};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum BooleanOp {
     /// In either.
     Unite,

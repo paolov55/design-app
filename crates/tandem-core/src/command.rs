@@ -5,8 +5,14 @@
 
 use std::sync::Arc;
 
+use raster_tools::Step;
+use serde::{Deserialize, Serialize};
+
+use crate::align::{AlignTo, AlignX, AlignY, Alignment};
 use crate::asset::Asset;
 use crate::geom::Rect;
+use crate::groups::GroupId;
+use crate::guides::{Grid, GuideId};
 use crate::model::{Clip, Document, FormatId, LayerId, LayerKind, Scope};
 use crate::props::{Prop, Props, Rgba, Value};
 
@@ -16,24 +22,33 @@ pub struct Target {
     pub scope: Scope,
 }
 
-#[derive(Clone, Debug)]
+/// Also the form in which AI clients send commands, such as
+/// `{"command": "rename", "id": 4, "name": "Logo"}`. The doc comments here are
+/// what they are told, so a new command reaches them without further work.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "command", rename_all = "snake_case")]
 pub enum Command {
     /// `rect` and the lengths in `props` are pixels of the target format. In
     /// `Scope::Format` the layer is hidden in every other format.
     AddLayer {
         kind: LayerKind,
         rect: Rect,
+        #[serde(default)]
         props: Box<Props>,
+        #[serde(default)]
         name: Option<String>,
     },
     /// Stores the picture in the document and shows it on a new layer at
     /// `rect`, scoped like `AddLayer`.
+    #[serde(skip)]
     AddImage {
         asset: Arc<Asset>,
         rect: Rect,
         name: Option<String>,
     },
     /// Swaps the picture of an image layer.
+    #[serde(skip)]
     ReplaceImage {
         id: LayerId,
         asset: Arc<Asset>,
@@ -56,6 +71,27 @@ pub enum Command {
         dx: f32,
         dy: f32,
     },
+    /// Centres layers or places them against an edge, in every format by that
+    /// format's own size (with scope "one", in the target format only). Use it
+    /// rather than working out coordinates. It moves layer boxes: to centre the
+    /// words inside a text box, also set the text's own alignment.
+    Align {
+        ids: Vec<LayerId>,
+        #[serde(default)]
+        horizontal: Option<AlignX>,
+        #[serde(default)]
+        vertical: Option<AlignY>,
+        /// The format's edges unless given.
+        #[serde(default)]
+        to: AlignTo,
+        /// Space to leave from the edges, in design units (pixels of a 1080 px
+        /// wide post, scaled with the format). Not used when aligning to layers.
+        #[serde(default)]
+        margin: f32,
+        /// Move the layers as one block, keeping their arrangement.
+        #[serde(default)]
+        together: bool,
+    },
     /// Replaces the shape of a path layer; `path` is in pixels of the target
     /// format.
     SetOutline {
@@ -74,7 +110,36 @@ pub enum Command {
         id: LayerId,
         op: crate::outline::PathOp,
     },
-    /// Turns a rectangle or ellipse into an editable path.
+    /// Cuts shapes along `blade`, an open path in pixels of the target
+    /// format. Returns the layers added for the new pieces.
+    Knife {
+        ids: Vec<LayerId>,
+        blade: Box<vector_tools::Path>,
+    },
+    /// Adds `steps` in-between shapes from one shape to another.
+    Blend {
+        from: LayerId,
+        to: LayerId,
+        steps: u32,
+    },
+    /// Makes or releases clipping masks. Clipping one layer clips it to the
+    /// layer below; clipping several makes the top one the mask of the rest.
+    /// Applies to every format.
+    SetClipped {
+        ids: Vec<LayerId>,
+        clipped: bool,
+    },
+    /// Makes a text layer run along a shape or path, which it takes over.
+    TextOnPath {
+        text: LayerId,
+        path: LayerId,
+    },
+    /// Turns text on a path back into ordinary text.
+    ReleaseTextPath {
+        id: LayerId,
+    },
+    /// Makes a rectangle, ellipse or text into an editable path. Text becomes
+    /// outlines of its letters, in every format.
     ConvertToPath {
         id: LayerId,
     },
@@ -87,6 +152,29 @@ pub enum Command {
     ScaleLengths {
         id: LayerId,
         factor: f32,
+    },
+    /// Adds a non-destructive edit to a picture layer and returns the edit's id.
+    /// `step` is an object with `op` ("adjust" or "filter"), `type` and the
+    /// settings of that type, such as
+    /// `{"op": "adjust", "type": "exposure", "exposure": 0.5}`,
+    /// `{"op": "adjust", "type": "hue_saturation", "saturation": -30}`,
+    /// `{"op": "adjust", "type": "black_and_white"}` or
+    /// `{"op": "filter", "type": "gaussian_blur", "radius": 8}`.
+    AddEdit {
+        id: LayerId,
+        #[cfg_attr(feature = "schema", schemars(with = "serde_json::Value"))]
+        step: Box<Step>,
+    },
+    /// Replaces the edit that has the id of `step`; same form as `add_edit`.
+    UpdateEdit {
+        id: LayerId,
+        #[cfg_attr(feature = "schema", schemars(with = "serde_json::Value"))]
+        step: Box<Step>,
+    },
+    /// Removes the edit with id `step` from a picture layer.
+    RemoveEdit {
+        id: LayerId,
+        step: u64,
     },
     Rename {
         id: LayerId,
@@ -107,6 +195,7 @@ pub enum Command {
         id: LayerId,
         to: usize,
     },
+    #[serde(skip)]
     Paste {
         clip: Box<Clip>,
         offset: f32,
@@ -149,6 +238,65 @@ pub enum Command {
     SetBackground {
         color: Rgba,
     },
+    /// A ruler guide at `at` pixels of the target format. In `Scope::All`
+    /// every format shows it.
+    AddGuide {
+        vertical: bool,
+        at: f32,
+    },
+    /// Moves a guide to `at` pixels of the target format. A guide that every
+    /// format shows moves in all of them.
+    MoveGuide {
+        id: GuideId,
+        at: f32,
+    },
+    RemoveGuide {
+        id: GuideId,
+    },
+    /// Removes every guide from every format.
+    ClearGuides,
+    /// The layout grid of the document, or none.
+    SetGrid {
+        grid: Option<Grid>,
+    },
+    /// Groups the layers, and any group they cover completely. Returns the new
+    /// group. Grouping is shared by all formats.
+    Group {
+        ids: Vec<LayerId>,
+    },
+    /// Takes apart the groups whose layers are all listed.
+    Ungroup {
+        ids: Vec<LayerId>,
+    },
+    RenameGroup {
+        id: GroupId,
+        name: String,
+    },
+    /// Moves a layer into a group, or out of all groups.
+    SetLayerGroup {
+        id: LayerId,
+        #[serde(default)]
+        group: Option<GroupId>,
+    },
+    /// Moves a whole group to a position in the stack, counted from the bottom
+    /// among the layers outside it.
+    MoveGroup {
+        id: GroupId,
+        to: usize,
+    },
+    /// Resizes several layers as one by the two factors. `anchor` stays put,
+    /// as fractions of the box around them: [0, 0] top left, [0.5, 0.5] centre.
+    Scale {
+        ids: Vec<LayerId>,
+        anchor: (f32, f32),
+        factor: (f32, f32),
+    },
+}
+
+/// The JSON schema of every command an AI client can send.
+#[cfg(feature = "schema")]
+pub fn schema() -> serde_json::Value {
+    schemars::schema_for!(Command).to_value()
 }
 
 /// Adds a layer drawn in the target format. In `Scope::Format` it is hidden
@@ -186,6 +334,11 @@ impl Command {
             doc.layer(id)
                 .map(|_| ())
                 .ok_or(format!("There is no layer {id}."))
+        };
+        let image = |doc: &Document, id: LayerId| match doc.layer(id) {
+            Some(l) if l.kind == LayerKind::Image => Ok(()),
+            Some(_) => Err("Only images can be edited this way.".to_string()),
+            None => Err(format!("There is no layer {id}.")),
         };
         let need_format = |doc: &Document, id: FormatId| {
             doc.format(id)
@@ -230,6 +383,7 @@ impl Command {
                     return Err("Only image layers hold a picture.".into());
                 }
                 let asset = doc.add_asset(Asset::clone(asset));
+                doc.reset_framing(*id, format, scope);
                 doc.set_prop(*id, format, scope, Value::Asset(Some(asset)));
                 Vec::new()
             }
@@ -267,6 +421,27 @@ impl Command {
                 }
                 Vec::new()
             }
+            Command::Align {
+                ids,
+                horizontal,
+                vertical,
+                to,
+                margin,
+                together,
+            } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                let how = Alignment {
+                    horizontal: *horizontal,
+                    vertical: *vertical,
+                    to: *to,
+                    margin: *margin,
+                    together: *together,
+                };
+                doc.align(ids, format, scope, how)?;
+                Vec::new()
+            }
             Command::SetOutline { id, path } => {
                 need(doc, *id)?;
                 if doc.layer(*id).is_some_and(|l| l.kind != LayerKind::Path) {
@@ -288,9 +463,45 @@ impl Command {
                 need(doc, *id)?;
                 vec![doc.reshape(*id, format, scope, op)?]
             }
+            Command::Knife { ids, blade } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                if !blade.is_finite() || blade.bounds().is_none() {
+                    return Err("The cut is empty or not a valid line.".into());
+                }
+                doc.knife(ids, blade, format, scope)?
+            }
+            Command::Blend { from, to, steps } => {
+                need(doc, *from)?;
+                need(doc, *to)?;
+                doc.blend(*from, *to, *steps, format, scope)?
+            }
+            Command::SetClipped { ids, clipped } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                doc.set_clipped(ids, *clipped)?;
+                Vec::new()
+            }
+            Command::TextOnPath { text, path } => {
+                need(doc, *text)?;
+                need(doc, *path)?;
+                doc.text_on_path(*text, *path)?;
+                Vec::new()
+            }
+            Command::ReleaseTextPath { id } => {
+                need(doc, *id)?;
+                doc.release_text_path(*id);
+                Vec::new()
+            }
             Command::ConvertToPath { id } => {
                 need(doc, *id)?;
-                doc.convert_to_path(*id)?;
+                if doc.layer(*id).is_some_and(|l| l.kind == LayerKind::Text) {
+                    crate::adapt::with_text(|text| doc.create_outlines(*id, text))?;
+                } else {
+                    doc.convert_to_path(*id)?;
+                }
                 Vec::new()
             }
             Command::SetRotation { id, degrees } => {
@@ -307,6 +518,24 @@ impl Command {
                     return Err("The scale factor must be above zero.".into());
                 }
                 doc.scale_lengths(*id, format, scope, *factor);
+                Vec::new()
+            }
+            Command::AddEdit { id, step } => {
+                image(doc, *id)?;
+                doc.add_edit(*id, format, scope, (**step).clone())
+                    .into_iter()
+                    .collect()
+            }
+            Command::UpdateEdit { id, step } => {
+                image(doc, *id)?;
+                if !doc.update_edit(*id, format, scope, (**step).clone()) {
+                    return Err(format!("There is no edit {}.", step.id));
+                }
+                Vec::new()
+            }
+            Command::RemoveEdit { id, step } => {
+                image(doc, *id)?;
+                doc.remove_edit(*id, format, scope, *step);
                 Vec::new()
             }
             Command::Rename { id, name } => {
@@ -401,7 +630,99 @@ impl Command {
                 }
                 Vec::new()
             }
+            Command::AddGuide { vertical, at } => {
+                if !at.is_finite() {
+                    return Err("The position is not a valid number.".into());
+                }
+                doc.add_guide(format, scope, *vertical, *at)
+                    .into_iter()
+                    .collect()
+            }
+            Command::MoveGuide { id, at } => {
+                if !at.is_finite() {
+                    return Err("The position is not a valid number.".into());
+                }
+                if !doc.guides_in(format).any(|g| g.id == *id) {
+                    return Err(format!("There is no guide {id} in this format."));
+                }
+                doc.move_guide(*id, format, *at);
+                Vec::new()
+            }
+            Command::RemoveGuide { id } => {
+                if doc.guide(*id).is_none() {
+                    return Err(format!("There is no guide {id}."));
+                }
+                doc.remove_guide(*id);
+                Vec::new()
+            }
+            Command::ClearGuides => {
+                doc.guides.clear();
+                Vec::new()
+            }
+            Command::SetGrid { grid } => {
+                if let Some(g) = grid
+                    && !(g.gutter.is_finite() && g.margin.is_finite())
+                {
+                    return Err("The grid has a value that is not a number.".into());
+                }
+                doc.grid = *grid;
+                Vec::new()
+            }
+            Command::Group { ids } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                vec![doc.group_layers(ids)?]
+            }
+            Command::Ungroup { ids } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                doc.ungroup_layers(ids)?;
+                Vec::new()
+            }
+            Command::RenameGroup { id, name } => {
+                let group = doc.groups.iter_mut().find(|g| g.id == *id);
+                group.ok_or(format!("There is no group {id}."))?.name = name.clone();
+                Vec::new()
+            }
+            Command::SetLayerGroup { id, group } => {
+                need(doc, *id)?;
+                if let Some(group) = group
+                    && doc.group(*group).is_none()
+                {
+                    return Err(format!("There is no group {group}."));
+                }
+                if let Some(layer) = doc.layer_mut(*id) {
+                    layer.group = *group;
+                }
+                Vec::new()
+            }
+            Command::MoveGroup { id, to } => {
+                if doc.group(*id).is_none() {
+                    return Err(format!("There is no group {id}."));
+                }
+                doc.move_group(*id, *to);
+                Vec::new()
+            }
+            Command::Scale {
+                ids,
+                anchor,
+                factor,
+            } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                let numbers = [anchor.0, anchor.1, factor.0, factor.1];
+                if numbers.iter().any(|v| !v.is_finite()) || factor.0 <= 0.0 || factor.1 <= 0.0 {
+                    return Err("The scale factors must be above zero.".into());
+                }
+                doc.scale_layers(ids, format, scope, *anchor, *factor);
+                Vec::new()
+            }
         };
+        // Whatever changed the stack, groups stay whole.
+        doc.tidy_groups();
         Ok(created)
     }
 }
@@ -441,6 +762,20 @@ mod tests {
     }
 
     #[test]
+    fn the_edit_examples_given_to_ai_clients_work() {
+        for step in [
+            r#"{"op": "adjust", "type": "exposure", "exposure": 0.5}"#,
+            r#"{"op": "adjust", "type": "hue_saturation", "saturation": -30}"#,
+            r#"{"op": "adjust", "type": "black_and_white"}"#,
+            r#"{"op": "filter", "type": "gaussian_blur", "radius": 8}"#,
+        ] {
+            let command = format!(r#"{{"command": "add_edit", "id": 1, "step": {step}}}"#);
+            let parsed: Result<Command, _> = serde_json::from_str(&command);
+            assert!(parsed.is_ok(), "{step}: {parsed:?}");
+        }
+    }
+
+    #[test]
     fn pictures_are_added_and_swapped_by_commands() {
         let mut doc = Document::new_social();
         let target = Target {
@@ -465,6 +800,15 @@ mod tests {
             doc.asset(asset).unwrap().name.clone()
         };
         assert_eq!(shown(&doc), "a.png");
+        let story = Target {
+            format: doc.formats[1].id,
+            scope: Scope::Format,
+        };
+        let set = |doc: &mut Document, at: Target, value: Value| {
+            Command::Set { id, value }.apply(doc, at).unwrap();
+        };
+        set(&mut doc, target, Value::Focus([0.1, 0.2]));
+        set(&mut doc, story, Value::Focus([0.9, 0.9]));
         Command::ReplaceImage {
             id,
             asset: pixel("b.png"),
@@ -472,6 +816,10 @@ mod tests {
         .apply(&mut doc, target)
         .unwrap();
         assert_eq!(shown(&doc), "b.png");
+        // The position was chosen for the old picture, in every format.
+        let layer = doc.layer(id).unwrap();
+        assert_eq!(layer.props(target.format).focus, [0.5, 0.5]);
+        assert_eq!(layer.props(story.format).focus, [0.5, 0.5]);
     }
 
     #[test]

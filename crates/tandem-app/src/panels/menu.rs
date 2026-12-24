@@ -7,6 +7,7 @@ use tandem_core::vector_tools::boolean::BooleanOp;
 
 use crate::canvas::Canvas;
 use crate::editor::Editor;
+use crate::image_edits::ImageOp;
 use crate::theme;
 
 use super::*;
@@ -53,7 +54,13 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                 act(ui, "Save", "Ctrl+S", true, Action::Save);
                 act(ui, "Save as…", "Ctrl+Shift+S", true, Action::SaveAs);
                 ui.separator();
-                act(ui, "Place image…", "Ctrl+Shift+K", true, Action::PlaceImage);
+                act(
+                    ui,
+                    "Place image or design…",
+                    "Ctrl+Shift+K",
+                    true,
+                    Action::PlaceImage,
+                );
                 act(
                     ui,
                     "Export all formats…",
@@ -92,7 +99,41 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                 ui.separator();
                 act(ui, "Hide or show", "Ctrl+Shift+H", selected, Action::Hide);
                 act(ui, "Lock or unlock", "Ctrl+Shift+L", selected, Action::Lock);
-                act(ui, "Convert to path", "", selected, Action::ConvertToPath);
+                ui.separator();
+                act(ui, "Group", "Ctrl+G", selected, Action::Group);
+                let grouped = !editor.doc.whole_groups(&editor.selection).is_empty();
+                act(ui, "Ungroup", "Ctrl+Shift+G", grouped, Action::Ungroup);
+                ui.separator();
+                let pair = editor.text_and_path().is_some();
+                act(ui, "Put text on path", "", pair, Action::TextOnPath);
+                act(
+                    ui,
+                    "Release text from path",
+                    "",
+                    selected,
+                    Action::ReleaseTextPath,
+                );
+                act(
+                    ui,
+                    "Make clipping mask",
+                    "Ctrl+7",
+                    selected,
+                    Action::ClipMask,
+                );
+                act(
+                    ui,
+                    "Release clipping mask",
+                    "Ctrl+Alt+7",
+                    selected,
+                    Action::ReleaseMask,
+                );
+                // Designers know the text version of this by its own name.
+                let label = if editor.has_text_selected() {
+                    "Create outlines"
+                } else {
+                    "Convert to path"
+                };
+                act(ui, label, "Ctrl+Shift+O", selected, Action::ConvertToPath);
                 let combine = editor.can_combine();
                 ui.menu_button("Pathfinder", |ui| {
                     for (label, op) in [
@@ -104,6 +145,8 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                         act(ui, label, "", combine, Action::Combine(op));
                     }
                 });
+                let blend = editor.blend_ends().is_some();
+                act(ui, "Blend", "", blend, Action::Blend);
                 ui.menu_button("Path", |ui| {
                     let offset = editor.offset;
                     for (label, op) in [
@@ -153,6 +196,28 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                 act(ui, "Reset to shared", "", selected, Action::ResetToShared);
                 act(ui, "Apply to all formats", "", selected, Action::ApplyToAll);
             });
+            ui.menu_button("Image", |ui| {
+                let on = !editor.selected_images().is_empty();
+                for (label, op) in [
+                    ("Rotate 90° left", ImageOp::RotateLeft),
+                    ("Rotate 90° right", ImageOp::RotateRight),
+                    ("Flip horizontally", ImageOp::FlipHorizontal),
+                    ("Flip vertically", ImageOp::FlipVertical),
+                    ("Reset crop", ImageOp::ResetCrop),
+                ] {
+                    act(ui, label, "", on, Action::Image(op));
+                }
+                ui.separator();
+                for (label, op) in [
+                    ("Auto tone", ImageOp::AutoTone),
+                    ("Auto contrast", ImageOp::AutoContrast),
+                    ("Black & White", ImageOp::BlackAndWhite),
+                    ("Invert", ImageOp::Invert),
+                    ("Remove all adjustments", ImageOp::ResetAdjustments),
+                ] {
+                    act(ui, label, "", on, Action::Image(op));
+                }
+            });
             ui.menu_button("View", |ui| {
                 act(ui, "Zoom in", "Ctrl+=", true, Action::ZoomIn);
                 act(ui, "Zoom out", "Ctrl+-", true, Action::ZoomOut);
@@ -178,6 +243,21 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                     "Turn snapping on"
                 };
                 act(ui, snap, "", true, Action::ToggleSnapping);
+                ui.separator();
+                let pick = |on: bool, hide, show| if on { hide } else { show };
+                let rulers = pick(canvas.show_rulers, "Hide rulers", "Show rulers");
+                act(ui, rulers, "Ctrl+R", true, Action::ToggleRulers);
+                let guides = pick(canvas.show_guides, "Hide guides", "Show guides");
+                act(ui, guides, "Ctrl+;", true, Action::ToggleGuides);
+                let lock = pick(canvas.lock_guides, "Unlock guides", "Lock guides");
+                act(ui, lock, "", true, Action::LockGuides);
+                let any = !editor.doc.guides.is_empty();
+                act(ui, "Clear guides", "", any, Action::ClearGuides);
+                let gridded = canvas.show_grid && editor.doc.grid.is_some();
+                let grid = pick(gridded, "Hide grid", "Show grid");
+                act(ui, grid, "Ctrl+'", true, Action::ToggleGrid);
+                act(ui, "Layout grid...", "", true, Action::GridSettings);
+                ui.separator();
                 act(ui, "Show or hide panels", "Tab", true, Action::TogglePanels);
                 act(ui, "AI assistant", "", true, Action::Assistant);
             });

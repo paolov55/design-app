@@ -548,7 +548,11 @@ fn renderer_tells_non_finite_values_and_sizes_apart() {
     let photo = Arc::new(gradient(16, 16));
     let mut renderer = Renderer::default();
     let with = |opacity: f32| EditStack {
-        steps: vec![Step::from(Adjustment::Invert).blended(BlendMode::Normal, opacity)],
+        steps: vec![
+            Step::from(Adjustment::Invert)
+                .blended(BlendMode::Normal, opacity)
+                .into(),
+        ],
     };
     // Both would be `null` in JSON, but one means "fully on" and the other "off".
     let on = renderer.render(1, &photo, &with(f32::INFINITY), 1.0);

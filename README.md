@@ -25,8 +25,22 @@ Every format shows the same layers. The switch at the top left (or **Q**) sets t
 Tools and shortcuts follow common design software: V move, T text, R rectangle,
 O ellipse, H or Space pan, Z zoom, Ctrl (Cmd on macOS) + Z, C, V, D, Alt+drag to copy.
 
+Moving a layer snaps to edges, centres and equal gaps; hold Alt over another layer to
+measure to it. Rulers (Ctrl+R) give draggable guides: one pulled out in "All formats"
+keeps its distance to the same edge in every format. **View > Layout grid** adds columns
+and rows that scale with each format.
+
+Ctrl+G groups layers. A click takes the whole group, a double-click (or Enter) goes into
+it and Ctrl+click reaches a layer directly. Grouping is the same in every format.
+
 Unsaved work is copied aside every few seconds. If the app stops without closing,
 it offers that copy at the next start. Your own file is only written when you save.
+
+## Pictures
+
+Select an image to crop it (**C**), rotate, flip, straighten and adjust its colours, from the
+panel on the right or the Image menu. The picture itself is never changed. Every format crops
+the same picture to its own shape; **Position** chooses which part stays in view.
 
 ## AI assistant
 
@@ -35,6 +49,9 @@ it offers that copy at the next start. Your own file is only written when you sa
 * Prompts typed there use your own Anthropic API key, kept in the system's password store.
 * **Allow AI connections** lets an assistant on the same computer, such as Claude, edit
   the open design over MCP. It is off each time Tandem starts.
+
+Under **Pictures and export** the person adds pictures the AI may place and chooses a folder
+it may export to. It cannot open or write any other file.
 
 Each change made by the AI is one undo step.
 
@@ -52,6 +69,7 @@ Each change made by the AI is one undo step.
 | `crates/design-export` | PNG, JPG, WebP, PDF and SVG export of every format at once |
 | `crates/raster-tools` | Photo editing: framing, adjustments, filters, masks, retouching, layer effects |
 | `crates/design-import` | Reads SVG, PSD and image files made in other software |
+| `crates/tandem-import` | Turns those files into Tandem designs, with artboards as formats |
 | `crates/ai-bridge` | AI access: local MCP server and in-app prompt (see its README) |
 | `assets/fonts` | Bundled fonts (Inter, Poppins, Anton, DM Serif Display; SIL Open Font License) |
 

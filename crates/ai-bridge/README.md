@@ -1,29 +1,26 @@
 # ai-bridge
 
-Lets an AI edit the open Tandem design in two ways, with the same five tools
-(`get_design`, `render_design`, `edit_design`, `undo_ai_edit`, `redo_ai_edit`):
+Lets an AI edit the open Tandem design in two ways, with the same tools
+(`get_design`, `render_design`, `edit_design`, `undo_ai_edit`, `redo_ai_edit`,
+`list_app_commands`, `get_layer`, `view_picture`, `export_design`, `list_templates`,
+`start_from_template`):
 
 1. **MCP server** on 127.0.0.1, for assistants such as Claude Code (HTTP) or Claude Desktop (stdio).
 2. **Prompt box** in the app, using the person's own API key (official `anthropic` Rust SDK).
 
-## Wiring it into the app
+## How the app's features reach the AI
 
-Add `ai-bridge = { path = "../ai-bridge" }` to `tandem-app`, then:
+The app side is `tandem-app/src/ai/`, which implements `DesignHost`.
 
-1. **Implement `ai_bridge::DesignHost`** over tandem-core: `snapshot`, `render` (your PNG export
-   at a smaller size), `apply`, `undo`, `redo`.
-2. **At startup**, before any window: if `argv[1] == "mcp-stdio"`, return
-   `ai_bridge::service::run_stdio(&args[2..])`.
-3. **Create** `AiService::new(move || ctx.request_repaint())`.
-4. **Every frame**, in `eframe::App::logic` (it also runs while the window is hidden):
-   `service.pump(&mut my_host)`, then handle `service.poll()`.
-5. **UI**:
-   - A switch "Allow AI connections", off by default: `allow_connections(DEFAULT_PORT)` returns
-     the text to copy into Claude Code or Claude Desktop; `stop_connections()`, `reset_token()`.
-   - A prompt box: `send_prompt(text, &PromptSettings::default())`, `cancel_prompt()`,
-     `is_busy()`, progress from `poll()`.
-   - Settings: API key field (`set_api_key`, `has_api_key`), model (`agent::MODELS`).
-   - `new_conversation()` when another document is opened.
+`edit_design` has plain operations for everyday edits, and an `app` operation that takes any
+`tandem_core::Command` as JSON. `list_app_commands` returns their JSON schema, generated from
+the enum and its doc comments, so **a new command needs no work here**: its parameter types
+only have to derive `Serialize`, `Deserialize` and, under the `schema` feature, `JsonSchema`.
+Commands that carry files or clipboard contents are marked `#[serde(skip)]`.
+
+Limits on the result (locked layers, value ranges, size of shapes) are in
+`tandem-app/src/ai/guard.rs`. They look at the document, not at the commands, so they also
+hold for commands added later.
 
 ### Rules for `DesignHost`
 
@@ -32,9 +29,8 @@ Add `ai-bridge = { path = "../ai-bridge" }` to `tandem-app`, then:
 - `snapshot().undo_label` / `redo_label` must carry those labels: the AI may only undo its own.
 - `Scope::All` follows interface spec 3.2 and 3.3: placements and overrides made for one format
   are kept. Put a note such as "Story kept its own position." in `ApplyReport::notes`.
-- `src/stub.rs` is a small working implementation to copy from.
-- `get_design` returns `Snapshot` (see `src/model.rs`). Report layer types that have no editing
-  commands yet as `LayerKind::Other`.
+- The methods after `redo` are optional. `src/stub.rs` is a small working implementation of
+  the required ones.
 
 ## Security
 
@@ -42,7 +38,9 @@ Add `ai-bridge = { path = "../ai-bridge" }` to `tandem-app`, then:
 - Every request needs a random 256-bit token; requests with an `Origin` header (web pages) or a
   foreign `Host` are refused.
 - API key and token live in Keychain (macOS) or Credential Manager (Windows).
-- No tool reads or writes files. Locked layers cannot be changed. Every edit is undoable.
+- The AI never names files. It can place only pictures already in the design or added by the
+  person, and `export_design` writes only into a new folder inside the one the person chose.
+- Locked layers cannot be changed. Every edit is undoable.
 
 ## Model choices
 
@@ -58,7 +56,6 @@ The model API is mocked; no key or network is needed. To try it with a real assi
 
 ## Not done yet
 
-- Adding or replacing images, rotation, groups, vector paths, masks and effects: waits for
-  those in the document model (`tandem-core`).
+- Photo adjustments, groups and guides: the app has no commands for them yet.
 - Tried with Claude Code 2.1.357 (HTTP and stdio connect). Not yet tried with Claude Desktop,
   a real API key, or on a real Windows or macOS machine.

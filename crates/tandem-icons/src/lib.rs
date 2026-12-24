@@ -72,6 +72,7 @@ icons! {
     Image => "image",
     Info => "info",
     Italic => "italic",
+    Knife => "knife",
     Line => "line",
     LineHeight => "line-height",
     Lock => "lock",

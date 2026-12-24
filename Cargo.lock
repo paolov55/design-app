@@ -4851,10 +4851,16 @@ name = "tandem-app"
 version = "0.1.0"
 dependencies = [
  "ai-bridge",
+ "design-export",
  "eframe",
+ "png",
  "rfd",
+ "schemars",
+ "serde",
+ "serde_json",
  "tandem-core",
  "tandem-icons",
+ "tandem-import",
  "tandem-macos-open",
  "tandem-templates",
  "tiny-skia 0.12.0",
@@ -4869,6 +4875,8 @@ dependencies = [
  "cosmic-text",
  "image",
  "layout-adapt",
+ "raster-tools",
+ "schemars",
  "serde",
  "serde_json",
  "tiny-skia 0.12.0",
@@ -4880,6 +4888,15 @@ name = "tandem-icons"
 version = "0.1.0"
 dependencies = [
  "resvg",
+]
+
+[[package]]
+name = "tandem-import"
+version = "0.1.0"
+dependencies = [
+ "design-import",
+ "tandem-core",
+ "tiny-skia 0.12.0",
 ]
 
 [[package]]
@@ -5429,6 +5446,7 @@ version = "0.1.0"
 dependencies = [
  "kurbo",
  "linesweeper",
+ "schemars",
  "serde",
  "serde_json",
  "tiny-skia 0.12.0",

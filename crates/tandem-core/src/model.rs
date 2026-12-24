@@ -8,11 +8,14 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use raster_tools::{EditStack, Step};
 use serde::{Deserialize, Serialize};
 
 use crate::adapt::{Laid, adapt, layout, unit};
 use crate::asset::{Asset, AssetRef};
 use crate::geom::{Rect, wrap_degrees};
+use crate::groups::{Group, GroupId};
+use crate::guides::{Grid, Guide};
 use crate::props::{FillStyle, Overrides, Prop, Props, Rgba, Value};
 
 pub type FormatId = u64;
@@ -43,6 +46,7 @@ impl Format {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum LayerKind {
     Rect,
     Ellipse,
@@ -90,6 +94,13 @@ pub struct Layer {
     pub kind: LayerKind,
     #[serde(default)]
     pub locked: bool,
+    /// Shows only where the first unclipped layer below it has pixels. Shared
+    /// by all formats, like the stacking order.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clipped: bool,
+    /// The innermost group the layer is in; see `groups`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<GroupId>,
     pub shared: Props,
     /// The format that new formats adapt this layer from.
     pub home: FormatId,
@@ -119,6 +130,8 @@ pub struct Clip {
     pub layers: Vec<Layer>,
     pub assets: Vec<AssetRef>,
     pub formats: Vec<Format>,
+    /// The groups the layers are in, and whether all of each was copied.
+    pub groups: Vec<(Group, bool)>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -127,8 +140,14 @@ pub struct Document {
     pub background: Rgba,
     /// Bottom to top, shared by every format.
     pub layers: Vec<Layer>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::asset::decode_all")]
     pub assets: Vec<AssetRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<Group>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guides: Vec<Guide>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<Grid>,
     next_id: u64,
 }
 
@@ -139,6 +158,9 @@ impl Default for Document {
             background: [255, 255, 255, 255],
             layers: Vec::new(),
             assets: Vec::new(),
+            groups: Vec::new(),
+            guides: Vec::new(),
+            grid: None,
             next_id: 1,
         }
     }
@@ -157,6 +179,11 @@ impl Document {
         let id = self.next_id;
         self.next_id += 1;
         id
+    }
+
+    /// An id that nothing else in this document uses.
+    pub fn new_id(&mut self) -> u64 {
+        self.take_id()
     }
 
     pub fn format(&self, id: FormatId) -> Option<&Format> {
@@ -265,6 +292,7 @@ impl Document {
             return;
         }
         self.formats.retain(|f| f.id != id);
+        self.guides.retain(|g| g.format != Some(id));
         let fallback = self.formats[0].id;
         for layer in &mut self.layers {
             layer.placements.remove(&id);
@@ -440,6 +468,8 @@ impl Document {
             name: format!("{} {number}", kind.label()),
             kind,
             locked: false,
+            clipped: false,
+            group: None,
             shared: props,
             home,
             placements,
@@ -462,10 +492,12 @@ impl Document {
             .iter()
             .map(|a| (a.0.id, self.adopt_asset(&a.0)))
             .collect();
+        let groups = self.adopt_groups(&clip.groups);
         let mut ids = Vec::new();
         for source in &clip.layers {
             let mut layer = source.clone();
             layer.id = self.take_id();
+            layer.group = layer.group.and_then(|g| groups.get(&g).copied().flatten());
             let remap = |a: &mut Option<u64>| {
                 if let Some(id) = a {
                     *id = assets.get(id).copied().unwrap_or(*id);
@@ -542,10 +574,24 @@ impl Document {
             .filter(|a| used(a.0.id))
             .cloned()
             .collect();
+        let chains: Vec<GroupId> = layers
+            .iter()
+            .flat_map(|l| self.group_chain(l.group))
+            .collect();
+        let groups = self
+            .groups
+            .iter()
+            .filter(|g| chains.contains(&g.id))
+            .map(|g| {
+                let whole = self.group_members(g.id).iter().all(|m| ids.contains(m));
+                (g.clone(), whole)
+            })
+            .collect();
         Clip {
             layers,
             assets,
             formats: self.formats.clone(),
+            groups,
         }
     }
 
@@ -572,6 +618,7 @@ impl Document {
                 layer.placements.insert(new, p);
             }
         }
+        self.copy_guides(id, new);
         Some(new)
     }
 
@@ -625,25 +672,9 @@ impl Document {
     }
 
     pub fn remove_layers(&mut self, ids: &[LayerId]) {
+        // Content left without its mask shows again rather than take a new one.
+        self.release_masked_by(ids);
         self.layers.retain(|l| !ids.contains(&l.id));
-    }
-
-    /// Moves the given layers one step, or all the way, up or down the stack.
-    pub fn reorder(&mut self, ids: &[LayerId], up: bool, all_the_way: bool) {
-        let selected = |l: &Layer| ids.contains(&l.id);
-        if all_the_way {
-            // Stable sort keeps the relative order inside each group.
-            self.layers.sort_by_key(|l| selected(l) == up);
-            return;
-        }
-        let n = self.layers.len();
-        for step in 1..n {
-            let i = if up { n - 1 - step } else { step };
-            let j = if up { i + 1 } else { i - 1 };
-            if selected(&self.layers[i]) && !selected(&self.layers[j]) {
-                self.layers.swap(i, j);
-            }
-        }
     }
 
     /// Moves a layer to a given position in the stack.
@@ -677,6 +708,133 @@ impl Document {
             Scope::Format => {
                 if let Some(p) = layer.placements.get_mut(&format) {
                     p.overrides.set(value);
+                }
+            }
+        }
+    }
+
+    /// Forgets the crop and position chosen for a picture that is being replaced.
+    /// Adjustments stay, and so does a format that shows a picture of its own.
+    pub(crate) fn reset_framing(&mut self, id: LayerId, format: FormatId, scope: Scope) {
+        let Some(layer) = self.layer_mut(id) else {
+            return;
+        };
+        let plain = Props::default();
+        match scope {
+            Scope::All => {
+                layer.shared.framing = plain.framing;
+                layer.shared.focus = plain.focus;
+                for (at, p) in &mut layer.placements {
+                    if *at == format || p.overrides.asset.is_none() {
+                        p.overrides.framing = None;
+                        p.overrides.focus = None;
+                    }
+                }
+            }
+            Scope::Format => {
+                if let Some(p) = layer.placements.get_mut(&format) {
+                    p.overrides.framing = Some(plain.framing);
+                    p.overrides.focus = Some(plain.focus);
+                }
+            }
+        }
+    }
+
+    /// Adds an image edit on top and returns its id. In `Scope::All` it also goes on
+    /// top of every format's own edits, so those keep what is only theirs.
+    pub fn add_edit(
+        &mut self,
+        id: LayerId,
+        format: FormatId,
+        scope: Scope,
+        mut step: Step,
+    ) -> Option<u64> {
+        // Pasted layers can carry ids from another document.
+        loop {
+            step.id = self.take_id();
+            let layer = self.layer(id)?;
+            let used = |stack: &EditStack| stack.steps.iter().any(|s| s.id == step.id);
+            let taken = used(&layer.shared.edits)
+                || layer
+                    .placements
+                    .values()
+                    .any(|p| p.overrides.edits.as_ref().is_some_and(used));
+            if !taken {
+                break;
+            }
+        }
+        let new = step.id;
+        let step = Arc::new(step);
+        self.edit_stacks(id, format, scope, |stack, _| stack.steps.push(step.clone()));
+        Some(new)
+    }
+
+    /// Replaces the edit with the id of `step`. In `Scope::All`, another format that
+    /// had changed this very edit for itself keeps its version.
+    pub fn update_edit(&mut self, id: LayerId, format: FormatId, scope: Scope, step: Step) -> bool {
+        let Some(layer) = self.layer(id) else {
+            return false;
+        };
+        let find = |stack: &EditStack| stack.steps.iter().find(|s| s.id == step.id).cloned();
+        let seen = layer
+            .placements
+            .get(&format)
+            .and_then(|p| p.overrides.edits.as_ref())
+            .unwrap_or(&layer.shared.edits);
+        if find(seen).is_none() {
+            return false;
+        }
+        let before = find(&layer.shared.edits);
+        let step = Arc::new(step);
+        self.edit_stacks(id, format, scope, |stack, looked_at| {
+            for s in &mut stack.steps {
+                if s.id == step.id && (looked_at || before.as_ref() == Some(&*s)) {
+                    *s = step.clone();
+                }
+            }
+        });
+        true
+    }
+
+    /// Removes an edit: everywhere in `Scope::All`, else from this format only.
+    pub fn remove_edit(&mut self, id: LayerId, format: FormatId, scope: Scope, step: u64) {
+        self.edit_stacks(id, format, scope, |stack, _| {
+            stack.steps.retain(|s| s.id != step)
+        });
+    }
+
+    /// Runs `change` on the stacks an edit reaches; the flag is true for the one
+    /// that is being looked at.
+    fn edit_stacks(
+        &mut self,
+        id: LayerId,
+        format: FormatId,
+        scope: Scope,
+        mut change: impl FnMut(&mut EditStack, bool),
+    ) {
+        let Some(layer) = self.layer_mut(id) else {
+            return;
+        };
+        match scope {
+            Scope::All => {
+                let own = layer
+                    .placements
+                    .get(&format)
+                    .is_some_and(|p| p.overrides.edits.is_some());
+                change(&mut layer.shared.edits, !own);
+                for (other, p) in layer.placements.iter_mut() {
+                    if let Some(stack) = &mut p.overrides.edits {
+                        change(stack, *other == format);
+                    }
+                }
+            }
+            Scope::Format => {
+                if let Some(p) = layer.placements.get_mut(&format) {
+                    let shared = &layer.shared.edits;
+                    change(
+                        p.overrides.edits.get_or_insert_with(|| shared.clone()),
+                        true,
+                    );
                 }
             }
         }
@@ -1079,6 +1237,51 @@ mod tests {
         let ids = other.paste(&clip, 0.0);
         assert_eq!(ids.len(), 1);
         assert!(other.layer(ids[0]).unwrap().placements.contains_key(&only));
+    }
+
+    #[test]
+    fn image_edits_follow_the_scope() {
+        use raster_tools::Adjustment;
+        let (mut doc, feed, story, _) = setup();
+        let photo = doc.add_layer(LayerKind::Image, feed, Rect::default(), Props::default());
+        let steps = |d: &Document, f| {
+            d.layer(photo)
+                .unwrap()
+                .props(f)
+                .edits
+                .steps
+                .iter()
+                .map(|s| (s.id, s.opacity))
+                .collect::<Vec<_>>()
+        };
+        let invert = || Step::from(Adjustment::Invert);
+        let a = doc.add_edit(photo, feed, Scope::All, invert()).unwrap();
+        let b = doc.add_edit(photo, story, Scope::Format, invert()).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(steps(&doc, feed), vec![(a, 1.0)]);
+        assert_eq!(steps(&doc, story), vec![(a, 1.0), (b, 1.0)]);
+
+        // A shared edit added later reaches the format that has its own list.
+        let c = doc.add_edit(photo, feed, Scope::All, invert()).unwrap();
+        assert_eq!(steps(&doc, story), vec![(a, 1.0), (b, 1.0), (c, 1.0)]);
+
+        // Changing a shared edit leaves a format's own version of it alone.
+        let faded = |id, opacity| Step {
+            id,
+            opacity,
+            ..invert()
+        };
+        assert!(doc.update_edit(photo, story, Scope::Format, faded(a, 0.2)));
+        assert!(doc.update_edit(photo, feed, Scope::All, faded(a, 0.7)));
+        assert_eq!(steps(&doc, feed)[0], (a, 0.7));
+        assert_eq!(steps(&doc, story)[0], (a, 0.2));
+        assert!(!doc.update_edit(photo, feed, Scope::All, faded(b, 0.5)));
+
+        doc.remove_edit(photo, feed, Scope::All, a);
+        assert_eq!(steps(&doc, feed), vec![(c, 1.0)]);
+        assert_eq!(steps(&doc, story), vec![(b, 1.0), (c, 1.0)]);
+        doc.reset_prop(photo, story, Prop::Edits);
+        assert_eq!(steps(&doc, story), steps(&doc, feed));
     }
 
     #[test]

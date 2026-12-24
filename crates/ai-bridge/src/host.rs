@@ -50,6 +50,61 @@ pub trait DesignHost {
 
     fn undo(&mut self) -> Result<(), HostError>;
     fn redo(&mut self) -> Result<(), HostError>;
+
+    // The rest is optional: a host offers what its app can do.
+
+    /// The JSON schema of the commands accepted by `EditCommand::App`.
+    fn app_commands(&mut self) -> Option<serde_json::Value> {
+        None
+    }
+
+    /// Everything about one layer that the snapshot leaves out.
+    fn layer_details(&mut self, _layer: LayerId) -> Result<serde_json::Value, HostError> {
+        Err(unavailable())
+    }
+
+    /// Draws one of the snapshot's pictures as PNG.
+    fn picture(&mut self, _picture: u64, _max_side: u32) -> Result<Rendered, HostError> {
+        Err(unavailable())
+    }
+
+    /// Writes the formats (all of them if none are named) to the folder the person
+    /// chose for the AI.
+    /// `settings` are the app's own export settings; none means its usual ones.
+    fn export(
+        &mut self,
+        _formats: &[FormatId],
+        _settings: Option<&serde_json::Value>,
+    ) -> Result<Exported, HostError> {
+        Err(unavailable())
+    }
+
+    fn templates(&mut self) -> Result<Vec<TemplateInfo>, HostError> {
+        Err(unavailable())
+    }
+
+    /// Fills an empty design from a template, as one undo step named `label`.
+    fn start_from_template(&mut self, _template: &str, _label: &str) -> Result<(), HostError> {
+        Err(unavailable())
+    }
+}
+
+fn unavailable() -> HostError {
+    HostError::Rejected("this app cannot do that".into())
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Exported {
+    pub files: Vec<String>,
+    /// Such as what a file type could not keep.
+    pub notes: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TemplateInfo {
+    pub name: String,
+    pub title: String,
+    pub about: String,
 }
 
 type Job = Box<dyn FnOnce(&mut dyn DesignHost) + Send>;

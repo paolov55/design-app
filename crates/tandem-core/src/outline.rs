@@ -66,13 +66,13 @@ fn shape_of(kind: LayerKind, rect: Rect, radius: f32) -> Path {
 }
 
 /// The outline of a rectangle or ellipse stretched over its box.
-pub(crate) fn shape_in(kind: LayerKind, rect: Rect, radius: f32) -> Path {
+pub fn shape_in(kind: LayerKind, rect: Rect, radius: f32) -> Path {
     place(&shape_of(kind, rect, radius), rect)
 }
 
 /// How far two unit paths are apart, for deciding whether a format needs its
 /// own outline.
-fn differs(a: &Path, b: &Path) -> bool {
+pub(crate) fn differs(a: &Path, b: &Path) -> bool {
     let points = |p: &Path| {
         p.subpaths
             .iter()
@@ -93,6 +93,7 @@ fn differs(a: &Path, b: &Path) -> bool {
 /// Something done to the geometry of a shape or path. Lengths are design
 /// units, so each format gets them at its own size.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum PathOp {
     /// A new shape `distance` outside the old one (inside if negative).
     Offset {
@@ -293,26 +294,13 @@ impl Document {
         self.convert_to_path(id)?;
         let target = match new_layer {
             Some(above) => {
-                let copy = self.take_id();
-                let index = self.layer_index(id).ok_or("The layer disappeared")?;
-                let mut layer = self.layers[index].clone();
-                layer.id = copy;
-                layer.name = match op {
-                    PathOp::OutlineStroke => format!("{} line", layer.name),
-                    _ => format!("{} offset", layer.name),
+                let name = match op {
+                    PathOp::OutlineStroke => " line",
+                    _ => " offset",
                 };
-                if scope == Scope::Format {
-                    // Like anything added in one format, it stays there.
-                    layer.shared.visible = false;
-                    for (f, p) in layer.placements.iter_mut() {
-                        p.overrides.clear(Prop::Visible);
-                        if *f == format {
-                            p.overrides.set(Value::Visible(true));
-                        }
-                    }
-                }
-                self.layers.insert(index + usize::from(above), layer);
-                copy
+                let index = self.layer_index(id).ok_or("The layer disappeared")?;
+                let name = format!("{}{name}", self.layers[index].name);
+                self.copy_layer(id, name, index + usize::from(above), format, scope)?
             }
             None => id,
         };
@@ -352,8 +340,35 @@ impl Document {
         Ok(target)
     }
 
+    /// Puts a copy of a layer at `index` in the stack. In "This format" the
+    /// copy shows only there, like anything added in one format.
+    pub(crate) fn copy_layer(
+        &mut self,
+        id: LayerId,
+        name: String,
+        index: usize,
+        format: FormatId,
+        scope: Scope,
+    ) -> Result<LayerId, String> {
+        let mut layer = self.layer(id).ok_or("The layer disappeared")?.clone();
+        layer.id = self.take_id();
+        layer.name = name;
+        if scope == Scope::Format {
+            layer.shared.visible = false;
+            for (f, p) in layer.placements.iter_mut() {
+                p.overrides.clear(Prop::Visible);
+                if *f == format {
+                    p.overrides.set(Value::Visible(true));
+                }
+            }
+        }
+        let copy = layer.id;
+        self.layers.insert(index.min(self.layers.len()), layer);
+        Ok(copy)
+    }
+
     /// Stores new outlines, given in the pixels of each format.
-    fn apply_shapes(
+    pub(crate) fn apply_shapes(
         &mut self,
         id: LayerId,
         format: FormatId,

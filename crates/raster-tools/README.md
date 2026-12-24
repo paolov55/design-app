@@ -55,4 +55,4 @@ Blur, median and motion blur are too slow to drag a slider at 24 MP: preview wit
 wand, color range, grow, feather, outline for marching ants), `histogram`, `auto_tone`,
 `auto_contrast`, `parse_cube`, `transform::{resize, rotate_quarter, warp_perspective}`.
 
-`cargo test` runs the checks; `cargo run --example preview -- photo.png out.png` draws a contact sheet.
+`cargo test` runs the checks; `cargo run --example raster_preview -- photo.png out.png` draws a contact sheet.

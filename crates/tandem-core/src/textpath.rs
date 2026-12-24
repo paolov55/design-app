@@ -1,0 +1,380 @@
+//! Text as geometry: running along a path, and turned into paths.
+//!
+//! A text path is stored on the text layer in its box's units, so it adapts to
+//! every format and can differ per format like any property.
+
+use tiny_skia::{Path as SkPath, PathBuilder, PathSegment, Transform};
+use vector_tools::kurbo::BezPath;
+use vector_tools::stroke::{Align as StrokeAlign, Join};
+use vector_tools::text_path::{TextAlign as RunAlign, TextPathOptions, distance_at, layout};
+use vector_tools::{Path, Point, Subpath};
+
+use crate::geom::Rect;
+use crate::model::{Document, FormatId, LayerId, LayerKind};
+use crate::outline::{differs, place, split};
+use crate::props::{LineStyle, OnPath, Prop, Props, TextAlign, Value};
+use crate::render::layer_rect;
+use crate::text::TextEngine;
+
+/// The outlines of the text laid along its path, in format pixels.
+pub(crate) fn glyphs_on_path(
+    text: &mut TextEngine,
+    props: &Props,
+    size: f32,
+    rect: Rect,
+) -> Option<SkPath> {
+    let placed = place(&props.on_path.path, rect);
+    let line = placed.subpaths.first()?;
+    let glyphs = text.glyphs(props, size);
+    let advances: Vec<f64> = glyphs.iter().map(|g| f64::from(g.0)).collect();
+
+    let flip = props.on_path.flip;
+    let length = Path::new(vec![line.clone()]).length();
+    let align = match props.align {
+        TextAlign::Left => (RunAlign::Start, 0.0),
+        TextAlign::Center => (RunAlign::Center, 0.5),
+        TextAlign::Right => (RunAlign::End, 1.0),
+    };
+    let mut start = f64::from(props.on_path.offset) * length;
+    if line.closed {
+        // Around a shape, the text is placed from the top, or from the bottom
+        // when flipped, so that it reads upright.
+        start += top_of(line, flip) - length * align.1;
+    }
+    let options = TextPathOptions {
+        start,
+        align: align.0,
+        flip,
+        ..TextPathOptions::default()
+    };
+
+    let mut path = PathBuilder::new();
+    for glyph in layout(line, &advances, options) {
+        let Some(outline) = glyphs.get(glyph.index).and_then(|g| g.1.clone()) else {
+            continue;
+        };
+        let [a, b, c, d, e, f] = glyph.transform.as_coeffs().map(|v| v as f32);
+        if let Some(moved) = outline.transform(Transform::from_row(a, b, c, d, e, f)) {
+            path.push_path(&moved);
+        }
+    }
+    path.finish()
+}
+
+/// How far along the line, in the direction the text runs, its highest point is
+/// (its lowest when flipped).
+fn top_of(line: &Subpath, flip: bool) -> f64 {
+    let mut run = line.clone();
+    if flip {
+        run.reverse();
+    }
+    let Some(bounds) = Path::new(vec![run.clone()]).bounds() else {
+        return 0.0;
+    };
+    let y = if flip { bounds.y1 } else { bounds.y0 };
+    distance_at(&run, Point::new(bounds.center().x, y))
+}
+
+/// In one format: its letters as a shape and box, and the box the layer was
+/// turning about.
+type Outlined = (FormatId, Option<(Path, Rect)>, Rect);
+
+/// A drawn path as an editable one.
+fn editable(path: &SkPath) -> Path {
+    let at = |p: tiny_skia::Point| Point::new(f64::from(p.x), f64::from(p.y));
+    let mut bez = BezPath::new();
+    for segment in path.segments() {
+        match segment {
+            PathSegment::MoveTo(p) => bez.move_to(at(p)),
+            PathSegment::LineTo(p) => bez.line_to(at(p)),
+            PathSegment::QuadTo(c, p) => bez.quad_to(at(c), at(p)),
+            PathSegment::CubicTo(a, b, p) => bez.curve_to(at(a), at(b), at(p)),
+            PathSegment::Close => bez.close_path(),
+        }
+    }
+    Path::from_bez(&bez)
+}
+
+impl Document {
+    /// "Create outlines": turns a text layer into a path layer that looks the
+    /// same in every format. The words can no longer be edited.
+    pub fn create_outlines(&mut self, id: LayerId, text: &mut TextEngine) -> Result<(), String> {
+        let layer = self.layer(id).ok_or("The layer disappeared")?;
+        if layer.kind != LayerKind::Text {
+            return Err("Only text can be outlined.".into());
+        }
+        if layer.locked {
+            return Err(format!("{} is locked.", layer.name));
+        }
+        let home = layer.home;
+        let letters: Vec<Outlined> = layer
+            .placements
+            .iter()
+            .filter_map(|(&format, p)| {
+                let props = layer.props(format);
+                let size = props.font_size * p.scale;
+                let drawn = if props.is_on_path() {
+                    glyphs_on_path(text, &props, size, p.rect)
+                } else {
+                    let place = Transform::from_translate(p.rect.x, p.rect.y);
+                    text.path(&props, size, p.rect.w)
+                        .and_then(|glyphs| glyphs.transform(place))
+                };
+                let shape = drawn.and_then(|d| split(&editable(&d)));
+                Some((format, shape, layer_rect(text, layer, format)?))
+            })
+            .collect();
+        let shared = letters
+            .iter()
+            .filter(|l| l.0 == home)
+            .chain(&letters)
+            .find_map(|l| l.1.as_ref())
+            .map(|(unit, _)| unit.clone())
+            .ok_or("There is no text to outline.")?;
+
+        let layer = self.layer_mut(id).ok_or("The layer disappeared")?;
+        layer.kind = LayerKind::Path;
+        layer.shared.outline = Some(shared.clone());
+        layer.shared.on_path = OnPath::default();
+        // A line around text shows only outside the letters.
+        layer.shared.line = LineStyle {
+            join: Join::Round,
+            align: StrokeAlign::Outside,
+            ..LineStyle::default()
+        };
+        for (format, shape, before) in letters {
+            let Some(p) = layer.placements.get_mut(&format) else {
+                continue;
+            };
+            for prop in [Prop::Outline, Prop::OnPath, Prop::Line] {
+                p.overrides.clear(prop);
+            }
+            match shape {
+                Some((unit, rect)) => {
+                    p.rect = rect.pinned(&before, p.rotation);
+                    if differs(&unit, &shared) {
+                        p.overrides.set(Value::Outline(Some(unit)));
+                    }
+                }
+                None => p.overrides.set(Value::Visible(false)),
+            }
+        }
+        Ok(())
+    }
+
+    /// Moves the shape of `path` onto the text layer `text`, in every format,
+    /// and removes the shape's own layer.
+    pub fn text_on_path(&mut self, text: LayerId, path: LayerId) -> Result<(), String> {
+        let layer = self.layer(text).ok_or("The layer disappeared")?;
+        if layer.kind != LayerKind::Text {
+            return Err("Pick a text layer and a shape or path.".into());
+        }
+        let shape = self.layer(path).ok_or("The layer disappeared")?;
+        if matches!(shape.kind, LayerKind::Text | LayerKind::Image) {
+            return Err("Text can only follow a shape or path.".into());
+        }
+        if layer.locked || shape.locked {
+            return Err("Unlock both layers first.".into());
+        }
+        let home = shape.home;
+        let lines: Vec<_> = self
+            .formats
+            .iter()
+            .filter_map(|f| {
+                let line = split(&self.outline_in(path, f.id)?)?;
+                let turned = shape.placements.get(&f.id)?.rotation;
+                Some((f.id, line, turned))
+            })
+            .collect();
+        let shared = lines
+            .iter()
+            .find(|l| l.0 == home)
+            .or_else(|| lines.first())
+            .map(|l| l.1.0.clone())
+            .ok_or("That path is empty.")?;
+
+        self.remove_layers(&[path]);
+        let layer = self.layer_mut(text).ok_or("The layer disappeared")?;
+        layer.shared.on_path = OnPath {
+            path: shared.clone(),
+            ..OnPath::default()
+        };
+        for (format, (unit, rect), turned) in lines {
+            let Some(p) = layer.placements.get_mut(&format) else {
+                continue;
+            };
+            p.rect = rect;
+            p.rotation = turned;
+            p.overrides.clear(Prop::OnPath);
+            // Rounding alone must not count as a change.
+            if differs(&unit, &shared) {
+                p.overrides.set(Value::OnPath(OnPath {
+                    path: unit,
+                    ..OnPath::default()
+                }));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn release_text_path(&mut self, id: LayerId) {
+        if let Some(layer) = self.layer_mut(id) {
+            layer.shared.on_path = OnPath::default();
+            for p in layer.placements.values_mut() {
+                p.overrides.clear(Prop::OnPath);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command::{Command, Target};
+    use crate::model::Scope;
+
+    fn setup() -> (Document, LayerId, LayerId) {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let circle = doc.add_layer(
+            LayerKind::Ellipse,
+            feed,
+            Rect::new(240.0, 300.0, 600.0, 600.0),
+            Props::default(),
+        );
+        let words = doc.add_layer(
+            LayerKind::Text,
+            feed,
+            Rect::new(0.0, 0.0, 500.0, 80.0),
+            Props {
+                text: "ROUND AND ROUND".into(),
+                fill: [0, 0, 0, 255],
+                font_size: 60.0,
+                align: TextAlign::Center,
+                ..Props::default()
+            },
+        );
+        (doc, words, circle)
+    }
+
+    /// The box around the dark pixels of the feed.
+    fn ink(doc: &Document) -> (u32, u32, u32, u32) {
+        let mut text = TextEngine::bundled_only();
+        let feed = doc.formats[0].id;
+        let picture = crate::render::render_format(doc, feed, &mut text, 1.0).unwrap();
+        let mut found = (u32::MAX, u32::MAX, 0, 0);
+        for y in 0..picture.height() {
+            for x in 0..picture.width() {
+                if picture.pixel(x, y).unwrap().red() < 100 {
+                    found = (
+                        found.0.min(x),
+                        found.1.min(y),
+                        found.2.max(x),
+                        found.3.max(y),
+                    );
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn text_sits_on_top_of_a_circle_and_takes_its_place() {
+        let (mut doc, words, circle) = setup();
+        let feed = doc.formats[0].id;
+        let target = Target {
+            format: feed,
+            scope: Scope::All,
+        };
+        let command = Command::TextOnPath {
+            text: words,
+            path: circle,
+        };
+        command.apply(&mut doc, target).unwrap();
+        assert_eq!(doc.layers.len(), 1);
+        let story = doc.formats[1].id;
+        assert!(!doc.layer(words).unwrap().is_custom(story));
+        assert_eq!(
+            doc.layer(words).unwrap().placements[&feed].rect,
+            Rect::new(240.0, 300.0, 600.0, 600.0)
+        );
+        let (left, top, right, bottom) = ink(&doc);
+        // Centred over the top of the circle, above its upper half.
+        assert!(top < 300 && bottom < 600, "{top} {bottom}");
+        assert!(
+            (i64::from(left + right) / 2 - 540).abs() < 15,
+            "{left} {right}"
+        );
+
+        let back = crate::io::from_json(&crate::io::to_json(&doc).unwrap()).unwrap();
+        assert_eq!(back.layer(words), doc.layer(words));
+
+        doc.release_text_path(words);
+        assert!(!doc.layer(words).unwrap().props(feed).is_on_path());
+    }
+
+    #[test]
+    fn flipped_text_reads_along_the_bottom() {
+        let (mut doc, words, circle) = setup();
+        doc.text_on_path(words, circle).unwrap();
+        let feed = doc.formats[0].id;
+        let mut on_path = doc.layer(words).unwrap().props(feed).on_path;
+        on_path.flip = true;
+        doc.set_prop(words, feed, Scope::All, Value::OnPath(on_path));
+        let (_, top, _, bottom) = ink(&doc);
+        assert!(top > 750 && bottom > 850, "{top} {bottom}");
+    }
+
+    #[test]
+    fn outlined_text_looks_the_same_and_is_a_path() {
+        for (turn, on_circle) in [(0.0, false), (30.0, false), (0.0, true)] {
+            let (mut doc, words, circle) = setup();
+            let feed = doc.formats[0].id;
+            if on_circle {
+                doc.text_on_path(words, circle).unwrap();
+            } else {
+                doc.remove_layers(&[circle]);
+                doc.set_rotation(words, feed, Scope::All, turn);
+            }
+            let before = ink(&doc);
+            let target = Target {
+                format: feed,
+                scope: Scope::All,
+            };
+            Command::ConvertToPath { id: words }
+                .apply(&mut doc, target)
+                .unwrap();
+            let layer = doc.layer(words).unwrap();
+            assert_eq!(layer.kind, LayerKind::Path);
+            assert!(!layer.props(feed).is_on_path());
+            let after = ink(&doc);
+            for (a, b) in [
+                (before.0, after.0),
+                (before.1, after.1),
+                (before.2, after.2),
+                (before.3, after.3),
+            ] {
+                assert!(a.abs_diff(b) <= 2, "{turn} {before:?} {after:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_text_can_follow_a_path() {
+        let (mut doc, words, circle) = setup();
+        assert!(doc.text_on_path(circle, words).is_err());
+        assert_eq!(doc.layers.len(), 2);
+    }
+
+    #[test]
+    fn the_text_turns_with_the_shape_it_takes_over() {
+        let (mut doc, words, circle) = setup();
+        let feed = doc.formats[0].id;
+        doc.set_rotation(circle, feed, Scope::All, 90.0);
+        doc.text_on_path(words, circle).unwrap();
+        assert_eq!(doc.layer(words).unwrap().placements[&feed].rotation, 90.0);
+        let (left, _, right, _) = ink(&doc);
+        // What ran over the top now runs down the right side.
+        assert!(left > 540 && right > 840, "{left} {right}");
+    }
+}
