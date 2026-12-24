@@ -73,7 +73,8 @@ impl Alignment {
 impl Document {
     /// Aligns layers in `format`, or with `Scope::All` in every format by that
     /// format's own size. Other formats where a layer was placed by hand keep
-    /// it there.
+    /// it there. A group whose every layer is named moves as one; naming one
+    /// group alone with `AlignTo::Layers` lines up what is in it.
     pub fn align(
         &mut self,
         ids: &[LayerId],
@@ -87,6 +88,11 @@ impl Document {
         if !how.margin.is_finite() {
             return Err("The margin is not a number.".into());
         }
+        let mut units = self.units(ids, None);
+        if how.to == AlignTo::Layers && units.len() == 1 && units[0].len() > 1 {
+            let group = self.whole_groups(ids).first().copied();
+            units = self.units(ids, group);
+        }
         let formats: Vec<_> = self
             .formats
             .iter()
@@ -95,20 +101,26 @@ impl Document {
             .collect();
         for (at, name, width, height, size) in formats {
             let moves = |custom: bool| at == format || !custom;
-            // Every named layer this format shows, and whether it may move.
-            let boxes: Vec<(usize, Rect, bool, bool)> = ids
+            // The named layers this format shows, a group to a unit: the box,
+            // whether it is visible and whether it may move.
+            let boxes: Vec<Vec<(usize, Rect, bool, bool)>> = units
                 .iter()
-                .filter_map(|id| {
-                    let index = self.layer_index(*id)?;
-                    let layer = &self.layers[index];
-                    let p = layer.placements.get(&at)?;
-                    let shown = p.rect.turned_bounds(p.rotation);
-                    Some((index, shown, layer.props(at).visible, moves(p.custom)))
+                .map(|unit| {
+                    unit.iter()
+                        .filter_map(|id| {
+                            let index = self.layer_index(*id)?;
+                            let layer = &self.layers[index];
+                            let p = layer.placements.get(&at)?;
+                            let shown = p.rect.turned_bounds(p.rotation);
+                            Some((index, shown, layer.props(at).visible, moves(p.custom)))
+                        })
+                        .collect()
                 })
                 .collect();
             let around = |only_moving: bool| {
                 boxes
                     .iter()
+                    .flatten()
                     .filter(|(_, _, visible, free)| *visible && (*free || !only_moving))
                     .map(|b| b.1)
                     .reduce(|a, b| a.union(&b))
@@ -139,17 +151,30 @@ impl Document {
                 .then(|| around(true))
                 .flatten()
                 .map(|shown| how.offset(shown, area));
-            for (index, shown, _, free) in boxes {
-                if !free {
+            for members in &boxes {
+                // What shows decides where a unit is; hidden layers go along.
+                let of = |hidden: bool| {
+                    members
+                        .iter()
+                        .filter(|(_, _, visible, free)| *free && (*visible || hidden))
+                        .map(|b| b.1)
+                        .reduce(|a, b| a.union(&b))
+                };
+                let Some(shown) = of(false).or_else(|| of(true)) else {
                     continue;
-                }
+                };
                 let (dx, dy) = block.unwrap_or_else(|| how.offset(shown, area));
                 if (dx, dy) == (0.0, 0.0) {
                     continue;
                 }
-                if let Some(p) = self.layers[index].placements.get_mut(&at) {
-                    p.rect = p.rect.translated(dx, dy);
-                    p.custom |= scope == Scope::Format;
+                for &(index, _, _, free) in members {
+                    if !free {
+                        continue;
+                    }
+                    if let Some(p) = self.layers[index].placements.get_mut(&at) {
+                        p.rect = p.rect.translated(dx, dy);
+                        p.custom |= scope == Scope::Format;
+                    }
                 }
             }
         }
@@ -249,6 +274,34 @@ mod tests {
         assert_eq!(b.y - a.y, 100.0);
         let height = doc.format(feed).unwrap().size().1;
         assert!(((a.y + b.bottom()) / 2.0 - height / 2.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_group_moves_as_one() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let a = add(&mut doc, Rect::new(100.0, 100.0, 200.0, 50.0));
+        let b = add(&mut doc, Rect::new(160.0, 200.0, 400.0, 50.0));
+        let c = add(&mut doc, Rect::new(500.0, 300.0, 100.0, 50.0));
+        doc.group_layers(&[a, b]).unwrap();
+
+        let left = how(Some(AlignX::Left), None);
+        doc.align(&[a, b], feed, Scope::All, left).unwrap();
+        assert_eq!(shown(&doc, a, feed).x, 0.0);
+        assert_eq!(shown(&doc, b, feed).x, 60.0);
+
+        let to_each_other = Alignment {
+            to: AlignTo::Layers,
+            ..how(Some(AlignX::Right), None)
+        };
+        doc.align(&[a, b, c], feed, Scope::All, to_each_other)
+            .unwrap();
+        assert_eq!(shown(&doc, b, feed).right(), 600.0);
+        assert_eq!(shown(&doc, b, feed).x - shown(&doc, a, feed).x, 60.0);
+
+        // The group named alone: its layers line up with each other.
+        doc.align(&[a, b], feed, Scope::All, to_each_other).unwrap();
+        assert_eq!(shown(&doc, a, feed).right(), shown(&doc, b, feed).right());
     }
 
     #[test]

@@ -272,6 +272,7 @@ impl StubDocument {
                     kind,
                     locked: false,
                     style: shared,
+                    group: None,
                     placements,
                     picture: None,
                 });

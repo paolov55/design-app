@@ -97,6 +97,40 @@ impl Document {
         found
     }
 
+    /// `ids` split into the things that move as one when they are arranged:
+    /// each group whose every layer is named, and every other layer on its own.
+    /// With all of `ids` inside the group `within`, only the groups under it
+    /// count.
+    pub fn units(&self, ids: &[LayerId], within: Option<GroupId>) -> Vec<Vec<LayerId>> {
+        let inside = self.group_chain(within);
+        let named: BTreeSet<LayerId> = ids.iter().copied().collect();
+        let depth = if ids
+            .iter()
+            .all(|id| self.group_path(*id).starts_with(&inside))
+        {
+            inside.len()
+        } else {
+            0
+        };
+        let mut taken = BTreeSet::new();
+        let mut units = Vec::new();
+        for id in ids {
+            if taken.contains(id) {
+                continue;
+            }
+            let unit = self
+                .group_path(*id)
+                .into_iter()
+                .skip(depth)
+                .map(|group| self.group_members(group))
+                .find(|members| members.iter().all(|m| named.contains(m)))
+                .unwrap_or_else(|| vec![*id]);
+            taken.extend(unit.iter().copied());
+            units.push(unit);
+        }
+        units
+    }
+
     /// Puts the given layers, and any group they cover completely, into a new
     /// group where the topmost of them is.
     pub fn group_layers(&mut self, ids: &[LayerId]) -> Result<GroupId, String> {

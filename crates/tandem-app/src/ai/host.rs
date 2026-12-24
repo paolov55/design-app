@@ -4,8 +4,9 @@
 use std::sync::Arc;
 
 use ai_bridge::model::{
-    BlendMode, FormatInfo, LayerInfo, LayerKind as AiKind, Paint, PictureInfo, PictureSource,
-    PlacementInfo, Snapshot, Style, StylePatch, TextAlign as AiAlign,
+    BlendMode, FormatInfo, GridInfo, GroupInfo, GuideInfo, GuidePosition, LayerInfo,
+    LayerKind as AiKind, Paint, PictureInfo, PictureSource, PlacementInfo, Snapshot, Style,
+    StylePatch, TextAlign as AiAlign,
 };
 use ai_bridge::{
     ApplyReport, Color, DesignHost, EditCommand, Exported, HostError, Rendered, Scope as AiScope,
@@ -697,6 +698,7 @@ impl DesignHost for EditorHost<'_> {
                 kind,
                 locked: layer.locked,
                 style,
+                group: layer.group,
                 placements,
                 picture: layer
                     .shared
@@ -723,6 +725,41 @@ impl DesignHost for EditorHost<'_> {
                     .map(|(id, a)| picture(*id, a, PictureSource::SharedByPerson)),
             )
             .collect();
+        let groups = editor
+            .doc
+            .groups
+            .iter()
+            .map(|g| GroupInfo {
+                id: g.id,
+                name: g.name.clone(),
+                parent: g.parent,
+            })
+            .collect();
+        let guides = editor
+            .doc
+            .guides
+            .iter()
+            .map(|g| GuideInfo {
+                id: g.id,
+                vertical: g.vertical,
+                positions: editor
+                    .doc
+                    .formats
+                    .iter()
+                    .filter(|f| g.format.is_none_or(|only| only == f.id))
+                    .map(|f| GuidePosition {
+                        format: f.id,
+                        at: g.position(f.size()),
+                    })
+                    .collect(),
+            })
+            .collect();
+        let grid = editor.doc.grid.map(|g| GridInfo {
+            columns: g.columns,
+            rows: g.rows,
+            gutter: g.gutter,
+            margin: g.margin,
+        });
         let undo_label = self.history.undo.last().cloned();
         Snapshot {
             revision: editor.revision,
@@ -742,6 +779,9 @@ impl DesignHost for EditorHost<'_> {
                 .cloned()
                 .filter(|_| editor.can_redo()),
             pictures,
+            groups,
+            guides,
+            grid,
         }
     }
 
@@ -1076,6 +1116,42 @@ mod tests {
         assert_eq!(host.snapshot().redo_label.as_deref(), Some("AI: headline"));
         host.redo().unwrap();
         assert_eq!(host.editor.doc.formats.len(), 3);
+    }
+
+    #[test]
+    fn the_snapshot_lists_groups_guides_and_the_grid() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let feed = editor.doc.formats[0].id;
+        let a = editor.add_layer(
+            LayerKind::Rect,
+            Rect::new(0.0, 0.0, 10.0, 10.0),
+            Props::default(),
+        );
+        editor.selection = vec![a.unwrap()];
+        editor.group_selected();
+        editor.run_step([
+            Command::AddGuide {
+                vertical: true,
+                at: 100.0,
+            },
+            Command::SetGrid {
+                grid: Some(Default::default()),
+            },
+        ]);
+        let mut rest = Rest::default();
+        let snapshot = rest.host(&mut editor, &mut history).snapshot();
+        assert_eq!(snapshot.layers[0].group, Some(snapshot.groups[0].id));
+        let guide = &snapshot.guides[0];
+        assert_eq!(guide.positions.len(), 2);
+        assert_eq!(
+            guide.positions[0],
+            GuidePosition {
+                format: feed,
+                at: 100.0
+            }
+        );
+        assert_eq!(snapshot.grid.unwrap().columns, 6);
     }
 
     #[test]
