@@ -4,8 +4,8 @@ mod common;
 
 use common::solid;
 use design_export::{
-    Artboard, ExportRequest, LayeredImage, Output, OutputSpec, PsdBlend, PsdLayer, PsdSettings,
-    Raster, export, to_psd,
+    Artboard, ExportRequest, LayeredImage, Output, OutputSpec, PsdAlign, PsdBlend, PsdLayer,
+    PsdSettings, PsdText, Raster, export, to_psd,
 };
 use design_import::{BlendMode, ImportOptions, LayerKind, import_bytes};
 
@@ -19,6 +19,7 @@ fn layer(name: &str, pixels: Option<Raster>) -> PsdLayer {
         blend: PsdBlend::Normal,
         visible: true,
         clipped: false,
+        text: None,
     }
 }
 
@@ -156,4 +157,44 @@ fn every_blend_mode_is_read_back() {
     let got: Vec<_> = read.layers.iter().map(|l| l.blend_mode).collect();
     let want: Vec<_> = modes.iter().map(|&(_, mode)| mode).collect();
     assert_eq!(got, want);
+}
+
+#[test]
+fn text_comes_back_as_text_when_asked_for() {
+    let mut title = layer("Title", Some(solid(20, 10, [10, 20, 30, 255])));
+    title.text = Some(PsdText {
+        content: "Açaí (50% off)\n\nhoje\\".into(),
+        font: "Inter-Bold".into(),
+        size: 24.0,
+        leading: 30.0,
+        tracking: 20.0,
+        color: [10, 20, 30],
+        align: PsdAlign::Center,
+        transform: [1.0, 0.0, 0.0, 1.0, 20.0, 12.0],
+    });
+    let mut image = sample([255, 255, 255, 255]);
+    image.layers = vec![title];
+    let kept = |editable_text| {
+        let settings = PsdSettings {
+            editable_text,
+            ..PsdSettings::default()
+        };
+        let psd = to_psd(&image, &settings).unwrap();
+        import_bytes(&psd.bytes, None, &ImportOptions::default()).unwrap()
+    };
+    assert!(matches!(kept(false).layers[0].kind, LayerKind::Image(_)));
+
+    let read = kept(true);
+    let LayerKind::Text(text) = &read.layers[0].kind else {
+        panic!("editable text, not {:?}", read.layers[0].kind)
+    };
+    assert_eq!(text.content, "Açaí (50% off)\n\nhoje\\");
+    assert_eq!(text.line_height, Some(30.0));
+    assert_eq!(text.align, design_import::TextAlign::Center);
+    let style = &text.runs[0].style;
+    assert_eq!(style.postscript_name.as_deref(), Some("Inter-Bold"));
+    assert_eq!((style.size, style.weight), (24.0, 700));
+    assert!((style.letter_spacing - 0.48).abs() < 1e-6);
+    let color = style.color.unwrap();
+    assert_eq!((color.r, color.g, color.b), (10, 20, 30));
 }
