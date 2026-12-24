@@ -1,7 +1,7 @@
 //! A format's layers as separate pictures, for PSD files.
 
 use design_export::{
-    LayeredImage, PsdAlign, PsdBlend, PsdLayer, PsdMask, PsdText, Raster, psd_can_adjust,
+    LayeredImage, PsdAlign, PsdBlend, PsdLayer, PsdMask, PsdSpan, PsdText, Raster, psd_can_adjust,
 };
 use tandem_core::raster_tools::{BlendMode, Effect, Op};
 use tandem_core::render::{Part, adjustment_reach, layer_rect, render_format, render_layer};
@@ -56,11 +56,15 @@ fn plain(props: &Props) -> bool {
         && props.mask.is_none()
         && !props.is_on_path()
         && !props.is_warped()
+        && props
+            .runs
+            .iter()
+            .all(|r| r.fill.is_none_or(|c| c[3] == 255))
         && !props.text.chars().any(right_to_left)
 }
 
-/// `layer` as text Photoshop can edit, if it can be: one upright font, its
-/// lines broken where the canvas breaks them.
+/// `layer` as text Photoshop can edit, if it can be: upright fonts, its lines
+/// broken where the canvas breaks them.
 fn editable_text(
     layer: &Layer,
     format: &Format,
@@ -75,14 +79,12 @@ fn editable_text(
     let size = props.font_size * placement.scale;
     let pieces = text.pieces(&props, size, placement.rect.w);
     let first = pieces.first()?;
-    let font = first.font;
-    if pieces
-        .iter()
-        .any(|p| p.font != font || p.color.is_some() || p.fake_italic || p.outline.is_some())
-    {
+    if pieces.iter().any(|p| p.fake_italic || p.outline.is_some()) {
         return None;
     }
-    let name = text.font_file(font)?.postscript_name;
+    let named = |font| Some(text.font_file(font)?.postscript_name);
+    let name = named(first.font)?;
+    let [r, g, b, _] = props.fill;
 
     // The same rule as the text layout uses for the distance between lines.
     let leading = (first.size * props.line_height.clamp(0.5, 4.0)).max(1.0);
@@ -90,16 +92,51 @@ fn editable_text(
         .iter()
         .map(|p| p.baseline)
         .fold(f32::INFINITY, f32::min);
-    let mut lines: Vec<String> = Vec::new();
+    // Each line as its characters, with the font and color of each.
+    let mut lines: Vec<Vec<(char, String, [u8; 3])>> = Vec::new();
     for piece in &pieces {
         // Blank lines have no pieces, so each piece says which line it is on.
         let line = ((piece.baseline - top) / leading).round() as usize;
         if line >= lines.len() {
-            lines.resize(line + 1, String::new());
+            lines.resize(line + 1, Vec::new());
         }
-        lines[line].push_str(&piece.text);
+        let font = named(piece.font)?;
+        let color = piece.color.map_or([r, g, b], |[r, g, b, _]| [r, g, b]);
+        lines[line].extend(piece.text.chars().map(|c| (c, font.clone(), color)));
     }
-    let lines: Vec<&str> = lines.iter().map(|l| l.trim_end()).collect();
+    let mut content = String::new();
+    let mut spans: Vec<PsdSpan> = Vec::new();
+    for (i, mut line) in lines.into_iter().enumerate() {
+        while line.last().is_some_and(|(c, ..)| c.is_whitespace()) {
+            line.pop();
+        }
+        if i > 0 {
+            content.push('\n');
+            match spans.last_mut() {
+                Some(span) => span.chars += 1,
+                None => spans.push(PsdSpan {
+                    chars: 1,
+                    font: name.clone(),
+                    color: [r, g, b],
+                }),
+            }
+        }
+        for (c, font, color) in line {
+            content.push(c);
+            match spans.last_mut() {
+                Some(span) if span.font == font && span.color == color => span.chars += 1,
+                _ => spans.push(PsdSpan {
+                    chars: 1,
+                    font,
+                    color,
+                }),
+            }
+        }
+    }
+    // Text that looks the same all through needs no spans.
+    if spans.iter().all(|s| s.font == name && s.color == [r, g, b]) {
+        spans.clear();
+    }
 
     let rect = placement.rect;
     let (align, x) = match props.align {
@@ -113,14 +150,15 @@ fn editable_text(
     let (dx, dy) = (x - cx, rect.y + top - cy);
     let at = (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos);
     Some(PsdText {
-        content: lines.join("\n"),
+        content,
         font: name,
         size: first.size * scale,
         leading: leading * scale,
         tracking: props.tracking,
-        color: [props.fill[0], props.fill[1], props.fill[2]],
+        color: [r, g, b],
         align,
         transform: [cos, sin, -sin, cos, at.0 * scale, at.1 * scale],
+        spans,
     })
 }
 
@@ -491,6 +529,7 @@ mod tests {
     use design_export::{PsdSettings, to_psd};
     use tandem_core::command::{Command, Target};
     use tandem_core::raster_tools::{Adjustment, Op, Step};
+    use tandem_core::runs::StyleRun;
     use tandem_core::{Props, Rect, Scope};
 
     use super::*;
@@ -571,6 +610,45 @@ mod tests {
             .unwrap();
         layer.shared.effects = vec![Effect::DropShadow(Default::default())];
         assert!(named(&doc, &mut text, "Headline").is_none());
+    }
+
+    #[test]
+    fn a_word_with_its_own_color_or_weight_stays_that_way_in_editable_text() {
+        let mut doc = sample::document();
+        let mut text = TextEngine::bundled_only();
+        let format = doc.formats[0].clone();
+        let layer = doc
+            .layers
+            .iter_mut()
+            .find(|l| l.name == "Headline")
+            .unwrap();
+        // "Winter" in red, "Blend" lighter than the bold headline.
+        layer.shared.runs = vec![
+            StyleRun {
+                end: 6,
+                fill: Some([200, 0, 0, 255]),
+                ..StyleRun::default()
+            },
+            StyleRun {
+                start: 7,
+                end: 12,
+                bold: Some(false),
+                ..StyleRun::default()
+            },
+        ];
+        let [r, g, b, _] = layer.shared.fill;
+        let image = layered(&doc, &format, &mut text, 1.0, false).unwrap();
+        let headline = image.layers.iter().find(|l| l.name == "Headline").unwrap();
+        let headline = headline.text.as_ref().unwrap();
+        assert_eq!(headline.content, "Winter\nBlend");
+        let [first, second] = &headline.spans[..] else {
+            panic!("two spans, not {:?}", headline.spans)
+        };
+        // The line break belongs to the word before it.
+        assert_eq!((first.chars, first.color), (7, [200, 0, 0]));
+        assert_eq!(first.font, headline.font);
+        assert_eq!((second.chars, second.color), (5, [r, g, b]));
+        assert_ne!(second.font, headline.font);
     }
 
     /// What an app that knows nothing of our adjustments makes of the layers:
