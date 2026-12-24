@@ -1,11 +1,14 @@
 //! The inspector's controls for pictures: crop and transform, then adjustments.
 
 use eframe::egui::{self, RichText};
-use tandem_core::raster_tools::{Adjustment, Filter, Framing, Op};
+use serde_json::json;
+use tandem_core::raster_tools::{Adjustment, Filter, Framing, Kind, Op, Step};
 use tandem_core::{Command, Prop, Props};
 
 use crate::editor::{Editor, Tool};
-use crate::image_edits::{ImageOp, black_and_white, edit_name, panel_step, sharpen, straighten_of};
+use crate::image_edits::{
+    ImageOp, black_and_white, edit_name, panel_step, settings, sharpen, straighten_of, with_setting,
+};
 use crate::theme;
 
 use super::*;
@@ -123,6 +126,7 @@ pub(super) fn image_section(
     if !props.edits.is_empty() {
         ui.separator();
         subheading(ui, "Applied edits", overridden(Prop::Edits));
+        let newest = props.edits.steps.last().map(|s| s.id);
         for step in &props.edits.steps {
             ui.horizontal(|ui| {
                 let mut enabled = step.enabled;
@@ -138,11 +142,75 @@ pub(super) fn image_section(
                     editor.run(Command::RemoveEdit { id, step: step.id });
                 }
             });
+            if matches!(step.op, Op::Filter(_)) {
+                // Open for the filter that was just added.
+                egui::CollapsingHeader::new("Settings")
+                    .id_salt(("edit", step.id))
+                    .default_open(newest == Some(step.id))
+                    .show(ui, |ui| {
+                        if let Some(changed) = edit_settings(ui, step) {
+                            editor.run(Command::UpdateEdit {
+                                id,
+                                step: Box::new(changed),
+                            });
+                        }
+                    });
+            }
         }
         if ui.button("Remove all").clicked() {
             actions.push(Action::Image(ImageOp::ResetAdjustments));
         }
     }
+}
+
+/// The controls of one edit. Returns the step as changed, if it was.
+fn edit_settings(ui: &mut egui::Ui, step: &Step) -> Option<Step> {
+    let mut changed = None;
+    let settings = settings(&step.op).map(|s| s.1).unwrap_or_default();
+    for (param, value) in settings {
+        let new = match param.kind {
+            Kind::Number { min, max, default } => {
+                let mut v = value.as_f64().unwrap_or(f64::from(default)) as f32;
+                let slider = egui::Slider::new(&mut v, min..=max)
+                    .text(param.label)
+                    .logarithmic(min >= 0.0 && max > 150.0)
+                    .max_decimals(if max <= 20.0 { 1 } else { 0 });
+                ui.add(slider).changed().then(|| json!(v))
+            }
+            Kind::Toggle { default } => {
+                let mut on = value.as_bool().unwrap_or(default);
+                ui.checkbox(&mut on, param.label)
+                    .changed()
+                    .then(|| json!(on))
+            }
+            Kind::Color { default } => {
+                let mut color = serde_json::from_value(value).unwrap_or(default);
+                ui.horizontal(|ui| {
+                    let response = ui.color_edit_button_srgb(&mut color);
+                    ui.label(param.label);
+                    response.changed()
+                })
+                .inner
+                .then(|| json!(color))
+            }
+            Kind::Data => None,
+        };
+        if let Some(new) = new {
+            changed = with_setting(step, param.name, new);
+        }
+    }
+    let mut opacity = step.opacity * 100.0;
+    let slider = egui::Slider::new(&mut opacity, 0.0..=100.0)
+        .text("Strength")
+        .suffix("%")
+        .max_decimals(0);
+    if ui.add(slider).changed() {
+        changed = Some(Step {
+            opacity: opacity / 100.0,
+            ..step.clone()
+        });
+    }
+    changed
 }
 
 fn subheading(ui: &mut egui::Ui, title: &str, overridden: bool) {
