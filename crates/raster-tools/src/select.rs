@@ -268,14 +268,22 @@ fn reach(data: &mut [u8], w: usize, h: usize, value: u8, radius: usize) {
     for (row, from) in data.chunks_exact_mut(w).zip(before.chunks_exact(w)) {
         let mut since = usize::MAX;
         for x in 0..w {
-            since = if from[x] == value { 0 } else { since.saturating_add(1) };
+            since = if from[x] == value {
+                0
+            } else {
+                since.saturating_add(1)
+            };
             if since <= radius {
                 row[x] = value;
             }
         }
         since = usize::MAX;
         for x in (0..w).rev() {
-            since = if from[x] == value { 0 } else { since.saturating_add(1) };
+            since = if from[x] == value {
+                0
+            } else {
+                since.saturating_add(1)
+            };
             if since <= radius {
                 row[x] = value;
             }
@@ -286,7 +294,11 @@ fn reach(data: &mut [u8], w: usize, h: usize, value: u8, radius: usize) {
     let mut pass = |y: usize| {
         let from = &across[y * w..][..w];
         for ((out, &v), since) in data[y * w..][..w].iter_mut().zip(from).zip(&mut since) {
-            *since = if v == value { 0 } else { since.saturating_add(1) };
+            *since = if v == value {
+                0
+            } else {
+                since.saturating_add(1)
+            };
             if *since <= radius {
                 *out = value;
             }
@@ -297,7 +309,11 @@ fn reach(data: &mut [u8], w: usize, h: usize, value: u8, radius: usize) {
     let mut pass = |y: usize| {
         let from = &across[y * w..][..w];
         for ((out, &v), since) in data[y * w..][..w].iter_mut().zip(from).zip(&mut since) {
-            *since = if v == value { 0 } else { since.saturating_add(1) };
+            *since = if v == value {
+                0
+            } else {
+                since.saturating_add(1)
+            };
             if *since <= radius {
                 *out = value;
             }
