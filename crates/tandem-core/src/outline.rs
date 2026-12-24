@@ -10,7 +10,7 @@ use vector_tools::effects::{pucker_bloat, roughen, twirl, warp, zig_zag};
 use vector_tools::offset::offset;
 use vector_tools::shapes::Shape;
 use vector_tools::simplify::{SimplifyOptions, add_midpoints, simplify, smooth};
-use vector_tools::stroke::{Arrowhead, Join, StrokeStyle, outline};
+use vector_tools::stroke::{Join, outline};
 use vector_tools::{Affine, FillRule, Path, Point, Rect as KRect};
 
 use crate::geom::Rect;
@@ -168,23 +168,7 @@ impl PathOp {
         Ok(match *self {
             PathOp::Offset { distance } => offset(path, length(distance), Join::Miter, 4.0)?,
             PathOp::OutlineStroke => {
-                let line = props.line;
-                let dash = length(line.dash);
-                let gap = length(line.gap);
-                let arrow = |kind| Arrowhead { kind, scale: 1.0 };
-                let style = StrokeStyle {
-                    cap: line.cap,
-                    join: line.join,
-                    align: line.align,
-                    dashes: if dash > 0.0 {
-                        vec![dash, if gap > 0.0 { gap } else { dash }]
-                    } else {
-                        Vec::new()
-                    },
-                    start_arrow: line.start_arrow.map(arrow),
-                    end_arrow: line.end_arrow.map(arrow),
-                    ..StrokeStyle::new(length(props.stroke_width))
-                };
+                let style = props.line.stroke_style(props.stroke_width * scale, scale);
                 outline(path, &style)?
             }
             PathOp::Simplify { tolerance } => simplify(
@@ -295,7 +279,7 @@ impl Document {
     }
 
     /// `outline_in`, turned the way the layer shows in that format.
-    fn shown_outline(&self, id: LayerId, format: FormatId) -> Option<Path> {
+    pub(crate) fn shown_outline(&self, id: LayerId, format: FormatId) -> Option<Path> {
         let path = self.outline_in(id, format)?;
         let p = self.layer(id)?.placements.get(&format)?;
         if p.rotation == 0.0 {
@@ -717,7 +701,7 @@ pub fn even_odd(path: &Path) -> bool {
 mod tests {
     use super::*;
     use crate::command::{Command, Target};
-    use crate::props::{Color, Gradient};
+    use crate::props::{Color, Gradient, LineProfile};
     use vector_tools::Subpath;
 
     fn triangle(x: f64, y: f64, w: f64, h: f64) -> Path {
@@ -1031,6 +1015,27 @@ mod tests {
             ..Props::default()
         };
         doc.add_layer(LayerKind::Path, format, rect, props)
+    }
+
+    #[test]
+    fn a_tapered_line_thins_to_a_point() {
+        let (mut doc, feed, _, _) = setup();
+        let id = line(&mut doc, feed, &[(100.0, 500.0), (500.0, 500.0)]);
+        let layer = doc.layer_mut(id).unwrap();
+        layer.shared.stroke = [0, 0, 0, 255];
+        layer.shared.fill = [0, 0, 0, 0];
+        layer.shared.stroke_width = 40.0;
+        layer.shared.line.profile = LineProfile::TaperEnd;
+        let target = Target {
+            format: feed,
+            scope: Scope::All,
+        };
+        let op = PathOp::OutlineStroke;
+        Command::Reshape { id, op }.apply(&mut doc, target).unwrap();
+        let shape = doc.outline_in(id, feed).unwrap();
+        // Wide where it starts, thin where it ends.
+        assert!(shape.contains(Point::new(120.0, 515.0)));
+        assert!(!shape.contains(Point::new(470.0, 515.0)));
     }
 
     #[test]

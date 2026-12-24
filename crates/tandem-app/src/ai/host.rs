@@ -1520,7 +1520,7 @@ mod tests {
             .created_layers[0];
         host.apply(&[fill(id, S::All, None, "#336699")], "AI: colour")
             .unwrap();
-        let review = Review::new(&mut editor, &mut history, from).unwrap();
+        let review = Review::new(&mut editor, &mut history, &from).unwrap();
         assert!(review.is_current(&editor));
         review.undo(&mut editor, &mut history);
         assert!(editor.doc.layers.is_empty());
@@ -1531,12 +1531,44 @@ mod tests {
 
         // Nothing to review when nothing changed, or when the person joined in.
         let from = Baseline::take(&editor, &mut history);
-        assert!(Review::new(&mut editor, &mut history, from).is_none());
+        assert!(Review::new(&mut editor, &mut history, &from).is_none());
         let from = Baseline::take(&editor, &mut history);
         let mut host = rest.host(&mut editor, &mut history);
         host.apply(&[headline(feed)], "AI: add").unwrap();
         editor.undo();
-        assert!(Review::new(&mut editor, &mut history, from).is_none());
+        assert!(Review::new(&mut editor, &mut history, &from).is_none());
+    }
+
+    #[test]
+    fn a_connected_assistants_changes_add_up_until_the_person_edits() {
+        use super::super::review::{Baseline, Review};
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let feed = editor.doc.formats[0].id;
+        let mut rest = Rest::default();
+        let from = Baseline::take(&editor, &mut history);
+        assert!(from.holds(&editor, &mut history));
+        assert!(!from.changed(&editor, &mut history));
+        for label in ["AI: one", "AI: two"] {
+            let mut host = rest.host(&mut editor, &mut history);
+            host.apply(&[headline(feed)], label).unwrap();
+        }
+        assert!(from.changed(&editor, &mut history));
+        let review = Review::new(&mut editor, &mut history, &from).unwrap();
+        review.undo(&mut editor, &mut history);
+        assert!(editor.doc.layers.is_empty());
+        // Nothing left to show, and the next change counts from the same start.
+        assert!(from.holds(&editor, &mut history));
+        assert!(!from.changed(&editor, &mut history));
+        let mut host = rest.host(&mut editor, &mut history);
+        host.apply(&[headline(feed)], "AI: three").unwrap();
+        assert!(from.changed(&editor, &mut history));
+
+        editor.run_step([Command::SetBrand {
+            brand: Some("Acme".into()),
+        }]);
+        assert!(!from.holds(&editor, &mut history));
+        assert!(Review::new(&mut editor, &mut history, &from).is_none());
     }
 
     #[test]

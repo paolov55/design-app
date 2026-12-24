@@ -51,6 +51,9 @@ pub enum Action {
     /// Add this filter of the catalog to the selected pictures.
     Filter(&'static str),
     ExportAll,
+    /// Every format with the saved export settings at this place in the list,
+    /// without the window.
+    ExportPreset(usize),
     ExportFormat(FormatId),
     Quit,
     Undo,

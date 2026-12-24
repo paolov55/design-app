@@ -9,14 +9,17 @@ use std::time::Duration;
 use design_export::{
     Artboard, ColorProfile, Control, ExportReport, ExportRequest, ImageFormat, ImageSettings,
     OnExisting, Outcome, Output, OutputSpec, PdfSettings, Progress, PsdSettings, Raster, Scale,
-    Severity, SvgSettings, TextMode, export, naming, plan,
+    Severity, SvgSettings, TextMode, export, human_size, naming, plan,
 };
 use eframe::egui::{self, Color32, RichText, vec2};
 use tandem_core::render::render_format;
 use tandem_core::{Blend, Document, FormatId, TextEngine};
 
+use super::export_checks;
 use super::export_layers;
+use super::export_presets::{self, Presets};
 use super::export_scene::SceneBuilder;
+use super::export_sizes::{Sizes, Wanted};
 use super::*;
 use crate::theme;
 
@@ -26,53 +29,57 @@ const DANGER: Color32 = Color32::from_rgb(0xE5, 0x53, 0x4B);
 ///
 /// AI clients set the same ones, and read these comments to know what they do.
 /// Fields marked `serde(skip)` are not theirs to choose.
-#[derive(Clone, serde::Deserialize, schemars::JsonSchema)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct ExportOptions {
-    png: bool,
-    jpg: bool,
-    webp: bool,
+    pub(super) png: bool,
+    pub(super) jpg: bool,
+    pub(super) webp: bool,
     /// Pictures for print, compressed without loss.
-    tiff: bool,
+    pub(super) tiff: bool,
     /// Pixels per inch written into TIFF files, 36 to 1200.
-    tiff_dpi: f32,
-    pdf: bool,
-    svg: bool,
+    pub(super) tiff_dpi: f32,
+    /// A still picture in 256 colors.
+    pub(super) gif: bool,
+    /// Smaller than JPG and WebP, but slower to make.
+    pub(super) avif: bool,
+    pub(super) pdf: bool,
+    pub(super) svg: bool,
     /// Photoshop files with separate layers, at the chosen sizes.
-    psd: bool,
+    pub(super) psd: bool,
     /// Also write pictures at half the size (PNG, JPG, WebP, PSD).
-    half_size: bool,
-    full_size: bool,
-    double_size: bool,
+    pub(super) half_size: bool,
+    pub(super) full_size: bool,
+    pub(super) double_size: bool,
     /// JPG and lossy WebP quality, 1 to 100.
-    quality: u8,
-    webp_lossless: bool,
+    pub(super) quality: u8,
+    pub(super) webp_lossless: bool,
     /// Keep each picture under `limit_kb` kilobytes.
-    limit_size: bool,
-    limit_kb: u32,
+    pub(super) limit_size: bool,
+    pub(super) limit_kb: u32,
     /// Let a picture get smaller in pixels to meet the limit.
-    allow_smaller: bool,
+    pub(super) allow_smaller: bool,
     #[serde(skip)]
-    color: ColorProfile,
+    pub(super) color: ColorProfile,
     /// All formats as pages of one PDF.
-    pdf_single_file: bool,
+    pub(super) pdf_single_file: bool,
     /// Text in the PDF as shapes rather than editable text.
-    pdf_outlines: bool,
+    pub(super) pdf_outlines: bool,
     /// Pixels per inch of the PDF page, 36 to 1200.
-    pdf_dpi: f32,
+    pub(super) pdf_dpi: f32,
     /// Millimetres of bleed around each PDF page, 0 to 25.
-    pdf_bleed_mm: f32,
+    pub(super) pdf_bleed_mm: f32,
     /// Lines that show where to cut, outside the bleed.
-    pdf_crop_marks: bool,
+    pub(super) pdf_crop_marks: bool,
     /// Text in the SVG as shapes.
-    svg_outlines: bool,
-    svg_embed_fonts: bool,
+    pub(super) svg_outlines: bool,
+    pub(super) svg_embed_fonts: bool,
     #[serde(skip)]
-    pattern: String,
+    pub(super) pattern: String,
     #[serde(skip)]
-    on_existing: OnExisting,
+    pub(super) on_existing: OnExisting,
     #[serde(skip)]
-    folder: Option<PathBuf>,
+    pub(super) folder: Option<PathBuf>,
 }
 
 impl Default for ExportOptions {
@@ -83,6 +90,8 @@ impl Default for ExportOptions {
             webp: false,
             tiff: false,
             tiff_dpi: 300.0,
+            gif: false,
+            avif: false,
             pdf: false,
             svg: false,
             psd: false,
@@ -116,7 +125,7 @@ fn is_cmyk(color: &ColorProfile) -> bool {
 
 impl ExportOptions {
     fn images(&self) -> bool {
-        self.png || self.jpg || self.webp || self.tiff
+        self.png || self.jpg || self.webp || self.tiff || self.gif || self.avif
     }
 
     fn outputs(&self) -> Vec<OutputSpec> {
@@ -134,6 +143,8 @@ impl ExportOptions {
             (self.jpg, ImageFormat::Jpeg),
             (self.webp, ImageFormat::WebP),
             (self.tiff, ImageFormat::Tiff),
+            (self.gif, ImageFormat::Gif),
+            (self.avif, ImageFormat::Avif),
         ] {
             if on && !scales.is_empty() {
                 let settings = ImageSettings {
@@ -184,7 +195,7 @@ impl ExportOptions {
         outputs
     }
 
-    fn request(&self, document_name: &str) -> ExportRequest {
+    pub(super) fn request(&self, document_name: &str) -> ExportRequest {
         let mut request = ExportRequest::new(document_name, self.outputs());
         request.name_pattern = self.pattern.clone();
         request.on_existing = self.on_existing;
@@ -216,11 +227,11 @@ fn today() -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
-struct Finished {
-    report: ExportReport,
+pub(super) struct Finished {
+    pub(super) report: ExportReport,
     /// Text layers that went into PDF or SVG as shapes.
-    changed: Vec<String>,
-    folder: PathBuf,
+    pub(super) changed: Vec<String>,
+    pub(super) folder: PathBuf,
 }
 
 struct Job {
@@ -240,6 +251,20 @@ pub(super) struct ExportWindow {
     /// Formats left out this time.
     skipped: Vec<FormatId>,
     stage: Stage,
+    preset: PresetRow,
+    sizes: Sizes,
+    /// Things to look at, and the revision and formats they were found for.
+    checked: Option<(u64, Vec<FormatId>)>,
+    warnings: Vec<String>,
+}
+
+/// What the preset row of the window shows.
+#[derive(Default)]
+struct PresetRow {
+    /// The preset last picked or saved here.
+    picked: Option<String>,
+    /// The name typed for saving.
+    name: String,
 }
 
 impl ExportWindow {
@@ -256,6 +281,10 @@ impl ExportWindow {
         ExportWindow {
             skipped,
             stage: Stage::Choosing,
+            preset: PresetRow::default(),
+            sizes: Sizes::default(),
+            checked: None,
+            warnings: Vec::new(),
         }
     }
 }
@@ -269,7 +298,7 @@ fn outlines_of(doc: &Document) -> Vec<Artboard<'static>> {
 }
 
 /// Draws and writes everything. Runs off the interface thread.
-fn run_export(
+pub(super) fn run_export(
     doc: Document,
     request: ExportRequest,
     folder: PathBuf,
@@ -391,6 +420,66 @@ fn dim(ui: &mut egui::Ui, text: impl Into<String>) {
     ui.label(RichText::new(text).color(theme::DIM).size(11.0));
 }
 
+/// Picking, saving and deleting presets.
+fn preset_row(
+    ui: &mut egui::Ui,
+    presets: &mut Presets,
+    row: &mut PresetRow,
+    o: &mut ExportOptions,
+) {
+    section(ui, "PRESET");
+    let names: Vec<String> = presets.names().map(String::from).collect();
+    if !names.is_empty() {
+        ui.horizontal(|ui| {
+            let shown = row.picked.as_deref().unwrap_or("Choose…");
+            egui::ComboBox::from_id_salt("export-preset")
+                .width(220.0)
+                .selected_text(shown)
+                .show_ui(ui, |ui| {
+                    for name in &names {
+                        let on = row.picked.as_deref() == Some(name.as_str());
+                        if ui.selectable_label(on, name).clicked()
+                            && let Some(saved) = presets.options(name)
+                        {
+                            *o = saved;
+                            row.picked = Some(name.clone());
+                            row.name = name.clone();
+                        }
+                    }
+                });
+            if let Some(picked) = row.picked.clone()
+                && ui.button("Delete").clicked()
+            {
+                presets.remove(&picked);
+                row.picked = None;
+            }
+        });
+    }
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut row.name)
+                .hint_text("Name these settings")
+                .desired_width(220.0),
+        );
+        let name = export_presets::clean(&row.name);
+        let label = if presets.has(&name) {
+            "Replace"
+        } else {
+            "Save"
+        };
+        if ui
+            .add_enabled(!name.is_empty(), egui::Button::new(label))
+            .clicked()
+        {
+            presets.save(&name, o);
+            row.picked = Some(name);
+        }
+    });
+    if let Some(problem) = &presets.problem {
+        ui.label(RichText::new(problem).color(DANGER));
+    }
+}
+
 /// The options column.
 fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &mut Vec<FormatId>) {
     section(ui, "FORMATS");
@@ -407,11 +496,13 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
     }
 
     section(ui, "FILE TYPES");
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut o.png, "PNG");
         ui.checkbox(&mut o.jpg, "JPG");
         ui.checkbox(&mut o.webp, "WebP");
         ui.checkbox(&mut o.tiff, "TIFF");
+        ui.checkbox(&mut o.gif, "GIF");
+        ui.checkbox(&mut o.avif, "AVIF");
         ui.checkbox(&mut o.pdf, "PDF");
         ui.checkbox(&mut o.svg, "SVG");
         ui.checkbox(&mut o.psd, "PSD");
@@ -604,6 +695,8 @@ fn limits(ui: &mut egui::Ui, doc: &Document, o: &ExportOptions) {
         "TIFF",
         "one flat picture: no layers or editable text.",
     );
+    line(o.gif, "GIF", "256 colors, and no partial transparency.");
+    line(o.avif, "AVIF", "slow to make, and some apps can't open it.");
     line(o.pdf, "PDF", "layer names are not kept.");
     line(
         o.psd,
@@ -621,6 +714,54 @@ fn limits(ui: &mut egui::Ui, doc: &Document, o: &ExportOptions) {
             (false, true) => "keeps layers, shapes and text.",
         },
     );
+}
+
+/// The most warnings listed one by one.
+const WARNINGS_SHOWN: usize = 4;
+
+/// Roughly the room `warning_list` takes.
+fn warning_height(warnings: &[String]) -> f32 {
+    match warnings.len() {
+        0 => 0.0,
+        n => 30.0 + 18.0 * n.min(WARNINGS_SHOWN + 1) as f32,
+    }
+}
+
+/// Things worth a second look. They never stop an export.
+fn warning_list(ui: &mut egui::Ui, warnings: &[String]) {
+    if warnings.is_empty() {
+        return;
+    }
+    section(ui, "WORTH A SECOND LOOK");
+    for line in warnings.iter().take(WARNINGS_SHOWN) {
+        ui.label(RichText::new(line).size(11.0).color(theme::LOCAL));
+    }
+    if warnings.len() > WARNINGS_SHOWN {
+        dim(ui, format!("and {} more", warnings.len() - WARNINGS_SHOWN));
+    }
+}
+
+/// What a file in the list will weigh.
+fn file_size(ui: &mut egui::Ui, sizes: &Sizes, path: &str) {
+    let Some(size) = sizes.of(path) else {
+        if sizes.working() {
+            dim(ui, "sizing…");
+        }
+        return;
+    };
+    let mut text = human_size(size.bytes);
+    if let Some(quality) = size.quality {
+        text += &format!(" at quality {quality}");
+    }
+    if size.over_limit {
+        ui.label(
+            RichText::new(format!("{text}, over the limit"))
+                .size(11.0)
+                .color(DANGER),
+        );
+    } else {
+        ui.label(RichText::new(text).size(11.0));
+    }
 }
 
 /// The result of an export.
@@ -703,6 +844,32 @@ fn show_folder(folder: &Path) {
 }
 
 impl TandemApp {
+    /// Exports every format with a saved preset, straight away. The folder is
+    /// asked for only if the preset has none that is still there.
+    pub(super) fn export_preset(&mut self, ctx: &egui::Context, at: usize) {
+        self.canvas.finish_text_editing(&mut self.editor);
+        self.editor.commit();
+        let Some(name) = self.export_presets.names().nth(at).map(String::from) else {
+            return;
+        };
+        let Some(mut options) = self.export_presets.options(&name) else {
+            return;
+        };
+        if !options.folder.as_ref().is_some_and(|f| f.is_dir()) {
+            options.folder = pick_folder(None);
+        }
+        let Some(folder) = options.folder.clone() else {
+            return;
+        };
+        let request = options.request(&self.editor.stem());
+        let mut window = ExportWindow::new(&self.editor.doc, None);
+        window.stage = start_export(ctx, self.editor.doc.clone(), request, folder);
+        window.preset.name = name.clone();
+        window.preset.picked = Some(name);
+        self.export_options = options;
+        self.export_window = Some(window);
+    }
+
     pub(super) fn open_export(&mut self, only: Option<FormatId>) {
         self.canvas.finish_text_editing(&mut self.editor);
         self.editor.commit();
@@ -734,7 +901,15 @@ impl TandemApp {
         let mut start = false;
         let stem = self.editor.stem();
         let doc = &self.editor.doc;
+        let revision = self.editor.revision;
+        let checked = Some((revision, window.skipped.clone()));
+        if window.checked != checked {
+            window.warnings =
+                export_checks::warnings(&self.editor.doc, &window.skipped, &mut self.editor.text);
+            window.checked = checked;
+        }
         let chosen = &mut self.export_options;
+        let presets = &mut self.export_presets;
         let modal = egui::Modal::new(egui::Id::unique("export")).show(ctx, |ui| {
             ui.label(RichText::new("Export").font(theme::semibold(14.0)));
             match &window.stage {
@@ -752,7 +927,10 @@ impl TandemApp {
                             egui::ScrollArea::vertical()
                                 .id_salt("export-options")
                                 .max_height(height)
-                                .show(ui, |ui| options(ui, doc, chosen, &mut window.skipped));
+                                .show(ui, |ui| {
+                                    preset_row(ui, presets, &mut window.preset, chosen);
+                                    options(ui, doc, chosen, &mut window.skipped);
+                                });
                         });
                         ui.separator();
                         ui.vertical(|ui| {
@@ -772,10 +950,31 @@ impl TandemApp {
                             match files {
                                 Ok(files) => {
                                     count = files.len();
-                                    section(ui, &format!("FILES ({count})"));
+                                    // Neither changes what is in the files.
+                                    let mut options = chosen.clone();
+                                    options.folder = None;
+                                    options.on_existing = OnExisting::default();
+                                    let wanted = Wanted {
+                                        options,
+                                        skipped: window.skipped.clone(),
+                                        revision,
+                                    };
+                                    window.sizes.update(ctx, wanted, || {
+                                        let mut request = request.clone();
+                                        request.on_existing = OnExisting::KeepBoth;
+                                        (chosen_doc.clone(), request)
+                                    });
+                                    let total = match window.sizes.total(count) {
+                                        Some(bytes) => format!(", {}", human_size(bytes)),
+                                        None => String::new(),
+                                    };
+                                    warning_list(ui, &window.warnings);
+                                    section(ui, &format!("FILES ({count}{total})"));
                                     egui::ScrollArea::vertical()
                                         .id_salt("export-files")
-                                        .max_height(height - 130.0)
+                                        .max_height(
+                                            height - 130.0 - warning_height(&window.warnings),
+                                        )
                                         .show(ui, |ui| {
                                             for file in files {
                                                 ui.horizontal_wrapped(|ui| {
@@ -784,6 +983,7 @@ impl TandemApp {
                                                         ui,
                                                         format!("{} × {}", file.width, file.height),
                                                     );
+                                                    file_size(ui, &window.sizes, &file.path);
                                                     let exists =
                                                         chosen.folder.as_ref().is_some_and(|f| {
                                                             f.join(&file.path).exists()
@@ -842,7 +1042,10 @@ impl TandemApp {
                 Stage::Done(finished) => {
                     ui.set_width(560.0);
                     match finished {
-                        Ok(finished) => results(ui, finished),
+                        Ok(finished) => {
+                            results(ui, finished);
+                            warning_list(ui, &window.warnings);
+                        }
                         Err(why) => {
                             ui.label(RichText::new(why).color(DANGER));
                         }
@@ -932,6 +1135,8 @@ mod tests {
             svg: true,
             psd: true,
             tiff: true,
+            gif: true,
+            avif: true,
             pdf_bleed_mm: 3.0,
             pdf_crop_marks: true,
             double_size: true,
@@ -946,8 +1151,8 @@ mod tests {
             Control::default(),
         )
         .unwrap();
-        // Four image types and PSD at two sizes, one SVG per format and one PDF.
-        assert_eq!(finished.report.written(), formats * 11 + 1);
+        // Six image types and PSD at two sizes, one SVG per format and one PDF.
+        assert_eq!(finished.report.written(), formats * 15 + 1);
         assert!(!finished.report.lost_anything());
         std::fs::remove_dir_all(folder).unwrap();
     }

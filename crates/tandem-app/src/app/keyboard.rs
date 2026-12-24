@@ -243,6 +243,9 @@ impl TandemApp {
         if pressed(Key::P) {
             self.editor.tool = if shift { Tool::Pencil } else { Tool::Pen };
         }
+        if shift && pressed(Key::M) {
+            self.editor.tool = Tool::ShapeBuilder;
+        }
         for (k, tool) in [
             (Key::V, Tool::Move),
             (Key::C, Tool::Crop),
