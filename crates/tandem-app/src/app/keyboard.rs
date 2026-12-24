@@ -57,6 +57,18 @@ impl TandemApp {
             // A path being drawn or edited takes Delete, Enter and the like.
             self.canvas.vector_keys(ctx, &mut self.editor);
             self.scope_key(ctx);
+            if matches!(
+                self.editor.tool,
+                Tool::Brush | Tool::Eraser | Tool::Clone | Tool::Heal
+            ) && !ctx.input(|i| i.modifiers.command || i.modifiers.alt)
+            {
+                for (bracket, factor) in [(Key::OpenBracket, 0.8), (Key::CloseBracket, 1.25)] {
+                    if key(none, bracket) {
+                        let size = &mut self.editor.brush.size;
+                        *size = (*size * factor).round().clamp(1.0, 2000.0);
+                    }
+                }
+            }
             for (modifiers, k, action) in [
                 (command_shift, Key::Z, Action::Redo),
                 (command, Key::Z, Action::Undo),
@@ -75,6 +87,8 @@ impl TandemApp {
                 (command, Key::Num3, Action::Hide),
                 (command_shift, Key::L, Action::Lock),
                 (command, Key::Num2, Action::Lock),
+                (command, Key::L, Action::Filter("levels")),
+                (command, Key::M, Action::Filter("curves")),
                 (command_shift, Key::CloseBracket, Action::Front),
                 (command_shift, Key::OpenBracket, Action::Back),
                 (command, Key::CloseBracket, Action::Forward),
@@ -230,6 +244,10 @@ impl TandemApp {
             (Key::V, Tool::Move),
             (Key::C, Tool::Crop),
             (Key::W, Tool::Area),
+            (Key::B, Tool::Brush),
+            (Key::E, Tool::Eraser),
+            (Key::S, Tool::Clone),
+            (Key::J, Tool::Heal),
             (Key::A, Tool::Node),
             (Key::L, Tool::Line),
             (Key::K, Tool::Knife),
@@ -271,7 +289,12 @@ impl TandemApp {
         {
             self.canvas.edit_text(&mut self.editor, id);
         }
-        if !shift && !self.editor.selection.is_empty() {
+        // With a brush in hand the numbers are its opacity, as in Photoshop.
+        let brushing = matches!(
+            self.editor.tool,
+            Tool::Brush | Tool::Eraser | Tool::Clone | Tool::Heal
+        );
+        if !shift && (brushing || !self.editor.selection.is_empty()) {
             for (k, opacity) in [
                 (Key::Num1, 0.1),
                 (Key::Num2, 0.2),
@@ -284,7 +307,12 @@ impl TandemApp {
                 (Key::Num9, 0.9),
                 (Key::Num0, 1.0),
             ] {
-                if pressed(k) {
+                if !pressed(k) {
+                    continue;
+                }
+                if brushing {
+                    self.editor.brush.opacity = opacity;
+                } else {
                     self.editor.set_opacity(opacity);
                 }
             }

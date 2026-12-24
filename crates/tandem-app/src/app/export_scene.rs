@@ -9,7 +9,8 @@ use design_export::scene::{
     Align, Blend as SceneBlend, Content, FontFace, ImageBox, ImageData, LineCap, LineJoin, Node,
     Paint, PathCmd, Scene, Shape, Stop, Stroke, Text, TextRun, Transform,
 };
-use tandem_core::render::{layer_rect, render_layer};
+use tandem_core::raster_tools::Effect;
+use tandem_core::render::{Part, layer_rect, render_layer};
 use tandem_core::text::{FAKE_ITALIC_DEGREES, FontId, TextPiece};
 use tandem_core::textpath::glyphs_on_path;
 use tandem_core::vector_tools::stroke::{Arrowhead, StrokeStyle, render_outline};
@@ -341,7 +342,7 @@ fn with_opacity(c: Rgba, opacity: f32) -> Rgba {
 }
 
 /// `None` for the modes that PDF and SVG do not have.
-fn blend(blend: Blend) -> Option<SceneBlend> {
+pub(super) fn blend(blend: Blend) -> Option<SceneBlend> {
     Some(match blend {
         Blend::Normal => SceneBlend::Normal,
         Blend::Multiply => SceneBlend::Multiply,
@@ -435,6 +436,41 @@ fn clipped(name: String, inside: Vec<Node>, clip: Shape, opacity: f32) -> Vec<No
             })
             .collect()
     }
+}
+
+/// The painted part of `pixels`, which are `PICTURE_SCALE` times the format's
+/// size, as a picture in its place.
+fn picture_node(name: &str, pixels: &tiny_skia::Pixmap) -> Option<Node> {
+    let (w, h) = (pixels.width(), pixels.height());
+    let (mut left, mut top, mut right, mut bottom) = (w, h, 0, 0);
+    for (i, pixel) in pixels.data().chunks_exact(4).enumerate() {
+        if pixel[3] > 0 {
+            let (x, y) = (i as u32 % w, i as u32 / w);
+            (left, top) = (left.min(x), top.min(y));
+            (right, bottom) = (right.max(x + 1), bottom.max(y + 1));
+        }
+    }
+    if right <= left || bottom <= top {
+        return None;
+    }
+    let mut cropped = Vec::with_capacity(((right - left) * (bottom - top) * 4) as usize);
+    for y in top..bottom {
+        let row = (y * w) as usize * 4;
+        cropped
+            .extend_from_slice(&pixels.data()[row + left as usize * 4..row + right as usize * 4]);
+    }
+    let raster = Raster::from_premultiplied_rgba8(right - left, bottom - top, cropped).ok()?;
+    let node = Node::new(
+        name,
+        Content::Image(ImageBox {
+            data: ImageData::Pixels(Arc::new(raster)),
+            x: left as f32 / PICTURE_SCALE,
+            y: top as f32 / PICTURE_SCALE,
+            w: (right - left) as f32 / PICTURE_SCALE,
+            h: (bottom - top) as f32 / PICTURE_SCALE,
+        }),
+    );
+    Some(node)
 }
 
 impl SceneBuilder {
@@ -551,6 +587,9 @@ impl SceneBuilder {
             }
             node.transform = turn;
         }
+        if !props.effects.is_empty() {
+            node = self.with_effects(doc, format, layer, &props, Some(node), text)?;
+        }
         self.set_blend(&mut node, &layer.name, props.blend);
         Some(node)
     }
@@ -612,50 +651,94 @@ impl SceneBuilder {
         );
         let view = tiny_skia::Transform::from_scale(PICTURE_SCALE, PICTURE_SCALE);
         let mut mask = tiny_skia::Pixmap::new(w, h)?;
-        render_layer(doc, base, format.id, text, &mut mask.as_mut(), view);
+        render_layer(
+            doc,
+            base,
+            format.id,
+            Part::Shape,
+            text,
+            &mut mask.as_mut(),
+            view,
+        );
         let mut picture = tiny_skia::Pixmap::new(w, h)?;
-        render_layer(doc, layer, format.id, text, &mut picture.as_mut(), view);
+        let part = Part::Styled;
+        render_layer(
+            doc,
+            layer,
+            format.id,
+            part,
+            text,
+            &mut picture.as_mut(),
+            view,
+        );
 
-        // Keep what the mask lets through, and only the box that holds it.
-        let (mut left, mut top, mut right, mut bottom) = (w, h, 0, 0);
+        // Keep what the mask lets through.
         let pixels = picture.data_mut().chunks_exact_mut(4);
-        for (i, (pixel, m)) in pixels.zip(mask.data().chunks_exact(4)).enumerate() {
+        for (pixel, m) in pixels.zip(mask.data().chunks_exact(4)) {
             for channel in pixel.iter_mut() {
                 *channel = ((u32::from(*channel) * u32::from(m[3]) + 127) / 255) as u8;
             }
-            if pixel[3] > 0 {
-                let (x, y) = (i as u32 % w, i as u32 / w);
-                (left, top) = (left.min(x), top.min(y));
-                (right, bottom) = (right.max(x + 1), bottom.max(y + 1));
-            }
         }
-        if right <= left || bottom <= top {
-            return None;
-        }
-        let mut cropped = Vec::with_capacity(((right - left) * (bottom - top) * 4) as usize);
-        for y in top..bottom {
-            let row = (y * w) as usize * 4;
-            cropped.extend_from_slice(
-                &picture.data()[row + left as usize * 4..row + right as usize * 4],
-            );
-        }
-        let raster = Raster::from_premultiplied_rgba8(right - left, bottom - top, cropped).ok()?;
+        let mut node = picture_node(&layer.name, &picture)?;
         self.note(
             &layer.name,
             "became a picture in PDF and SVG, to clip it as on screen",
         );
-        let mut node = Node::new(
-            layer.name.clone(),
-            Content::Image(ImageBox {
-                data: ImageData::Pixels(Arc::new(raster)),
-                x: left as f32 / PICTURE_SCALE,
-                y: top as f32 / PICTURE_SCALE,
-                w: (right - left) as f32 / PICTURE_SCALE,
-                h: (bottom - top) as f32 / PICTURE_SCALE,
-            }),
-        );
         self.set_blend(&mut node, &layer.name, layer.props(format.id).blend);
         Some(node)
+    }
+
+    /// Adds a layer's effects to `node`, which draws the layer itself. Shadows
+    /// and outer glows lie behind, so the layer stays as it is over a picture of
+    /// them; other effects are drawn on the layer, which then becomes a picture.
+    fn with_effects(
+        &mut self,
+        doc: &Document,
+        format: &Format,
+        layer: &Layer,
+        props: &Props,
+        node: Option<Node>,
+        text: &mut TextEngine,
+    ) -> Option<Node> {
+        let behind = props
+            .effects
+            .iter()
+            .all(|e| matches!(e, Effect::DropShadow(_) | Effect::OuterGlow(_)));
+        let part = if behind { Part::Effects } else { Part::Styled };
+        let (width, height) = format.size();
+        let (w, h) = (
+            (width * PICTURE_SCALE).round() as u32,
+            (height * PICTURE_SCALE).round() as u32,
+        );
+        let view = tiny_skia::Transform::from_scale(PICTURE_SCALE, PICTURE_SCALE);
+        let mut pixels = tiny_skia::Pixmap::new(w, h)?;
+        render_layer(
+            doc,
+            layer,
+            format.id,
+            part,
+            text,
+            &mut pixels.as_mut(),
+            view,
+        );
+        let Some(picture) = picture_node(&layer.name, &pixels) else {
+            return node;
+        };
+        if !behind {
+            self.note(&layer.name, "its effects made it a picture in PDF and SVG");
+            return Some(picture);
+        }
+        self.note(
+            &layer.name,
+            "its shadow or glow is a picture in PDF and SVG",
+        );
+        match node {
+            Some(node) => Some(Node::new(
+                layer.name.clone(),
+                Content::Group(vec![picture, node]),
+            )),
+            None => Some(picture),
+        }
     }
 
     /// Gives `node` the layer's blend mode, where PDF and SVG have it.
@@ -1070,6 +1153,36 @@ mod tests {
         };
         assert!(matches!(image.data, ImageData::Pixels(_)));
         assert_eq!((image.w, image.h), (placed.w, placed.h));
+    }
+
+    #[test]
+    fn shadows_go_behind_and_other_effects_become_pictures() {
+        let mut doc = sample::document();
+        let mut text = TextEngine::bundled_only();
+        let format = doc.formats[0].clone();
+        let at = doc
+            .layers
+            .iter()
+            .position(|l| l.kind == LayerKind::Text)
+            .unwrap();
+        let name = doc.layers[at].name.clone();
+        let node = |doc: &Document, text: &mut TextEngine| {
+            let scene = SceneBuilder::default().scene(doc, &format, text);
+            let found = scene.nodes.iter().find(|n| n.name == name).unwrap().clone();
+            assert!(to_svg(&scene, &SvgSettings::default()).is_ok());
+            assert!(to_pdf(&[&scene], "Test", &PdfSettings::default()).is_ok());
+            found
+        };
+
+        doc.layers[at].shared.effects = vec![Effect::DropShadow(Default::default())];
+        let Content::Group(parts) = node(&doc, &mut text).content else {
+            panic!("expected a shadow and the words");
+        };
+        assert!(matches!(parts[0].content, Content::Image(_)));
+        assert!(!matches!(parts[1].content, Content::Image(_)));
+
+        doc.layers[at].shared.effects = vec![Effect::InnerShadow(Default::default())];
+        assert!(matches!(node(&doc, &mut text).content, Content::Image(_)));
     }
 
     #[test]

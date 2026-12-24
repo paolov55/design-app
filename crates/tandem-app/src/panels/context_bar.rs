@@ -5,7 +5,7 @@ use tandem_core::{FillStyle, LayerKind, Scope, Value};
 
 use crate::editor::{Editor, Tool};
 use crate::icons::{Icon, Icons};
-use crate::image_edits::AreaShape;
+use crate::image_edits::{AreaShape, HealKind};
 use crate::theme;
 
 use super::inspector::shown_again;
@@ -65,6 +65,14 @@ pub fn context_bar(
 
         shape_settings(ui, editor);
         area_settings(ui, editor);
+        brush_settings(ui, editor);
+        // With a brush in hand, the layer's own settings would read as the brush's.
+        if matches!(
+            editor.tool,
+            Tool::Brush | Tool::Eraser | Tool::Clone | Tool::Heal
+        ) {
+            return;
+        }
 
         // The most used properties of the selection.
         let format = editor.active;
@@ -89,6 +97,8 @@ pub fn context_bar(
                 Tool::Star => "Drag to draw a star. Shift keeps it even.",
                 Tool::Crop => "Drag over a picture to keep only that part.",
                 Tool::Area => "Drag on a picture to select part of it.",
+                Tool::Brush | Tool::Eraser => "Drag on a picture. [ and ] change the size.",
+                Tool::Clone | Tool::Heal => "Drag on a picture. [ and ] change the size.",
                 Tool::Knife => "Drag across a shape to cut it. Shift for a straight cut.",
                 Tool::Eyedropper => {
                     "Select what to paint, then click a colour. Alt+click takes the whole style."
@@ -153,6 +163,44 @@ fn area_settings(ui: &mut egui::Ui, editor: &mut Editor) {
         );
     }
     ui.label(RichText::new("Shift adds, Alt removes").color(theme::DIM));
+    ui.separator();
+}
+
+/// What the brush, eraser, clone stamp and healing tools paint with.
+fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
+    let tool = editor.tool;
+    if !matches!(tool, Tool::Brush | Tool::Eraser | Tool::Clone | Tool::Heal) {
+        return;
+    }
+    if tool == Tool::Heal {
+        for (kind, label) in [
+            (HealKind::Spot, "Spot healing"),
+            (HealKind::Healing, "Healing"),
+            (HealKind::Smudge, "Smudge"),
+            (HealKind::RedEye, "Red eye"),
+        ] {
+            ui.selectable_value(&mut editor.brush.heal, kind, label);
+        }
+    }
+    let copies = editor.copies();
+    let brush = &mut editor.brush;
+    if tool == Tool::Brush {
+        ui.color_edit_button_srgb(&mut brush.color);
+    }
+    number(ui, "Size", &mut brush.size, 1.0..=2000.0, 1.0, "");
+    let mut hardness = brush.hardness * 100.0;
+    if number(ui, "Hardness", &mut hardness, 0.0..=100.0, 1.0, "%") {
+        brush.hardness = hardness / 100.0;
+    }
+    let smudge = tool == Tool::Heal && brush.heal == HealKind::Smudge;
+    let mut opacity = brush.opacity * 100.0;
+    let label = if smudge { "Strength" } else { "Opacity" };
+    if number(ui, label, &mut opacity, 1.0..=100.0, 1.0, "%") {
+        brush.opacity = opacity / 100.0;
+    }
+    if copies {
+        ui.label(RichText::new("Alt+click sets what to copy").color(theme::DIM));
+    }
     ui.separator();
 }
 

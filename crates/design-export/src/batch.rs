@@ -8,6 +8,7 @@ use crate::error::ExportError;
 use crate::image_export::{ImageSettings, encode_image};
 use crate::naming::{self, NameValues, Taken};
 use crate::pdf::{PdfSettings, to_pdf};
+use crate::psd::{LayeredImage, PsdSettings, to_psd};
 use crate::raster::{Raster, check_size};
 use crate::report::{Note, NoteKind, Notes, Severity};
 use crate::scene::Scene;
@@ -22,6 +23,7 @@ pub struct RenderSize {
 }
 
 type Renderer<'a> = dyn Fn(RenderSize) -> Result<Raster, String> + Send + Sync + 'a;
+type LayerRenderer<'a> = dyn Fn(RenderSize) -> Result<LayeredImage, String> + Send + Sync + 'a;
 
 /// Where an artboard's pixels come from, for PNG, JPG and WebP.
 #[derive(Clone)]
@@ -42,6 +44,8 @@ pub struct Artboard<'a> {
     pub pixels: Option<PixelSource<'a>>,
     /// The vector description, for PDF and SVG.
     pub scene: Option<Arc<Scene>>,
+    /// Draws the layers one by one, for PSD.
+    pub layers: Option<Arc<LayerRenderer<'a>>>,
 }
 
 impl<'a> Artboard<'a> {
@@ -52,6 +56,7 @@ impl<'a> Artboard<'a> {
             height,
             pixels: None,
             scene: None,
+            layers: None,
         }
     }
 
@@ -65,6 +70,14 @@ impl<'a> Artboard<'a> {
         render: impl Fn(RenderSize) -> Result<Raster, String> + Send + Sync + 'a,
     ) -> Self {
         self.pixels = Some(PixelSource::Render(Arc::new(render)));
+        self
+    }
+
+    pub fn with_layers(
+        mut self,
+        render: impl Fn(RenderSize) -> Result<LayeredImage, String> + Send + Sync + 'a,
+    ) -> Self {
+        self.layers = Some(Arc::new(render));
         self
     }
 
@@ -121,6 +134,7 @@ pub enum Output {
     Image(ImageSettings),
     Pdf(PdfSettings),
     Svg(SvgSettings),
+    Psd(PsdSettings),
 }
 
 impl Output {
@@ -129,6 +143,7 @@ impl Output {
             Self::Image(s) => s.format.extension(),
             Self::Pdf(_) => "pdf",
             Self::Svg(_) => "svg",
+            Self::Psd(_) => "psd",
         }
     }
 }
@@ -138,7 +153,7 @@ impl Output {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct OutputSpec {
     pub output: Output,
-    /// Sizes for image files; empty means 1x. PDF and SVG have one size.
+    /// Sizes for image and PSD files; empty means 1x. PDF and SVG have one size.
     #[cfg_attr(feature = "serde", serde(default))]
     pub scales: Vec<Scale>,
 }
@@ -272,7 +287,7 @@ fn plan_in(
             continue;
         }
         let scales: &[Scale] = match &spec.output {
-            Output::Image(_) if !spec.scales.is_empty() => &spec.scales,
+            Output::Image(_) | Output::Psd(_) if !spec.scales.is_empty() => &spec.scales,
             _ => &[Scale::Factor(1.0)],
         };
         for (i, board) in artboards.iter().enumerate() {
@@ -468,6 +483,23 @@ fn make(
                 bytes: pdf.bytes,
                 quality: None,
                 notes: pdf.notes,
+            })
+        }
+        Output::Psd(settings) => {
+            let render = board.layers.as_ref().ok_or_else(|| {
+                ExportError::Invalid(format!("\"{}\" has no layers for PSD", board.name))
+            })?;
+            let size = RenderSize {
+                scale: file.scale,
+                width: file.width,
+                height: file.height,
+            };
+            let image = render(size).map_err(ExportError::Render)?;
+            let psd = to_psd(&image, settings)?;
+            Ok(Made {
+                bytes: psd.bytes,
+                quality: None,
+                notes: psd.notes,
             })
         }
         Output::Svg(settings) => {

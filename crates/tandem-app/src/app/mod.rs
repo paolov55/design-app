@@ -15,6 +15,7 @@ use crate::{sample, theme};
 
 mod actions;
 mod dialogs;
+mod export_layers;
 mod export_scene;
 mod export_window;
 
@@ -24,6 +25,7 @@ mod grid;
 mod import;
 mod keyboard;
 mod recovery;
+pub(crate) use recovery::default_folder as recovery_folder;
 mod templates;
 
 /// Put on the system clipboard so that paste events arrive for copied layers.
@@ -238,7 +240,8 @@ impl eframe::App for TandemApp {
             self.recovery_dialog(&ctx);
         }
         self.import_dialogs(&ctx);
-        self.ai.window(&ctx);
+        let format = self.editor.format_name(self.editor.active);
+        self.ai.window(&ctx, &format);
 
         // An edit becomes one undo step when the mouse and text fields let go.
         let busy = ctx.input(|i| i.pointer.any_down())

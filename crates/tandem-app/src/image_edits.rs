@@ -6,12 +6,13 @@ use std::sync::Arc;
 
 use serde_json::json;
 use tandem_core::raster_tools::{
-    Adjustment, Combine, EditStack, Filter, Framing, Kind, MaskPart, MaskShape, MaskSpec, Op,
-    Param, Rect, Step, auto_contrast, auto_tone, catalog, create_step, suggest_focus,
+    Adjustment, Brush, Combine, EditStack, Filter, Framing, Kind, MaskPart, MaskShape, MaskSpec,
+    Op, Param, Point, Rect, Retouch, Step, Stroke, StrokePoint, auto_contrast, auto_tone, catalog,
+    create_step, suggest_focus,
 };
-use tandem_core::{Asset, Command, LayerId, LayerKind, Props, Value, photo};
+use tandem_core::{Asset, Command, FormatId, LayerId, LayerKind, Props, Value, photo};
 
-use crate::editor::Editor;
+use crate::editor::{Editor, Tool};
 
 /// A change that the menu or a button asks for.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,12 +29,61 @@ pub enum ImageOp {
     ResetAdjustments,
 }
 
-/// What a filter starts with when the catalog's own default would change nothing.
+/// What the brush, eraser, clone stamp and healing tools paint with.
+#[derive(Clone, Copy, Debug)]
+pub struct BrushSettings {
+    /// Diameter in pixels of the design.
+    pub size: f32,
+    /// 0 is soft, 1 has a crisp edge.
+    pub hardness: f32,
+    /// 0..1; how strongly a smudge drags.
+    pub opacity: f32,
+    pub color: [u8; 3],
+    pub heal: HealKind,
+}
+
+impl Default for BrushSettings {
+    fn default() -> Self {
+        Self {
+            size: 60.0,
+            hardness: 0.8,
+            opacity: 1.0,
+            color: [255, 255, 255],
+            heal: HealKind::Spot,
+        }
+    }
+}
+
+/// Which of the healing tools is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HealKind {
+    Spot,
+    Healing,
+    Smudge,
+    RedEye,
+}
+
+/// The place Alt+click chose to copy from.
+#[derive(Clone, Copy, Debug)]
+pub struct CloneSource {
+    pub layer: LayerId,
+    pub format: FormatId,
+    /// Where it was clicked, in the format.
+    pub at: (f32, f32),
+    /// The same place in the picture, in its pixels.
+    pub pixel: Point,
+    /// How far the copy is from where it is painted, once the first stroke
+    /// fixes it: in the picture's pixels, and in the format.
+    pub offset: Option<(Point, (f32, f32))>,
+}
+
+/// What a filter or adjustment starts with when the catalog's own default would change nothing.
 fn starting_settings(filter: &str) -> serde_json::Value {
     match filter {
         "vignette" => json!({ "amount": -40 }),
         "shadows_highlights" => json!({ "shadows": 30 }),
         "clarity" => json!({ "amount": 30 }),
+        "gradient_map" => json!({ "stops": [[0.0, [30, 20, 70]], [1.0, [255, 226, 190]]] }),
         _ => serde_json::Value::Null,
     }
 }
@@ -190,7 +240,8 @@ impl Editor {
         }
     }
 
-    /// Puts a filter from the catalog on top of every selected picture's edits.
+    /// Puts a filter or adjustment from the catalog on top of every selected picture's
+    /// edits. An adjustment that is already there is left to be edited instead.
     pub fn add_filter(&mut self, filter: &str) {
         let Ok(step) = create_step(filter, &starting_settings(filter)) else {
             return;
@@ -200,9 +251,23 @@ impl Editor {
             self.say("Select a picture first.");
             return;
         }
-        let commands: Vec<_> = images
+        // Filters stack; an adjustment already applied to the same part is shown instead.
+        let mut missing = Vec::new();
+        for (id, props, _) in images {
+            let existing = matches!(step.op, Op::Adjust(_))
+                .then(|| panel_step(&props.edits, &step.op, self.area_of(id)))
+                .flatten();
+            match existing {
+                Some(found) => self.reveal = Some(found.id),
+                None => missing.push(id),
+            }
+        }
+        if missing.is_empty() {
+            return;
+        }
+        let commands: Vec<_> = missing
             .into_iter()
-            .map(|(id, ..)| Command::AddEdit {
+            .map(|id| Command::AddEdit {
                 id,
                 step: Box::new(Step {
                     mask: self.area_of(id).cloned(),
@@ -211,6 +276,101 @@ impl Editor {
             })
             .collect();
         self.run_step(commands);
+    }
+
+    // ----- painting and retouching --------------------------------------
+
+    /// Whether the current tool copies from a place chosen with Alt+click.
+    pub fn copies(&self) -> bool {
+        self.tool == Tool::Clone
+            || (self.tool == Tool::Heal && self.brush.heal == HealKind::Healing)
+    }
+
+    /// The edit one stroke of the current tool makes, `points` being in the
+    /// picture's pixels and `size` the brush's diameter there.
+    pub fn stroke_edit(&self, points: Vec<Point>, size: f32) -> Option<Op> {
+        let settings = self.brush;
+        let first = *points.first()?;
+        let smudging = self.tool == Tool::Heal && settings.heal == HealKind::Smudge;
+        let stroke = Stroke {
+            brush: Brush {
+                size,
+                hardness: settings.hardness,
+                opacity: if smudging { 1.0 } else { settings.opacity },
+                ..Brush::default()
+            },
+            points: points
+                .into_iter()
+                .map(|p| StrokePoint {
+                    x: p.x,
+                    y: p.y,
+                    pressure: 1.0,
+                })
+                .collect(),
+        };
+        let offset = || self.clone_from.and_then(|c| c.offset).map(|o| o.0);
+        Some(match self.tool {
+            Tool::Brush => Op::Paint {
+                stroke,
+                color: settings.color,
+            },
+            Tool::Eraser => Op::Erase { stroke },
+            Tool::Clone => Op::Retouch(Retouch::CloneStamp {
+                stroke,
+                offset: offset()?,
+            }),
+            Tool::Heal => Op::Retouch(match settings.heal {
+                HealKind::Spot => Retouch::SpotHealing { stroke },
+                HealKind::Healing => Retouch::Healing {
+                    stroke,
+                    offset: offset()?,
+                },
+                HealKind::Smudge => Retouch::Smudge {
+                    stroke,
+                    strength: settings.opacity,
+                },
+                HealKind::RedEye => Retouch::RedEye {
+                    center: first,
+                    radius: size / 2.0,
+                },
+            }),
+            _ => return None,
+        })
+    }
+
+    /// Adds `op` to the picture as step `step`, or rewrites that step while a
+    /// stroke is still being drawn. Returns the step's id.
+    pub fn put_stroke(&mut self, id: LayerId, step: Option<u64>, op: Op) -> Option<u64> {
+        let new = Step {
+            mask: self.area_of(id).cloned(),
+            ..Step::new(op)
+        };
+        if let Some(step) = step {
+            self.run(Command::UpdateEdit {
+                id,
+                step: Box::new(Step { id: step, ..new }),
+            });
+            return Some(step);
+        }
+        self.run(Command::AddEdit {
+            id,
+            step: Box::new(new),
+        });
+        let edits = self.doc.layer(id)?.props(self.active).edits;
+        edits.steps.iter().map(|s| s.id).max()
+    }
+
+    /// Rebuilds what is selected from what surrounds it.
+    pub fn content_aware_fill(&mut self) {
+        for (id, ..) in self.selected_images() {
+            let Some(region) = self.area_of(id).cloned() else {
+                continue;
+            };
+            self.run_step([Command::AddEdit {
+                id,
+                step: Box::new(Step::new(Op::Retouch(Retouch::ContentAwareFill { region }))),
+            }]);
+        }
     }
 
     // ----- selections and masks ------------------------------------------
@@ -561,5 +721,83 @@ mod tests {
         assert_eq!(props(&editor, id).mask, None);
         editor.fade(true);
         assert!(props(&editor, id).mask.is_some());
+    }
+
+    #[test]
+    fn an_adjustment_is_added_once_and_filters_stack() {
+        let (mut editor, id) = editor_with_photo();
+        editor.add_filter("curves");
+        editor.add_filter("curves");
+        editor.commit();
+        assert_eq!(props(&editor, id).edits.steps.len(), 1);
+        assert_eq!(editor.reveal, Some(props(&editor, id).edits.steps[0].id));
+        editor.add_filter("gaussian_blur");
+        editor.add_filter("gaussian_blur");
+        assert_eq!(props(&editor, id).edits.steps.len(), 3);
+        // Every adjustment the menus offer can be added.
+        for tool in [
+            "levels",
+            "color_balance",
+            "photo_filter",
+            "channel_mixer",
+            "gradient_map",
+            "black_and_white",
+            "posterize",
+            "threshold",
+        ] {
+            let before = props(&editor, id).edits.steps.len();
+            editor.add_filter(tool);
+            assert_eq!(props(&editor, id).edits.steps.len(), before + 1, "{tool}");
+        }
+    }
+
+    #[test]
+    fn a_stroke_is_one_edit_and_one_undo_step_however_long() {
+        let (mut editor, id) = editor_with_photo();
+        editor.tool = Tool::Brush;
+        let points = vec![Point::new(1.0, 1.0), Point::new(3.0, 1.0)];
+        editor.commit();
+        let op = editor.stroke_edit(points[..1].to_vec(), 4.0).unwrap();
+        let step = editor.put_stroke(id, None, op);
+        let op = editor.stroke_edit(points, 4.0).unwrap();
+        assert_eq!(editor.put_stroke(id, step, op), step);
+        editor.commit();
+        let steps = &props(&editor, id).edits.steps;
+        assert_eq!(steps.len(), 1);
+        assert!(matches!(&steps[0].op, Op::Paint { stroke, .. } if stroke.points.len() == 2));
+        editor.undo();
+        assert!(props(&editor, id).edits.is_empty());
+    }
+
+    #[test]
+    fn copying_tools_need_a_place_to_copy_from() {
+        let (mut editor, id) = editor_with_photo();
+        let points = vec![Point::new(1.0, 1.0)];
+        editor.tool = Tool::Clone;
+        assert!(editor.stroke_edit(points.clone(), 4.0).is_none());
+        editor.clone_from = Some(CloneSource {
+            layer: id,
+            format: editor.active,
+            at: (0.0, 0.0),
+            pixel: Point::new(5.0, 1.0),
+            offset: Some((Point::new(4.0, 0.0), (4.0, 0.0))),
+        });
+        assert!(matches!(
+            editor.stroke_edit(points.clone(), 4.0),
+            Some(Op::Retouch(Retouch::CloneStamp { offset, .. })) if offset.x == 4.0
+        ));
+        editor.tool = Tool::Heal;
+        for heal in [
+            HealKind::Spot,
+            HealKind::Healing,
+            HealKind::Smudge,
+            HealKind::RedEye,
+        ] {
+            editor.brush.heal = heal;
+            assert!(
+                editor.stroke_edit(points.clone(), 4.0).is_some(),
+                "{heal:?}"
+            );
+        }
     }
 }

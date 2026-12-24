@@ -11,6 +11,7 @@ use crate::editor::Editor;
 use crate::image_edits::ImageOp;
 use crate::theme;
 
+use super::image::MORE_ADJUSTMENTS;
 use super::*;
 
 fn item(ui: &mut egui::Ui, label: &str, keys: &str, enabled: bool) -> bool {
@@ -148,6 +149,14 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                 });
                 let blend = editor.blend_ends().is_some();
                 act(ui, "Blend", "", blend, Action::Blend);
+                ui.menu_button("Repeat", |ui| {
+                    let (columns, rows, gap) = editor.repeat_grid;
+                    let grid = Pattern::Grid { columns, rows, gap };
+                    act(ui, "Grid", "", selected, Action::Repeat(grid));
+                    let (count, radius) = editor.repeat_radial;
+                    let ring = Pattern::Radial { count, radius };
+                    act(ui, "Radial", "", selected, Action::Repeat(ring));
+                });
                 ui.menu_button("Path", |ui| {
                     let offset = editor.offset;
                     for (label, op) in [
@@ -231,6 +240,14 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                 ] {
                     act(ui, label, "", on, Action::Image(op));
                 }
+                ui.separator();
+                ui.menu_button("Adjustments", |ui| {
+                    act(ui, "Levels", "Ctrl+L", on, Action::Filter("levels"));
+                    act(ui, "Curves", "Ctrl+M", on, Action::Filter("curves"));
+                    for (label, tool) in MORE_ADJUSTMENTS {
+                        act(ui, label, "", on, Action::Filter(tool));
+                    }
+                });
             });
             ui.menu_button("Filter", |ui| {
                 let on = !editor.selected_images().is_empty();

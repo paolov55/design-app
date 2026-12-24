@@ -39,6 +39,8 @@ To centre layers or put them against an edge, do not work out coordinates: send 
 {\"op\": \"app\", \"format\": id, \"command\": {\"command\": \"align\", \"ids\": [..], \
 \"horizontal\": \"left\"|\"center\"|\"right\", \"vertical\": \"top\"|\"middle\"|\"bottom\"}}, which places \
 them in every format at once; list_app_commands shows its margin, safe area and other options. \
+get_design's `brand_notes`, when there, are what the person wants kept to, such as colours, \
+fonts, tone and language: follow them unless the request says otherwise. \
 get_design also lists ruler guides and the layout grid; change them with app commands such as \
 add_guide and set_grid. \
 For gradients, path shapes, combining shapes and anything else edit_design has no operation \
@@ -232,7 +234,7 @@ pub fn catalogue() -> Vec<ToolSpec> {
         ToolSpec {
             name: "export_design",
             title: "Export the design",
-            description: "Saves formats as files (PNG, JPG, WebP, PDF or SVG) in a new folder \
+            description: "Saves formats as files (PNG, JPG, WebP, PDF, SVG or layered PSD) in a new folder \
                           inside the one the person chose for the AI. Only when the person \
                           asks for files.",
             input_schema: schema::<ExportInput>(),

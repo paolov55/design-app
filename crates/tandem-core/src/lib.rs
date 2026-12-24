@@ -6,6 +6,7 @@ pub mod asset;
 pub mod clipping;
 pub mod command;
 pub mod cut;
+pub mod effects;
 pub mod geom;
 pub mod groups;
 pub mod guides;
@@ -18,6 +19,7 @@ pub mod presets;
 pub mod props;
 pub mod recolour;
 pub mod render;
+pub mod repeat;
 pub mod scale;
 pub mod text;
 pub mod textpath;
@@ -36,6 +38,7 @@ pub use props::{
     Props, Rgba, Stop, StrokeAlign, TextAlign, Value, WarpStyle,
 };
 pub use raster_tools;
+pub use repeat::Pattern;
 pub use text::TextEngine;
 /// The vector library, for building paths to put in `Props::outline`.
 pub use vector_tools;

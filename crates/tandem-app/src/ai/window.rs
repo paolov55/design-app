@@ -3,11 +3,14 @@
 use ai_bridge::agent::MODELS;
 use eframe::egui::{self, Align2, Key, Modifiers, RichText, vec2};
 
-use super::{Ai, Line};
+use super::{Ai, Line, ideas, notes};
 use crate::theme;
 
+const KEYS_PAGE: &str = "https://platform.claude.com/keys/api-keys";
+
 impl Ai {
-    pub fn window(&mut self, ctx: &egui::Context) {
+    /// `format` is the name of the format being worked on.
+    pub fn window(&mut self, ctx: &egui::Context, format: &str) {
         if !self.open {
             return;
         }
@@ -17,11 +20,11 @@ impl Ai {
             .default_width(340.0)
             .resizable(true)
             .anchor(Align2::RIGHT_BOTTOM, vec2(-296.0, -40.0))
-            .show(ctx, |ui| self.contents(ui));
+            .show(ctx, |ui| self.contents(ui, format));
         self.open = open;
     }
 
-    fn contents(&mut self, ui: &mut egui::Ui) {
+    fn contents(&mut self, ui: &mut egui::Ui, format: &str) {
         if self.service.is_none() {
             ui.label("The AI features could not be started on this computer.");
             return;
@@ -30,11 +33,14 @@ impl Ai {
             .has_key
             .get_or_insert_with(|| self.service.as_ref().is_some_and(|s| s.has_api_key()));
         if has_key {
-            self.conversation(ui);
+            self.conversation(ui, format);
         } else {
             self.key_entry(ui);
         }
         ui.separator();
+        egui::CollapsingHeader::new("About this brand").show(ui, |ui| {
+            self.brand(ui);
+        });
         egui::CollapsingHeader::new("Pictures and export").show(ui, |ui| {
             self.sharing(ui);
         });
@@ -58,12 +64,39 @@ impl Ai {
         }
     }
 
-    fn key_entry(&mut self, ui: &mut egui::Ui) {
-        ui.label("To edit with prompts, paste your own Anthropic API key.");
+    fn brand(&mut self, ui: &mut egui::Ui) {
         ui.label(
             RichText::new(
-                "It is kept in your system's password store, and usage is billed to your account. \
-                 Your prompts and pictures of the design are sent to Anthropic.",
+                "Colours, fonts, tone, language. Sent with your requests and shown to \
+                 assistants you connect, for every design.",
+            )
+            .small()
+            .color(theme::DIM),
+        );
+        let field = egui::TextEdit::multiline(&mut self.notes.text)
+            .desired_rows(4)
+            .desired_width(f32::INFINITY)
+            .char_limit(notes::MAX_CHARS)
+            .hint_text("Our green is #173C36. Headlines in Poppins. Write in Portuguese.");
+        if ui.add(field).changed() {
+            self.notes_problem = self.notes.save().err();
+        }
+        if let Some(problem) = &self.notes_problem {
+            ui.colored_label(theme::LOCAL, problem);
+        }
+    }
+
+    fn key_entry(&mut self, ui: &mut egui::Ui) {
+        ui.label("To edit by writing what you want, Tandem needs an Anthropic API key.");
+        ui.label("1. Open the keys page and sign in.");
+        ui.hyperlink_to("Get a key", KEYS_PAGE);
+        ui.label("2. Choose Create key and copy it.");
+        ui.label("3. Paste it here.");
+        ui.label(
+            RichText::new(
+                "Use is billed to that account, separately from a claude.ai subscription. The \
+                 key is kept in your system's password store. Your prompts and pictures of the \
+                 design are sent to Anthropic.",
             )
             .small()
             .color(theme::DIM),
@@ -79,17 +112,16 @@ impl Ai {
             let key = self.key_field.clone();
             self.set_key(&key);
         }
-        for line in &self.lines {
-            if let Line::Problem(problem) = line {
-                ui.colored_label(theme::LOCAL, problem);
-            }
+        if let Some(problem) = &self.key_problem {
+            ui.colored_label(theme::LOCAL, problem);
         }
     }
 
-    fn conversation(&mut self, ui: &mut egui::Ui) {
+    fn conversation(&mut self, ui: &mut egui::Ui, format: &str) {
+        let mut picked = None;
         let busy = self.service.as_ref().is_some_and(|s| s.is_busy());
         egui::ScrollArea::vertical()
-            .max_height(280.0)
+            .max_height(if self.review.is_some() { 360.0 } else { 280.0 })
             .auto_shrink([false, true])
             .stick_to_bottom(true)
             .show(ui, |ui| {
@@ -101,6 +133,7 @@ impl Ai {
                         )
                         .color(theme::DIM),
                     );
+                    ui.horizontal_wrapped(|ui| picked = ideas::buttons(ui, format));
                 }
                 for line in &self.lines {
                     match line {
@@ -119,7 +152,16 @@ impl Ai {
                         }
                     }
                 }
+                if let Some(review) = &mut self.review {
+                    ui.add_space(6.0);
+                    review.show(ui);
+                }
             });
+        // Outside the scrolling part, so it stays in sight however many formats changed.
+        if self.review.is_some() && ui.button("Undo all of these changes").clicked() {
+            self.undo_review = true;
+            ui.ctx().request_repaint();
+        }
         // Enter sends; Shift+Enter starts a new line.
         let id = egui::Id::unique("ai-prompt");
         let send_key = ui.memory(|m| m.has_focus(id))
@@ -143,14 +185,23 @@ impl Ai {
                 if ui.button("Send").clicked() || send_key {
                     self.send();
                 }
-                if !self.lines.is_empty() && ui.button("New conversation").clicked() {
-                    if let Some(service) = &mut self.service {
-                        service.new_conversation();
+                if !self.lines.is_empty() {
+                    if ui.button("New conversation").clicked() {
+                        if let Some(service) = &mut self.service {
+                            service.new_conversation();
+                        }
+                        self.lines.clear();
+                        self.review = None;
                     }
-                    self.lines.clear();
+                    ui.menu_button("Ideas", |ui| picked = ideas::buttons(ui, format));
                 }
             }
         });
+        // Put in the box, not sent, so it can be read and changed first.
+        if let Some(prompt) = picked {
+            self.prompt = prompt;
+            ui.memory_mut(|m| m.request_focus(id));
+        }
     }
 
     fn sharing(&mut self, ui: &mut egui::Ui) {
@@ -220,18 +271,37 @@ impl Ai {
             );
             return;
         };
-        ui.label(format!("Listening on {}", connection.url));
-        if ui.button("Copy command for Claude Code").clicked() {
-            ui.ctx().copy_text(connection.claude_code.clone());
+        let add = ui.button("Add to Claude Desktop").clicked();
+        match &self.desktop_note {
+            Some(Ok(())) => {
+                ui.label(
+                    "Added. Quit Claude Desktop completely, open it again and ask it to change \
+                     your design. Each time you open Tandem, turn on Allow AI connections.",
+                );
+            }
+            Some(Err(problem)) => {
+                ui.colored_label(theme::LOCAL, problem);
+            }
+            None => {}
         }
-        if ui.button("Copy settings for Claude Desktop").clicked() {
-            ui.ctx().copy_text(connection.claude_desktop.clone());
+        let mut new_token = false;
+        egui::CollapsingHeader::new("Other assistants").show(ui, |ui| {
+            ui.label(format!("Listening on {}", connection.url));
+            if ui.button("Copy command for Claude Code").clicked() {
+                ui.ctx().copy_text(connection.claude_code.clone());
+            }
+            if ui.button("Copy settings for Claude Desktop").clicked() {
+                ui.ctx().copy_text(connection.claude_desktop.clone());
+            }
+            new_token = ui
+                .button("New access token")
+                .on_hover_text("Assistants set up earlier can no longer connect")
+                .clicked();
+        });
+        if add {
+            self.add_to_claude_desktop();
         }
-        if ui
-            .button("New access token")
-            .on_hover_text("Assistants set up earlier can no longer connect")
-            .clicked()
-        {
+        if new_token {
             self.reset_token();
         }
     }

@@ -9,12 +9,16 @@ use tandem_templates::Library;
 use crate::app::IMAGE_TYPES;
 use crate::editor::Editor;
 use host::{AiHistory, EditorHost};
+use review::{Baseline, Review};
 use shares::Shares;
 
 mod checks;
 mod guard;
 mod host;
+mod ideas;
+mod notes;
 mod photo;
+mod review;
 mod shares;
 mod window;
 
@@ -40,11 +44,21 @@ pub struct Ai {
     key_field: String,
     /// Asked once, as reading the credential store is not free.
     has_key: Option<bool>,
+    key_problem: Option<String>,
     connection: Option<Connection>,
     connection_problem: Option<String>,
+    /// How adding Tandem to Claude Desktop went.
+    desktop_note: Option<Result<(), String>>,
     shares: Shares,
+    notes: notes::Notes,
+    notes_problem: Option<String>,
     share_problem: Option<String>,
     templates: Option<Library>,
+    /// The design as the running request found it.
+    baseline: Option<Baseline>,
+    /// What the last request changed.
+    review: Option<Review>,
+    undo_review: bool,
 }
 
 impl Ai {
@@ -60,11 +74,18 @@ impl Ai {
             settings: PromptSettings::default(),
             key_field: String::new(),
             has_key: None,
+            key_problem: None,
             connection: None,
             connection_problem: None,
+            desktop_note: None,
             shares: Shares::default(),
+            notes: notes::Notes::load(notes::Notes::default_path()),
+            notes_problem: None,
             share_problem: None,
             templates: None,
+            baseline: None,
+            review: None,
+            undo_review: false,
         }
     }
 
@@ -82,13 +103,25 @@ impl Ai {
             service.new_conversation();
             service.poll();
             self.lines.clear();
+            self.baseline = None;
+            self.review = None;
+            self.undo_review = false;
         }
         if !busy {
+            if service.is_busy() && self.baseline.is_none() {
+                self.baseline = Some(Baseline::take(editor, &mut self.history));
+            }
+            if std::mem::take(&mut self.undo_review)
+                && let Some(review) = self.review.take()
+            {
+                review.undo(editor, &mut self.history);
+            }
             service.pump(&mut EditorHost {
                 editor,
                 history: &mut self.history,
                 shares: &self.shares,
                 templates: &mut self.templates,
+                brand_notes: self.notes.for_ai(),
                 fit,
             });
         }
@@ -101,9 +134,20 @@ impl Ai {
                 ServiceEvent::Progress(PromptEvent::Said(text)) => {
                     self.lines.push(Line::Assistant(text));
                 }
-                ServiceEvent::Finished(Ok(())) => {}
-                ServiceEvent::Finished(Err(problem)) => self.lines.push(Line::Problem(problem)),
+                ServiceEvent::Finished(result) => {
+                    if let Err(problem) = result {
+                        self.lines.push(Line::Problem(problem));
+                    }
+                    self.review = self
+                        .baseline
+                        .take()
+                        .and_then(|from| Review::new(editor, &mut self.history, from));
+                }
             }
+        }
+        // Changed since, by the person or a connected assistant: no longer offered.
+        if self.review.as_ref().is_some_and(|r| !r.is_current(editor)) {
+            self.review = None;
         }
     }
 
@@ -119,9 +163,18 @@ impl Ai {
             Ok(()) => {
                 self.lines.push(Line::Person(prompt));
                 self.prompt.clear();
+                self.baseline = None;
+                self.review = None;
             }
             Err(problem) => self.lines.push(Line::Problem(problem)),
         }
+    }
+
+    fn add_to_claude_desktop(&mut self) {
+        let Some(connection) = &self.connection else {
+            return;
+        };
+        self.desktop_note = Some(ai_bridge::setup::add_to_claude_desktop(connection));
     }
 
     fn allow_connections(&mut self, allow: bool) {
@@ -129,6 +182,7 @@ impl Ai {
             return;
         };
         self.connection_problem = None;
+        self.desktop_note = None;
         if !allow {
             service.stop_connections();
             self.connection = None;
@@ -158,11 +212,21 @@ impl Ai {
         let Some(service) = &mut self.service else {
             return;
         };
-        match service.set_api_key(key) {
-            Ok(()) => self.has_key = Some(!key.trim().is_empty()),
-            Err(problem) => self.lines.push(Line::Problem(problem)),
+        let key = if key.is_empty() {
+            Ok(String::new())
+        } else {
+            ai_bridge::setup::clean_api_key(key)
+        };
+        let saved = key.and_then(|key| service.set_api_key(&key).map(|()| key));
+        match saved {
+            Ok(key) => {
+                self.has_key = Some(!key.is_empty());
+                self.key_problem = None;
+                self.key_field.clear();
+            }
+            // What was typed stays, so it can be put right.
+            Err(problem) => self.key_problem = Some(problem),
         }
-        self.key_field.clear();
     }
 
     /// Lets the person pick pictures the AI may place.
