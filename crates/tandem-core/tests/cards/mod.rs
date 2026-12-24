@@ -578,6 +578,18 @@ pub fn problems(
                 }
             }
         }
+        // A one-line headline does not break.
+        let heading = l.props(feed).font_size >= 0.08 * W;
+        if words
+            && heading
+            && was[i].h < l.props(feed).font_size
+            && !l.props(feed).text.contains('\n')
+        {
+            let size = l.props(format).font_size * l.placements[&format].scale;
+            if r.h > size * 1.2 {
+                out.push(format!("headline broke: {name}"));
+            }
+        }
         if words {
             let size = l.props(format).font_size * l.placements[&format].scale;
             let floor = 0.02 * w.min(h);

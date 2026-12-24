@@ -109,8 +109,10 @@ pub(crate) fn clips_hold(boards: &[Board]) -> bool {
     let stack = merge(&mut boards.to_vec());
     let mut mask: Option<&Shared> = None;
     stack.iter().all(|layer| {
-        if !layer.first().1.clipped {
-            mask = Some(layer);
+        let item = layer.first().1;
+        if !item.clipped {
+            // An adjustment layer has no pixels to mask by.
+            mask = (item.kind != LayerKind::Adjustment).then_some(layer);
             return true;
         }
         mask.is_some_and(|mask| {

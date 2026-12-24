@@ -61,10 +61,11 @@ applied. When a style is present, `opacity` leaves out Fill, which is in
 
 In RGB PSD files, brightness/contrast, levels, curves, exposure, hue/saturation,
 color balance, black and white, vibrance, photo filter, channel mixer, gradient
-map, invert, posterize and threshold come out as `LayerKind::Adjustment`. The
-app has no adjustment layers, so `tandem-import` applies each one to what lies
-under it: pictures get an editable photo step, plain colors are changed. Masked
-ones are only applied where the layers are painted into one picture.
+map, invert, posterize and threshold come out as `LayerKind::Adjustment`.
+`tandem-import` turns them into the app's adjustment layers, with their masks and
+clipping. Inside a group that keeps its adjustments to itself (not pass-through,
+faded or masked), each one is applied to what lies under it instead: pictures get
+an editable photo step, plain colors are changed, and masked ones are dropped.
 
 In SVG, drop and inner shadow filters (as Figma and CSS write them) become the
 same kind of style.

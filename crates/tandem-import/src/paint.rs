@@ -473,6 +473,11 @@ impl Painter<'_> {
 fn masked_at(mask: &di::Mask, view: View, i: usize, width: usize) -> u8 {
     let dx = view.x + ((i % width) as f64 + 0.5) / view.scale;
     let dy = view.y + ((i / width) as f64 + 0.5) / view.scale;
+    mask_value(mask, dx, dy)
+}
+
+/// The mask's value at a point of the document.
+pub(crate) fn mask_value(mask: &di::Mask, dx: f64, dy: f64) -> u8 {
     let x = (dx - f64::from(mask.x)).floor();
     let y = (dy - f64::from(mask.y)).floor();
     let inside = x >= 0.0 && y >= 0.0 && x < f64::from(mask.width) && y < f64::from(mask.height);
@@ -485,7 +490,7 @@ fn masked_at(mask: &di::Mask, view: View, i: usize, width: usize) -> u8 {
         .unwrap_or(mask.default_value)
 }
 
-fn rule(rule: di::FillRule) -> sk::FillRule {
+pub(crate) fn rule(rule: di::FillRule) -> sk::FillRule {
     match rule {
         di::FillRule::EvenOdd => sk::FillRule::EvenOdd,
         di::FillRule::NonZero => sk::FillRule::Winding,
