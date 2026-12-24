@@ -47,6 +47,7 @@ overrides.record(&presets::instagram_story(), element, story.placement(&element.
 |---|---|
 | Covers the whole canvas | Fills the new canvas, cropped around the focal point |
 | Touches three edges (photo half, footer bar) | Stays on an edge; a large one turns sideways on wide canvases |
+| Small wordless shape inside a photo panel (a pin on a map) | Follows that spot of the picture through the new crop |
 | Sits on such a panel | Keeps its relative spot on it; on a large panel where that would collide or push text to the side, it is restacked with the same margins |
 | Sticker straddling a panel edge | Keeps straddling it, at a readable size, sliding along if it would cover text |
 | Strip across the canvas with a label on it | Stays edge to edge, label and all |

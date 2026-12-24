@@ -12,6 +12,7 @@ use layout_adapt as engine;
 
 use crate::geom::Rect;
 use crate::model::{Document, Format, FormatId, LayerId, LayerKind};
+use crate::photo;
 use crate::presets::safe_insets;
 use crate::props::{Overrides, Props, TextAlign};
 use crate::text::TextEngine;
@@ -242,9 +243,13 @@ pub(crate) fn layout(
                     engine::ElementKind::Logo
                 } else {
                     engine::ElementKind::Image(engine::ImageSpec {
-                        natural_size: doc
-                            .asset(asset)
-                            .map(|a| (a.width() as f32, a.height() as f32)),
+                        // What a chosen crop leaves, and where it is looked at.
+                        natural_size: doc.asset(asset).map(|a| {
+                            let framed = photo::cropped(a.width(), a.height(), &props.framing);
+                            let crop = framed.crop_or_full(a.width(), a.height());
+                            (crop.w, crop.h)
+                        }),
+                        focal: (props.focus[0], props.focus[1]),
                         // A round crop keeps its shape, or it turns into a pill.
                         fit: if props.corner_radius * placement.scale >= 0.4 * p.w.min(p.h) {
                             engine::ImageFit::Contain
