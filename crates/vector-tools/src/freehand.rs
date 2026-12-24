@@ -119,7 +119,14 @@ fn corners(pts: &[Point], limit: f64, reach: f64) -> Vec<usize> {
     out
 }
 
-fn fit_run(pts: &[Point], t1: Vec2, t2: Vec2, tol: f64, out: &mut Vec<CubicBez>, depth: u32) {
+pub(crate) fn fit_run(
+    pts: &[Point],
+    t1: Vec2,
+    t2: Vec2,
+    tol: f64,
+    out: &mut Vec<CubicBez>,
+    depth: u32,
+) {
     let (p0, p3) = (pts[0], pts[pts.len() - 1]);
     if pts.len() == 2 {
         let d = p0.distance(p3) / 3.0;
