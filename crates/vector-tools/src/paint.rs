@@ -7,6 +7,7 @@ use kurbo::{Point, Rect, Vec2};
 /// sRGB colour with straight (not premultiplied) alpha.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Color(pub [u8; 4]);
 
 impl Color {
@@ -60,6 +61,7 @@ impl Color {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Stop {
     /// 0 to 1 along the gradient.
     pub offset: f64,
@@ -69,6 +71,7 @@ pub struct Stop {
 /// What happens before the first and after the last stop.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Spread {
     #[default]
     Pad,
@@ -79,18 +82,23 @@ pub enum Spread {
 /// Geometry in bounding-box units.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum GradientKind {
     Linear {
+        #[cfg_attr(feature = "schema", schemars(with = "crate::schema::Xy"))]
         from: Point,
+        #[cfg_attr(feature = "schema", schemars(with = "crate::schema::Xy"))]
         to: Point,
     },
     /// An ellipse that stretches with the box.
     Radial {
+        #[cfg_attr(feature = "schema", schemars(with = "crate::schema::Xy"))]
         center: Point,
         radius: f64,
     },
     /// Sweeps clockwise around `center`.
     Conic {
+        #[cfg_attr(feature = "schema", schemars(with = "crate::schema::Xy"))]
         center: Point,
         start_deg: f64,
     },
@@ -98,6 +106,7 @@ pub enum GradientKind {
 
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Gradient {
     pub kind: GradientKind,
     /// Kept sorted by offset.

@@ -49,6 +49,11 @@ pub(super) enum Gesture {
         format: FormatId,
         start: Pos2,
     },
+    /// The line the knife is drawing.
+    Knife {
+        format: FormatId,
+        points: Vec<Point>,
+    },
 }
 
 /// Line width of new open paths, in design units.
@@ -106,14 +111,23 @@ impl Canvas {
             Tool::Pen => self.pen_press(editor, pos, modifiers),
             Tool::Node => self.node_press(editor, pos, modifiers),
             tool => {
-                let Some((format, ..)) = self.format_at(&editor.doc, pos) else {
-                    editor.say("Draw inside a format.");
-                    return;
+                // A cut may start outside the format, next to what it cuts.
+                let format = match self.format_at(&editor.doc, pos) {
+                    Some((format, ..)) => format,
+                    None if tool == Tool::Knife => editor.active,
+                    None => {
+                        editor.say("Draw inside a format.");
+                        return;
+                    }
                 };
                 editor.active = format;
                 self.vector.gesture = match tool {
                     Tool::Line => Gesture::Line { format, start: pos },
                     Tool::Pencil => Gesture::Pencil {
+                        format,
+                        points: vec![self.point_in(&editor.doc, format, pos)],
+                    },
+                    Tool::Knife => Gesture::Knife {
                         format,
                         points: vec![self.point_in(&editor.doc, format, pos)],
                     },
@@ -132,7 +146,7 @@ impl Canvas {
             Gesture::Anchors { start, keep } => {
                 self.anchor_marquee(editor, *start, keep, pos);
             }
-            Gesture::Pencil { format, points } => {
+            Gesture::Pencil { format, points } | Gesture::Knife { format, points } => {
                 let p = self.point_in(&editor.doc, *format, pos);
                 let step = f64::from(1.0 / self.zoom);
                 if points.last().is_none_or(|last| last.distance(p) >= step) {
@@ -172,6 +186,22 @@ impl Canvas {
                 if let Some(path) = self.shape(editor, format, start, pos, modifiers) {
                     editor.add_path(&path, Props::default());
                     editor.tool = Tool::Move;
+                }
+            }
+            Gesture::Knife { format, mut points } => {
+                if (modifiers.shift && points.len() > 1)
+                    && let (Some(first), Some(last)) = (points.first(), points.last())
+                {
+                    points = vec![*first, *last];
+                }
+                let options = FitOptions {
+                    tolerance: f64::from(1.5 / self.zoom),
+                    close_distance: 0.0,
+                    ..FitOptions::default()
+                };
+                if let Some(blade) = fit(&points, options) {
+                    editor.active = format;
+                    editor.knife(blade);
                 }
             }
             Gesture::Node(_) | Gesture::Anchors { .. } | Gesture::Idle => {}
@@ -331,7 +361,7 @@ impl Canvas {
                     self.paint_path(painter, board, &path, accent);
                 }
             }
-            Gesture::Pencil { format, points } => {
+            Gesture::Pencil { format, points } | Gesture::Knife { format, points } => {
                 if let Some(board) = self.board(&editor.doc, *format) {
                     let line = points
                         .iter()

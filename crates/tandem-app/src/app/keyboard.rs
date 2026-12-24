@@ -17,7 +17,8 @@ impl TandemApp {
             || self.custom_format.is_some()
             || self.templates.is_some()
             || self.shortcuts_open
-            || self.grid_open;
+            || self.grid_open
+            || self.export_window.is_some();
         self.canvas.space_held = !typing && !dialog && ctx.input(|i| i.key_down(Key::Space));
         if dialog {
             return;
@@ -60,6 +61,10 @@ impl TandemApp {
                 (command, Key::A, Action::SelectAll),
                 (command, Key::D, Action::Duplicate),
                 (command, Key::J, Action::Duplicate),
+                // With Alt first, because matching ignores an extra Alt.
+                (command | Modifiers::ALT, Key::Num7, Action::ReleaseMask),
+                (command, Key::Num7, Action::ClipMask),
+                (command | Modifiers::ALT, Key::G, Action::ToggleMask),
                 (command_shift, Key::H, Action::Hide),
                 (command, Key::Num3, Action::Hide),
                 (command_shift, Key::L, Action::Lock),
@@ -206,6 +211,7 @@ impl TandemApp {
             (Key::V, Tool::Move),
             (Key::A, Tool::Node),
             (Key::L, Tool::Line),
+            (Key::K, Tool::Knife),
             (Key::F, Tool::Format),
             (Key::T, Tool::Text),
             (Key::R, Tool::Rect),

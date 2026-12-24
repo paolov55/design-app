@@ -72,7 +72,7 @@ Coordinates are artboard pixels, nodes are bottom to top, and each node has its 
 ## Check
 
 `cargo test -p design-export`. Demo:
-`cargo run --release -p design-export --example demo -- out regular.ttf bold.ttf [cmyk.icc]`.
+`cargo run --release -p design-export --example export_demo -- out regular.ttf bold.ttf [cmyk.icc]`.
 
 Building needs the usual C compiler of each system (MSVC or Xcode tools) for libwebp.
 jpeg-encoder carries the IJG license notice, which the app's credits should include.

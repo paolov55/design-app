@@ -63,10 +63,13 @@ impl Guide {
 
 /// Columns and rows inside a margin, in design units, shared by all formats.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Grid {
     pub columns: u32,
     pub rows: u32,
+    /// Space between tracks, in design units (pixels of a 1080 wide format).
     pub gutter: f32,
+    /// Space to the edges, in design units.
     pub margin: f32,
 }
 

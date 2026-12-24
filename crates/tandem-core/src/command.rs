@@ -5,6 +5,8 @@
 
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 use crate::asset::Asset;
 use crate::geom::Rect;
 use crate::guides::{Grid, GuideId};
@@ -17,24 +19,33 @@ pub struct Target {
     pub scope: Scope,
 }
 
-#[derive(Clone, Debug)]
+/// Also the form in which AI clients send commands, such as
+/// `{"command": "rename", "id": 4, "name": "Logo"}`. The doc comments here are
+/// what they are told, so a new command reaches them without further work.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "command", rename_all = "snake_case")]
 pub enum Command {
     /// `rect` and the lengths in `props` are pixels of the target format. In
     /// `Scope::Format` the layer is hidden in every other format.
     AddLayer {
         kind: LayerKind,
         rect: Rect,
+        #[serde(default)]
         props: Box<Props>,
+        #[serde(default)]
         name: Option<String>,
     },
     /// Stores the picture in the document and shows it on a new layer at
     /// `rect`, scoped like `AddLayer`.
+    #[serde(skip)]
     AddImage {
         asset: Arc<Asset>,
         rect: Rect,
         name: Option<String>,
     },
     /// Swaps the picture of an image layer.
+    #[serde(skip)]
     ReplaceImage {
         id: LayerId,
         asset: Arc<Asset>,
@@ -75,6 +86,34 @@ pub enum Command {
         id: LayerId,
         op: crate::outline::PathOp,
     },
+    /// Cuts shapes along `blade`, an open path in pixels of the target
+    /// format. Returns the layers added for the new pieces.
+    Knife {
+        ids: Vec<LayerId>,
+        blade: Box<vector_tools::Path>,
+    },
+    /// Adds `steps` in-between shapes from one shape to another.
+    Blend {
+        from: LayerId,
+        to: LayerId,
+        steps: u32,
+    },
+    /// Makes or releases clipping masks. Clipping one layer clips it to the
+    /// layer below; clipping several makes the top one the mask of the rest.
+    /// Applies to every format.
+    SetClipped {
+        ids: Vec<LayerId>,
+        clipped: bool,
+    },
+    /// Makes a text layer run along a shape or path, which it takes over.
+    TextOnPath {
+        text: LayerId,
+        path: LayerId,
+    },
+    /// Turns text on a path back into ordinary text.
+    ReleaseTextPath {
+        id: LayerId,
+    },
     /// Turns a rectangle or ellipse into an editable path.
     ConvertToPath {
         id: LayerId,
@@ -108,6 +147,7 @@ pub enum Command {
         id: LayerId,
         to: usize,
     },
+    #[serde(skip)]
     Paste {
         clip: Box<Clip>,
         offset: f32,
@@ -156,6 +196,8 @@ pub enum Command {
         vertical: bool,
         at: f32,
     },
+    /// Moves a guide to `at` pixels of the target format. A guide that every
+    /// format shows moves in all of them.
     MoveGuide {
         id: GuideId,
         at: f32,
@@ -163,11 +205,18 @@ pub enum Command {
     RemoveGuide {
         id: GuideId,
     },
+    /// Removes every guide from every format.
     ClearGuides,
     /// The layout grid of the document, or none.
     SetGrid {
         grid: Option<Grid>,
     },
+}
+
+/// The JSON schema of every command an AI client can send.
+#[cfg(feature = "schema")]
+pub fn schema() -> serde_json::Value {
+    schemars::schema_for!(Command).to_value()
 }
 
 /// Adds a layer drawn in the target format. In `Scope::Format` it is hidden
@@ -306,6 +355,38 @@ impl Command {
             Command::Reshape { id, op } => {
                 need(doc, *id)?;
                 vec![doc.reshape(*id, format, scope, op)?]
+            }
+            Command::Knife { ids, blade } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                if !blade.is_finite() || blade.bounds().is_none() {
+                    return Err("The cut is empty or not a valid line.".into());
+                }
+                doc.knife(ids, blade, format, scope)?
+            }
+            Command::Blend { from, to, steps } => {
+                need(doc, *from)?;
+                need(doc, *to)?;
+                doc.blend(*from, *to, *steps, format, scope)?
+            }
+            Command::SetClipped { ids, clipped } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                doc.set_clipped(ids, *clipped)?;
+                Vec::new()
+            }
+            Command::TextOnPath { text, path } => {
+                need(doc, *text)?;
+                need(doc, *path)?;
+                doc.text_on_path(*text, *path)?;
+                Vec::new()
+            }
+            Command::ReleaseTextPath { id } => {
+                need(doc, *id)?;
+                doc.release_text_path(*id);
+                Vec::new()
             }
             Command::ConvertToPath { id } => {
                 need(doc, *id)?;

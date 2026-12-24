@@ -29,6 +29,8 @@ pub enum Tool {
     Pencil,
     Polygon,
     Star,
+    /// Cuts shapes along a drawn line.
+    Knife,
     Hand,
     Zoom,
 }
@@ -76,9 +78,13 @@ pub struct Editor {
     pub shape: ShapeSettings,
     /// Distance for "offset path", in design units.
     pub offset: f32,
+    /// How many shapes "blend" adds.
+    pub blend_steps: u32,
     /// How close to a thin path a click has to be, in format pixels.
     pub reach: f32,
     pub path: Option<PathBuf>,
+    /// What an unsaved design is called, such as the file it was imported from.
+    pub name: Option<String>,
     pub dirty: bool,
     /// Changes whenever the document does, to know when to draw again.
     pub revision: u64,
@@ -105,8 +111,10 @@ impl Editor {
             tool: Tool::Move,
             shape: ShapeSettings::default(),
             offset: 20.0,
+            blend_steps: 5,
             reach: 6.0,
             path: None,
+            name: None,
             dirty: false,
             revision: 1,
             status: None,
@@ -182,6 +190,14 @@ impl Editor {
         Ok(created)
     }
 
+    /// Swaps in another document's content as one step that can be undone.
+    pub fn replace_in_one_step(&mut self, doc: Document) {
+        self.commit();
+        self.history.push(std::mem::replace(&mut self.doc, doc));
+        self.touched();
+        self.validate();
+    }
+
     /// Replaces the document as part of the edit in progress.
     pub fn replace(&mut self, doc: Document) {
         if self.pending.is_none() {
@@ -254,43 +270,93 @@ impl Editor {
 
     /// Topmost visible, unlocked layer under a point of a format.
     pub fn hit(&mut self, format: FormatId, x: f32, y: f32) -> Option<LayerId> {
-        for layer in self.doc.layers.iter().rev() {
+        for (index, layer) in self.doc.layers.iter().enumerate().rev() {
             if layer.locked || !layer.props(format).visible {
                 continue;
             }
-            let Some(r) = layer_rect(&mut self.text, layer, format) else {
-                continue;
-            };
-            // Test a turned layer in its own upright frame.
-            let degrees = layer.placements.get(&format).map_or(0.0, |p| p.rotation);
-            let (x, y) = turn((x, y), r.center(), -degrees);
-            if layer.kind == LayerKind::Path {
-                let reach = self.reach;
-                let near = Rect::new(
-                    r.x - reach,
-                    r.y - reach,
-                    r.w + reach * 2.0,
-                    r.h + reach * 2.0,
-                );
-                if near.contains(x, y) && path_hit(layer, format, r, x, y, reach) {
-                    return Some(layer.id);
-                }
+            if !covers(layer, format, &mut self.text, self.reach, x, y) {
                 continue;
             }
-            if !r.contains(x, y) {
-                continue;
-            }
-            if layer.kind == LayerKind::Ellipse {
-                let (cx, cy) = r.center();
-                let dx = (x - cx) / (r.w / 2.0).max(0.5);
-                let dy = (y - cy) / (r.h / 2.0).max(0.5);
-                if dx * dx + dy * dy > 1.0 {
+            // A clipped layer is only there where its mask is.
+            if let Some(base) = self.doc.clip_base(index) {
+                let base = &self.doc.layers[base];
+                if !base.props(format).visible
+                    || !covers(base, format, &mut self.text, self.reach, x, y)
+                {
                     continue;
                 }
             }
             return Some(layer.id);
         }
         None
+    }
+
+    /// The selected text layer and shape, if text can be put on that shape.
+    pub fn text_and_path(&self) -> Option<(LayerId, LayerId)> {
+        let [a, b] = self.selection[..] else {
+            return None;
+        };
+        let kind = |id| self.doc.layer(id).map(|l| l.kind);
+        let shape = |k| {
+            matches!(
+                k,
+                Some(LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path)
+            )
+        };
+        match (kind(a), kind(b)) {
+            (Some(LayerKind::Text), k) if shape(k) => Some((a, b)),
+            (k, Some(LayerKind::Text)) if shape(k) => Some((b, a)),
+            _ => None,
+        }
+    }
+
+    pub fn put_text_on_path(&mut self) {
+        let Some((text, path)) = self.text_and_path() else {
+            self.say("Select one text layer and one shape or path.");
+            return;
+        };
+        self.run_step([Command::TextOnPath { text, path }]);
+        if self.doc.layer(path).is_none() {
+            self.selection = vec![text];
+            self.note_shared_only("Text on a path");
+        }
+    }
+
+    pub fn release_text_from_path(&mut self) {
+        let format = self.active;
+        let commands: Vec<Command> = self
+            .selection
+            .iter()
+            .filter(|id| {
+                self.doc
+                    .layer(**id)
+                    .is_some_and(|l| l.props(format).is_on_path())
+            })
+            .map(|id| Command::ReleaseTextPath { id: *id })
+            .collect();
+        if !commands.is_empty() {
+            self.run_step(commands);
+        }
+    }
+
+    /// Clips the selection (see `Command::SetClipped`) or releases it.
+    pub fn set_clipped(&mut self, clipped: bool) {
+        let ids = self.selection.clone();
+        if ids.is_empty() {
+            return;
+        }
+        self.note_shared_only("A clipping mask");
+        self.run_step([Command::SetClipped { ids, clipped }]);
+    }
+
+    /// Makes a clipping mask, or releases it if the selection is one already.
+    pub fn toggle_clipped(&mut self) {
+        let in_a_mask = self.selection.iter().any(|id| {
+            self.doc
+                .layer_index(*id)
+                .is_some_and(|i| self.doc.layers[i].clipped)
+        });
+        self.set_clipped(!in_a_mask);
     }
 
     /// Degrees the layer is turned by in a format.
@@ -459,6 +525,69 @@ impl Editor {
         let made = self.run_step(commands);
         if !made.is_empty() {
             self.selection = made;
+        }
+    }
+
+    /// The two selected shapes, bottom first, if a blend can join them.
+    pub fn blend_ends(&self) -> Option<(LayerId, LayerId)> {
+        if self.selection.len() != 2 || !self.can_combine() {
+            return None;
+        }
+        let mut ends = self
+            .doc
+            .layers
+            .iter()
+            .map(|l| l.id)
+            .filter(|id| self.selection.contains(id));
+        Some((ends.next()?, ends.next()?))
+    }
+
+    pub fn blend_selected(&mut self) {
+        let Some((from, to)) = self.blend_ends() else {
+            self.say("Select two shapes or paths to blend.");
+            return;
+        };
+        let steps = self.blend_steps;
+        let made = self.run_step([Command::Blend { from, to, steps }]);
+        if !made.is_empty() {
+            self.selection = made;
+        }
+    }
+
+    /// Cuts the selected shapes along `blade`, or with nothing selected every
+    /// shape of the active format that it reaches.
+    pub fn knife(&mut self, blade: vector_tools::Path) {
+        let format = self.active;
+        let Some(reach) = blade.bounds() else {
+            return;
+        };
+        let chosen = if self.selection.is_empty() {
+            self.doc.layers.iter().map(|l| l.id).collect()
+        } else {
+            self.selection.clone()
+        };
+        let ids: Vec<LayerId> = chosen
+            .into_iter()
+            .filter(|id| {
+                let shape = self.doc.layer(*id).is_some_and(|l| {
+                    !l.locked
+                        && l.props(format).visible
+                        && !matches!(l.kind, LayerKind::Text | LayerKind::Image)
+                });
+                shape
+                    && self
+                        .doc
+                        .outline_in(*id, format)
+                        .and_then(|p| p.bounds())
+                        .is_some_and(|b| b.overlaps(reach))
+            })
+            .collect();
+        let added = self.run_step([Command::Knife {
+            ids: ids.clone(),
+            blade: Box::new(blade),
+        }]);
+        if !added.is_empty() {
+            self.selection = added;
         }
     }
 
@@ -775,6 +904,7 @@ impl Editor {
         self.active = doc.formats[0].id;
         self.doc = doc;
         self.path = path;
+        self.name = None;
         self.selection.clear();
         self.history = History::default();
         self.pending = None;
@@ -804,6 +934,7 @@ impl Editor {
             .as_ref()
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().into_owned())
+            .or_else(|| self.name.clone())
             .unwrap_or_else(|| "Untitled".into())
     }
 
@@ -812,8 +943,54 @@ impl Editor {
             .as_ref()
             .and_then(|p| p.file_stem())
             .map(|n| n.to_string_lossy().into_owned())
+            .or_else(|| self.name.clone())
             .unwrap_or_else(|| "design".into())
     }
+}
+
+/// Whether a layer's own shape is under a point of a format.
+fn covers(
+    layer: &tandem_core::Layer,
+    format: FormatId,
+    text: &mut TextEngine,
+    reach: f32,
+    x: f32,
+    y: f32,
+) -> bool {
+    let Some(r) = layer_rect(text, layer, format) else {
+        return false;
+    };
+    // Test a turned layer in its own upright frame.
+    let degrees = layer.placements.get(&format).map_or(0.0, |p| p.rotation);
+    let (x, y) = turn((x, y), r.center(), -degrees);
+    if layer.kind == LayerKind::Path {
+        let near = Rect::new(
+            r.x - reach,
+            r.y - reach,
+            r.w + reach * 2.0,
+            r.h + reach * 2.0,
+        );
+        return near.contains(x, y) && path_hit(layer, format, r, x, y, reach);
+    }
+    if layer.kind == LayerKind::Text {
+        let props = layer.props(format);
+        if props.is_on_path() {
+            // Letters stand outside the line's box.
+            let size = props.font_size * layer.placements.get(&format).map_or(1.0, |p| p.scale);
+            let around = Rect::new(r.x - size, r.y - size, r.w + size * 2.0, r.h + size * 2.0);
+            return around.contains(x, y);
+        }
+    }
+    if !r.contains(x, y) {
+        return false;
+    }
+    if layer.kind == LayerKind::Ellipse {
+        let (cx, cy) = r.center();
+        let dx = (x - cx) / (r.w / 2.0).max(0.5);
+        let dy = (y - cy) / (r.h / 2.0).max(0.5);
+        return dx * dx + dy * dy <= 1.0;
+    }
+    true
 }
 
 /// Whether a point is on the fill or the line of a path layer.
@@ -914,6 +1091,84 @@ mod tests {
         assert_ne!(e.selection, vec![id]);
         e.undo();
         assert_eq!(e.doc.layers.len(), 1);
+    }
+
+    #[test]
+    fn blend_and_knife_act_on_the_selection() {
+        let mut e = editor();
+        let first = rect(&mut e);
+        let at = Rect::new(600.0, 100.0, 200.0, 100.0);
+        let second = e.add_layer(LayerKind::Rect, at, Props::default()).unwrap();
+        e.selection = vec![second, first];
+        assert_eq!(e.blend_ends(), Some((first, second)));
+        e.blend_steps = 2;
+        e.blend_selected();
+        assert_eq!(e.doc.layers.len(), 4);
+        e.undo();
+
+        e.selection.clear();
+        let blade = vector_tools::Path::from_svg("M 200 0 L 200 400").unwrap();
+        e.knife(blade);
+        assert_eq!(e.doc.layers.len(), 3);
+    }
+
+    #[test]
+    fn a_clipped_layer_is_only_clickable_inside_its_mask() {
+        let mut e = editor();
+        let mask = e
+            .add_layer(
+                LayerKind::Ellipse,
+                Rect::new(100.0, 100.0, 200.0, 200.0),
+                Props::default(),
+            )
+            .unwrap();
+        let photo = e
+            .add_layer(
+                LayerKind::Rect,
+                Rect::new(200.0, 100.0, 300.0, 200.0),
+                Props::default(),
+            )
+            .unwrap();
+        let format = e.active;
+        assert_eq!(e.hit(format, 450.0, 200.0), Some(photo));
+        e.selection = vec![photo];
+        e.toggle_clipped();
+        assert_eq!(e.hit(format, 450.0, 200.0), None);
+        assert_eq!(e.hit(format, 250.0, 200.0), Some(photo));
+        assert_eq!(e.hit(format, 120.0, 200.0), Some(mask));
+        e.toggle_clipped();
+        assert_eq!(e.hit(format, 450.0, 200.0), Some(photo));
+    }
+
+    #[test]
+    fn text_takes_over_the_selected_shape_and_stays_clickable() {
+        let mut e = editor();
+        let shape = e
+            .add_layer(
+                LayerKind::Ellipse,
+                Rect::new(200.0, 300.0, 400.0, 400.0),
+                Props::default(),
+            )
+            .unwrap();
+        let words = e
+            .add_layer(
+                LayerKind::Text,
+                Rect::new(0.0, 0.0, 300.0, 60.0),
+                Props {
+                    text: "Hello".into(),
+                    font_size: 60.0,
+                    ..Props::default()
+                },
+            )
+            .unwrap();
+        e.selection = vec![shape, words];
+        e.put_text_on_path();
+        assert_eq!(e.selection, vec![words]);
+        assert_eq!(e.doc.layers.len(), 1);
+        // Just above the circle's box, where the letters are.
+        assert_eq!(e.hit(e.active, 400.0, 270.0), Some(words));
+        e.release_text_from_path();
+        assert!(!e.doc.layer(words).unwrap().props(e.active).is_on_path());
     }
 
     #[test]

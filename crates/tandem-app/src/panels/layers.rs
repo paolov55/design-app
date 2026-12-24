@@ -28,7 +28,7 @@ pub(super) fn layers(
     heading(ui, "Layers");
     let format = editor.active;
     // Top layer first.
-    let list: Vec<(LayerId, String, LayerKind, bool, bool, bool)> = editor
+    let list: Vec<(LayerId, String, LayerKind, bool, bool, bool, bool)> = editor
         .doc
         .layers
         .iter()
@@ -41,6 +41,7 @@ pub(super) fn layers(
                 l.props(format).visible,
                 l.locked,
                 l.is_custom(format),
+                l.clipped,
             )
         })
         .collect();
@@ -54,7 +55,7 @@ pub(super) fn layers(
         .auto_shrink(false)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
-            for (id, name, kind, visible, locked, custom) in list {
+            for (id, name, kind, visible, locked, custom, clipped) in list {
                 let selected = editor.selection.contains(&id);
                 let fill = match (selected, editor.scope) {
                     (false, _) => Color32::TRANSPARENT,
@@ -72,8 +73,18 @@ pub(super) fn layers(
                 let eye = ui.interact(cell(14.0), response.id.with("eye"), Sense::click());
                 let lock = ui.interact(cell(36.0), response.id.with("lock"), Sense::click());
                 let color = if visible { theme::TEXT } else { theme::DIM };
+                // Clipped layers sit indented, with an arrow down to their mask.
+                let indent = if clipped { 14.0 } else { 0.0 };
+                if clipped {
+                    let at = pos2(rect.left() + 9.0, rect.center().y);
+                    let line = Stroke::new(1.0, theme::DIM);
+                    for from in [vec2(0.0, -6.0), vec2(-3.0, 0.0), vec2(3.0, 0.0)] {
+                        ui.painter()
+                            .line_segment([at + from, at + vec2(0.0, 3.0)], line);
+                    }
+                }
                 let icon_at = Rect::from_center_size(
-                    pos2(rect.left() + 14.0, rect.center().y),
+                    pos2(rect.left() + 14.0 + indent, rect.center().y),
                     vec2(16.0, 16.0),
                 );
                 icons.paint(ui.painter(), icon_at, kind_icon(kind), 15.0, theme::DIM);
@@ -91,7 +102,7 @@ pub(super) fn layers(
                     );
                 }
                 let name_rect = Rect::from_min_max(
-                    pos2(rect.left() + 28.0, rect.top() + 3.0),
+                    pos2(rect.left() + 28.0 + indent, rect.top() + 3.0),
                     pos2(rect.right() - 62.0, rect.bottom() - 3.0),
                 );
                 if let Some(new) =

@@ -17,7 +17,7 @@ use eframe::egui;
 use tandem_core::{TextEngine, io};
 
 const USAGE: &str = "Usage:
-  tandem [design.tandem]                   open the editor
+  tandem [design.tandem | .psd | .svg | …]  open the editor
   tandem --sample                          open the editor with the example design
   tandem --export FOLDER design.tandem     write one PNG per format, without a window
   tandem mcp-stdio [--port N]              for AI assistants: connect to the open editor";

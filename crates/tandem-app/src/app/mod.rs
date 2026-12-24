@@ -15,15 +15,18 @@ use crate::{sample, theme};
 
 mod actions;
 mod dialogs;
+mod export_scene;
+mod export_window;
 mod files;
 mod grid;
+mod import;
 mod keyboard;
 mod recovery;
 mod templates;
 
 /// Put on the system clipboard so that paste events arrive for copied layers.
 pub(super) const CLIPBOARD_MARKER: &str = "tandem:layers";
-pub(super) const IMAGE_TYPES: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
+pub(crate) const IMAGE_TYPES: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
 /// Q held longer than this switches the scope only while held.
 pub(super) const SPRING_AFTER_MS: u128 = 300;
 
@@ -58,10 +61,14 @@ pub struct TandemApp {
     chosen_template: Option<Document>,
     shortcuts_open: bool,
     grid_open: bool,
+    export_window: Option<export_window::ExportWindow>,
+    export_options: export_window::ExportOptions,
     q_down_since: Option<Instant>,
     title: String,
     ai: Ai,
     autosave: recovery::Autosave,
+    importing: Option<import::Importing>,
+    import_notes: Option<import::ImportNotes>,
 }
 
 impl TandemApp {
@@ -73,13 +80,17 @@ impl TandemApp {
             Document::new_social()
         };
         let mut editor = Editor::new(doc, TextEngine::new());
-        if let Some(path) = open
-            && let Err(error) = editor.open(&path)
-        {
-            editor.say(error);
+        // A file from other software is read once the window exists.
+        let mut foreign = None;
+        if let Some(path) = open {
+            if import::can_import(&path) {
+                foreign = Some(path);
+            } else if let Err(error) = editor.open(&path) {
+                editor.say(error);
+            }
         }
         let autosave = recovery::Autosave::start(&mut editor);
-        TandemApp {
+        let mut app = TandemApp {
             editor,
             canvas: Canvas::default(),
             icons: Icons::default(),
@@ -92,11 +103,19 @@ impl TandemApp {
             chosen_template: None,
             shortcuts_open: false,
             grid_open: false,
+            export_window: None,
+            export_options: Default::default(),
             q_down_since: None,
             title: String::new(),
             ai: Ai::new(&cc.egui_ctx),
             autosave,
+            importing: None,
+            import_notes: None,
+        };
+        if let Some(path) = foreign {
+            app.import_design(&cc.egui_ctx, path);
         }
+        app
     }
 }
 
@@ -104,7 +123,10 @@ impl eframe::App for TandemApp {
     // Also runs while the window is hidden, so assistants are served then too.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let dragging = ctx.input(|i| i.pointer.any_down()) || self.canvas.is_dragging();
-        self.ai.update(&mut self.editor, dragging);
+        // Edits also wait while a file is being opened, which would replace them.
+        let busy = dragging || self.importing.is_some();
+        self.ai
+            .update(&mut self.editor, &mut self.canvas.fit_requested, busy);
         self.autosave.update(ctx, &mut self.editor, dragging);
     }
 
@@ -122,9 +144,13 @@ impl eframe::App for TandemApp {
             self.canvas.finish_text_editing(&mut self.editor);
             self.leaving = Some(Leaving::Quit);
         }
+        self.poll_import();
         self.dropped_files(&ctx);
         self.system_opened_files(&ctx);
-        self.keyboard(&ctx);
+        // Nothing can be edited while a file is being read or reported on.
+        if self.importing.is_none() && self.import_notes.is_none() {
+            self.keyboard(&ctx);
+        }
 
         let mut actions = Vec::new();
         let bar = |fill| {
@@ -204,7 +230,12 @@ impl eframe::App for TandemApp {
         self.template_picker(&ctx);
         self.dialogs(&ctx);
         self.grid_dialog(&ctx);
-        self.recovery_dialog(&ctx);
+        self.export_dialog(&ctx);
+        // Recovering waits for an import, which would replace what came back.
+        if self.importing.is_none() && self.import_notes.is_none() {
+            self.recovery_dialog(&ctx);
+        }
+        self.import_dialogs(&ctx);
         self.ai.window(&ctx);
 
         // An edit becomes one undo step when the mouse and text fields let go.
