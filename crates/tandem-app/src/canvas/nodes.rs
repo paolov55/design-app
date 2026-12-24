@@ -251,6 +251,40 @@ impl Canvas {
         }
     }
 
+    /// Scissors: cuts the path at every picked point, as one undo step.
+    pub(crate) fn cut_points(&mut self, editor: &mut Editor) {
+        let picked = self.vector.anchors.clone();
+        let edited = self.edited(editor, editor.active);
+        let Some((id, mut path)) = edited.filter(|_| !picked.is_empty()) else {
+            editor.say("Pick points with the Direct selection tool (A) first.");
+            return;
+        };
+        // Cutting renumbers the points, so go by where they are.
+        let places: Vec<Point> = picked
+            .iter()
+            .filter_map(|r| path.anchor(r.subpath, r.anchor).ok().map(|a| a.pos))
+            .collect();
+        let mut cuts = 0;
+        for place in places {
+            for r in Self::all_anchors(&path) {
+                let here = path
+                    .anchor(r.subpath, r.anchor)
+                    .is_ok_and(|a| a.pos.distance(place) < 1e-6);
+                if here && edit::cut_at_anchor(&mut path, r).is_ok() {
+                    cuts += 1;
+                    break;
+                }
+            }
+        }
+        if cuts == 0 {
+            editor.say("The path already ends at that point.");
+            return;
+        }
+        self.vector.anchors.clear();
+        Self::store(editor, id, path);
+        editor.say("Cut. Drag a point to pull the ends apart.");
+    }
+
     pub(super) fn nudge_anchors(&mut self, editor: &mut Editor, dx: f64, dy: f64) {
         let Some((id, mut path)) = self.edited(editor, editor.active) else {
             return;

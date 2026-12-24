@@ -587,4 +587,24 @@ mod tests {
         let bounds = w.path().bounds().unwrap();
         assert!(near(Point::new(bounds.x0, bounds.y0), 600.0, 200.0));
     }
+
+    #[test]
+    fn cutting_at_a_picked_point_opens_the_path() {
+        let mut w = Window::new(Tool::Pen);
+        for (x, y) in [(200.0, 200.0), (600.0, 200.0), (600.0, 600.0)] {
+            w.click(x, y);
+        }
+        w.click(200.0, 200.0);
+        assert!(w.path().subpaths[0].closed);
+        w.editor.commit();
+
+        w.editor.tool = Tool::Node;
+        w.click(600.0, 200.0);
+        w.canvas.cut_points(&mut w.editor);
+        let path = w.path();
+        assert!(!path.subpaths[0].closed);
+        assert_eq!(path.subpaths[0].anchors.len(), 4);
+        w.editor.undo();
+        assert!(w.path().subpaths[0].closed);
+    }
 }

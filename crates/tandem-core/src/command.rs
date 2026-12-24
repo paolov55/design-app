@@ -109,6 +109,12 @@ pub enum Command {
         ids: Vec<LayerId>,
         op: vector_tools::boolean::BooleanOp,
     },
+    /// Connects the nearest ends of the open paths in these layers into one
+    /// path, or closes a single open path. Applies to every format. Returns the
+    /// layer holding the result.
+    Join {
+        ids: Vec<LayerId>,
+    },
     /// Offsets, outlines, simplifies or distorts a shape or path. Returns the
     /// layer holding the result.
     Reshape {
@@ -477,6 +483,12 @@ impl Command {
                     need(doc, *id)?;
                 }
                 vec![doc.combine(ids, *op)?]
+            }
+            Command::Join { ids } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                vec![doc.join_paths(ids)?]
             }
             Command::Reshape { id, op } => {
                 need(doc, *id)?;

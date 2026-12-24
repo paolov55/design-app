@@ -71,6 +71,8 @@ pub enum Action {
     Combine(BooleanOp),
     Reshape(PathOp),
     Blend,
+    Join,
+    CutPoints,
     Repeat(Pattern),
     TextOnPath,
     ReleaseTextPath,
