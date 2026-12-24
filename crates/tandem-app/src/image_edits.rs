@@ -159,6 +159,8 @@ pub enum AreaShape {
     Lasso,
     /// Click: everything of a similar colour joined to that point.
     Wand,
+    /// Paint over what to select, with the brush's size.
+    Brush,
 }
 
 /// The degrees past the nearest quarter turn, -45..=45.

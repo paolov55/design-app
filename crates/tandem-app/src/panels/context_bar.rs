@@ -233,8 +233,12 @@ fn area_settings(ui: &mut egui::Ui, editor: &mut Editor) {
         (AreaShape::Ellipse, "Ellipse"),
         (AreaShape::Lasso, "Lasso"),
         (AreaShape::Wand, "Magic wand"),
+        (AreaShape::Brush, "Paint"),
     ] {
         ui.selectable_value(&mut editor.area_shape, shape, label);
+    }
+    if editor.area_shape == AreaShape::Brush {
+        number(ui, "Size", &mut editor.brush.size, 1.0..=2000.0, 1.0, "");
     }
     if editor.area_shape == AreaShape::Wand {
         ui.add(
