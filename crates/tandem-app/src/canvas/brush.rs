@@ -256,7 +256,7 @@ impl Canvas {
     }
 
     /// `points` and the brush's size, in the picture's own pixels.
-    fn picture_stroke(
+    pub(super) fn picture_stroke(
         &self,
         editor: &mut Editor,
         format: FormatId,
