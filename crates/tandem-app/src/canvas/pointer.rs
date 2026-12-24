@@ -317,6 +317,9 @@ impl Canvas {
             self.drag = Drag::Marquee { start: pos, keep };
             return;
         };
+        // As in Photoshop, dragging what is selected of a picture moves just that.
+        let lift =
+            !additive && editor.selection == [id] && self.on_selection(editor, format, id, (x, y));
         let picked = editor.pick(id, deep);
         let held = picked.iter().all(|p| editor.selection.contains(p));
         let mut click_selects = None;
@@ -341,6 +344,7 @@ impl Canvas {
             moved: false,
             duplicated: false,
             click_selects,
+            lift,
         };
     }
 
@@ -388,6 +392,7 @@ impl Canvas {
                 originals,
                 moved,
                 duplicated,
+                lift,
                 ..
             } => {
                 let mut delta = (pos - *start) / zoom;
@@ -396,6 +401,12 @@ impl Canvas {
                     return;
                 }
                 *moved = true;
+                // Alt takes a copy of the selection and leaves the picture whole.
+                if std::mem::take(lift) && editor.lift_selection(!modifiers.alt) {
+                    **base = editor.doc.clone();
+                    *originals = self.originals(editor, *format);
+                    *duplicated = true;
+                }
                 editor.replace((**base).clone());
                 // Alt drags a copy and leaves the original in place.
                 if modifiers.alt && !*duplicated {
