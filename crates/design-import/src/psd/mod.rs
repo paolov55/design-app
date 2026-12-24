@@ -170,10 +170,31 @@ struct Resources {
     /// The ICC profile, unless it is plain sRGB.
     profile: Option<Vec<u8>>,
     light: effects::Light,
+    guides: Vec<Guide>,
+}
+
+/// Far more than a person places by hand.
+const MAX_GUIDES: u32 = 500;
+
+/// The grid and guides resource: a version, the grid's spacing, then each
+/// guide's position in 32nds of a pixel and whether it lies across.
+fn read_guides(mut r: Reader<'_>) -> Vec<Guide> {
+    let mut guides = Vec::new();
+    let count = r.skip(12).and_then(|()| r.u32()).unwrap_or(0);
+    for _ in 0..count.min(MAX_GUIDES) {
+        let (Ok(at), Ok(direction)) = (r.i32(), r.u8()) else {
+            break;
+        };
+        guides.push(Guide {
+            vertical: direction == 0,
+            position: f64::from(at) / 32.0,
+        });
+    }
+    guides
 }
 
 /// Reads the image resources section.
-fn read_resources(mut r: Reader<'_>, report: &mut Report) -> Resources {
+fn read_resources(mut r: Reader<'_>) -> Resources {
     let mut out = Resources::default();
     while r.remaining() >= 12 {
         let entry = (|| -> Result<(u16, &[u8])> {
@@ -208,12 +229,7 @@ fn read_resources(mut r: Reader<'_>, report: &mut Report) -> Resources {
                     out.light.altitude = v as f32;
                 }
             }
-            1032 => {
-                let mut g = Reader::new(data);
-                if g.skip(12).is_ok() && g.u32().is_ok_and(|n| n > 0) {
-                    report.dropped("psd.guides", None, "Guides were not imported.");
-                }
-            }
+            1032 => out.guides = read_guides(Reader::new(data)),
             // Version information: a version number, then "has real merged data".
             1057 => out.no_merged_image = data.get(4) == Some(&0),
             _ => {}
@@ -374,7 +390,7 @@ pub(crate) fn import(data: &[u8], options: &ImportOptions) -> Result<ImportedDoc
     let len = r.u32()? as usize;
     let palette = r.bytes(len)?;
     let len = r.u32()? as usize;
-    let resources = read_resources(r.sub(len)?, &mut report);
+    let resources = read_resources(r.sub(len)?);
     let dpi = resources.dpi;
 
     // 32 bit files hold linear light, which their profile does not describe.
@@ -486,6 +502,7 @@ pub(crate) fn import(data: &[u8], options: &ImportOptions) -> Result<ImportedDoc
         dpi,
         layers,
         composite,
+        guides: resources.guides,
         warnings: decoder.report.finish(),
     })
 }
