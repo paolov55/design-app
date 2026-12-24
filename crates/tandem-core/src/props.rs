@@ -1,6 +1,6 @@
 //! Layer properties that are shared by every format unless a format overrides them.
 
-use raster_tools::{EditStack, Framing};
+use raster_tools::{BlendMode, EditStack, Framing};
 use serde::{Deserialize, Serialize};
 use vector_tools::Path;
 pub use vector_tools::paint::{Color, Gradient, GradientKind, Stop};
@@ -18,45 +18,63 @@ pub enum TextAlign {
     Right,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum Blend {
-    #[default]
-    Normal,
-    Multiply,
-    Screen,
-    Overlay,
-    Darken,
-    Lighten,
-    SoftLight,
-    Difference,
-}
-
-impl Blend {
-    pub const ALL: [Blend; 8] = [
-        Blend::Normal,
-        Blend::Multiply,
-        Blend::Screen,
-        Blend::Overlay,
-        Blend::Darken,
-        Blend::Lighten,
-        Blend::SoftLight,
-        Blend::Difference,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Blend::Normal => "Normal",
-            Blend::Multiply => "Multiply",
-            Blend::Screen => "Screen",
-            Blend::Overlay => "Overlay",
-            Blend::Darken => "Darken",
-            Blend::Lighten => "Lighten",
-            Blend::SoftLight => "Soft light",
-            Blend::Difference => "Difference",
+macro_rules! blend_modes {
+    ($($mode:ident),+ $(,)?) => {
+        /// How a layer mixes with what is under it: Photoshop's modes, in its order.
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+        pub enum Blend {
+            #[default]
+            Normal,
+            $($mode,)+
         }
-    }
+
+        impl Blend {
+            pub const ALL: &'static [Blend] = &[Blend::Normal, $(Blend::$mode,)+];
+
+            /// The same mode as the photo tools know it.
+            pub fn raster(self) -> BlendMode {
+                match self {
+                    Blend::Normal => BlendMode::Normal,
+                    $(Blend::$mode => BlendMode::$mode,)+
+                }
+            }
+
+            pub fn label(self) -> &'static str {
+                self.raster().label()
+            }
+        }
+    };
 }
+
+blend_modes!(
+    Dissolve,
+    Darken,
+    Multiply,
+    ColorBurn,
+    LinearBurn,
+    DarkerColor,
+    Lighten,
+    Screen,
+    ColorDodge,
+    LinearDodge,
+    LighterColor,
+    Overlay,
+    SoftLight,
+    HardLight,
+    VividLight,
+    LinearLight,
+    PinLight,
+    HardMix,
+    Difference,
+    Exclusion,
+    Subtract,
+    Divide,
+    Hue,
+    Saturation,
+    Color,
+    Luminosity,
+);
 
 /// How the line of a shape or path is drawn. Lengths are design units.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]

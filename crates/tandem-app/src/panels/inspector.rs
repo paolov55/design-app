@@ -624,7 +624,18 @@ fn layer_inspector(
         egui::ComboBox::from_id_salt("blend")
             .selected_text(blend.label())
             .show_ui(ui, |ui| {
-                for mode in Blend::ALL {
+                for &mode in Blend::ALL {
+                    // Lines where Photoshop's menu has them.
+                    if matches!(
+                        mode,
+                        Blend::Darken
+                            | Blend::Lighten
+                            | Blend::Overlay
+                            | Blend::Difference
+                            | Blend::Hue
+                    ) {
+                        ui.separator();
+                    }
                     ui.selectable_value(&mut blend, mode, mode.label());
                 }
             });
