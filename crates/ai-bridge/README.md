@@ -32,6 +32,11 @@ hold for commands added later.
 - The methods after `redo` are optional. `src/stub.rs` is a small working implementation of
   the required ones.
 
+## Setup
+
+The assistant window has an "Add to Claude Desktop" button (`src/setup.rs`), which adds
+Tandem to Claude Desktop's settings file and keeps a copy of the file as it was.
+
 ## Security
 
 - Off until the person turns it on. Listens on 127.0.0.1 only.
@@ -56,6 +61,5 @@ The model API is mocked; no key or network is needed. To try it with a real assi
 
 ## Not done yet
 
-- Photo adjustments, groups and guides: the app has no commands for them yet.
 - Tried with Claude Code 2.1.357 (HTTP and stdio connect). Not yet tried with Claude Desktop,
   a real API key, or on a real Windows or macOS machine.

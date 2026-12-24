@@ -15,6 +15,7 @@ pub mod model;
 pub mod secrets;
 pub mod server;
 pub mod service;
+pub mod setup;
 pub mod stdio;
 #[cfg(feature = "stub")]
 pub mod stub;
