@@ -332,6 +332,26 @@ pub enum Command {
         from: Rgba,
         to: Rgba,
     },
+    /// Saves a colour in the design under a name, such as "Brand green", and
+    /// returns its id. The design's saved colours are in `swatches`.
+    AddSwatch {
+        #[serde(default)]
+        name: String,
+        color: Rgba,
+    },
+    /// Renames a saved colour or changes it. A new value replaces the old one
+    /// wherever the design uses it, in every format.
+    SetSwatch {
+        id: u64,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        color: Option<Rgba>,
+    },
+    /// Forgets a saved colour; what is drawn in it stays as it is.
+    DeleteSwatch {
+        id: u64,
+    },
     /// Uses the font family `to` wherever text is set in `from`, in every
     /// format.
     ReplaceFont {
@@ -813,6 +833,26 @@ impl Command {
             }
             Command::ReplaceColor { from, to } => {
                 doc.replace_color(*from, *to, format, scope);
+                Vec::new()
+            }
+            Command::AddSwatch { name, color } => vec![doc.add_swatch(name, *color)],
+            Command::SetSwatch { id, name, color } => {
+                let missing = || format!("There is no saved colour {id}.");
+                if doc.swatch(*id).is_none() {
+                    return Err(missing());
+                }
+                if let Some(name) = name {
+                    doc.rename_swatch(*id, name);
+                }
+                if let Some(color) = color {
+                    doc.set_swatch_color(*id, *color, format);
+                }
+                Vec::new()
+            }
+            Command::DeleteSwatch { id } => {
+                if !doc.delete_swatch(*id) {
+                    return Err(format!("There is no saved colour {id}."));
+                }
                 Vec::new()
             }
             Command::ReplaceFont { from, to } => {

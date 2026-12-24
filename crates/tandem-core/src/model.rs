@@ -18,6 +18,7 @@ use crate::groups::{Group, GroupId};
 use crate::guides::{Grid, Guide};
 use crate::props::{FillStyle, Overrides, Prop, Props, Rgba, Value};
 use crate::runs::{self, CharStyle, StyleRun};
+use crate::swatches::Swatch;
 
 pub type FormatId = u64;
 pub type LayerId = u64;
@@ -158,6 +159,9 @@ pub struct Document {
     /// by the app, not in the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brand: Option<String>,
+    /// Colours saved by name; see `swatches`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub swatches: Vec<Swatch>,
     next_id: u64,
 }
 
@@ -172,6 +176,7 @@ impl Default for Document {
             guides: Vec::new(),
             grid: None,
             brand: None,
+            swatches: Vec::new(),
             next_id: 1,
         }
     }
