@@ -215,6 +215,8 @@ pub struct Editor {
     pub tolerance: u8,
     /// Whether the magic wand keeps to what is joined to the click.
     pub contiguous: bool,
+    /// How far from the clicked colour Colour range still selects.
+    pub fuzziness: f32,
     /// The picture whose mask the brush and eraser paint, instead of the picture.
     pub masking: Option<LayerId>,
     pub brush: BrushSettings,
@@ -274,6 +276,7 @@ impl Editor {
             area_shape: AreaShape::default(),
             tolerance: 32,
             contiguous: true,
+            fuzziness: 40.0,
             masking: None,
             brush: BrushSettings::default(),
             clone_from: None,

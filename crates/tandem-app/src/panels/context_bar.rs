@@ -234,8 +234,15 @@ fn area_settings(ui: &mut egui::Ui, editor: &mut Editor) {
         (AreaShape::Lasso, "Lasso"),
         (AreaShape::Wand, "Magic wand"),
         (AreaShape::Brush, "Paint"),
+        (AreaShape::ColorRange, "Colour range"),
     ] {
         ui.selectable_value(&mut editor.area_shape, shape, label);
+    }
+    if editor.area_shape == AreaShape::ColorRange {
+        let mut fuzziness = editor.fuzziness;
+        if number(ui, "Fuzziness", &mut fuzziness, 1.0..=200.0, 1.0, "") {
+            editor.set_fuzziness(fuzziness);
+        }
     }
     if editor.area_shape == AreaShape::Brush {
         number(ui, "Size", &mut editor.brush.size, 1.0..=2000.0, 1.0, "");

@@ -161,6 +161,8 @@ pub enum AreaShape {
     Wand,
     /// Paint over what to select, with the brush's size.
     Brush,
+    /// Click a colour: everything near it, softly, as Select > Color Range.
+    ColorRange,
 }
 
 /// The degrees past the nearest quarter turn, -45..=45.
@@ -469,6 +471,19 @@ impl Editor {
             layer: id,
             mask: Arc::new(mask),
         });
+    }
+
+    /// Widens or narrows the colours already picked by Colour range.
+    pub fn set_fuzziness(&mut self, value: f32) {
+        self.fuzziness = value;
+        if let Some(area) = &mut self.area {
+            let mask = Arc::make_mut(&mut area.mask);
+            for part in &mut mask.parts {
+                if let MaskShape::ColorRange { fuzziness, .. } = &mut part.shape {
+                    *fuzziness = value;
+                }
+            }
+        }
     }
 
     pub fn invert_area(&mut self) {
@@ -1048,6 +1063,22 @@ mod tests {
         editor.tool = Tool::Eraser;
         editor.masking = None;
         assert_eq!(editor.painted_mask(), None);
+    }
+
+    #[test]
+    fn fuzziness_changes_the_colours_already_picked() {
+        let (mut editor, id) = editor_with_photo();
+        let red = MaskShape::ColorRange {
+            color: [255, 0, 0],
+            fuzziness: 10.0,
+        };
+        editor.select_area(id, red, Combine::Replace);
+        editor.set_fuzziness(80.0);
+        let parts = &editor.area_of(id).unwrap().parts;
+        assert!(matches!(
+            parts[0].shape,
+            MaskShape::ColorRange { fuzziness, .. } if fuzziness == 80.0
+        ));
     }
 
     #[test]
