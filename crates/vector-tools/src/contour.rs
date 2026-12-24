@@ -96,6 +96,8 @@ fn fitted(ring: &[Point], corners: &[usize], tolerance: f64) -> Option<Subpath> 
     points.push(ring[0]);
     let mut corners = corners.to_vec();
     corners.sort_unstable();
+    let found = corners.clone();
+    let is_corner = |i: usize| found.binary_search(&(i % n)).is_ok();
     // The pieces between places where the curve may break: corners, and the
     // two ends, or the middle of a ring with no corner to start from.
     let mut ends = corners.clone();
@@ -110,7 +112,24 @@ fn fitted(ring: &[Point], corners: &[usize], tolerance: f64) -> Option<Subpath> 
     for w in ends.windows(2) {
         let mut done = w[0];
         for (i, j) in straights(&points[w[0]..=w[1]], tolerance) {
-            let (i, j) = (w[0] + i, w[0] + j);
+            let (mut i, mut j) = (w[0] + i, w[0] + j);
+            // Where a bend leaves a straight side, the line has taken the start
+            // of it along: that goes back to the curve.
+            let back = tolerance * 9.0;
+            let (from, to) = (points[i], points[j]);
+            if !is_corner(i) {
+                while i < j && points[i].distance(from) < back {
+                    i += 1;
+                }
+            }
+            if !is_corner(j) {
+                while j > i && points[j].distance(to) < back {
+                    j -= 1;
+                }
+            }
+            if i >= j {
+                continue;
+            }
             if i > done {
                 pieces.push((done, i, false));
             }
@@ -121,7 +140,6 @@ fn fitted(ring: &[Point], corners: &[usize], tolerance: f64) -> Option<Subpath> 
             pieces.push((done, w[1], false));
         }
     }
-    let is_corner = |i: usize| corners.binary_search(&(i % n)).is_ok();
     let unit = |v: Vec2| {
         let l = v.hypot();
         if l > 1e-9 { v / l } else { Vec2::ZERO }
