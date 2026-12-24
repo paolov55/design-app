@@ -879,6 +879,8 @@ pub(crate) struct Input<'a> {
     pub open: Rect,
     /// Where the pinned elements ended up.
     pub obstacles: &'a [Rect],
+    /// Ornaments the content was clear of.
+    pub ornaments: &'a [Rect],
     pub hidden: &'a [(f32, f32)],
     /// The part of the target canvas the panels leave free.
     pub region: Rect,
@@ -900,6 +902,54 @@ fn carve(column: Rect, obstacles: &[Rect], gap: f32) -> Rect {
         }
     }
     Rect::new(column.x, top, column.w, (bottom - top).max(1.0))
+}
+
+fn union_bounds(blocks: &[&Block]) -> Rect {
+    blocks
+        .iter()
+        .map(|b| b.bounds)
+        .reduce(|a, b| a.union(&b))
+        .unwrap_or_default()
+}
+
+/// Splits a card of words alone in two for a wide canvas: the headline and
+/// what leads into it on the left, what follows on the right. Returns nothing
+/// unless there is enough after the headline to hold a column.
+fn columns<'a>(
+    ctx: &Ctx<'_>,
+    blocks: &'a [Block],
+    src: Rect,
+) -> Option<(Vec<&'a Block>, Vec<&'a Block>)> {
+    let font = |b: &Block| {
+        b.members
+            .iter()
+            .filter_map(|&i| match &ctx.el(i).kind {
+                ElementKind::Text(t) => Some(t.font_size),
+                _ => None,
+            })
+            .fold(0.0, f32::max)
+    };
+    let all: Vec<&Block> = blocks.iter().collect();
+    let rows = rows(&all);
+    let size = |r: &Row| r.items.iter().map(|&i| font(all[i])).fold(0.0, f32::max);
+    let mut head = (0..rows.len()).max_by(|&a, &b| size(&rows[a]).total_cmp(&size(&rows[b])))?;
+    let headline = size(&rows[head]);
+    // A line set tight under the headline is its subtitle and stays with it.
+    while head + 1 < rows.len() && rows[head + 1].top - rows[head].bottom <= 0.5 * headline {
+        head += 1;
+    }
+    let (top, rest) = rows.split_at(head + 1);
+    let take = |rows: &[Row]| -> Vec<&'a Block> {
+        rows.iter()
+            .flat_map(|r| r.items.iter().map(|&i| &blocks[i]))
+            .collect()
+    };
+    let (left, right) = (take(top), take(rest));
+    let (l, r) = (union_bounds(&left), union_bounds(&right));
+    // A headline, with clearly smaller words after it.
+    let quieter = rest.iter().all(|row| size(row) * 1.6 <= headline);
+    (rest.len() >= 2 && quieter && r.h >= 0.75 * l.h && r.h >= 0.35 * src.h)
+        .then_some((left, right))
 }
 
 /// Alignment of the largest text, which the rest of a column follows.
@@ -940,8 +990,44 @@ pub(crate) fn run(
         .zip(blocks.iter().map(|b| b.bounds).reduce(|a, b| a.union(&b)))
         .filter(|(_, u)| u.h < 0.65 * height && !(0.4 * height..=0.6 * height).contains(&u.cy()));
     let across = (input.region.x, input.region.w);
+    let pair = columns(ctx, &blocks, src).filter(|_| wide && visual.is_empty() && card.is_none());
+    let split = split || pair.is_some();
 
-    let ok = if split {
+    let ok = if let Some((left, right)) = pair {
+        let gutter = 0.06 * dst.w;
+        let w = (dst.w - gutter) / 2.0;
+        let mut ok = true;
+        let in_the_way = [input.obstacles, input.ornaments].concat();
+        for (n, (half, other)) in [(&left, &right), (&right, &left)].into_iter().enumerate() {
+            let own = union_bounds(half);
+            let mut removed: Vec<_> = other
+                .iter()
+                .map(|b| (b.bounds.y, b.bounds.bottom()))
+                .collect();
+            removed.extend_from_slice(input.hidden);
+            let x = dst.x + n as f32 * (w + gutter);
+            // Move clear of ornaments and pinned things if the column still fits.
+            let full = Rect::new(x, dst.y, w, dst.h);
+            let clear = carve(full, &in_the_way, 0.02 * dst.h);
+            let column = if clear.h >= 0.85 * own.h * ctx.base {
+                clear
+            } else {
+                full
+            };
+            let pad = ((column.h / ctx.base - own.h) / 2.0).max(0.0);
+            let region = Region {
+                blocks: half.clone(),
+                // Centered at its own spacing, not stretched.
+                src: Rect::new(src.x, own.y - pad, src.w, own.h + 2.0 * pad),
+                dst: column,
+                removed,
+                align: None,
+                across: (x, w),
+            };
+            ok &= solve(ctx, &region, slots);
+        }
+        ok
+    } else if split {
         let union = |v: &[&Block]| {
             v.iter()
                 .map(|b| b.bounds)
