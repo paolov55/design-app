@@ -12,7 +12,7 @@ use design_export::scene::{
 use tandem_core::raster_tools::Effect;
 use tandem_core::render::{Part, layer_rect, pattern_tiles, render_format, render_layer};
 use tandem_core::text::{FAKE_ITALIC_DEGREES, FontId, TextPiece};
-use tandem_core::textpath::glyphs_on_path;
+use tandem_core::textpath::{coloured_on_path, glyphs_on_path};
 use tandem_core::vector_tools::stroke::render_outline;
 use tandem_core::vector_tools::{Path as VectorPath, PathEl};
 use tandem_core::{
@@ -100,6 +100,10 @@ fn mask_of(doc: &Document, format: &Format, layer: &Layer, text: &mut TextEngine
     let props = layer.props(format.id);
     let (rect, scale) = (placement.rect, placement.scale);
     if props.stroke_width * scale > 0.0 && props.stroke[3] > 0 {
+        return Mask::Pixels;
+    }
+    // Words of another colour may be seen through by another amount.
+    if layer.kind == LayerKind::Text && props.runs.iter().any(|r| r.fill.is_some()) {
         return Mask::Pixels;
     }
     let asset = props.asset.and_then(|id| doc.asset(id));
@@ -698,27 +702,42 @@ impl SceneBuilder {
         scale: f32,
         text: &mut TextEngine,
     ) -> Option<Node> {
-        let path = glyphs_on_path(text, props, props.font_size * scale, rect)?;
+        let groups = coloured_on_path(text, props, props.font_size * scale, rect);
+        if groups.is_empty() {
+            return None;
+        }
         self.note(name, "its text on a path became shapes in PDF and SVG");
-        let shape = Shape::Path(path_commands(&path, 0.0, 0.0));
         let mut nodes = Vec::new();
         // The outline goes behind the fill, twice as wide, as for other text.
         let width = props.stroke_width * scale;
+        let shapes: Vec<_> = groups
+            .iter()
+            .map(|(colour, path)| (*colour, Shape::Path(path_commands(path, 0.0, 0.0))))
+            .collect();
         if width > 0.0 && props.stroke[3] > 0 {
-            let mut stroke = Stroke::new(with_opacity(props.stroke, props.opacity), width * 2.0);
-            stroke.join = LineJoin::Round;
-            nodes.push(Node::new(
-                format!("{name} outline"),
-                Content::Shape {
-                    shape: shape.clone(),
-                    fill: None,
-                    even_odd: false,
-                    stroke: Some(stroke),
-                },
-            ));
+            for (_, shape) in &shapes {
+                let mut stroke =
+                    Stroke::new(with_opacity(props.stroke, props.opacity), width * 2.0);
+                stroke.join = LineJoin::Round;
+                nodes.push(Node::new(
+                    format!("{name} outline"),
+                    Content::Shape {
+                        shape: shape.clone(),
+                        fill: None,
+                        even_odd: false,
+                        stroke: Some(stroke),
+                    },
+                ));
+            }
         }
-        if let Some(fill) = fill_of(props, rect) {
-            nodes.push(filled(name, shape, false, fill, rect));
+        for (colour, shape) in shapes {
+            let fill = match colour {
+                Some(c) => Some(Fill::Page(Paint::Solid(with_opacity(c, props.opacity)))),
+                None => fill_of(props, rect),
+            };
+            if let Some(fill) = fill {
+                nodes.push(filled(name, shape, false, fill, rect));
+            }
         }
         match nodes.len() {
             0 => None,
@@ -1126,9 +1145,15 @@ impl SceneBuilder {
         passes.push((name.to_string(), fill, None));
 
         let mut nodes = Vec::new();
-        for (label, paint, stroke) in passes {
+        for (label, pass, stroke) in passes {
             let mut runs = Vec::new();
             for piece in &pieces {
+                // A word with a colour of its own keeps it, except in the
+                // outline pass, which has no fill.
+                let paint = match piece.color {
+                    Some(c) if stroke.is_none() => Paint::Solid(with_opacity(c, props.opacity)),
+                    _ => pass.clone(),
+                };
                 if let Some(path) = &piece.outline {
                     let why = if props.is_warped() {
                         "its warped text became shapes in PDF and SVG"

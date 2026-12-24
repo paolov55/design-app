@@ -3,14 +3,15 @@
 use std::sync::Arc;
 
 use cosmic_text::{
-    Align, Attrs, Buffer, CacheKeyFlags, Command, Family, FeatureTag, FontFeatures, FontSystem,
-    Metrics, Shaping, Style, SwashCache, Weight, fontdb,
+    Align, Attrs, Buffer, CacheKeyFlags, Color, Command, Family, FeatureTag, FontFeatures,
+    FontSystem, Metrics, Shaping, Style, SwashCache, Weight, fontdb,
 };
 use tiny_skia::{Path, PathBuilder};
 
-use vector_tools::effects::warp;
+use vector_tools::effects::warp_within;
 
-use crate::props::{Props, TextAlign, WarpStyle};
+use crate::props::{Props, Rgba, TextAlign, WarpStyle};
+use crate::runs::{self, CharStyle};
 
 mod caret;
 mod pieces;
@@ -87,69 +88,111 @@ impl TextEngine {
         let line = (size * props.line_height.clamp(0.5, 4.0)).max(1.0);
         let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, line));
         buffer.set_size(Some(width.max(1.0)), None);
-        let attrs = Attrs::new()
+        // Hinting would make outlines change shape with the zoom level.
+        let base = Attrs::new()
             .family(Family::Name(&props.font_family))
-            .weight(if props.bold {
-                Weight::BOLD
-            } else {
-                Weight::NORMAL
-            })
-            .style(if props.italic {
-                Style::Italic
-            } else {
-                Style::Normal
-            })
-            // Hinting would make outlines change shape with the zoom level.
             .cache_key_flags(CacheKeyFlags::DISABLE_HINTING);
         let tracking = props.tracking.clamp(-500.0, 2000.0);
-        let attrs = if tracking == 0.0 {
-            attrs
+        let base = if tracking == 0.0 {
+            base
         } else {
             // Spaced letters must not be joined into one shape.
             let mut features = FontFeatures::new();
             features
                 .disable(FeatureTag::STANDARD_LIGATURES)
                 .disable(FeatureTag::CONTEXTUAL_LIGATURES);
-            attrs
-                .letter_spacing(tracking / 1000.0)
+            base.letter_spacing(tracking / 1000.0)
                 .font_features(features)
         };
+        let mut segments = runs::segments(&props.runs, &props.text);
+        if segments.is_empty() {
+            segments.push(("", CharStyle::default()));
+        }
+        let mut spans: Vec<(&str, Attrs)> = segments
+            .iter()
+            .enumerate()
+            .map(|(i, &(text, style))| {
+                let bold = style.bold.unwrap_or(props.bold);
+                let italic = style.italic.unwrap_or(props.italic);
+                let attrs = base
+                    .clone()
+                    .weight(if bold { Weight::BOLD } else { Weight::NORMAL })
+                    .style(if italic { Style::Italic } else { Style::Normal })
+                    .metadata(i);
+                let attrs = match style.fill {
+                    Some([r, g, b, a]) => attrs.color(Color::rgba(r, g, b, a)),
+                    None => attrs,
+                };
+                (text, attrs)
+            })
+            .collect();
         let align = match props.align {
             TextAlign::Left => Align::Left,
             TextAlign::Center => Align::Center,
             TextAlign::Right => Align::Right,
         };
-        buffer.set_text(&props.text, &attrs, Shaping::Advanced, Some(align));
-        buffer.shape_until_scroll(&mut self.fonts, false);
-        if let Some(weight) = self.nearest_weight(&buffer, &props.font_family, &attrs) {
-            let attrs = attrs.weight(weight);
-            buffer.set_text(&props.text, &attrs, Shaping::Advanced, Some(align));
-            buffer.shape_until_scroll(&mut self.fonts, false);
+        self.shape(&mut buffer, &spans, align);
+        let lighter = self.nearest_weights(&buffer, &props.font_family, &spans);
+        if !lighter.is_empty() {
+            for (i, weight) in lighter {
+                spans[i].1 = spans[i].1.clone().weight(weight);
+            }
+            self.shape(&mut buffer, &spans, align);
         }
         buffer
     }
 
-    /// The weight to ask for instead when `family` has no face of the weight
-    /// wanted, which would otherwise set the text in another font altogether.
-    /// Nothing if `buffer` already uses the family or it is not installed. An
-    /// italic that is missing needs no help: the font is slanted instead.
-    fn nearest_weight(&self, buffer: &Buffer, family: &str, wanted: &Attrs) -> Option<Weight> {
+    fn shape(&mut self, buffer: &mut Buffer, spans: &[(&str, Attrs)], align: Align) {
+        match spans {
+            [(text, attrs)] => buffer.set_text(text, attrs, Shaping::Advanced, Some(align)),
+            _ => buffer.set_rich_text(
+                spans.iter().map(|(text, attrs)| (*text, attrs.clone())),
+                &spans[0].1,
+                Shaping::Advanced,
+                Some(align),
+            ),
+        }
+        buffer.shape_until_scroll(&mut self.fonts, false);
+    }
+
+    /// The weight to ask for instead for each span whose `family` has no face of
+    /// the weight wanted, which would otherwise set it in another font
+    /// altogether. None for a span `buffer` already sets in the family, or if it
+    /// is not installed. An italic that is missing needs no help: the font is
+    /// slanted instead.
+    fn nearest_weights(
+        &self,
+        buffer: &Buffer,
+        family: &str,
+        spans: &[(&str, Attrs)],
+    ) -> Vec<(usize, Weight)> {
         let db = self.fonts.db();
         let of_family =
             |face: &fontdb::FaceInfo| face.families.iter().any(|(name, _)| name == family);
-        let mut glyphs = buffer.layout_runs().flat_map(|run| run.glyphs);
-        if glyphs.any(|g| db.face(g.font_id).is_some_and(of_family)) {
-            return None;
+        let mut found = vec![false; spans.len()];
+        for glyph in buffer.layout_runs().flat_map(|run| run.glyphs) {
+            if let Some(found) = found.get_mut(glyph.metadata) {
+                *found |= db.face(glyph.font_id).is_some_and(of_family);
+            }
         }
-        db.faces()
-            .filter(|face| of_family(face))
-            .min_by_key(|face| {
-                (
-                    face.style != wanted.style,
-                    face.weight.0.abs_diff(wanted.weight.0),
-                )
+        spans
+            .iter()
+            .zip(found)
+            .enumerate()
+            .filter(|(_, (_, found))| !found)
+            .filter_map(|(i, ((_, wanted), _))| {
+                let nearest = db
+                    .faces()
+                    .filter(|face| of_family(face))
+                    .min_by_key(|face| {
+                        (
+                            face.style != wanted.style,
+                            face.weight.0.abs_diff(wanted.weight.0),
+                        )
+                    })?;
+                (nearest.weight != wanted.weight).then_some((i, nearest.weight))
             })
-            .map(|face| face.weight)
+            .collect()
     }
 
     /// Height of the wrapped text. `size` is the font size in pixels.
@@ -163,7 +206,18 @@ impl TextEngine {
     /// The text as one line of separate glyphs: each one's advance width and
     /// its outline from the left end of its baseline.
     pub fn glyphs(&mut self, props: &Props, size: f32) -> Vec<(f32, Option<Path>)> {
+        let glyphs = self.coloured_glyphs(props, size);
+        glyphs.into_iter().map(|g| (g.0, g.1)).collect()
+    }
+
+    /// Like `glyphs`, with the colour of each one that has its own.
+    pub(crate) fn coloured_glyphs(
+        &mut self,
+        props: &Props,
+        size: f32,
+    ) -> Vec<(f32, Option<Path>, Option<Rgba>)> {
         let mut line = props.clone();
+        // One space for each line break keeps the runs on their characters.
         line.text = props.text.replace(['\r', '\n'], " ");
         line.align = TextAlign::Left;
         let buffer = self.layout(&line, size, 1.0e6);
@@ -177,7 +231,7 @@ impl TextEngine {
                 if let Some(commands) = self.swash.get_outline_commands(&mut self.fonts, key) {
                     add_outline(&mut path, commands, x, y);
                 }
-                glyphs.push((glyph.w, path.finish()));
+                glyphs.push((glyph.w, path.finish(), glyph.color_opt.map(rgba)));
             }
         }
         glyphs
@@ -203,10 +257,85 @@ impl TextEngine {
         if !props.is_warped() {
             return Some(path);
         }
-        let straight = crate::textpath::editable(&path);
-        let WarpStyle { shape, bend } = props.warp;
-        crate::render::skia_path(&warp(&straight, shape, f64::from(bend)))
+        warped(&path, props.warp, path.bounds())
     }
+
+    /// `path` cut by colour: the letters that follow the layer's fill have
+    /// none, the others the colour of their run.
+    pub fn coloured_paths(
+        &mut self,
+        props: &Props,
+        size: f32,
+        width: f32,
+    ) -> Vec<(Option<Rgba>, Path)> {
+        if props.runs.iter().all(|r| r.fill.is_none()) {
+            let whole = self.path(props, size, width);
+            return whole.map(|p| (None, p)).into_iter().collect();
+        }
+        let buffer = self.layout(props, size, width);
+        let mut groups: Vec<(Option<Rgba>, PathBuilder)> = Vec::new();
+        for run in buffer.layout_runs() {
+            for glyph in run.glyphs {
+                let key = glyph.physical((0.0, 0.0), 1.0).cache_key;
+                let x = glyph.x + glyph.font_size * glyph.x_offset;
+                let y = run.line_y + glyph.y - glyph.font_size * glyph.y_offset;
+                let Some(commands) = self.swash.get_outline_commands(&mut self.fonts, key) else {
+                    continue;
+                };
+                let colour = glyph.color_opt.map(rgba);
+                let i = groups
+                    .iter()
+                    .position(|g| g.0 == colour)
+                    .unwrap_or_else(|| {
+                        groups.push((colour, PathBuilder::new()));
+                        groups.len() - 1
+                    });
+                add_outline(&mut groups[i].1, commands, x, y);
+            }
+        }
+        let groups: Vec<_> = groups
+            .into_iter()
+            .filter_map(|(colour, path)| Some((colour, path.finish()?)))
+            .collect();
+        if !props.is_warped() {
+            return groups;
+        }
+        // Every colour bends as part of the whole text.
+        let bounds = self.path_bounds(&groups);
+        groups
+            .into_iter()
+            .filter_map(|(colour, path)| Some((colour, warped(&path, props.warp, bounds)?)))
+            .collect()
+    }
+
+    fn path_bounds(&self, groups: &[(Option<Rgba>, Path)]) -> tiny_skia::Rect {
+        let mut all = groups.iter().map(|g| g.1.bounds());
+        let first = all.next();
+        all.fold(first, |a, b| {
+            let a = a?;
+            tiny_skia::Rect::from_ltrb(
+                a.left().min(b.left()),
+                a.top().min(b.top()),
+                a.right().max(b.right()),
+                a.bottom().max(b.bottom()),
+            )
+        })
+        .unwrap_or_else(|| tiny_skia::Rect::from_xywh(0.0, 0.0, 1.0, 1.0).expect("a unit box"))
+    }
+}
+
+fn rgba(c: Color) -> Rgba {
+    [c.r(), c.g(), c.b(), c.a()]
+}
+
+/// `path` bent as if it were part of a shape filling `bounds`.
+fn warped(path: &Path, style: WarpStyle, bounds: tiny_skia::Rect) -> Option<Path> {
+    let straight = crate::textpath::editable(path);
+    let (x0, y0) = (f64::from(bounds.left()), f64::from(bounds.top()));
+    let (x1, y1) = (f64::from(bounds.right()), f64::from(bounds.bottom()));
+    let area = vector_tools::kurbo::Rect::new(x0, y0, x1, y1);
+    let WarpStyle { shape, bend } = style;
+    crate::render::skia_path(&warp_within(&straight, shape, f64::from(bend), area))
 }
 
 /// Adds a glyph outline with its origin at `x`, `y`.
@@ -266,5 +395,31 @@ mod tests {
             shape("Poppins", true, false),
             shape("Poppins", false, false)
         );
+    }
+
+    #[test]
+    fn a_bold_word_changes_only_that_word() {
+        let mut engine = TextEngine::bundled_only();
+        let mut width = |family: &str, start: u32, end: u32| {
+            let props = Props {
+                text: "one two".into(),
+                font_family: family.into(),
+                runs: vec![crate::StyleRun {
+                    start,
+                    end,
+                    bold: Some(true),
+                    ..Default::default()
+                }],
+                ..Props::default()
+            };
+            let glyphs = engine.glyphs(&props, 100.0);
+            glyphs.iter().map(|g| g.0).collect::<Vec<f32>>()
+        };
+        let plain = width("Poppins", 0, 0);
+        let styled = width("Poppins", 4, 7);
+        assert_eq!(styled[..3], plain[..3]);
+        assert_ne!(styled[4..], plain[4..]);
+        // A font with no bold keeps the word in itself.
+        assert_eq!(width("Anton", 4, 7), width("Anton", 0, 0));
     }
 }

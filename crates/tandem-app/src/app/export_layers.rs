@@ -78,7 +78,7 @@ fn editable_text(
     let font = first.font;
     if pieces
         .iter()
-        .any(|p| p.font != font || p.fake_italic || p.outline.is_some())
+        .any(|p| p.font != font || p.color.is_some() || p.fake_italic || p.outline.is_some())
     {
         return None;
     }

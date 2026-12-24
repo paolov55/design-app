@@ -83,9 +83,15 @@ pub enum Warp {
 
 /// Warps the shape within its own bounds. `bend` runs from -1 to 1.
 pub fn warp(path: &Path, kind: Warp, bend: f64) -> Path {
-    let Some(b) = path.bounds() else {
-        return path.clone();
-    };
+    match path.bounds() {
+        Some(bounds) => warp_within(path, kind, bend, bounds),
+        None => path.clone(),
+    }
+}
+
+/// `warp` as if `path` were part of a larger shape filling `b`, so that pieces
+/// of one shape bend together.
+pub fn warp_within(path: &Path, kind: Warp, bend: f64, b: Rect) -> Path {
     let bend = bend.clamp(-1.0, 1.0);
     let (hw, hh) = (b.width().max(SAME) / 2.0, b.height().max(SAME) / 2.0);
     let c = b.center();
