@@ -1,0 +1,146 @@
+# Builds both installers on real Windows and macOS machines and tries them out:
+# on pull requests that touch packaging, once a day if main has changed, on
+# version tags, and by hand. No secrets here either: see the note in ci.yml.
+name: Installers
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  pull_request:
+    paths:
+      - ".cargo/**"
+      - ".github/workflows/platforms.yml"
+      - "packaging/**"
+      - "crates/tandem-app/build.rs"
+      - "crates/tandem-app/src/main.rs"
+      - "crates/tandem-icons/app-icon/**"
+      - "crates/tandem-macos-open/**"
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      intel:
+        description: Also test on an Intel Mac
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_VERSION: "1.97"
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  changed:
+    name: Anything new?
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=true
+          if [[ $GITHUB_EVENT_NAME == schedule ]]; then
+            # Skip the day if this commit already passed.
+            last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/platforms.yml/runs?event=schedule&status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // ""')
+            if [[ $last == "$GITHUB_SHA" ]]; then run=false; fi
+          fi
+          echo "run=$run" >>"$GITHUB_OUTPUT"
+
+  windows:
+    needs: changed
+    if: needs.changed.outputs.run == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install ${{ env.RUST_VERSION }} --profile minimal
+          rustup default ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo test --workspace --locked
+        if: github.event_name != 'pull_request'
+      - name: Install NSIS if missing
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}/NSIS/makensis.exe")) {
+            choco install nsis -y --no-progress
+          }
+      - name: Build installer
+        shell: pwsh
+        run: ./packaging/windows/package.ps1
+      - name: Install, check, uninstall
+        shell: pwsh
+        run: ./packaging/windows/test-installer.ps1 (Get-Item dist/*-setup.exe).FullName
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tandem-windows-unsigned
+          path: |
+            dist/*-setup.exe
+            dist/*-portable.zip
+          if-no-files-found: error
+          # Storage is limited on a private repository.
+          retention-days: 7
+
+  macos:
+    needs: changed
+    if: needs.changed.outputs.run == 'true'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install ${{ env.RUST_VERSION }} --profile minimal
+          rustup default ${{ env.RUST_VERSION }}
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo test --workspace --locked
+        if: github.event_name != 'pull_request'
+      - name: Files opened from macOS reach the app
+        run: bash packaging/macos/test-file-open.sh
+      - name: Build universal app and dmg
+        run: bash packaging/macos/package.sh
+      - name: Check the result
+        run: |
+          lipo dist/Tandem.app/Contents/MacOS/tandem -verify_arch arm64 x86_64
+          codesign --verify --strict dist/Tandem.app
+          hdiutil verify dist/*.dmg
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tandem-macos-unsigned
+          path: dist/*.dmg
+          if-no-files-found: error
+          retention-days: 7
+
+  # Intel Macs: the dmg above already compiles for them; this runs the tests.
+  macos-intel:
+    if: inputs.intel
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install ${{ env.RUST_VERSION }} --profile minimal
+          rustup default ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo test --workspace --locked

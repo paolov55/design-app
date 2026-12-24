@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Tandem</string>
+  <key>CFBundleDisplayName</key><string>Tandem</string>
+  <!-- Change the identifier before the first public release, not after:
+       macOS treats a new one as a different app. -->
+  <key>CFBundleIdentifier</key><string>app.tandem.desktop</string>
+  <key>CFBundleExecutable</key><string>tandem</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+  <key>CFBundleVersion</key><string>@VERSION@</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleIconFile</key><string>tandem.icns</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.graphics-design</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Tandem design</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Owner</string>
+      <key>CFBundleTypeIconFile</key><string>tandem-document.icns</string>
+      <key>LSItemContentTypes</key>
+      <array><string>app.tandem.document</string></array>
+    </dict>
+  </array>
+
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>app.tandem.document</string>
+      <key>UTTypeDescription</key><string>Tandem design</string>
+      <key>UTTypeIconFile</key><string>tandem-document.icns</string>
+      <key>UTTypeConformsTo</key>
+      <array><string>public.data</string><string>public.content</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array><string>tandem</string></array>
+        <key>public.mime-type</key>
+        <string>application/vnd.tandem+json</string>
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>

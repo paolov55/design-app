@@ -106,6 +106,10 @@ pub(super) struct Guide {
     pub(super) at: f32,
 }
 
+/// A point that stays on its format when the formats move apart or together.
+#[derive(Clone, Copy)]
+pub(super) struct Pin(Option<FormatId>, Vec2);
+
 pub struct Canvas {
     /// Screen points per document pixel.
     pub zoom: f32,
@@ -232,10 +236,30 @@ impl Canvas {
         self.format_at(doc, screen)
     }
 
-    pub fn zoom_about(&mut self, factor: f32, anchor: Option<Pos2>) {
+    /// A board position as an offset from the closest format. The gap between
+    /// formats depends on the zoom, so only this stays true across a zoom.
+    fn pin(&self, doc: &Document, p: Pos2) -> Pin {
+        let away = |r: &Rect| (r.min.x - p.x).max(p.x - r.max.x).max(0.0);
+        let closest = self
+            .boards(doc)
+            .into_iter()
+            .min_by(|a, b| away(&a.1).total_cmp(&away(&b.1)));
+        match closest {
+            Some((format, r)) => Pin(Some(format), p - r.min),
+            None => Pin(None, p.to_vec2()),
+        }
+    }
+
+    fn unpin(&self, doc: &Document, pin: Pin) -> Pos2 {
+        let origin = pin.0.and_then(|id| self.board(doc, id));
+        origin.map_or(Pos2::ZERO, |r| r.min) + pin.1
+    }
+
+    pub fn zoom_about(&mut self, doc: &Document, factor: f32, anchor: Option<Pos2>) {
         let anchor = anchor.unwrap_or(self.area.center());
-        let held = self.to_board(anchor);
+        let held = self.pin(doc, self.to_board(anchor));
         self.zoom = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        let held = self.unpin(doc, held);
         self.center = held.to_vec2() - (anchor - self.area.center()) / self.zoom;
     }
 
@@ -245,6 +269,33 @@ impl Canvas {
             .min(room.y / target.height())
             .clamp(MIN_ZOOM, MAX_ZOOM);
         self.center = target.center().to_vec2();
+    }
+
+    /// Fits the box between two pinned corners. Fitting changes the zoom,
+    /// which moves the formats, so it settles in two passes.
+    pub(super) fn fit_pins(&mut self, doc: &Document, a: Pin, b: Pin) {
+        for _ in 0..2 {
+            let target = Rect::from_two_pos(self.unpin(doc, a), self.unpin(doc, b));
+            self.fit(target);
+        }
+    }
+
+    /// Fits the box dragged with the zoom tool, given in screen points.
+    pub(super) fn fit_screen(&mut self, doc: &Document, area: Rect) {
+        let a = self.pin(doc, self.to_board(area.min));
+        let b = self.pin(doc, self.to_board(area.max));
+        self.fit_pins(doc, a, b);
+    }
+
+    pub(super) fn fit_selection(&mut self, editor: &mut Editor) {
+        let format = editor.active;
+        if let Some(bounds) = editor.selection_bounds(format) {
+            let corner = vec2(bounds.x, bounds.y);
+            let size = vec2(bounds.w.max(1.0), bounds.h.max(1.0));
+            let a = Pin(Some(format), corner);
+            let b = Pin(Some(format), corner + size);
+            self.fit_pins(&editor.doc, a, b);
+        }
     }
 
     pub(super) fn fit_all(&mut self, doc: &Document) {
@@ -272,23 +323,13 @@ impl Canvas {
             self.fit_requested = false;
         }
         if let Some(zoom) = self.zoom_to.take() {
-            self.zoom_about(zoom / self.zoom, None);
+            self.zoom_about(&editor.doc, zoom / self.zoom, None);
         }
         if std::mem::take(&mut self.fit_selection_requested) {
-            let format = editor.active;
-            if let (Some(bounds), Some(board)) = (
-                editor.selection_bounds(format),
-                self.board(&editor.doc, format),
-            ) {
-                let target = Rect::from_min_size(
-                    board.min + vec2(bounds.x, bounds.y),
-                    vec2(bounds.w.max(1.0), bounds.h.max(1.0)),
-                );
-                self.fit(target);
-            }
+            self.fit_selection(editor);
         }
 
-        self.navigate(ui, &response);
+        self.navigate(ui, &response, &editor.doc);
         editor.reach = HANDLE_REACH / self.zoom;
         self.settle_vector(editor);
         self.pointer(ui, &response, editor);
@@ -301,7 +342,7 @@ impl Canvas {
         self.text_editor(ui.ctx(), editor);
     }
 
-    pub(super) fn navigate(&mut self, ui: &egui::Ui, response: &egui::Response) {
+    pub(super) fn navigate(&mut self, ui: &egui::Ui, response: &egui::Response, doc: &Document) {
         if !response.contains_pointer() {
             return;
         }
@@ -313,7 +354,7 @@ impl Canvas {
             )
         });
         if zoom != 1.0 {
-            self.zoom_about(zoom, hover);
+            self.zoom_about(doc, zoom, hover);
         }
         self.center -= scroll / self.zoom;
     }
@@ -456,4 +497,61 @@ pub(super) fn turned(p: Pos2, center: Pos2, degrees: f32) -> Pos2 {
 /// The direction of `p` seen from `center`, in degrees clockwise.
 pub(super) fn angle_from(center: Pos2, p: Pos2) -> f32 {
     (p.y - center.y).atan2(p.x - center.x).to_degrees()
+}
+
+#[cfg(test)]
+mod view_tests {
+    use super::*;
+    use tandem_core::{LayerKind, Props, TextEngine};
+
+    /// Zoomed out so far that the gaps between formats are widened.
+    fn zoomed_out() -> (Canvas, Editor) {
+        let editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let canvas = Canvas {
+            zoom: 0.1,
+            area: Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0)),
+            ..Canvas::default()
+        };
+        (canvas, editor)
+    }
+
+    fn on_screen(canvas: &Canvas, editor: &Editor, at: Vec2) -> Pos2 {
+        let board = canvas.board(&editor.doc, editor.doc.formats[1].id).unwrap();
+        canvas.to_screen(board.min + at)
+    }
+
+    #[test]
+    fn zooming_keeps_the_point_under_the_cursor() {
+        let (mut canvas, editor) = zoomed_out();
+        let anchor = on_screen(&canvas, &editor, vec2(500.0, 900.0));
+        canvas.zoom_about(&editor.doc, 6.0, Some(anchor));
+        let now = on_screen(&canvas, &editor, vec2(500.0, 900.0));
+        assert!((now - anchor).length() < 0.5, "moved to {now:?}");
+    }
+
+    #[test]
+    fn fitting_the_selection_centres_it() {
+        let (mut canvas, mut editor) = zoomed_out();
+        editor.active = editor.doc.formats[1].id;
+        let rect = tandem_core::Rect::new(100.0, 1100.0, 800.0, 80.0);
+        let id = editor.add_layer(LayerKind::Rect, rect, Props::default());
+        editor.selection = vec![id.unwrap()];
+        canvas.fit_selection(&mut editor);
+        let shown = editor.selection_bounds(editor.active).unwrap();
+        let centre = vec2(shown.center().0, shown.center().1);
+        let now = on_screen(&canvas, &editor, centre);
+        assert!((now - canvas.area.center()).length() < 0.5, "at {now:?}");
+    }
+
+    #[test]
+    fn a_zoom_box_is_centred() {
+        let (mut canvas, editor) = zoomed_out();
+        let area = Rect::from_two_pos(
+            on_screen(&canvas, &editor, vec2(200.0, 200.0)),
+            on_screen(&canvas, &editor, vec2(600.0, 500.0)),
+        );
+        canvas.fit_screen(&editor.doc, area);
+        let now = on_screen(&canvas, &editor, vec2(400.0, 350.0));
+        assert!((now - canvas.area.center()).length() < 0.5, "at {now:?}");
+    }
 }

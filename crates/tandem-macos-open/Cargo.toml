@@ -1,0 +1,15 @@
+[package]
+name = "tandem-macos-open"
+version.workspace = true
+edition.workspace = true
+description = "Receives the files macOS asks the app to open (Finder double-click, Dock drop)"
+publish = false
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSApplication", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSArray", "NSEnumerator", "NSNotification", "NSOperation", "NSString", "NSURL"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }

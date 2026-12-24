@@ -18,6 +18,7 @@ mod dialogs;
 mod files;
 mod import;
 mod keyboard;
+mod recovery;
 mod templates;
 
 /// Put on the system clipboard so that paste events arrive for copied layers.
@@ -61,6 +62,7 @@ pub struct TandemApp {
     importing: Option<import::Importing>,
     import_notes: Option<import::ImportNotes>,
     ai: Ai,
+    autosave: recovery::Autosave,
 }
 
 impl TandemApp {
@@ -81,6 +83,7 @@ impl TandemApp {
                 editor.say(error);
             }
         }
+        let autosave = recovery::Autosave::start(&mut editor);
         let mut app = TandemApp {
             editor,
             canvas: Canvas::default(),
@@ -98,6 +101,7 @@ impl TandemApp {
             importing: None,
             import_notes: None,
             ai: Ai::new(&cc.egui_ctx),
+            autosave,
         };
         if let Some(path) = foreign {
             app.import_design(&cc.egui_ctx, path);
@@ -113,6 +117,12 @@ impl eframe::App for TandemApp {
         // Edits also wait while a file is being opened, which would replace them.
         let busy = dragging || self.importing.is_some();
         self.ai.update(&mut self.editor, busy);
+        self.autosave.update(ctx, &mut self.editor, dragging);
+    }
+
+    fn on_exit(&mut self) {
+        // `quitting` means the user chose to close, saved or not.
+        self.autosave.close(&self.editor, self.quitting);
     }
 
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -126,6 +136,7 @@ impl eframe::App for TandemApp {
         }
         self.poll_import();
         self.dropped_files(&ctx);
+        self.system_opened_files(&ctx);
         // Nothing can be edited while a file is being read or reported on.
         if self.importing.is_none() && self.import_notes.is_none() {
             self.keyboard(&ctx);
@@ -208,6 +219,10 @@ impl eframe::App for TandemApp {
         }
         self.template_picker(&ctx);
         self.dialogs(&ctx);
+        // Recovering waits for an import, which would replace what came back.
+        if self.importing.is_none() && self.import_notes.is_none() {
+            self.recovery_dialog(&ctx);
+        }
         self.import_dialogs(&ctx);
         self.ai.window(&ctx);
 
