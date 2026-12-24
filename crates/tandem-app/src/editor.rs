@@ -1871,6 +1871,24 @@ impl Editor {
         }
     }
 
+    /// Moves the letter spacing of the selected text by `tracking` thousandths,
+    /// or its line spacing by `leading` lines.
+    pub fn step_spacing(&mut self, tracking: f32, leading: f32) {
+        let format = self.active;
+        let first = self.selection.first().and_then(|id| self.doc.layer(*id));
+        let Some(props) = first.map(|l| l.props(format)) else {
+            return;
+        };
+        let value = if tracking != 0.0 {
+            Value::Tracking((props.tracking + tracking).clamp(-200.0, 1000.0))
+        } else {
+            let lines = ((props.line_height + leading) * 100.0).round() / 100.0;
+            Value::LineHeight(lines.clamp(0.5, 4.0))
+        };
+        self.set_selected(value);
+        self.commit();
+    }
+
     pub fn set_opacity(&mut self, opacity: f32) {
         self.set_selected(Value::Opacity(opacity));
         self.commit();
@@ -2845,5 +2863,27 @@ mod tests {
         e.text_range = None;
         e.set_selected(Value::Bold(true));
         assert!(look(&e).bold);
+    }
+
+    #[test]
+    fn spacing_steps_from_the_keyboard_stay_in_range() {
+        let mut e = editor();
+        let props = Props {
+            text: "Sale".into(),
+            line_height: 1.2,
+            ..Props::default()
+        };
+        let area = Rect::new(100.0, 100.0, 800.0, 130.0);
+        let id = e.add_layer(LayerKind::Text, area, props).unwrap();
+        e.commit();
+        let look = |e: &Editor| e.doc.layer(id).unwrap().props(e.active);
+
+        e.step_spacing(20.0, 0.0);
+        e.step_spacing(20.0, 0.0);
+        e.step_spacing(0.0, -0.05);
+        assert_eq!((look(&e).tracking, look(&e).line_height), (40.0, 1.15));
+        e.step_spacing(-900.0, 0.0);
+        e.step_spacing(0.0, 9.0);
+        assert_eq!((look(&e).tracking, look(&e).line_height), (-200.0, 4.0));
     }
 }

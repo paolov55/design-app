@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use eframe::egui::{self, Event, Key, Modifiers};
-use tandem_core::{LayerKind, Value};
+use tandem_core::{LayerKind, TextAlign, Value};
 
 use crate::editor::Tool;
 use crate::panels::Action;
@@ -59,6 +59,33 @@ impl TandemApp {
         ] {
             if key(modifiers, k) {
                 actions.push(action);
+            }
+        }
+
+        // Photoshop's and Illustrator's keys for a text being typed.
+        if self.canvas.is_editing_text() {
+            for (k, align) in [
+                (Key::L, TextAlign::Left),
+                (Key::C, TextAlign::Center),
+                (Key::R, TextAlign::Right),
+            ] {
+                if key(command_shift, k) {
+                    self.editor.set_selected(Value::Align(align));
+                    self.editor.commit();
+                }
+            }
+            // With Shift these still select by word on a Mac.
+            if !ctx.input(|i| i.modifiers.shift) {
+                for (k, tracking, leading) in [
+                    (Key::ArrowLeft, -20.0, 0.0),
+                    (Key::ArrowRight, 20.0, 0.0),
+                    (Key::ArrowUp, 0.0, -0.05),
+                    (Key::ArrowDown, 0.0, 0.05),
+                ] {
+                    if key(Modifiers::ALT, k) {
+                        self.editor.step_spacing(tracking, leading);
+                    }
+                }
             }
         }
 
