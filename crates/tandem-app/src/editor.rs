@@ -4,14 +4,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use tandem_core::align::{AlignTo, AlignX, AlignY};
+use tandem_core::align::{AlignTo, AlignX, AlignY, Spread};
 use tandem_core::outline;
 use tandem_core::photo;
 use tandem_core::render::layer_rect;
-use tandem_core::vector_tools::arrange::{Axis, distribute_spacing};
+use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::vector_tools::paint::Color;
-use tandem_core::vector_tools::{self, Affine, Point, Rect as PathRect};
+use tandem_core::vector_tools::{self, Affine, Point};
 use tandem_core::{
     Asset, Clip, Command, Document, FillStyle, FormatId, Gradient, GradientKind, GroupId, History,
     LayerId, LayerKind, PathOp, Pattern, Props, Rect, Rgba, Scope, Target, TextEngine, Trace,
@@ -1073,39 +1073,18 @@ impl Editor {
         }
     }
 
-    /// Makes the gaps between the selected layers equal; the outer two stay.
+    /// Makes the gaps between the selected layers equal, in every format from
+    /// where they sit there; the outer two stay.
     pub fn distribute(&mut self, axis: Axis) {
-        let units = self.doc.units(&self.selection, self.entered);
-        let mut shown = self.unit_boxes(units);
-        shown.retain(|(unit, _)| !unit.is_empty());
-        if shown.len() < 3 {
-            self.say("Select three or more layers or groups to space them evenly.");
-            return;
-        }
-        let boxes: Vec<PathRect> = shown
-            .iter()
-            .map(|(_, r)| {
-                PathRect::new(
-                    f64::from(r.x),
-                    f64::from(r.y),
-                    f64::from(r.right()),
-                    f64::from(r.bottom()),
-                )
-            })
-            .collect();
-        let moves = distribute_spacing(&boxes, axis, None, None);
-        let commands: Vec<Command> = shown
-            .iter()
-            .zip(moves)
-            .flat_map(|((unit, _), by)| {
-                unit.iter().map(move |id| Command::Translate {
-                    id: *id,
-                    dx: by.x as f32,
-                    dy: by.y as f32,
-                })
-            })
-            .collect();
-        self.run_step(commands);
+        let axis = match axis {
+            Axis::Horizontal => Spread::Horizontal,
+            Axis::Vertical => Spread::Vertical,
+        };
+        self.run_step([Command::Distribute {
+            ids: self.selection.clone(),
+            axis,
+            within: self.entered,
+        }]);
     }
 
     /// Mirrors the selected paths about their own centres.
@@ -1591,24 +1570,6 @@ impl Editor {
     pub fn apply_selected_to_all(&mut self) {
         let ids = self.selection.clone();
         self.run_step(ids.into_iter().map(|id| Command::ApplyToAll { id }));
-    }
-
-    /// The box around each of `units` in the active format, with the layers of
-    /// it that may move. A unit that is locked throughout is left with none.
-    fn unit_boxes(&mut self, units: Vec<Vec<LayerId>>) -> Vec<(Vec<LayerId>, Rect)> {
-        let format = self.active;
-        let mut boxes = Vec::new();
-        for mut unit in units {
-            let shown = unit
-                .iter()
-                .filter_map(|id| self.bounds(*id, format))
-                .reduce(|a, b| a.union(&b));
-            unit.retain(|id| self.doc.layer(*id).is_some_and(|l| !l.locked));
-            if let Some(shown) = shown {
-                boxes.push((unit, shown));
-            }
-        }
-        boxes
     }
 
     /// Aligns to the format with one layer or group selected, else to the

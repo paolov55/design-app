@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use vector_tools::arrange::{Axis, distribute_spacing};
+use vector_tools::kurbo::Rect as PathRect;
 
 use crate::adapt::{unit, with_text};
 use crate::geom::Rect;
@@ -28,6 +30,15 @@ pub enum AlignY {
     Top,
     Middle,
     Bottom,
+}
+
+/// The direction layers are spaced along.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Spread {
+    Horizontal,
+    Vertical,
 }
 
 /// What layers are placed against.
@@ -103,6 +114,86 @@ impl Document {
         let mut reach = ids.to_vec();
         reach.extend(locked.filter(|id| !ids.contains(id)));
         self.units(&reach, within)
+    }
+
+    /// Makes the gaps between layers equal in `format`, or with `Scope::All`
+    /// in every format from where they sit in that format. The outer two stay,
+    /// a group moves as one and locked layers stay put. Other formats where a
+    /// layer was placed by hand keep it there.
+    pub fn distribute(
+        &mut self,
+        ids: &[LayerId],
+        format: FormatId,
+        scope: Scope,
+        axis: Spread,
+        within: Option<GroupId>,
+    ) -> Result<(), String> {
+        let units = self.arranged_units(ids, within);
+        if units.len() < 3 {
+            return Err("Select three or more layers or groups to space them evenly.".into());
+        }
+        let axis = match axis {
+            Spread::Horizontal => Axis::Horizontal,
+            Spread::Vertical => Axis::Vertical,
+        };
+        let formats: Vec<FormatId> = self
+            .formats
+            .iter()
+            .filter(|f| scope == Scope::All || f.id == format)
+            .map(|f| f.id)
+            .collect();
+        for at in formats {
+            // The box around what each unit shows here, and who in it moves.
+            let mut boxes = Vec::new();
+            let mut movers = Vec::new();
+            for unit in &units {
+                let mut around: Option<Rect> = None;
+                let mut free = Vec::new();
+                for id in unit {
+                    let Some(index) = self.layer_index(*id) else {
+                        continue;
+                    };
+                    let layer = &self.layers[index];
+                    let Some(p) = layer.placements.get(&at) else {
+                        continue;
+                    };
+                    if !layer.props(at).visible {
+                        continue;
+                    }
+                    let Some(rect) = with_text(|text| layer_rect(text, layer, at)) else {
+                        continue;
+                    };
+                    let shown = rect.turned_bounds(p.rotation);
+                    around = Some(around.map_or(shown, |a| a.union(&shown)));
+                    if !layer.locked && (at == format || !p.custom) {
+                        free.push(index);
+                    }
+                }
+                if let Some(r) = around {
+                    boxes.push(PathRect::new(
+                        f64::from(r.x),
+                        f64::from(r.y),
+                        f64::from(r.right()),
+                        f64::from(r.bottom()),
+                    ));
+                    movers.push(free);
+                }
+            }
+            let moves = distribute_spacing(&boxes, axis, None, None);
+            for (layers, by) in movers.iter().zip(moves) {
+                let (dx, dy) = (by.x as f32, by.y as f32);
+                if (dx, dy) == (0.0, 0.0) {
+                    continue;
+                }
+                for &index in layers {
+                    if let Some(p) = self.layers[index].placements.get_mut(&at) {
+                        p.rect = p.rect.translated(dx, dy);
+                        p.custom |= scope == Scope::Format;
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Aligns layers in `format`, or with `Scope::All` in every format by that
@@ -416,5 +507,58 @@ mod tests {
         assert_eq!(shown(&doc, a, feed).x, 0.0);
         assert_eq!(shown(&doc, b, feed).x, 60.0);
         assert_eq!(shown(&doc, c, feed).x, 300.0);
+    }
+
+    /// Three boxes down the page, spaced unevenly.
+    fn stack(doc: &mut Document) -> [LayerId; 3] {
+        [100.0, 250.0, 900.0].map(|y| add(doc, Rect::new(100.0, y, 200.0, 100.0)))
+    }
+
+    fn gaps(doc: &Document, ids: [LayerId; 3], format: FormatId) -> (f32, f32) {
+        let [a, b, c] = ids.map(|id| shown(doc, id, format));
+        (b.y - a.bottom(), c.y - b.bottom())
+    }
+
+    #[test]
+    fn every_format_is_spaced_from_its_own_layout() {
+        let mut doc = Document::new_social();
+        let (feed, story) = (doc.formats[0].id, doc.formats[1].id);
+        let ids = stack(&mut doc);
+        // The story holds the bottom box much lower than the feed does.
+        let low = doc.layer_mut(ids[2]).unwrap().placements.get_mut(&story);
+        low.unwrap().rect.y += 500.0;
+        let outer = |doc: &Document| [0, 2].map(|i| shown(doc, ids[i], story));
+        let before = outer(&doc);
+        doc.distribute(&ids, feed, Scope::All, Spread::Vertical, None)
+            .unwrap();
+        for format in [feed, story] {
+            let (above, below) = gaps(&doc, ids, format);
+            assert!((above - below).abs() < 0.01, "{above} {below}");
+        }
+        assert_eq!(outer(&doc), before);
+    }
+
+    #[test]
+    fn spacing_leaves_hand_placed_and_locked_layers_alone() {
+        let mut doc = Document::new_social();
+        let (feed, story) = (doc.formats[0].id, doc.formats[1].id);
+        let ids = stack(&mut doc);
+        let middle = doc.layer_mut(ids[1]).unwrap().placements.get_mut(&story);
+        middle.unwrap().custom = true;
+        let by_hand = shown(&doc, ids[1], story);
+        doc.distribute(&ids, feed, Scope::All, Spread::Vertical, None)
+            .unwrap();
+        assert_eq!(shown(&doc, ids[1], story), by_hand);
+        assert_ne!(shown(&doc, ids[1], feed), by_hand);
+
+        doc.layer_mut(ids[1]).unwrap().locked = true;
+        let held = shown(&doc, ids[1], feed).translated(0.0, -50.0);
+        let locked = doc.layer_mut(ids[1]).unwrap().placements.get_mut(&feed);
+        locked.unwrap().rect = held;
+        doc.distribute(&ids, feed, Scope::All, Spread::Vertical, None)
+            .unwrap();
+        assert_eq!(shown(&doc, ids[1], feed), held);
+        let two = doc.distribute(&ids[..2], feed, Scope::All, Spread::Vertical, None);
+        assert!(two.is_err());
     }
 }
