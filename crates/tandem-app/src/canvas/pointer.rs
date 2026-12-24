@@ -216,7 +216,7 @@ impl Canvas {
                 return;
             }
         }
-        if self.begin_many(editor, pos) {
+        if self.begin_corner(editor, pos) || self.begin_many(editor, pos) {
             return;
         }
         if let Some((id, center)) = self.rotate_zone(editor, pos) {
@@ -493,6 +493,7 @@ impl Canvas {
                 }
                 editor.run(Command::SetRotation { id: *id, degrees });
             }
+            Drag::Corner(corner) => self.update_corner(editor, corner, pos),
             Drag::Marquee { start, keep } => {
                 let format = self
                     .format_at(&editor.doc, *start)
