@@ -20,6 +20,7 @@ use crate::props::{FillStyle, Overrides, Prop, Props, Rgba, Value};
 use crate::runs::{self, CharStyle, StyleRun};
 use crate::styles::TextStyle;
 use crate::swatches::Swatch;
+use crate::symbols::{Link, Symbol};
 
 pub type FormatId = u64;
 pub type LayerId = u64;
@@ -109,6 +110,9 @@ pub struct Layer {
     /// The innermost group the layer is in; see `groups`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<GroupId>,
+    /// The symbol the layer shows, if it is part of an instance of one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<Link>,
     pub shared: Props,
     /// The format that new formats adapt this layer from.
     pub home: FormatId,
@@ -144,6 +148,9 @@ pub struct Clip {
     /// The text styles the layers follow.
     #[serde(default)]
     pub text_styles: Vec<TextStyle>,
+    /// The numbers and names of the symbols the layers show.
+    #[serde(default)]
+    pub symbols: Vec<(u64, String)>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -170,6 +177,9 @@ pub struct Document {
     /// Text styles saved by name; see `styles`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub text_styles: Vec<TextStyle>,
+    /// Elements used in several places; see `symbols`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub symbols: Vec<Symbol>,
     next_id: u64,
 }
 
@@ -186,6 +196,7 @@ impl Default for Document {
             brand: None,
             swatches: Vec::new(),
             text_styles: Vec::new(),
+            symbols: Vec::new(),
             next_id: 1,
         }
     }
@@ -531,6 +542,7 @@ impl Document {
             locked: false,
             clipped: false,
             group: None,
+            link: None,
             shared: props,
             home,
             placements,
@@ -560,7 +572,9 @@ impl Document {
             .collect();
         let restyle = |id: u64| styles.get(&id).copied().unwrap_or(0);
         let mut ids = Vec::new();
-        for source in &clip.layers {
+        let mut sources = clip.layers.clone();
+        self.adopt_links(&mut sources, &clip.symbols);
+        for source in &sources {
             let mut layer = source.clone();
             layer.id = self.take_id();
             layer.group = layer.group.and_then(|g| groups.get(&g).copied().flatten());
@@ -646,11 +660,25 @@ impl Document {
 
     /// Copies the given layers, bottom to top, with the images they use.
     pub fn copy(&self, ids: &[LayerId]) -> Clip {
-        let layers: Vec<Layer> = self
+        let mut layers: Vec<Layer> = self
             .layers
             .iter()
             .filter(|l| ids.contains(&l.id))
             .cloned()
+            .collect();
+        // Only a whole instance stays an instance.
+        for layer in &mut layers {
+            if !self.instance_of(layer.id).iter().all(|i| ids.contains(i)) {
+                layer.link = None;
+            }
+        }
+        let symbols = (self.symbols.iter())
+            .filter(|s| {
+                layers
+                    .iter()
+                    .any(|l| l.link.is_some_and(|k| k.symbol == s.id))
+            })
+            .map(|s| (s.id, s.name.clone()))
             .collect();
         let used = |id: u64| {
             layers.iter().any(|l| {
@@ -694,6 +722,7 @@ impl Document {
             .collect();
         Clip {
             text_styles,
+            symbols,
             layers,
             assets,
             formats: self.formats.clone(),
@@ -856,6 +885,7 @@ impl Document {
             locked: false,
             clipped: true,
             group: shape.group,
+            link: None,
             shared: Props {
                 asset: Some(asset),
                 visible: shape.shared.visible,
