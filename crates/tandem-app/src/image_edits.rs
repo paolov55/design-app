@@ -42,6 +42,8 @@ pub struct BrushSettings {
     /// The Blob Brush's own colour, kept apart from the brush's.
     pub blob: [u8; 3],
     pub heal: HealKind,
+    /// Whether the sponge adds colour instead of taking it out.
+    pub saturate: bool,
 }
 
 impl Default for BrushSettings {
@@ -53,6 +55,7 @@ impl Default for BrushSettings {
             color: [0, 0, 0],
             blob: [20, 20, 20],
             heal: HealKind::Spot,
+            saturate: false,
         }
     }
 }
@@ -64,6 +67,9 @@ pub enum HealKind {
     Healing,
     Smudge,
     RedEye,
+    Dodge,
+    Burn,
+    Sponge,
 }
 
 /// The place Alt+click chose to copy from.
@@ -81,7 +87,7 @@ pub struct CloneSource {
 }
 
 /// What a filter or adjustment starts with when the catalog's own default would change nothing.
-fn starting_settings(filter: &str) -> serde_json::Value {
+pub fn starting_settings(filter: &str) -> serde_json::Value {
     match filter {
         "vignette" => json!({ "amount": -40 }),
         "shadows_highlights" => json!({ "shadows": 30 }),
@@ -284,6 +290,49 @@ impl Editor {
         }
     }
 
+    /// Adds a layer that applies `filter` to everything below it in the format.
+    pub fn add_adjustment_layer(&mut self, filter: &str) {
+        let Ok(step) = create_step(filter, &starting_settings(filter)) else {
+            return;
+        };
+        let Some(format) = self.doc.format(self.active) else {
+            return;
+        };
+        let (width, height) = format.size();
+        let kind = catalog().into_iter().find(|t| t.id == filter);
+        let label = kind.map_or("Adjustment", |t| t.label);
+        let number = 1
+            + (self.doc.layers.iter())
+                .filter_map(|l| l.name.strip_prefix(label)?.trim().parse::<u32>().ok())
+                .max()
+                .unwrap_or(0);
+        let add = Command::AddLayer {
+            kind: LayerKind::Adjustment,
+            rect: tandem_core::Rect::new(0.0, 0.0, width, height),
+            props: Box::default(),
+            name: Some(format!("{label} {number}")),
+        };
+        self.commit();
+        let target = self.target();
+        let created = self.change(|doc, _| {
+            let id = *add
+                .apply(doc, target)?
+                .first()
+                .ok_or("No layer was added")?;
+            let step = Box::new(step);
+            let steps = Command::AddEdit { id, step }.apply(doc, target)?;
+            Ok::<_, String>((id, steps))
+        });
+        self.commit();
+        match created {
+            Ok((id, steps)) => {
+                self.selection = vec![id];
+                self.reveal = steps.first().copied();
+            }
+            Err(error) => self.say(error),
+        }
+    }
+
     // ----- painting and retouching --------------------------------------
 
     /// Whether the current tool copies from a place chosen with Alt+click.
@@ -334,6 +383,12 @@ impl Editor {
                 HealKind::Smudge => Retouch::Smudge {
                     stroke,
                     strength: settings.opacity,
+                },
+                HealKind::Dodge => Retouch::Dodge { stroke },
+                HealKind::Burn => Retouch::Burn { stroke },
+                HealKind::Sponge => Retouch::Sponge {
+                    stroke,
+                    saturate: settings.saturate,
                 },
                 HealKind::RedEye => Retouch::RedEye {
                     center: first,
@@ -799,6 +854,9 @@ mod tests {
             HealKind::Healing,
             HealKind::Smudge,
             HealKind::RedEye,
+            HealKind::Dodge,
+            HealKind::Burn,
+            HealKind::Sponge,
         ] {
             editor.brush.heal = heal;
             assert!(

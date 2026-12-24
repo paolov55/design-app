@@ -54,6 +54,10 @@ pub enum LayerKind {
     Image,
     /// A vector path; its geometry is in `Props::outline`.
     Path,
+    /// Changes the colours of everything below it, inside its box, by the
+    /// adjustments in `Props::edits` (added with `add_edit`). Make one as big as
+    /// the format to change the whole card.
+    Adjustment,
 }
 
 impl LayerKind {
@@ -64,6 +68,7 @@ impl LayerKind {
             LayerKind::Text => "Text",
             LayerKind::Image => "Image",
             LayerKind::Path => "Path",
+            LayerKind::Adjustment => "Adjustment",
         }
     }
 }
@@ -541,9 +546,18 @@ impl Document {
                 }
             };
             remap(&mut layer.shared.asset);
+            let repoint = |style: &mut FillStyle| {
+                if let FillStyle::Pattern(tile) = style {
+                    tile.asset = assets.get(&tile.asset).copied().unwrap_or(tile.asset);
+                }
+            };
+            repoint(&mut layer.shared.fill_style);
             for p in layer.placements.values_mut() {
                 if let Some(asset) = &mut p.overrides.asset {
                     remap(asset);
+                }
+                if let Some(style) = &mut p.overrides.fill_style {
+                    repoint(style);
                 }
             }
             // Keep the layout of formats that are the same here as in the source.
@@ -600,9 +614,12 @@ impl Document {
         let used = |id: u64| {
             layers.iter().any(|l| {
                 l.shared.asset == Some(id)
-                    || l.placements
-                        .values()
-                        .any(|p| p.overrides.asset == Some(Some(id)))
+                    || l.shared.fill_style.asset() == Some(id)
+                    || l.placements.values().any(|p| {
+                        p.overrides.asset == Some(Some(id))
+                            || p.overrides.fill_style.as_ref().and_then(FillStyle::asset)
+                                == Some(id)
+                    })
             })
         };
         let assets = self

@@ -20,6 +20,7 @@ mod export_checks;
 mod export_layers;
 mod export_presets;
 mod export_scene;
+mod export_selection;
 mod export_sizes;
 mod export_window;
 mod export_zip;
@@ -30,6 +31,7 @@ mod fonts;
 mod grid;
 mod import;
 mod keyboard;
+mod recent;
 mod recovery;
 mod shortcuts;
 pub(crate) use recovery::default_folder as recovery_folder;
@@ -47,6 +49,8 @@ pub(super) enum Leaving {
     New,
     Open,
     OpenPath(PathBuf),
+    /// Files to open as the formats of one design.
+    OpenTogether(Vec<PathBuf>),
     Sample,
     /// The template picked on the template screen.
     Template,
@@ -75,7 +79,10 @@ pub struct TandemApp {
     grid_open: bool,
     export_window: Option<export_window::ExportWindow>,
     export_options: export_window::ExportOptions,
+    /// Where the last export went, in an earlier run of Tandem.
+    export_folder_before: Option<PathBuf>,
     export_presets: export_presets::Presets,
+    recent: recent::Recent,
     q_down_since: Option<Instant>,
     title: String,
     ai: Ai,
@@ -86,7 +93,11 @@ pub struct TandemApp {
 }
 
 impl TandemApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>, show_sample: bool) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        mut open: Vec<PathBuf>,
+        show_sample: bool,
+    ) -> Self {
         theme::apply(&cc.egui_ctx);
         let doc = if show_sample {
             sample::document()
@@ -96,7 +107,10 @@ impl TandemApp {
         let mut editor = Editor::new(doc, TextEngine::new());
         // A file from other software is read once the window exists.
         let mut foreign = None;
-        if let Some(path) = open {
+        let mut together = Vec::new();
+        if open.len() > 1 && open.iter().all(|p| import::can_import(p)) {
+            together = open;
+        } else if let Some(path) = open.pop() {
             if import::can_import(&path) {
                 foreign = Some(path);
             } else if let Err(error) = editor.open(&path) {
@@ -104,6 +118,9 @@ impl TandemApp {
             }
         }
         let autosave = recovery::Autosave::start(&mut editor);
+        let (export_options, export_folder_before) = export_presets::last_path()
+            .and_then(|path| export_presets::recall(&path))
+            .unwrap_or_default();
         let mut app = TandemApp {
             editor,
             canvas: Canvas::default(),
@@ -119,8 +136,10 @@ impl TandemApp {
             shortcuts_open: false,
             grid_open: false,
             export_window: None,
-            export_options: Default::default(),
+            export_options,
+            export_folder_before,
             export_presets: export_presets::Presets::load(export_presets::Presets::default_path()),
+            recent: recent::Recent::load(recent::Recent::default_store()),
             q_down_since: None,
             title: String::new(),
             ai: Ai::new(&cc.egui_ctx),
@@ -131,6 +150,8 @@ impl TandemApp {
         };
         if let Some(path) = foreign {
             app.import_design(&cc.egui_ctx, path);
+        } else if !together.is_empty() {
+            app.import_together(&cc.egui_ctx, together);
         }
         app
     }
@@ -185,7 +206,15 @@ impl eframe::App for TandemApp {
             .frame(bar(theme::PANEL))
             .show(root, |ui| {
                 let presets: Vec<&str> = self.export_presets.names().collect();
-                panels::menu_bar(ui, &self.editor, &self.canvas, &presets, &mut actions);
+                let recent = self.recent.files();
+                panels::menu_bar(
+                    ui,
+                    &self.editor,
+                    &self.canvas,
+                    &presets,
+                    recent,
+                    &mut actions,
+                );
             });
         egui::Panel::top("context")
             .exact_size(40.0)
@@ -280,6 +309,8 @@ impl eframe::App for TandemApp {
         if !busy {
             self.editor.commit();
         }
+
+        self.recent.follow(self.editor.path.as_deref());
 
         let mark = if self.editor.dirty { " •" } else { "" };
         let title = format!("{}{mark} - Tandem", self.editor.title());

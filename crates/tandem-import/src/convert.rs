@@ -60,6 +60,8 @@ struct Inherited {
     scope: usize,
     /// Whether it also reaches the artboard's background.
     on_background: bool,
+    /// Inside a group whose adjustment layers stay within it.
+    isolated: bool,
 }
 
 #[derive(Clone)]
@@ -97,6 +99,7 @@ pub(crate) fn boards(
         groups: Vec::new(),
         scope: 0,
         on_background: true,
+        isolated: false,
     };
     if !doc.layers.iter().any(|l| artboard(l).is_some()) {
         let area = di::Rect::new(0.0, 0.0, doc.width, doc.height);
@@ -106,7 +109,7 @@ pub(crate) fn boards(
             name: canvas_name(doc.width, doc.height, name),
             width: side(doc.width),
             height: side(doc.height),
-            background: None,
+            background: see_through(&items),
             items,
         }];
     }
@@ -134,6 +137,7 @@ pub(crate) fn boards(
         inner.visible = layer.visible;
         // An artboard's adjustment layers leave loose layers alone.
         inner.scope = items.len();
+        inner.isolated = !items.is_empty();
         converter.background.clear();
         converter.siblings(&group.children, area, &inner, &mut items);
         let background = board.background.map(|c| {
@@ -150,11 +154,20 @@ pub(crate) fn boards(
             name: layer.name.clone(),
             width: side(area.width),
             height: side(area.height),
-            background,
+            background: background.or_else(|| see_through(&items)),
             items,
         });
     }
     boards
+}
+
+/// A canvas with no color of its own has to stay see-through under adjustment
+/// layers: they would change the app's white, and leave empty pixels alone.
+fn see_through(items: &[Item]) -> Option<[u8; 4]> {
+    items
+        .iter()
+        .any(|item| item.kind == LayerKind::Adjustment && !item.clipped)
+        .then_some([255, 255, 255, 0])
 }
 
 fn side(length: f64) -> u32 {
@@ -363,14 +376,35 @@ impl Converter<'_> {
         Some(adjust::step(adjustment, layer, inherited.opacity))
     }
 
-    /// Applies an adjustment layer to everything it reaches.
+    /// The adjustment as a layer of its own, over the whole of `area`.
+    fn adjustment_item(
+        &mut self,
+        layer: &di::Layer,
+        adjustment: &Adjustment,
+        area: di::Rect,
+        inherited: &Inherited,
+    ) -> Item {
+        let mut item = self.item(layer, inherited, LayerKind::Adjustment);
+        item.rect = local(area, area);
+        item.props.edits.push(Step::from(adjustment.clone()));
+        item.props.mask = adjust::mask(layer, area).map(Arc::new);
+        item
+    }
+
+    /// An adjustment layer that is not clipped. It stays a layer when nothing
+    /// narrows what it reaches, and is applied to each layer below otherwise.
     fn adjust_below(
         &mut self,
         layer: &di::Layer,
         adjustment: &Adjustment,
+        area: di::Rect,
         inherited: &Inherited,
-        out: &mut [Item],
+        out: &mut Vec<Item>,
     ) {
+        if !inherited.isolated && inherited.cuts.is_empty() {
+            out.push(self.adjustment_item(layer, adjustment, area, inherited));
+            return;
+        }
         let Some(step) = self.step(layer, adjustment, inherited) else {
             return;
         };
@@ -398,7 +432,7 @@ impl Converter<'_> {
             }
             let base = &layers[i];
             if let di::LayerKind::Adjustment(adjustment) = &base.kind {
-                self.adjust_below(base, adjustment, inherited, out);
+                self.adjust_below(base, adjustment, area, inherited, out);
                 // Anything clipped to an adjustment layer draws as usual.
                 i += 1;
                 continue;
@@ -411,22 +445,30 @@ impl Converter<'_> {
                 .partition(|l| adjust::is_adjustment(l));
             let (within, after): (Vec<_>, Vec<_>) =
                 adjustments.into_iter().partition(|l| l.clipped);
+            let upper: Vec<_> = layers[i + 1..j]
+                .iter()
+                .filter(|l| l.clipped || !adjust::is_adjustment(l))
+                .collect();
             let start = out.len();
-            if run.is_empty() {
+            // Whether the clipped adjustments are already part of the result.
+            let mut done = false;
+            if upper.is_empty() {
                 self.layer(base, area, inherited, out);
-            } else if self.solid(base, area) && adjust::separable(&run, &within) {
-                self.clipping_run(base, &run, area, inherited, out);
+            } else if run.is_empty()
+                || (self.solid(base, area) && (self.keep_clips || adjust::separable(&run, &within)))
+            {
+                done = self.clipping_run(base, &upper, area, inherited, out);
+                // Without the app's masks, some runs only look right painted.
+                if !done && !run.is_empty() && !adjust::separable(&run, &within) {
+                    out.truncate(start);
+                    self.painted_run(&layers[i..j], area, inherited, out);
+                    done = true;
+                }
             } else {
-                // Painted as one picture, clipped adjustments included.
-                let whole: Vec<_> = layers[i..j]
-                    .iter()
-                    .filter(|l| l.clipped || !adjust::is_adjustment(l))
-                    .cloned()
-                    .collect();
-                self.group_of_clips(&whole, area, inherited, out);
+                self.painted_run(&layers[i..j], area, inherited, out);
+                done = true;
             }
-            // Painting the run as one picture has applied these already.
-            if run.is_empty() || out[start..].iter().any(|item| item.clipped) {
+            if !done {
                 for layer in within {
                     let di::LayerKind::Adjustment(adjustment) = &layer.kind else {
                         continue;
@@ -440,43 +482,66 @@ impl Converter<'_> {
             }
             for layer in after {
                 if let di::LayerKind::Adjustment(adjustment) = &layer.kind {
-                    self.adjust_below(layer, adjustment, inherited, out);
+                    self.adjust_below(layer, adjustment, area, inherited, out);
                 }
             }
             i = j;
         }
     }
 
-    /// Layers clipped to a solid base. They stay editable when the app's own
-    /// clipping masks can show them, and are cut to the base's shape if not.
-    fn clipping_run(
+    /// A base and what is clipped to it, painted as one picture.
+    fn painted_run(
         &mut self,
-        base: &di::Layer,
-        clipped: &[&di::Layer],
+        layers: &[di::Layer],
         area: di::Rect,
         inherited: &Inherited,
         out: &mut Vec<Item>,
     ) {
+        let whole: Vec<_> = layers
+            .iter()
+            .enumerate()
+            .filter(|(i, l)| *i == 0 || l.clipped || !adjust::is_adjustment(l))
+            .map(|(_, l)| l.clone())
+            .collect();
+        self.group_of_clips(&whole, area, inherited, out);
+    }
+
+    /// Layers and adjustments clipped to a base. They stay editable when the
+    /// app's own clipping masks can show them, and the layers are cut to the
+    /// base's shape if not. Returns whether the adjustments were kept.
+    fn clipping_run(
+        &mut self,
+        base: &di::Layer,
+        upper: &[&di::Layer],
+        area: di::Rect,
+        inherited: &Inherited,
+        out: &mut Vec<Item>,
+    ) -> bool {
         let start = out.len();
         self.layer(base, area, inherited, out);
         // The mask has to be exactly one layer, with no clipping of its own.
         if self.keep_clips && out.len() == start + 1 && !out[start].clipped {
             let mut run = Vec::new();
-            for layer in clipped {
-                let mut own = (*layer).clone();
-                own.clipped = false;
-                self.layer(&own, area, inherited, &mut run);
+            for layer in upper {
+                if let di::LayerKind::Adjustment(adjustment) = &layer.kind {
+                    run.push(self.adjustment_item(layer, adjustment, area, inherited));
+                } else {
+                    let mut own = (*layer).clone();
+                    own.clipped = false;
+                    self.layer(&own, area, inherited, &mut run);
+                }
             }
             // A clipping mask inside a clipped group cannot be kept.
             if run.iter().all(|item| !item.clipped) {
                 run.iter_mut().for_each(|item| item.clipped = true);
                 out.append(&mut run);
-                return;
+                return true;
             }
         }
-        for layer in clipped {
+        for layer in upper.iter().filter(|l| !adjust::is_adjustment(l)) {
             self.clipped(layer, base, area, inherited, out);
         }
+        false
     }
 
     /// Whether clipped layers can sit on top of `base` as separate pictures:
@@ -604,6 +669,7 @@ impl Converter<'_> {
                 if !group.pass_through || layer.opacity < 1.0 {
                     inner.scope = out.len();
                     inner.on_background = false;
+                    inner.isolated = true;
                 }
                 inner.groups.push((layer.id, layer.name.clone()));
                 inner.visible &= layer.visible;
@@ -719,10 +785,10 @@ impl Converter<'_> {
         if text
             .runs
             .iter()
-            .any(|r| r.style.letter_spacing.abs() > 0.01)
+            .any(|r| r.style.underline || r.style.strikethrough)
         {
             self.notes
-                .add("Letter spacing is not in the app yet", &layer.name);
+                .add("Underline and strikethrough are not kept", &layer.name);
         }
         let mut item = self.item(layer, inherited, LayerKind::Text);
         let k = scale as f32;

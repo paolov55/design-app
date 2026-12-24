@@ -1,5 +1,7 @@
 //! The menu bar.
 
+use std::path::PathBuf;
+
 use eframe::egui::{self, Align, Layout, RichText, vec2};
 use tandem_core::PathOp;
 use tandem_core::raster_tools::catalog;
@@ -11,7 +13,7 @@ use crate::editor::{Editor, Same};
 use crate::image_edits::ImageOp;
 use crate::theme;
 
-use super::image::MORE_ADJUSTMENTS;
+use super::image::{ADJUSTMENT_LAYERS, MORE_ADJUSTMENTS};
 use super::*;
 
 pub(super) fn item(ui: &mut egui::Ui, label: &str, keys: &str, enabled: bool) -> bool {
@@ -53,6 +55,7 @@ pub fn menu_bar(
     editor: &Editor,
     canvas: &Canvas,
     presets: &[&str],
+    recent: &[PathBuf],
     actions: &mut Vec<Action>,
 ) {
     let selected = !editor.selection.is_empty();
@@ -75,6 +78,24 @@ pub fn menu_bar(
                     Action::NewFromTemplate,
                 );
                 act(ui, "Open…", "Ctrl+O", true, Action::Open);
+                ui.add_enabled_ui(!recent.is_empty(), |ui| {
+                    ui.menu_button("Open recent", |ui| {
+                        for (at, path) in recent.iter().enumerate() {
+                            let name = path.file_name().unwrap_or(path.as_os_str());
+                            // The folder tells two files of one name apart.
+                            let folder = path.parent().and_then(|p| p.file_name());
+                            act(
+                                ui,
+                                &name.to_string_lossy(),
+                                &folder.unwrap_or_default().to_string_lossy(),
+                                true,
+                                Action::OpenRecent(at),
+                            );
+                        }
+                        ui.separator();
+                        act(ui, "Clear list", "", true, Action::ClearRecent);
+                    });
+                });
                 act(ui, "Open sample", "", true, Action::OpenSample);
                 ui.separator();
                 act(ui, "Save", "Ctrl+S", true, Action::Save);
@@ -98,6 +119,17 @@ pub fn menu_bar(
                     ui.menu_button("Export with preset", |ui| {
                         for (at, name) in presets.iter().enumerate() {
                             act(ui, name, "", true, Action::ExportPreset(at));
+                        }
+                    });
+                });
+                ui.add_enabled_ui(!editor.selection.is_empty(), |ui| {
+                    ui.menu_button("Export selection", |ui| {
+                        for (label, file) in [
+                            ("PNG…", SelectionFile::Png(1)),
+                            ("PNG at 2x…", SelectionFile::Png(2)),
+                            ("SVG…", SelectionFile::Svg),
+                        ] {
+                            act(ui, label, "", true, Action::ExportSelection(file));
                         }
                     });
                 });
@@ -188,6 +220,21 @@ pub fn menu_bar(
                     "Ctrl+Alt+7",
                     selected,
                     Action::ReleaseMask,
+                );
+                let several = editor.selection.len() > 1;
+                act(
+                    ui,
+                    "Make compound path",
+                    "Ctrl+8",
+                    several,
+                    Action::CompoundPath,
+                );
+                act(
+                    ui,
+                    "Release compound path",
+                    "Ctrl+Alt+8",
+                    selected,
+                    Action::ReleaseCompoundPath,
                 );
                 // Designers know the text version of this by its own name.
                 let label = if editor.has_text_selected() {
@@ -332,6 +379,11 @@ pub fn menu_bar(
                     act(ui, "Curves", "Ctrl+M", on, Action::Filter("curves"));
                     for (label, tool) in MORE_ADJUSTMENTS {
                         act(ui, label, "", on, Action::Filter(tool));
+                    }
+                });
+                ui.menu_button("New adjustment layer", |ui| {
+                    for (label, tool) in ADJUSTMENT_LAYERS {
+                        act(ui, label, "", true, Action::NewAdjustmentLayer(tool));
                     }
                 });
             });

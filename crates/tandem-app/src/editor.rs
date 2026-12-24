@@ -14,8 +14,8 @@ use tandem_core::vector_tools::paint::Color;
 use tandem_core::vector_tools::{self, Affine, Point};
 use tandem_core::{
     Asset, Clip, Command, Document, FillStyle, FormatId, Gradient, GradientKind, GroupId, History,
-    LayerId, LayerKind, PathOp, Pattern, Props, Rect, Rgba, Scope, Target, TextEngine, Trace,
-    Value, Warp, WarpStyle, command, io, turn,
+    LayerId, LayerKind, PathOp, Pattern, PatternFill, Props, Rect, Rgba, Scope, Target, TextEngine,
+    Trace, Value, Warp, WarpStyle, command, io, turn,
 };
 
 use crate::image_edits::{Area, AreaShape, BrushSettings, CloneSource};
@@ -91,7 +91,7 @@ fn gradient_along(
     let (from, to) = (unit(from), unit(to));
     let mut gradient = match &props.fill_style {
         FillStyle::Gradient(gradient) => gradient.clone(),
-        FillStyle::Solid => {
+        FillStyle::Solid | FillStyle::Pattern(_) => {
             let [r, g, b, a] = props.fill;
             // Towards white, or towards black from a light colour.
             let light = u32::from(r) * 3 + u32::from(g) * 6 + u32::from(b) > 2000;
@@ -203,6 +203,8 @@ pub struct Editor {
     pub brush: BrushSettings,
     /// Where the clone stamp and healing brush copy from.
     pub clone_from: Option<CloneSource>,
+    /// The layers last copied and their copies, for repeating how one moved.
+    copied: Option<(Vec<LayerId>, Vec<LayerId>)>,
     /// An edit whose settings the panel should open, once.
     pub reveal: Option<u64>,
     /// Distance for "offset path", in design units.
@@ -255,6 +257,7 @@ impl Editor {
             tolerance: 32,
             brush: BrushSettings::default(),
             clone_from: None,
+            copied: None,
             reveal: None,
             offset: 20.0,
             blend_steps: 5,
@@ -441,6 +444,10 @@ impl Editor {
             if layer.locked || !layer.props(format).visible {
                 continue;
             }
+            // An adjustment layer has nothing to click on: it is picked in the list.
+            if layer.kind == LayerKind::Adjustment {
+                continue;
+            }
             if !covers(layer, format, &mut self.text, self.reach, x, y) {
                 continue;
             }
@@ -609,6 +616,7 @@ impl Editor {
                     match &props.fill_style {
                         FillStyle::Solid => add(props.fill),
                         FillStyle::Gradient(g) => g.stops.iter().for_each(|s| add(s.color.0)),
+                        FillStyle::Pattern(_) => {}
                     }
                 }
                 if props.stroke_width > 0.0 {
@@ -932,6 +940,36 @@ impl Editor {
             return;
         }
         let made = self.run_step([Command::Join { ids }]);
+        if !made.is_empty() {
+            self.selection = made;
+        }
+    }
+
+    pub fn make_compound(&mut self) {
+        let ids = self.unlocked_selection();
+        let made = self.run_step([Command::CompoundPath { ids }]);
+        if !made.is_empty() {
+            self.selection = made;
+            self.note_shared_only("A compound path");
+        }
+    }
+
+    /// Releases every selected compound path into its pieces.
+    pub fn release_compound(&mut self) {
+        let commands: Vec<Command> = self
+            .unlocked_selection()
+            .into_iter()
+            .filter(|&id| {
+                let path = self.doc.outline_in(id, self.active);
+                path.is_some_and(|p| p.subpaths.len() > 1)
+            })
+            .map(|id| Command::ReleaseCompoundPath { id })
+            .collect();
+        if commands.is_empty() {
+            self.say("Select a compound path first.");
+            return;
+        }
+        let made = self.run_step(commands);
         if !made.is_empty() {
             self.selection = made;
         }
@@ -1301,6 +1339,43 @@ impl Editor {
         }
     }
 
+    /// Fills the selected shapes and text with a picture of the design,
+    /// tiled, as part of the edit in progress.
+    pub fn set_pattern(&mut self, asset: u64) {
+        let format = self.active;
+        for id in self.unlocked_selection() {
+            let Some(layer) = self.doc.layer(id) else {
+                continue;
+            };
+            let Some(placed) = layer.placements.get(&format) else {
+                continue;
+            };
+            if layer.kind == LayerKind::Image {
+                continue;
+            }
+            // A picture that would not repeat is shrunk until it does.
+            let across = placed.rect.w / placed.scale.max(0.001) / 4.0;
+            let mut tile = PatternFill::new(asset);
+            if let Some(picture) = self.doc.asset(asset) {
+                let scale = across / picture.width().max(1) as f32;
+                tile.scale = scale.clamp(*PatternFill::SCALES.start(), 1.0);
+            }
+            let value = Value::FillStyle(FillStyle::Pattern(tile));
+            self.run(Command::Set { id, value });
+        }
+    }
+
+    /// Brings a picture into the design, without placing it, and fills the
+    /// selection with it.
+    pub fn pattern_from_file(&mut self, name: &str, data: Vec<u8>) -> Result<(), String> {
+        let picture = Asset::decode(name, data)?;
+        self.commit();
+        let asset = self.change(|doc, _| doc.add_asset(picture));
+        self.set_pattern(asset);
+        self.commit();
+        Ok(())
+    }
+
     /// The Gradient tool: runs the selected layers' gradients from `from` to
     /// `to`, both in pixels of the active format, as part of the edit in
     /// progress. A layer without one gets one from its colour.
@@ -1390,15 +1465,59 @@ impl Editor {
         }]);
     }
 
+    /// Copies the selection. When the selection is a copy that has since been
+    /// moved, the next one goes the same step further, as Illustrator's
+    /// Transform Again does.
     pub fn duplicate(&mut self) {
-        if self.selection.is_empty() {
+        let ids = self.in_stack_order(&self.selection);
+        if ids.is_empty() {
             return;
         }
-        let ids = self.selection.clone();
-        self.selection = self.run_step([Command::Duplicate {
-            ids,
-            offset: PASTE_OFFSET,
-        }]);
+        let steps = self.copy_steps(&ids);
+        let offset = if steps.is_some() { 0.0 } else { PASTE_OFFSET };
+        self.commit();
+        let made = self.run(Command::Duplicate {
+            ids: ids.clone(),
+            offset,
+        });
+        for (&id, (dx, dy)) in made.iter().zip(steps.into_iter().flatten()) {
+            self.run(Command::Translate { id, dx, dy });
+        }
+        self.commit();
+        self.remember_copies(ids, made.clone());
+        self.selection = made;
+    }
+
+    /// `ids` from the bottom of the stack to the top, as copying orders them.
+    pub(crate) fn in_stack_order(&self, ids: &[LayerId]) -> Vec<LayerId> {
+        let layers = self.doc.layers.iter().map(|l| l.id);
+        layers.filter(|id| ids.contains(id)).collect()
+    }
+
+    /// Notes that `copies` were just made of `sources`, both in stack order.
+    pub(crate) fn remember_copies(&mut self, sources: Vec<LayerId>, copies: Vec<LayerId>) {
+        self.copied = Some((sources, copies));
+    }
+
+    /// How far each of `ids` has moved from the layer it was copied from, if
+    /// they are the last copies and have been moved without being resized.
+    fn copy_steps(&self, ids: &[LayerId]) -> Option<Vec<(f32, f32)>> {
+        let (sources, copies) = self.copied.as_ref()?;
+        if copies != ids || sources.len() != ids.len() {
+            return None;
+        }
+        let at = |id: LayerId| Some(self.doc.layer(id)?.placements.get(&self.active)?.rect);
+        let steps: Vec<(f32, f32)> = sources
+            .iter()
+            .zip(copies)
+            .map(|(&source, &copy)| {
+                let (from, to) = (at(source)?, at(copy)?);
+                let same = (from.w - to.w).abs() < 0.5 && (from.h - to.h).abs() < 0.5;
+                same.then_some((to.x - from.x, to.y - from.y))
+            })
+            .collect::<Option<_>>()?;
+        let moved = steps.iter().any(|(x, y)| x.abs() > 0.01 || y.abs() > 0.01);
+        moved.then_some(steps)
     }
 
     pub fn select_all(&mut self) {
@@ -1983,6 +2102,61 @@ mod tests {
         assert_eq!(e.doc.outline_in(id, feed).unwrap(), previewed);
         e.undo();
         assert_eq!(e.doc.outline_in(id, feed).unwrap(), plain);
+    }
+
+    #[test]
+    fn duplicating_a_moved_copy_repeats_the_step_in_every_format() {
+        let mut e = editor();
+        let id = rect(&mut e);
+        e.selection = vec![id];
+        e.commit();
+        let [feed, story] = [e.doc.formats[0].id, e.doc.formats[1].id];
+        e.active = feed;
+        let at = |e: &Editor, format| {
+            let r = e.doc.layer(e.selection[0]).unwrap().placements[&format].rect;
+            (r.x, r.y)
+        };
+        e.duplicate();
+        // Not moved by hand yet: the usual small offset, which then repeats.
+        e.nudge(276.0, -24.0);
+        e.commit();
+        let (first, first_story) = (at(&e, feed), at(&e, story));
+        e.duplicate();
+        assert_eq!(at(&e, feed), (first.0 + 300.0, first.1));
+        let step = at(&e, story).0 - first_story.0;
+        e.duplicate();
+        assert_eq!(at(&e, feed), (first.0 + 600.0, first.1));
+        assert!((at(&e, story).0 - first_story.0 - 2.0 * step).abs() < 0.01);
+        // One step of undo takes the copy and its move away together.
+        e.undo();
+        assert_eq!(e.doc.layers.len(), 3);
+    }
+
+    #[test]
+    fn a_pattern_fill_shrinks_a_large_picture_and_travels_with_a_copy() {
+        let mut e = editor();
+        let id = rect(&mut e);
+        e.selection = vec![id];
+        e.commit();
+        let feed = e.doc.formats[0].id;
+        let picture = see_through(400, 400).unwrap();
+        e.pattern_from_file("dots.png", picture).unwrap();
+        let fill = e.doc.layer(id).unwrap().props(feed).fill_style;
+        let FillStyle::Pattern(tile) = fill else {
+            panic!("no pattern");
+        };
+        // The box is 200 wide, so four tiles of 50 go across it.
+        assert!((tile.scale - 0.125).abs() < 0.001, "{}", tile.scale);
+        let clip = e.doc.copy(&[id]);
+        let mut other = Document::new_social();
+        let pasted = other.paste(&clip, 0.0)[0];
+        let copied = other.layer(pasted).unwrap().shared.fill_style.asset();
+        let here = e.doc.layer(id).unwrap().shared.fill_style.asset();
+        let picture = |doc: &Document, id: Option<u64>| doc.asset(id.unwrap()).unwrap().data.len();
+        assert_eq!(picture(&other, copied), picture(&e.doc, here));
+        // One step takes the picture and the fill away again.
+        e.undo();
+        assert!(e.doc.assets.is_empty());
     }
 
     #[test]

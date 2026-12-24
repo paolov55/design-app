@@ -237,6 +237,12 @@ pub(crate) fn layout(
                         natural_size: doc
                             .asset(asset)
                             .map(|a| (a.width() as f32, a.height() as f32)),
+                        // A round crop keeps its shape, or it turns into a pill.
+                        fit: if props.corner_radius * placement.scale >= 0.4 * p.w.min(p.h) {
+                            engine::ImageFit::Contain
+                        } else {
+                            engine::ImageFit::Cover
+                        },
                         ..engine::ImageSpec::default()
                     })
                 }

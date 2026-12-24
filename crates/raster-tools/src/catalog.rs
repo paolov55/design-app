@@ -404,6 +404,33 @@ pub fn catalog() -> Vec<Tool> {
         tool(
             "retouch",
             "Retouch",
+            "dodge",
+            "Dodge",
+            I,
+            vec![data("stroke", "Stroke")],
+        ),
+        tool(
+            "retouch",
+            "Retouch",
+            "burn",
+            "Burn",
+            I,
+            vec![data("stroke", "Stroke")],
+        ),
+        tool(
+            "retouch",
+            "Retouch",
+            "sponge",
+            "Sponge",
+            I,
+            vec![
+                data("stroke", "Stroke"),
+                toggle("saturate", "Saturate", false),
+            ],
+        ),
+        tool(
+            "retouch",
+            "Retouch",
             "content_aware_fill",
             "Content-Aware Fill",
             A,

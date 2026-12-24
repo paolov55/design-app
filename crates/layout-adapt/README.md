@@ -47,15 +47,17 @@ overrides.record(&presets::instagram_story(), element, story.placement(&element.
 |---|---|
 | Covers the whole canvas | Fills the new canvas, cropped around the focal point |
 | Touches three edges (photo half, footer bar) | Stays on an edge; a large one turns sideways on wide canvases |
-| Sits on such a panel | Keeps its relative spot on it |
+| Sits on such a panel | Keeps its relative spot on it; on a large panel where that would collide or push text to the side, it is restacked with the same margins |
 | Sticker straddling a panel edge | Keeps straddling it, at a readable size, sliding along if it would cover text |
 | Strip across the canvas with a label on it | Stays edge to edge, label and all |
 | Accent bar beside a text | The text rewraps and the bar follows its height |
+| Small picture or badge with words beside it (speaker and name, number and list item) | Moves and scales as one, never stacked or pulled apart |
+| Small picture on its own (an avatar) | Keeps its shape and never becomes a column |
 | Text card low or high on a full photo | Moves to one side on wide canvases, away from the photo's focal point |
 | Logo at top or bottom, corner badge, fine print | Stays pinned |
 | Ornament bleeding off the canvas | Keeps its distance to the nearest edge |
 | Has constraints | Follows them |
-| Everything else | Flows: restacked in one column, or split into picture and copy on wide canvases; text rewraps and shrinks, picture frames flex |
+| Everything else | Flows: restacked in one column, or split into picture and copy on landscape canvases; text rewraps and shrinks, picture frames flex |
 
 `cargo run -p layout-adapt --example preview -- out` writes SVG sheets of two sample designs in
 seven formats. `cargo test -p layout-adapt` covers the behaviour above.

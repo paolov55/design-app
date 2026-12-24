@@ -21,6 +21,7 @@ mod inspector;
 mod layers;
 mod menu;
 mod status;
+mod thumbs;
 mod tone;
 mod tool_rail;
 mod widgets;
@@ -36,6 +37,14 @@ pub use menu::menu_bar;
 pub use status::status_bar;
 pub use tool_rail::tool_rail;
 
+/// What to make of the selected layers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionFile {
+    /// A transparent picture, this many times the size of the design.
+    Png(u8),
+    Svg,
+}
+
 /// Something a menu or button asks the app to do.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
@@ -43,6 +52,9 @@ pub enum Action {
     NewFromTemplate,
     Open,
     OpenSample,
+    /// Open the file at this place in the recent list.
+    OpenRecent(usize),
+    ClearRecent,
     Save,
     SaveAs,
     PlaceImage,
@@ -52,10 +64,14 @@ pub enum Action {
     Image(ImageOp),
     /// Add this filter of the catalog to the selected pictures.
     Filter(&'static str),
+    /// A layer that applies this adjustment to everything below it.
+    NewAdjustmentLayer(&'static str),
     ExportAll,
     /// Every format with the saved export settings at this place in the list,
     /// without the window.
     ExportPreset(usize),
+    /// The selected layers on their own, as a file.
+    ExportSelection(SelectionFile),
     ExportFormat(FormatId),
     Quit,
     Undo,
@@ -91,8 +107,12 @@ pub enum Action {
     Blend,
     Trace(Trace),
     Join,
+    CompoundPath,
+    ReleaseCompoundPath,
     CutPoints,
     Repeat(Pattern),
+    /// Picks a picture file to fill the selection with, tiled.
+    PatternPicture,
     TextOnPath,
     ReleaseTextPath,
     ClipMask,
@@ -130,6 +150,9 @@ pub struct PanelState {
     pub(super) renaming: Option<(Renamed, String, bool)>,
     pub(super) dragged_layer: Option<LayerId>,
     pub(super) dragged_group: Option<GroupId>,
+    /// The layers row last clicked without Shift, where a range starts.
+    pub(super) anchor: Option<LayerId>,
+    thumbs: thumbs::Thumbs,
     /// Groups shown closed in the layers panel.
     pub(super) collapsed: std::collections::HashSet<GroupId>,
     pub(super) font_filter: String,

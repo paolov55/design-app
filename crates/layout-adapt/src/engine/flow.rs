@@ -18,9 +18,17 @@ enum Kind {
     Ruled { text: usize },
     /// A strip across the canvas, with whatever sits on it.
     Band { strip: usize },
+    /// A small picture or badge with the words beside it. Scales as one.
+    Captioned,
     /// Anything else. Scales uniformly.
     Fixed,
 }
+
+/// The largest share of the canvas a picture or badge can cover and still be
+/// read together with the words beside it.
+const FIGURE_MAX: f32 = 0.12;
+/// Smaller pictures than this are never a column of their own.
+const VISUAL_MIN: f32 = 0.05;
 
 struct Block {
     members: Vec<usize>,
@@ -47,7 +55,76 @@ fn union_of(ctx: &Ctx<'_>, members: impl Iterator<Item = usize>) -> Option<Rect>
     members.map(|i| ctx.bounds(i)).reduce(|a, b| a.union(&b))
 }
 
-fn make_block(ctx: &Ctx<'_>, members: Vec<usize>) -> Block {
+/// Whether the cluster is a small picture, or a small round or square badge,
+/// that words can sit beside.
+fn is_figure(ctx: &Ctx<'_>, members: &[usize], b: Rect) -> bool {
+    let canvas = ctx.design.format.width * ctx.design.format.height;
+    b.area() <= FIGURE_MAX * canvas
+        && b.w <= 1.5 * b.h
+        && b.h <= 1.5 * b.w
+        && members.iter().any(|&i| match ctx.el(i).kind {
+            ElementKind::Image(_) => true,
+            ElementKind::Shape => members.len() > 1,
+            _ => false,
+        })
+}
+
+/// Joins each figure with the texts beside it (a speaker photo and their name,
+/// a number and its list item), so they are never stacked or pulled apart.
+/// Returns the clusters, marking the joined ones.
+fn captioned(ctx: &Ctx<'_>, clusters: Vec<Vec<usize>>) -> Vec<(Vec<usize>, bool)> {
+    let bounds: Vec<Rect> = clusters
+        .iter()
+        .map(|c| union_of(ctx, c.iter().copied()).unwrap_or_default())
+        .collect();
+    let words = |c: &[usize]| {
+        c.iter()
+            .all(|&i| matches!(ctx.el(i).kind, ElementKind::Text(_)) && ctx.el(i).rotation == 0.0)
+    };
+    let figures: Vec<bool> = clusters
+        .iter()
+        .zip(&bounds)
+        .map(|(c, &b)| is_figure(ctx, c, b))
+        .collect();
+    // The nearest figure each text is beside.
+    let owner: Vec<Option<usize>> = (0..clusters.len())
+        .map(|t| {
+            if !words(&clusters[t]) {
+                return None;
+            }
+            let tb = bounds[t];
+            (0..clusters.len())
+                .filter(|&f| figures[f])
+                .filter_map(|f| {
+                    let fb = bounds[f];
+                    let gap = (tb.x - fb.right()).max(fb.x - tb.right());
+                    let level = tb.cy() >= fb.y && tb.cy() <= fb.bottom();
+                    (level && gap >= -1.0 && gap <= 0.08 * ctx.design.format.width)
+                        .then_some((f, gap))
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(f, _)| f)
+        })
+        .collect();
+    let mut out = Vec::new();
+    for (c, members) in clusters.iter().enumerate() {
+        if owner[c].is_some() {
+            continue;
+        }
+        let mut members = members.clone();
+        let own = members.len();
+        for (t, o) in owner.iter().enumerate() {
+            if *o == Some(c) {
+                members.extend_from_slice(&clusters[t]);
+            }
+        }
+        let joined = members.len() > own;
+        out.push((members, joined));
+    }
+    out
+}
+
+fn make_block(ctx: &Ctx<'_>, members: Vec<usize>, joined: bool) -> Block {
     let mut bounds = union_of(ctx, members.iter().copied()).unwrap_or_default();
     let single = (members.len() == 1).then(|| ctx.el(members[0]));
     let strip = members.iter().copied().find(|&i| is_band(ctx.design, i));
@@ -61,7 +138,10 @@ fn make_block(ctx: &Ctx<'_>, members: Vec<usize>) -> Block {
         && members
             .iter()
             .all(|&i| i == texts[0] || is_rule(ctx.design, i));
-    let kind = if let Some(strip) = strip {
+    let canvas = ctx.design.format.width * ctx.design.format.height;
+    let kind = if joined {
+        Kind::Captioned
+    } else if let Some(strip) = strip {
         // Sideways, a band is only as wide as what is written on it.
         let labels = union_of(ctx, members.iter().copied().filter(|&i| i != strip));
         let band = ctx.bounds(strip);
@@ -73,19 +153,26 @@ fn make_block(ctx: &Ctx<'_>, members: Vec<usize>) -> Block {
         match single {
             Some(e) if e.rotation == 0.0 => match &e.kind {
                 ElementKind::Text(_) => Kind::Text,
-                ElementKind::Image(i) if i.fit == ImageFit::Cover => Kind::Media,
+                // An avatar keeps its shape.
+                ElementKind::Image(i)
+                    if i.fit == ImageFit::Cover && bounds.area() >= VISUAL_MIN * canvas =>
+                {
+                    Kind::Media
+                }
                 _ => Kind::Fixed,
             },
             _ => Kind::Fixed,
         }
     };
-    let canvas = ctx.design.format.width * ctx.design.format.height;
     let pictures: f32 = members
         .iter()
         .filter(|&&i| matches!(ctx.el(i).kind, ElementKind::Image(_)))
         .map(|&i| ctx.bounds(i).area())
         .sum();
-    let visual = pictures >= 0.35 * bounds.area()
+    // A speaker photo with a name under or beside it can hold a column; an
+    // avatar cannot.
+    let share = if joined { 0.2 } else { 0.35 };
+    let visual = (pictures >= share * bounds.area() && pictures >= VISUAL_MIN * canvas)
         || members.iter().any(|&i| {
             matches!(ctx.el(i).kind, ElementKind::Logo) && ctx.bounds(i).area() >= 0.08 * canvas
         });
@@ -134,6 +221,25 @@ fn fit_text(ctx: &Ctx<'_>, t: &TextSpec, src: Rect, width: f32, s: f32) -> Size 
     }
     let pad = (src.h - planned as f32 * t.font_size * t.line_height).max(0.0) / t.font_size;
     let max_lines = t.max_lines.unwrap_or(planned + 2);
+    // On a wide canvas, a headline of one line stays on one if slightly smaller
+    // type does it. A tall one has room to wrap it instead.
+    let source = &ctx.design.format;
+    let landscape = ctx.target.width > 1.15 * ctx.target.height;
+    if landscape && planned == 1 && t.font_size >= 0.08 * source.width.min(source.height) {
+        let least = (font * 0.75).max(floor);
+        let mut one = font;
+        while one >= least {
+            let fits = ctx.measurer.longest_word_width(t, one) / slack <= width
+                && ctx
+                    .measurer
+                    .line_count(t, one, (width * slack - 1.0).max(1.0))
+                    == 1;
+            if fits {
+                return size(one, 1, one * t.line_height + pad * one);
+            }
+            one *= 0.97;
+        }
+    }
     loop {
         let longest = ctx.measurer.longest_word_width(t, font) / slack;
         if longest > width && font > floor {
@@ -262,7 +368,7 @@ fn measure(ctx: &Ctx<'_>, region: &Region<'_>, b: &Block, s: f32) -> Size {
                 spacing: s,
             }
         }
-        Kind::Fixed => {
+        Kind::Captioned | Kind::Fixed => {
             // A divider as wide as the content stays as wide as the content.
             let lone_bar = r.w >= 0.97 * region.src.w
                 && b.members.len() == 1
@@ -722,7 +828,7 @@ fn place(
                 ));
             }
         }
-        Kind::Fixed => {
+        Kind::Captioned | Kind::Fixed => {
             let kx = at.w / b.bounds.w.max(1.0);
             let ky = at.h / b.bounds.h.max(1.0);
             for &i in &b.members {
@@ -789,13 +895,15 @@ pub(crate) fn run(
     warnings: &mut Vec<Warning>,
 ) -> Arrangement {
     let (src, dst) = (input.src, input.dst);
-    let blocks: Vec<Block> = cluster(ctx.design, input.items)
+    let blocks: Vec<Block> = captioned(ctx, cluster(ctx.design, input.items))
         .into_iter()
-        .map(|m| make_block(ctx, m))
+        .map(|(m, joined)| make_block(ctx, m, joined))
         .collect();
     let (visual, other): (Vec<&Block>, Vec<&Block>) = blocks.iter().partition(|b| b.visual);
     let shape = dst.w / dst.h;
-    let wide = shape > 1.25 && shape > 1.35 * (src.w / src.h);
+    // Room taken by a logo or fine print must not make a square count as wide.
+    let landscape = ctx.target.width > 1.15 * ctx.target.height;
+    let wide = landscape && shape > 1.25 && shape > 1.35 * (src.w / src.h);
     let split = wide && !visual.is_empty() && !other.is_empty();
     // A low or high card over a photo moves aside instead of covering it.
     let height = ctx.design.format.height;

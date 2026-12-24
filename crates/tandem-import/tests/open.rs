@@ -1,7 +1,7 @@
 use design_import::{ImportOptions, import_bytes};
 use tandem_core::render::render_format;
 use tandem_core::{Command, LayerKind, Scope, Target, TextEngine, Value};
-use tandem_import::{Opened, convert_document, flatten_document};
+use tandem_import::{Opened, convert_document, convert_documents, flatten_document};
 
 fn import(svg: &str) -> design_import::ImportedDocument {
     import_bytes(svg.as_bytes(), Some("test"), &ImportOptions::default()).expect("reads")
@@ -434,17 +434,69 @@ fn adjustment_layers_change_what_is_under_them() {
 
     let mut text = TextEngine::bundled_only();
     let doc = convert_document(&source, "x", &mut text).unwrap().document;
-    let format = doc.formats[0].id;
-    let fills: Vec<_> = doc.layers.iter().map(|l| l.props(format).fill).collect();
+    let layers: Vec<_> = doc
+        .layers
+        .iter()
+        .map(|l| (l.kind == LayerKind::Adjustment, l.clipped))
+        .collect();
     assert_eq!(
-        fills,
+        layers,
         [
-            [0, 255, 255, 255],
-            // Inverted twice: by the clipped layer, then by the one above.
-            [0, 255, 0, 255],
-            [0, 0, 255, 255],
+            (false, false),
+            (false, false),
+            (true, true),
+            (true, false),
+            (false, false)
         ]
     );
+    let drawn = render_format(&doc, doc.formats[0].id, &mut text, 1.0).unwrap();
+    let at = |x, y| {
+        let p = drawn.pixel(x, y).unwrap();
+        [p.red(), p.green(), p.blue()]
+    };
+    assert_eq!(at(20, 20), [0, 255, 255]);
+    // Inverted twice: by the clipped layer, then by the one above.
+    assert_eq!(at(70, 20), [0, 255, 0]);
+    assert_eq!(at(20, 70), [0, 0, 255]);
+}
+
+#[test]
+fn a_masked_adjustment_layer_keeps_its_mask() {
+    let mut source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+  <rect id="Below" x="0" y="0" width="100" height="100" fill="#ff0000"/>
+</svg>"##,
+    );
+    let mut invert = source.layers[0].clone();
+    invert.name = "Invert".into();
+    invert.bounds = None;
+    invert.kind = design_import::LayerKind::Adjustment(design_import::Adjustment::Invert);
+    // The left half only.
+    invert.mask = Some(design_import::Mask {
+        x: 0,
+        y: 0,
+        width: 50,
+        height: 100,
+        data: vec![255; 50 * 100],
+        default_value: 0,
+        enabled: true,
+    });
+    source.layers.push(invert);
+
+    let mut text = TextEngine::bundled_only();
+    let opened = convert_document(&source, "x", &mut text).unwrap();
+    assert!(opened.notes.is_empty(), "{:?}", opened.notes);
+    let doc = opened.document;
+    assert!(doc.layers[1].props(doc.formats[0].id).mask.is_some());
+    let drawn = render_format(&doc, doc.formats[0].id, &mut text, 1.0).unwrap();
+    let at = |x| {
+        let p = drawn.pixel(x, 50).unwrap();
+        [p.red(), p.green(), p.blue()]
+    };
+    assert_eq!(at(20), [0, 255, 255]);
+    assert_eq!(at(80), [255, 0, 0]);
+    // Where the file shows nothing, the adjustment has nothing to change.
+    assert_eq!(doc.background[3], 0);
 }
 
 #[test]
@@ -467,4 +519,36 @@ fn a_cards_shadow_goes_to_its_backdrop() {
         })
         .collect();
     assert_eq!(effects, [("Backdrop", 1), ("Dot", 0)]);
+}
+
+#[test]
+fn files_opened_together_share_their_layers() {
+    let card = |height: u32, headline_y: u32| {
+        import(&format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="{height}">
+                <text x="100" y="{headline_y}" font-size="90">SALE</text>
+            </svg>"##
+        ))
+    };
+    let (feed, story, other) = (card(1350, 300), card(1920, 600), card(1920, 600));
+    let files = [(&feed, "a"), (&story, "b"), (&other, "c")];
+    let doc = convert_documents(&files, &mut TextEngine::bundled_only())
+        .unwrap()
+        .document;
+    let names: Vec<_> = doc.formats.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["Feed", "Story", "c"]);
+    assert_eq!(doc.layers.len(), 1);
+    let at = |i: usize| doc.layers[0].placements[&doc.formats[i].id].rect.y;
+    assert!(at(1) - at(0) > 250.0);
+}
+
+#[test]
+fn letter_spacing_is_kept() {
+    let opened = open(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350">
+            <text x="100" y="300" font-size="90" letter-spacing="9">SALE</text>
+        </svg>"##,
+    );
+    let doc = &opened.document;
+    assert_eq!(doc.layers[0].props(doc.formats[0].id).tracking, 100.0);
 }

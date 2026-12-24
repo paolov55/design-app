@@ -340,7 +340,13 @@ impl Canvas {
                 // Alt drags a copy and leaves the original in place.
                 if modifiers.alt && !*duplicated {
                     let ids: Vec<LayerId> = originals.iter().map(|o| o.0).collect();
-                    editor.selection = editor.run(Command::Duplicate { ids, offset: 0.0 });
+                    let ids = editor.in_stack_order(&ids);
+                    let made = editor.run(Command::Duplicate {
+                        ids: ids.clone(),
+                        offset: 0.0,
+                    });
+                    editor.remember_copies(ids, made.clone());
+                    editor.selection = made;
                     **base = editor.doc.clone();
                     *originals = self.originals(editor, *format);
                     *duplicated = true;
@@ -497,10 +503,9 @@ impl Canvas {
                     let mut selected = keep.clone();
                     let ids: Vec<LayerId> = editor.doc.layers.iter().map(|l| l.id).collect();
                     for id in ids {
-                        let usable = editor
-                            .doc
-                            .layer(id)
-                            .is_some_and(|l| !l.locked && l.props(format).visible);
+                        let usable = editor.doc.layer(id).is_some_and(|l| {
+                            !l.locked && l.props(format).visible && l.kind != LayerKind::Adjustment
+                        });
                         let Some(r) = usable.then(|| editor.bounds(id, format)).flatten() else {
                             continue;
                         };

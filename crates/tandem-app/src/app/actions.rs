@@ -19,6 +19,8 @@ impl TandemApp {
             }
             Action::Open => self.request_leave(ctx, Leaving::Open),
             Action::OpenSample => self.request_leave(ctx, Leaving::Sample),
+            Action::OpenRecent(at) => self.open_recent(ctx, at),
+            Action::ClearRecent => self.recent.clear(),
             Action::Quit => self.request_leave(ctx, Leaving::Quit),
             Action::Save => {
                 self.save(false);
@@ -28,6 +30,14 @@ impl TandemApp {
             }
             Action::PlaceImage => self.pick_and_place(ctx),
             Action::ReplaceImage => self.replace_image(),
+            Action::PatternPicture => {
+                if let Some((name, data)) = self.pick_image()
+                    && let Err(error) =
+                        data.and_then(|data| self.editor.pattern_from_file(&name, data))
+                {
+                    self.editor.say(error);
+                }
+            }
             Action::Image(op) => self.editor.image_op(op),
             Action::NewPaintLayer => {
                 if self.editor.add_paint_layer().is_some() {
@@ -35,9 +45,11 @@ impl TandemApp {
                 }
             }
             Action::Filter(filter) => self.editor.add_filter(filter),
+            Action::NewAdjustmentLayer(filter) => self.editor.add_adjustment_layer(filter),
             Action::ExportAll => self.open_export(None),
             Action::ExportFormat(id) => self.open_export(Some(id)),
             Action::ExportPreset(at) => self.export_preset(ctx, at),
+            Action::ExportSelection(file) => self.export_selection(ctx, file),
             Action::Undo => self.editor.undo(),
             Action::Redo => self.editor.redo(),
             Action::CopyPicture => self.copy_picture(ctx),
@@ -82,6 +94,8 @@ impl TandemApp {
             Action::Blend => self.editor.blend_selected(),
             Action::Trace(trace) => self.editor.trace_selected(trace),
             Action::Join => self.editor.join_selected(),
+            Action::CompoundPath => self.editor.make_compound(),
+            Action::ReleaseCompoundPath => self.editor.release_compound(),
             Action::CutPoints => self.canvas.cut_points(&mut self.editor),
             Action::Repeat(pattern) => self.editor.repeat_selected(pattern),
             Action::TextOnPath => self.editor.put_text_on_path(),

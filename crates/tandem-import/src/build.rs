@@ -74,6 +74,7 @@ fn same_layer(a: &Item, b: &Item) -> bool {
         LayerKind::Text => a.props.text.trim() == b.props.text.trim(),
         LayerKind::Image => named || a.image == b.image,
         LayerKind::Rect | LayerKind::Ellipse => named,
+        LayerKind::Adjustment => named || a.props.edits == b.props.edits,
         LayerKind::Path => named || same_outline(&a.props.outline, &b.props.outline),
     }
 }
@@ -108,8 +109,10 @@ pub(crate) fn clips_hold(boards: &[Board]) -> bool {
     let stack = merge(&mut boards.to_vec());
     let mut mask: Option<&Shared> = None;
     stack.iter().all(|layer| {
-        if !layer.first().1.clipped {
-            mask = Some(layer);
+        let item = layer.first().1;
+        if !item.clipped {
+            // An adjustment layer has no pixels to mask by.
+            mask = (item.kind != LayerKind::Adjustment).then_some(layer);
             return true;
         }
         mask.is_some_and(|mask| {

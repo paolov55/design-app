@@ -10,15 +10,15 @@ use design_export::scene::{
     Paint, PathCmd, Scene, Shape, Stop, Stroke, Text, TextRun, Transform,
 };
 use tandem_core::raster_tools::Effect;
-use tandem_core::render::{Part, layer_rect, render_layer};
+use tandem_core::render::{Part, layer_rect, pattern_tiles, render_format, render_layer};
 use tandem_core::text::{FAKE_ITALIC_DEGREES, FontId, TextPiece};
 use tandem_core::textpath::glyphs_on_path;
 use tandem_core::vector_tools::stroke::render_outline;
 use tandem_core::vector_tools::{Path as VectorPath, PathEl};
 use tandem_core::{
     Asset, Blend, Cap, Document, FillStyle, Format, Gradient, GradientKind, Join, Layer, LayerKind,
-    LineProfile, LineStyle, Props, Rect, Rgba, StrokeAlign, TextAlign, TextEngine, outline, photo,
-    turn,
+    LineProfile, LineStyle, PatternFill, Props, Rect, Rgba, StrokeAlign, TextAlign, TextEngine,
+    outline, photo, turn,
 };
 
 /// Builds scenes, sharing fonts and images between formats.
@@ -67,7 +67,28 @@ fn even_alpha(props: &Props) -> Option<u8> {
         FillStyle::Gradient(g) if !matches!(g.kind, GradientKind::Conic { .. }) => {
             (!g.stops.is_empty() && g.stops.iter().all(|s| s.color.0[3] == 255)).then_some(255)
         }
+        // The picture may be see-through in places.
+        FillStyle::Pattern(_) => None,
         _ => Some(props.fill[3]),
+    }
+}
+
+/// The pattern that fills the layer, when its picture is in the design.
+fn pattern_of<'a>(doc: &Document, props: &'a Props) -> Option<&'a PatternFill> {
+    match &props.fill_style {
+        FillStyle::Pattern(tile) if doc.asset(tile.asset).is_some() => Some(tile),
+        _ => None,
+    }
+}
+
+/// Whether a pattern fill can't be said as tiles clipped to a plain shape:
+/// text, and paths with holes.
+fn pattern_needs_picture(kind: LayerKind, props: &Props, rect: Rect) -> bool {
+    match kind {
+        LayerKind::Text => true,
+        LayerKind::Path => (props.outline.as_ref())
+            .is_some_and(|unit| outline::even_odd(&outline::place(unit, rect))),
+        _ => false,
     }
 }
 
@@ -123,6 +144,8 @@ fn mask_of(doc: &Document, format: &Format, layer: &Layer, text: &mut TextEngine
             }
             vector_commands(&placed)
         }
+        // Nothing is ever clipped to one.
+        LayerKind::Adjustment => return Mask::Nothing,
         LayerKind::Rect | LayerKind::Ellipse | LayerKind::Image => {
             if rect.w <= 0.0 || rect.h <= 0.0 {
                 return Mask::Nothing;
@@ -222,7 +245,7 @@ fn gradient(gradient: &Gradient, area: Rect, opacity: f32) -> Option<Fill> {
 fn fill_of(props: &Props, area: Rect) -> Option<Fill> {
     let graded = match &props.fill_style {
         FillStyle::Gradient(g) => gradient(g, area, props.opacity),
-        FillStyle::Solid => None,
+        FillStyle::Solid | FillStyle::Pattern(_) => None,
     };
     graded.or_else(|| {
         (props.fill[3] > 0).then(|| Fill::Page(with_opacity(props.fill, props.opacity).into()))
@@ -439,6 +462,20 @@ fn clipped(name: String, inside: Vec<Node>, clip: Shape, opacity: f32) -> Vec<No
     }
 }
 
+/// The first `count` layers of the format, background and all, as one picture.
+fn flattened(
+    doc: &Document,
+    format: &Format,
+    count: usize,
+    name: &str,
+    text: &mut TextEngine,
+) -> Option<Node> {
+    let mut below = doc.clone();
+    below.layers.truncate(count);
+    let pixels = render_format(&below, format.id, text, PICTURE_SCALE)?;
+    picture_node(name, &pixels)
+}
+
 /// The painted part of `pixels`, which are `PICTURE_SCALE` times the format's
 /// size, as a picture in its place.
 fn picture_node(name: &str, pixels: &tiny_skia::Pixmap) -> Option<Node> {
@@ -497,6 +534,20 @@ impl SceneBuilder {
             if !shows(base, format) {
                 continue;
             }
+            // An adjustment changes what is already there, so from here down
+            // the file holds one picture of it.
+            let adjusts = |l: &Layer| l.kind == LayerKind::Adjustment && shows(l, format);
+            if adjusts(base) || run.iter().any(adjusts) {
+                if let Some(picture) = flattened(doc, format, index, &base.name, text) {
+                    scene.background = None;
+                    scene.nodes = vec![picture];
+                    self.note(
+                        &base.name,
+                        "everything under it became one picture in PDF and SVG",
+                    );
+                }
+                continue;
+            }
             let node = self.layer_node(doc, format, base, text, &mut scene.fonts, &mut used);
             scene.nodes.extend(node);
             let run: Vec<&Layer> = run.iter().filter(|l| shows(l, format)).collect();
@@ -549,6 +600,11 @@ impl SceneBuilder {
     ) -> Option<Node> {
         let placement = layer.placements.get(&format.id)?;
         let props = layer.props(format.id);
+        if pattern_of(doc, &props).is_some()
+            && pattern_needs_picture(layer.kind, &props, placement.rect)
+        {
+            return self.pattern_picture(doc, format, layer, &props, text);
+        }
         let node = if layer.kind != LayerKind::Text {
             self.shape_node(
                 doc,
@@ -591,6 +647,44 @@ impl SceneBuilder {
         if !props.effects.is_empty() {
             node = self.with_effects(doc, format, layer, &props, Some(node), text)?;
         }
+        self.set_blend(&mut node, &layer.name, props.blend);
+        Some(node)
+    }
+
+    /// A layer whose pattern fill the files can only take as pixels.
+    fn pattern_picture(
+        &mut self,
+        doc: &Document,
+        format: &Format,
+        layer: &Layer,
+        props: &Props,
+        text: &mut TextEngine,
+    ) -> Option<Node> {
+        let (width, height) = format.size();
+        let (w, h) = (
+            (width * PICTURE_SCALE).round() as u32,
+            (height * PICTURE_SCALE).round() as u32,
+        );
+        let view = tiny_skia::Transform::from_scale(PICTURE_SCALE, PICTURE_SCALE);
+        let mut pixels = tiny_skia::Pixmap::new(w, h)?;
+        render_layer(
+            doc,
+            layer,
+            format.id,
+            Part::Shape,
+            text,
+            &mut pixels.as_mut(),
+            view,
+        );
+        let mut node = picture_node(&layer.name, &pixels);
+        self.note(
+            &layer.name,
+            "its pattern fill made it a picture in PDF and SVG",
+        );
+        if !props.effects.is_empty() {
+            node = self.with_effects(doc, format, layer, props, node, text);
+        }
+        let mut node = node?;
         self.set_blend(&mut node, &layer.name, props.blend);
         Some(node)
     }
@@ -854,6 +948,8 @@ impl SceneBuilder {
                 line_path = Some(placed);
                 shape
             }
+            // `scene` draws these as part of the picture they make.
+            LayerKind::Adjustment => return None,
             _ if w <= 0.0 || h <= 0.0 => return None,
             LayerKind::Ellipse => Shape::Ellipse {
                 cx: x + w / 2.0,
@@ -903,6 +999,17 @@ impl SceneBuilder {
                     h: at.h,
                 }),
             );
+            image.clip = Some(shape.clone());
+            image.opacity = props.opacity;
+            Some(image)
+        } else if let Some(tile) = pattern_of(doc, props) {
+            // The tiles as one picture, cut to the shape, which stays a shape.
+            let factor = PICTURE_SCALE.min(4096.0 / w.max(h));
+            let tiles = pattern_tiles(doc, tile, rect, scale, factor)?;
+            let (tw, th) = (tiles.width(), tiles.height());
+            let raster = Raster::from_premultiplied_rgba8(tw, th, tiles.take()).ok()?;
+            let data = ImageData::Pixels(Arc::new(raster));
+            let mut image = Node::new(name, Content::Image(ImageBox { data, x, y, w, h }));
             image.clip = Some(shape.clone());
             image.opacity = props.opacity;
             Some(image)
@@ -1139,6 +1246,38 @@ mod tests {
         };
         assert!(matches!(image.data, ImageData::Pixels(_)));
         assert_eq!((image.w, image.h), (placed.w, placed.h));
+    }
+
+    #[test]
+    fn a_pattern_fill_keeps_a_shape_a_shape_and_makes_text_a_picture() {
+        let mut png = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png, 4, 4);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&[200u8; 4 * 4 * 4]).unwrap();
+        }
+        let mut doc = Document::new_social();
+        let format = doc.formats[0].clone();
+        let asset = doc.add_asset(Asset::decode("tile.png", png).unwrap());
+        let props = Props {
+            fill_style: FillStyle::Pattern(PatternFill::new(asset)),
+            text: "Sale".into(),
+            ..Props::default()
+        };
+        let area = Rect::new(100.0, 100.0, 400.0, 200.0);
+        doc.add_layer(LayerKind::Ellipse, format.id, area, props.clone());
+        doc.add_layer(LayerKind::Text, format.id, area, props);
+        let mut text = TextEngine::bundled_only();
+        let scene = SceneBuilder::default().scene(&doc, &format, &mut text);
+        for node in &scene.nodes {
+            assert!(matches!(node.content, Content::Image(_)), "{}", node.name);
+        }
+        assert!(matches!(scene.nodes[0].clip, Some(Shape::Ellipse { .. })));
+        assert!(scene.nodes[1].clip.is_none());
+        assert!(to_svg(&scene, &SvgSettings::default()).is_ok());
+        assert!(to_pdf(&[&scene], "Test", &PdfSettings::default()).is_ok());
     }
 
     #[test]
