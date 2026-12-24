@@ -26,7 +26,7 @@ use super::image;
 mod layer_styles;
 
 /// Marks a field whose value differs in this format.
-fn dot(ui: &egui::Ui, response: &egui::Response, on: bool) {
+pub(super) fn dot(ui: &egui::Ui, response: &egui::Response, on: bool) {
     if on {
         ui.painter().circle_filled(
             response.rect.right_top() + vec2(-3.0, 3.0),
@@ -766,6 +766,10 @@ fn layer_inspector(
     });
     if blend != props.blend {
         editor.set_selected(Value::BlendMode(blend));
+    }
+    if layer.kind == LayerKind::Adjustment {
+        image::adjustment_layer_section(ui, editor, id, &props, over, actions);
+        return;
     }
     if layer.kind != LayerKind::Image {
         fill_section(ui, editor, &props, over(Prop::Fill), over(Prop::FillStyle));

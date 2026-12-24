@@ -82,6 +82,19 @@ impl TandemApp {
         }
     }
 
+    pub(super) fn open_recent(&mut self, ctx: &egui::Context, at: usize) {
+        let Some(path) = self.recent.files().get(at).cloned() else {
+            return;
+        };
+        if path.exists() {
+            self.request_leave(ctx, Leaving::OpenPath(path));
+        } else {
+            self.recent.remove(&path);
+            self.editor
+                .say(format!("{} is no longer there.", file_name(&path)));
+        }
+    }
+
     pub(super) fn open_path(&mut self, ctx: &egui::Context, path: &Path) {
         if can_import(path) {
             self.import_design(ctx, path.to_path_buf());

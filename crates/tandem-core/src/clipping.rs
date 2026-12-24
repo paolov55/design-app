@@ -1,14 +1,15 @@
 //! Clipping masks, as in Photoshop: a run of clipped layers shows only where
 //! the first unclipped layer below the run has pixels.
 
-use crate::model::{Document, LayerId};
+use crate::model::{Document, LayerId, LayerKind};
 
 impl Document {
     /// Whether the layer at `upper` can be clipped to the one at `base`. The
     /// one place to add conditions such as "in the same group".
     fn can_clip(&self, base: usize, upper: usize) -> bool {
         let (base, upper) = (&self.layers[base], &self.layers[upper]);
-        upper.clipped && upper.group == base.group
+        // An adjustment layer has no pixels to mask by.
+        upper.clipped && upper.group == base.group && base.kind != LayerKind::Adjustment
     }
 
     /// How many layers above `index` are clipped to it. Zero for a layer that

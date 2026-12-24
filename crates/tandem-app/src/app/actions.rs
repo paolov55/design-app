@@ -19,6 +19,8 @@ impl TandemApp {
             }
             Action::Open => self.request_leave(ctx, Leaving::Open),
             Action::OpenSample => self.request_leave(ctx, Leaving::Sample),
+            Action::OpenRecent(at) => self.open_recent(ctx, at),
+            Action::ClearRecent => self.recent.clear(),
             Action::Quit => self.request_leave(ctx, Leaving::Quit),
             Action::Save => {
                 self.save(false);
@@ -35,9 +37,11 @@ impl TandemApp {
                 }
             }
             Action::Filter(filter) => self.editor.add_filter(filter),
+            Action::NewAdjustmentLayer(filter) => self.editor.add_adjustment_layer(filter),
             Action::ExportAll => self.open_export(None),
             Action::ExportFormat(id) => self.open_export(Some(id)),
             Action::ExportPreset(at) => self.export_preset(ctx, at),
+            Action::ExportSelection(file) => self.export_selection(ctx, file),
             Action::Undo => self.editor.undo(),
             Action::Redo => self.editor.redo(),
             Action::CopyPicture => self.copy_picture(ctx),

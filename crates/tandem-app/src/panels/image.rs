@@ -4,15 +4,22 @@ use std::sync::Arc;
 
 use eframe::egui::{self, RichText};
 use serde_json::json;
-use tandem_core::raster_tools::{Adjustment, Filter, Framing, Kind, MaskSpec, Op, Step};
-use tandem_core::{Asset, Command, LayerId, Prop, Props};
+use tandem_core::adjustment::MASK_SIDE;
+use tandem_core::raster_tools::{
+    Adjustment, Combine, Filter, Framing, Histogram, Image, Kind, MaskPart, MaskShape, MaskSpec,
+    Op, Point, Step, create_step, histogram,
+};
+use tandem_core::render::render_format;
+use tandem_core::{Command, FormatId, LayerId, Prop, Props};
 
 use crate::editor::{Editor, Tool};
 use crate::image_edits::{
-    ImageOp, black_and_white, edit_name, panel_step, settings, sharpen, straighten_of, with_setting,
+    ImageOp, black_and_white, edit_name, panel_step, settings, sharpen, starting_settings,
+    straighten_of, with_setting,
 };
 use crate::theme;
 
+use super::inspector::dot;
 use super::tone::{adjustment_editor, has_editor};
 use super::*;
 
@@ -26,6 +33,137 @@ pub(super) const MORE_ADJUSTMENTS: [(&str, &str); 7] = [
     ("Posterize", "posterize"),
     ("Threshold", "threshold"),
 ];
+
+/// Every adjustment an adjustment layer can be made with.
+pub(super) const ADJUSTMENT_LAYERS: [(&str, &str); 14] = [
+    ("Brightness/Contrast", "brightness_contrast"),
+    ("Levels", "levels"),
+    ("Curves", "curves"),
+    ("Exposure", "exposure"),
+    ("Vibrance", "vibrance"),
+    ("Hue/Saturation", "hue_saturation"),
+    ("Color Balance", "color_balance"),
+    ("Black & White", "black_and_white"),
+    ("Photo Filter", "photo_filter"),
+    ("Channel Mixer", "channel_mixer"),
+    ("Invert", "invert"),
+    ("Posterize", "posterize"),
+    ("Threshold", "threshold"),
+    ("Gradient Map", "gradient_map"),
+];
+
+/// The panel for an adjustment layer: where it applies and what it does.
+pub(super) fn adjustment_layer_section(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    id: LayerId,
+    props: &Props,
+    overridden: impl Fn(Prop) -> bool,
+    actions: &mut Vec<Action>,
+) {
+    ui.separator();
+    heading(ui, "Adjustment");
+    ui.label(RichText::new("Changes everything below this layer, inside its box.").small());
+    let mut clipped = editor.doc.layer(id).is_some_and(|l| l.clipped);
+    if ui.checkbox(&mut clipped, "Only the layer below").changed() {
+        actions.push(if clipped {
+            Action::ClipMask
+        } else {
+            Action::ReleaseMask
+        });
+    }
+    ui.horizontal_wrapped(|ui| {
+        for (label, to) in [("Fade bottom", 1.0), ("Fade top", 0.0)] {
+            if ui.button(label).clicked() {
+                editor.set_mask(id, Some(fade_box(to)));
+                editor.commit();
+            }
+        }
+        if let Some(mask) = &props.mask {
+            if ui.button("Invert mask").clicked() {
+                let mut mask = (**mask).clone();
+                mask.invert = !mask.invert;
+                editor.set_mask(id, Some(mask));
+                editor.commit();
+            }
+            let remove = ui.button("No mask");
+            dot(ui, &remove, overridden(Prop::Mask));
+            if remove.clicked() {
+                editor.set_mask(id, None);
+                editor.commit();
+            }
+        }
+    });
+
+    ui.separator();
+    subheading(ui, "Adjustments", overridden(Prop::Edits));
+    let tones = props.edits.steps.iter().any(|s| {
+        matches!(
+            s.op,
+            Op::Adjust(Adjustment::Levels { .. } | Adjustment::Curves { .. })
+        )
+    });
+    let below = tones.then(|| below_histogram(ui, editor, id));
+    edit_list(ui, editor, id, props, &|_| {
+        below
+            .clone()
+            .unwrap_or_else(|| Arc::new(histogram(&Image::new(1, 1))))
+    });
+    ui.menu_button("Add adjustment", |ui| {
+        for (label, tool) in ADJUSTMENT_LAYERS {
+            if ui.button(label).clicked() {
+                if let Ok(step) = create_step(tool, &starting_settings(tool)) {
+                    let step = Box::new(step);
+                    editor.run_step([Command::AddEdit { id, step }]);
+                }
+                ui.close();
+            }
+        }
+    });
+}
+
+/// A mask that fades a box out from its middle to the edge at `to` (0 top, 1 bottom).
+fn fade_box(to: f32) -> MaskSpec {
+    let side = MASK_SIDE as f32;
+    let shape = MaskShape::LinearGradient {
+        from: Point::new(side / 2.0, side / 2.0),
+        to: Point::new(side / 2.0, side * to),
+    };
+    MaskSpec {
+        parts: vec![MaskPart {
+            combine: Combine::Replace,
+            shape,
+        }],
+        ..MaskSpec::default()
+    }
+}
+
+/// The tones of what is under an adjustment layer in the active format.
+fn below_histogram(ui: &egui::Ui, editor: &mut Editor, id: LayerId) -> Arc<Histogram> {
+    type Cached = (u64, FormatId, Arc<Histogram>);
+    let key = egui::Id::unique(("tones below", id));
+    let (revision, format) = (editor.revision, editor.active);
+    if let Some((was, at, counts)) = ui.data(|d| d.get_temp::<Cached>(key))
+        && (was, at) == (revision, format)
+    {
+        return counts;
+    }
+    let mut below = editor.doc.clone();
+    let under = below.layers.iter().position(|l| l.id == id).unwrap_or(0);
+    below.layers.truncate(under);
+    // A quarter of the size counts the same tones.
+    let mut image = Image::new(1, 1);
+    if let Some(pixels) = render_format(&below, format, &mut editor.text, 0.25) {
+        image = Image::new(pixels.width(), pixels.height());
+        for (to, from) in image.data.chunks_exact_mut(4).zip(pixels.pixels()) {
+            let c = from.demultiply();
+            to.copy_from_slice(&[c.red(), c.green(), c.blue(), c.alpha()]);
+        }
+    }
+    let counts = Arc::new(histogram(&image));
+    ui.data_mut(|d| d.insert_temp::<Cached>(key, (revision, format, counts.clone())));
+    counts
+}
 
 pub(super) fn image_section(
     ui: &mut egui::Ui,
@@ -160,79 +298,91 @@ pub(super) fn image_section(
     if !props.edits.is_empty() {
         ui.separator();
         subheading(ui, "Applied edits", overridden(Prop::Edits));
-        let newest = props.edits.steps.last().map(|s| s.id);
-        // Strokes made one after another with the same tool share a row.
-        let rows = props
-            .edits
-            .steps
-            .chunk_by(|a, b| is_stroke(&a.op) && edit_name(&a.op) == edit_name(&b.op));
-        for row in rows {
-            let step = &row[0];
-            ui.horizontal(|ui| {
-                let mut enabled = row.iter().any(|s| s.enabled);
-                let part = if row.iter().all(|s| s.mask.is_some()) {
-                    " (part)"
-                } else {
-                    ""
-                };
-                let count = match row.len() {
-                    1 => String::new(),
-                    n => format!(" × {n}"),
-                };
-                let name = format!("{}{count}{part}", edit_name(&step.op));
-                if ui.checkbox(&mut enabled, name).changed() {
-                    let commands: Vec<_> = row
-                        .iter()
-                        .map(|step| {
-                            let mut changed = (**step).clone();
-                            changed.enabled = enabled;
-                            Command::UpdateEdit {
-                                id,
-                                step: Box::new(changed),
-                            }
-                        })
-                        .collect();
-                    editor.run_step(commands);
-                }
-                if ui.small_button("✖").on_hover_text("Remove").clicked() {
-                    editor.run_step(row.iter().map(|s| Command::RemoveEdit { id, step: s.id }));
-                }
-            });
-            let own = matches!(&step.op, Op::Adjust(a) if has_editor(a));
-            if own || settings(&step.op).is_some() {
-                // Open for what was just added from a menu, not for what a slider above made.
-                let open = newest == Some(step.id) && (own || matches!(step.op, Op::Filter(_)));
-                let reveal = editor.reveal == Some(step.id);
-                let scrolling = egui::Id::unique(("reveal", step.id));
-                if reveal {
-                    editor.reveal = None;
-                    ui.data_mut(|d| d.insert_temp(scrolling, true));
-                }
-                let section = egui::CollapsingHeader::new("Settings")
-                    .id_salt(("edit", step.id))
-                    .default_open(open)
-                    .open(reveal.then_some(true))
-                    .show(ui, |ui| {
-                        // Short sliders leave room for long names without widening the panel.
-                        ui.spacing_mut().slider_width = 80.0;
-                        if let Some(changed) = edit_settings(ui, &asset, step) {
-                            editor.run(Command::UpdateEdit {
-                                id,
-                                step: Box::new(changed),
-                            });
-                        }
-                    });
-                // Followed until the section has opened, when the panel knows its full height.
-                if ui.data(|d| d.get_temp(scrolling)) == Some(true) {
-                    section.header_response.scroll_to_me(Some(egui::Align::Min));
-                    if section.openness >= 1.0 {
-                        ui.data_mut(|d| d.remove::<bool>(scrolling));
-                    }
-                }
-            }
-        }
+        edit_list(ui, editor, id, props, &|ui| tone::histogram_of(ui, &asset));
         if ui.button("Remove all").clicked() {
             actions.push(Action::Image(ImageOp::ResetAdjustments));
+        }
+    }
+}
+
+/// The edits of a layer, each with a switch, a way to remove it and its settings.
+/// `histogram` is of what they work on.
+pub(super) fn edit_list(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    id: LayerId,
+    props: &Props,
+    histogram: &dyn Fn(&egui::Ui) -> Arc<Histogram>,
+) {
+    let newest = props.edits.steps.last().map(|s| s.id);
+    // Strokes made one after another with the same tool share a row.
+    let rows = props
+        .edits
+        .steps
+        .chunk_by(|a, b| is_stroke(&a.op) && edit_name(&a.op) == edit_name(&b.op));
+    for row in rows {
+        let step = &row[0];
+        ui.horizontal(|ui| {
+            let mut enabled = row.iter().any(|s| s.enabled);
+            let part = if row.iter().all(|s| s.mask.is_some()) {
+                " (part)"
+            } else {
+                ""
+            };
+            let count = match row.len() {
+                1 => String::new(),
+                n => format!(" × {n}"),
+            };
+            let name = format!("{}{count}{part}", edit_name(&step.op));
+            if ui.checkbox(&mut enabled, name).changed() {
+                let commands: Vec<_> = row
+                    .iter()
+                    .map(|step| {
+                        let mut changed = (**step).clone();
+                        changed.enabled = enabled;
+                        Command::UpdateEdit {
+                            id,
+                            step: Box::new(changed),
+                        }
+                    })
+                    .collect();
+                editor.run_step(commands);
+            }
+            if ui.small_button("✖").on_hover_text("Remove").clicked() {
+                editor.run_step(row.iter().map(|s| Command::RemoveEdit { id, step: s.id }));
+            }
+        });
+        let own = matches!(&step.op, Op::Adjust(a) if has_editor(a));
+        if own || settings(&step.op).is_some() {
+            // Open for what was just added from a menu, not for what a slider above made.
+            let open = newest == Some(step.id) && (own || matches!(step.op, Op::Filter(_)));
+            let reveal = editor.reveal == Some(step.id);
+            let scrolling = egui::Id::unique(("reveal", step.id));
+            if reveal {
+                editor.reveal = None;
+                ui.data_mut(|d| d.insert_temp(scrolling, true));
+            }
+            let section = egui::CollapsingHeader::new("Settings")
+                .id_salt(("edit", step.id))
+                .default_open(open)
+                .open(reveal.then_some(true))
+                .show(ui, |ui| {
+                    // Short sliders leave room for long names without widening the panel.
+                    ui.spacing_mut().slider_width = 80.0;
+                    if let Some(changed) = edit_settings(ui, histogram, step) {
+                        editor.run(Command::UpdateEdit {
+                            id,
+                            step: Box::new(changed),
+                        });
+                    }
+                });
+            // Followed until the section has opened, when the panel knows its full height.
+            if ui.data(|d| d.get_temp(scrolling)) == Some(true) {
+                section.header_response.scroll_to_me(Some(egui::Align::Min));
+                if section.openness >= 1.0 {
+                    ui.data_mut(|d| d.remove::<bool>(scrolling));
+                }
+            }
         }
     }
 }
@@ -329,14 +479,18 @@ fn selection_section(
 }
 
 /// The controls of one edit. Returns the step as changed, if it was.
-fn edit_settings(ui: &mut egui::Ui, asset: &Arc<Asset>, step: &Step) -> Option<Step> {
+fn edit_settings(
+    ui: &mut egui::Ui,
+    histogram: &dyn Fn(&egui::Ui) -> Arc<Histogram>,
+    step: &Step,
+) -> Option<Step> {
     let mut changed = None;
     let mut settings = settings(&step.op).map(|s| s.1).unwrap_or_default();
     if let Op::Adjust(adjustment) = &step.op
         && has_editor(adjustment)
     {
         let id = egui::Id::unique(("adjustment", step.id));
-        changed = adjustment_editor(ui, id, asset, adjustment).map(|a| Step {
+        changed = adjustment_editor(ui, id, histogram, adjustment).map(|a| Step {
             op: Op::Adjust(a),
             ..step.clone()
         });
