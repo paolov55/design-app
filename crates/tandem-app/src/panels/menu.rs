@@ -157,7 +157,7 @@ pub fn menu_bar(
                         };
                         found.commands.push(command);
                     }
-                } else if item(ui, label, keys, on) {
+                } else if item(ui, label, &crate::keymap::shown(ui.ctx(), keys), on) {
                     actions.push(action);
                 }
             };
@@ -253,6 +253,9 @@ pub fn menu_bar(
                 act(ui, "Paste in back", "Ctrl+B", true, Action::PasteBack);
                 act(ui, "Duplicate", "Ctrl+D", selected, Action::Duplicate);
                 act(ui, "Delete", "Del", selected, Action::Delete);
+                ui.separator();
+                let change = Action::ChangeShortcuts;
+                act(ui, "Change shortcuts…", "", true, change);
             });
             menu(ui, "Object", |ui| {
                 act(
