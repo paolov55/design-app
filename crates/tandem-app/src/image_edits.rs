@@ -161,6 +161,8 @@ pub enum AreaShape {
     Wand,
     /// Paint over what to select, with the brush's size.
     Brush,
+    /// Click a colour: everything near it, softly, as Select > Color Range.
+    ColorRange,
 }
 
 /// The degrees past the nearest quarter turn, -45..=45.
@@ -469,6 +471,37 @@ impl Editor {
             layer: id,
             mask: Arc::new(mask),
         });
+    }
+
+    /// Widens or narrows the colours already picked by Colour range.
+    pub fn set_fuzziness(&mut self, value: f32) {
+        self.fuzziness = value;
+        if let Some(area) = &mut self.area {
+            let mask = Arc::make_mut(&mut area.mask);
+            for part in &mut mask.parts {
+                if let MaskShape::ColorRange { fuzziness, .. } = &mut part.shape {
+                    *fuzziness = value;
+                }
+            }
+        }
+    }
+
+    /// Lets go of the selected part of a picture, keeping it for `reselect_area`.
+    pub fn deselect_area(&mut self) {
+        if let Some(area) = self.area.take() {
+            self.last_area = Some(area);
+        }
+    }
+
+    /// Photoshop's Reselect: brings back the part last let go of, and its layer.
+    pub fn reselect_area(&mut self) {
+        let Some(area) = self.last_area.clone() else {
+            return;
+        };
+        if self.area.is_none() && self.doc.layer(area.layer).is_some() {
+            self.selection = vec![area.layer];
+            self.area = Some(area);
+        }
     }
 
     pub fn invert_area(&mut self) {
@@ -1051,6 +1084,22 @@ mod tests {
     }
 
     #[test]
+    fn fuzziness_changes_the_colours_already_picked() {
+        let (mut editor, id) = editor_with_photo();
+        let red = MaskShape::ColorRange {
+            color: [255, 0, 0],
+            fuzziness: 10.0,
+        };
+        editor.select_area(id, red, Combine::Replace);
+        editor.set_fuzziness(80.0);
+        let parts = &editor.area_of(id).unwrap().parts;
+        assert!(matches!(
+            parts[0].shape,
+            MaskShape::ColorRange { fuzziness, .. } if fuzziness == 80.0
+        ));
+    }
+
+    #[test]
     fn an_adjustment_is_added_once_and_filters_stack() {
         let (mut editor, id) = editor_with_photo();
         editor.add_filter("curves");
@@ -1134,5 +1183,23 @@ mod tests {
                 "{heal:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_part_let_go_of_can_be_selected_again() {
+        let (mut editor, id) = editor_with_photo();
+        editor.selection = vec![id];
+        editor.select_area(id, MaskShape::All, Combine::Replace);
+        editor.deselect_area();
+        assert!(editor.area.is_none());
+        editor.selection.clear();
+        editor.reselect_area();
+        assert_eq!(editor.selection, vec![id]);
+        assert!(editor.area_of(id).is_some());
+
+        editor.deselect_area();
+        editor.delete_selected();
+        editor.reselect_area();
+        assert!(editor.area.is_none());
     }
 }

@@ -320,6 +320,8 @@ fn build(
         frame,
         line_height: leading,
         warp: None,
+        gradient: None,
+        path: None,
     };
     let mut placed = transform.then_inner(&origin);
     // A plain scale is folded into the sizes, so that the font size shown

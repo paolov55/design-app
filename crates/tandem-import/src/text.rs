@@ -1,12 +1,103 @@
 //! Turns imported text into the app's text box.
 
 use design_import as di;
-use tandem_core::props::{TextAlign, WarpStyle};
+use tandem_core::outline;
+use tandem_core::props::{OnPath, TextAlign, WarpStyle};
 use tandem_core::vector_tools::effects::Warp;
-use tandem_core::{Props, StyleRun, TextEngine};
+use tandem_core::vector_tools::kurbo::Affine;
+use tandem_core::vector_tools::text_path::distance_at;
+use tandem_core::vector_tools::{Path, Point};
+use tandem_core::{Props, Rect, StyleRun, TextEngine};
+
+use crate::shapes::{affine, outline_of};
 
 /// The text box that shows one piece of imported text, in the layer's local
 /// coordinates.
+/// The text's gradient, with coordinates that run over `block`'s box from
+/// (0, 0) at one corner to `size` at the other.
+pub(crate) fn gradient_over(
+    gradient: &di::TextGradient,
+    block: &Block,
+    height: f32,
+    size: (f64, f64),
+) -> di::Paint {
+    let (w, h) = (f64::from(block.width), f64::from(height));
+    let (sx, sy) = (size.0 / w.max(1e-6), size.1 / h.max(1e-6));
+    let to_box = if gradient.boxed {
+        di::Transform {
+            a: size.0,
+            d: size.1,
+            ..di::Transform::IDENTITY
+        }
+    } else {
+        di::Transform {
+            a: sx,
+            d: sy,
+            e: -f64::from(block.x) * sx,
+            f: -f64::from(block.y) * sy,
+            ..di::Transform::IDENTITY
+        }
+    };
+    let mut paint = gradient.paint.clone();
+    if let di::Paint::LinearGradient { transform, .. }
+    | di::Paint::RadialGradient { transform, .. } = &mut paint
+    {
+        *transform = to_box.then_inner(transform);
+    }
+    paint
+}
+
+/// The box of the line that `path` describes and how the app lays text on it.
+/// `to` takes the text's local units into the space the box is wanted in,
+/// stretching lengths by `scale`.
+pub(crate) fn along(
+    path: &di::TextOnPath,
+    to: Affine,
+    scale: f64,
+    align: TextAlign,
+) -> Option<(Rect, OnPath)> {
+    let line = Path::from_bez(&(to * affine(&path.transform) * outline_of(&path.geometry)));
+    // The app follows one stretch of line.
+    let first = line.subpaths.first()?.clone();
+    let line = Path::new(vec![first.clone()]);
+    let length = line.length();
+    if !(length.is_finite() && length > 0.0) {
+        return None;
+    }
+    let start = if path.relative {
+        path.offset * length
+    } else {
+        path.offset * scale
+    };
+    let offset = if first.closed {
+        // The app measures from the top of a closed line, or from its bottom
+        // when flipped.
+        let mut run = first;
+        if path.flip {
+            run.reverse();
+        }
+        let bounds = Path::new(vec![run.clone()]).bounds()?;
+        let y = if path.flip { bounds.y1 } else { bounds.y0 };
+        (start - distance_at(&run, Point::new(bounds.center().x, y))) / length
+    } else {
+        // It also shares out what the words leave of the line by their
+        // alignment, which moves the anchor by the whole length times that.
+        start / length
+            - match align {
+                TextAlign::Left => 0.0,
+                TextAlign::Center => 0.5,
+                TextAlign::Right => 1.0,
+            }
+    };
+    let (unit, rect) = outline::split(&line)?;
+    let on_path = OnPath {
+        path: unit,
+        offset: offset as f32,
+        flip: path.flip,
+    };
+    Some((rect, on_path))
+}
+
 pub(crate) struct Block {
     /// Lengths in `props` are local units.
     pub props: Props,
@@ -119,7 +210,7 @@ pub(crate) fn split_styles(
 ) -> Option<Vec<(di::Text, f64, f64)>> {
     // Wrapped text would need the source program's line breaks, and pieces of
     // warped text would each bend on their own.
-    if !matches!(text.frame, di::TextFrame::Point) || text.warp.is_some() {
+    if !matches!(text.frame, di::TextFrame::Point) || text.warp.is_some() || text.path.is_some() {
         return None;
     }
     let first = &text.runs.first()?.style;
@@ -143,6 +234,9 @@ pub(crate) fn split_styles(
         frame: di::TextFrame::Point,
         line_height,
         warp: None,
+        // Laid over the whole text, so a part of it cannot take it along.
+        gradient: None,
+        path: None,
     };
 
     let mut pieces: Vec<(di::Text, f64, f64)> = Vec::new();
