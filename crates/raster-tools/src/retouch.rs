@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::blur;
 use crate::geom::Point;
 use crate::image::{Image, Mask, to_u8};
 use crate::mask::MaskSpec;
@@ -48,6 +49,10 @@ pub enum Retouch {
         #[serde(default)]
         saturate: bool,
     },
+    /// The Blur tool: softens detail under the stroke.
+    BlurBrush { stroke: Stroke },
+    /// The Sharpen tool: brings out detail under the stroke.
+    SharpenBrush { stroke: Stroke },
     /// Turns the red of a flash-lit pupil into a dark neutral inside the circle.
     RedEye {
         center: Point,
@@ -94,6 +99,8 @@ impl Retouch {
                     c.map(|v| grey + (v - grey) * (1.0 + turn * k))
                 })
             }
+            Retouch::BlurBrush { stroke } => detail(input, &mut out, stroke, scale, false),
+            Retouch::SharpenBrush { stroke } => detail(input, &mut out, stroke, scale, true),
             Retouch::RedEye { center, radius } => red_eye(input, &mut out, *center, *radius, scale),
         }
         out
@@ -1136,6 +1143,48 @@ fn tone(
             *to = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         }
     });
+}
+
+/// Blurs under the stroke, or with `sharpen` pushes each pixel away from the blur.
+fn detail(input: &Image, out: &mut Image, stroke: &Stroke, scale: f32, sharpen: bool) {
+    let size = stroke.brush.size.max(1.0);
+    // A wider brush reaches coarser detail, so that it still shows on a large photo.
+    // Sharpening stays finer than blurring.
+    let (share, most) = if sharpen { (0.03, 8.0) } else { (0.05, 12.0) };
+    let sigma = (size * share).clamp(1.5, most) * scale;
+    // Only what the stroke touches, with room for the blur to see past it.
+    let reach = size / 2.0 * scale + sigma * 3.0 + 2.0;
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for p in &stroke.points {
+        let (x, y) = (p.x * scale, p.y * scale);
+        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+    }
+    let Some(area) = Area::clipped(x0 - reach, y0 - reach, x1 + reach, y1 + reach, input) else {
+        return;
+    };
+    let mut around = Image::new(area.w, area.h);
+    around.for_each_pixel(|x, y, p| p.copy_from_slice(&input.pixel(area.x + x, area.y + y)));
+    let blurred = blur::gaussian(&around, sigma);
+    let cover = stroke.coverage(out.width, out.height, scale);
+    for i in 0..area.len() {
+        let (x, y) = area.at(i);
+        let k = f32::from(cover.get(x, y)) / 255.0;
+        let mut p = input.pixel(x, y);
+        if k == 0.0 || p[3] == 0 {
+            continue;
+        }
+        let soft = blurred.pixel(x - area.x, y - area.y);
+        for (v, soft) in p.iter_mut().zip(soft).take(3) {
+            let (from, soft) = (f32::from(*v), f32::from(soft));
+            let to = if sharpen {
+                from + (from - soft) * 1.5 * k
+            } else {
+                from + (soft - from) * k
+            };
+            *v = to.round().clamp(0.0, 255.0) as u8;
+        }
+        out.set_pixel(x, y, p);
+    }
 }
 
 fn red_eye(input: &Image, out: &mut Image, center: Point, radius: f32, scale: f32) {

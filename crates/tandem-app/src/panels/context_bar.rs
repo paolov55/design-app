@@ -122,6 +122,7 @@ pub fn context_bar(
         let props = layer.props(format);
         let scale = layer.placements.get(&format).map_or(1.0, |p| p.scale);
         let kind = layer.kind;
+        let props = editor.shown_style(props);
         // Pictures and adjustments have no fill of their own.
         let filled = !matches!(kind, LayerKind::Image | LayerKind::Adjustment);
         if filled && props.fill_style.asset().is_some() {
@@ -258,6 +259,8 @@ fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
             (HealKind::Dodge, "Dodge"),
             (HealKind::Burn, "Burn"),
             (HealKind::Sponge, "Sponge"),
+            (HealKind::Blur, "Blur"),
+            (HealKind::Sharpen, "Sharpen"),
         ] {
             ui.selectable_value(&mut editor.brush.heal, kind, label);
         }
@@ -288,7 +291,7 @@ fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
     let healing = (tool == Tool::Heal).then_some(brush.heal);
     let mut opacity = brush.opacity * 100.0;
     let label = match healing {
-        Some(HealKind::Smudge) => "Strength",
+        Some(HealKind::Smudge | HealKind::Blur | HealKind::Sharpen) => "Strength",
         Some(HealKind::Dodge | HealKind::Burn) => "Exposure",
         Some(HealKind::Sponge) => "Flow",
         _ => "Opacity",

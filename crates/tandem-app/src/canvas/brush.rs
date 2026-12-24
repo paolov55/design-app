@@ -26,7 +26,11 @@ fn live(editor: &Editor) -> bool {
         Tool::Brush | Tool::Eraser | Tool::Clone => true,
         Tool::Heal => matches!(
             editor.brush.heal,
-            HealKind::Dodge | HealKind::Burn | HealKind::Sponge
+            HealKind::Dodge
+                | HealKind::Burn
+                | HealKind::Sponge
+                | HealKind::Blur
+                | HealKind::Sharpen
         ),
         _ => false,
     }

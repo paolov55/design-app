@@ -584,7 +584,7 @@ fn layer_inspector(
     let Some(placement) = layer.placements.get(&format).cloned() else {
         return;
     };
-    let props = layer.props(format);
+    let props = editor.shown_style(layer.props(format));
     let over = |p: Prop| placement.overrides.has(p);
     let scale = placement.scale.max(0.001);
 

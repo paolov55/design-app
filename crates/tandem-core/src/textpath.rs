@@ -146,6 +146,22 @@ pub(crate) fn editable(path: &SkPath) -> Path {
 }
 
 impl Document {
+    /// The letters of a text layer as they lie in one format, before any turn.
+    pub fn lettering(&self, id: LayerId, format: FormatId, text: &mut TextEngine) -> Option<Path> {
+        let layer = self.layer(id)?;
+        let p = layer.placements.get(&format)?;
+        let props = layer.props(format);
+        let size = props.font_size * p.scale;
+        let drawn = if props.is_on_path() {
+            glyphs_on_path(text, &props, size, p.rect)
+        } else {
+            let place = Transform::from_translate(p.rect.x, p.rect.y);
+            text.path(&props, size, p.rect.w)
+                .and_then(|glyphs| glyphs.transform(place))
+        };
+        drawn.map(|d| editable(&d))
+    }
+
     /// "Create outlines": turns a text layer into a path layer that looks the
     /// same in every format. The words can no longer be edited.
     pub fn create_outlines(&mut self, id: LayerId, text: &mut TextEngine) -> Result<(), String> {

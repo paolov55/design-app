@@ -18,6 +18,7 @@ mod dialogs;
 mod distort;
 mod export_again;
 mod export_checks;
+mod export_cli;
 mod export_layers;
 mod export_presets;
 mod export_scene;
@@ -27,6 +28,7 @@ mod export_window;
 mod export_zip;
 mod transform_each;
 
+pub(crate) use export_cli::export_with_preset;
 pub(crate) use export_window::{ExportOptions, export_for_ai};
 mod files;
 mod fonts;

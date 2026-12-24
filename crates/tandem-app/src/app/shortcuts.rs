@@ -71,7 +71,7 @@ const SECTIONS: &[Section] = &[
         &[
             ("Enter", "Type in the selected text"),
             ("Esc or Ctrl+Enter", "Finish typing"),
-            ("Ctrl+B, Ctrl+I", "Bold, italic"),
+            ("Ctrl+B, Ctrl+I", "Bold, italic, also for selected words"),
             ("Ctrl+Shift+U, Ctrl+Shift+/", "Underline, strikethrough"),
             ("Ctrl+Shift+>, <", "Larger, smaller"),
             ("Ctrl+Shift+O", "Create outlines from text or shapes"),
@@ -100,6 +100,7 @@ const SECTIONS: &[Section] = &[
             ("Ctrl+0, Ctrl+1", "Fit all, actual size"),
             ("Shift+2", "Fit selection"),
             ("Ctrl+R, Ctrl+;, Ctrl+'", "Rulers, guides, grid"),
+            ("Ctrl+Shift+Y", "Outline view"),
             ("Alt over a layer", "Show distances"),
             ("Tab", "Show or hide panels"),
         ],
