@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::align::{AlignTo, AlignX, AlignY, Alignment};
 use crate::asset::Asset;
 use crate::geom::Rect;
 use crate::model::{Clip, Document, FormatId, LayerId, LayerKind, Scope};
@@ -66,6 +67,27 @@ pub enum Command {
         id: LayerId,
         dx: f32,
         dy: f32,
+    },
+    /// Centres layers or places them against an edge, in every format by that
+    /// format's own size (with scope "one", in the target format only). Use it
+    /// rather than working out coordinates. It moves layer boxes: to centre the
+    /// words inside a text box, also set the text's own alignment.
+    Align {
+        ids: Vec<LayerId>,
+        #[serde(default)]
+        horizontal: Option<AlignX>,
+        #[serde(default)]
+        vertical: Option<AlignY>,
+        /// The format's edges unless given.
+        #[serde(default)]
+        to: AlignTo,
+        /// Space to leave from the edges, in design units (pixels of a 1080 px
+        /// wide post, scaled with the format). Not used when aligning to layers.
+        #[serde(default)]
+        margin: f32,
+        /// Move the layers as one block, keeping their arrangement.
+        #[serde(default)]
+        together: bool,
     },
     /// Replaces the shape of a path layer; `path` is in pixels of the target
     /// format.
@@ -311,6 +333,27 @@ impl Command {
                     finite(&rect)?;
                     doc.set_rect(*id, format, scope, rect);
                 }
+                Vec::new()
+            }
+            Command::Align {
+                ids,
+                horizontal,
+                vertical,
+                to,
+                margin,
+                together,
+            } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                let how = Alignment {
+                    horizontal: *horizontal,
+                    vertical: *vertical,
+                    to: *to,
+                    margin: *margin,
+                    together: *together,
+                };
+                doc.align(ids, format, scope, how)?;
                 Vec::new()
             }
             Command::SetOutline { id, path } => {

@@ -1,6 +1,7 @@
 //! Tandem's document model and renderer, with no user interface.
 
 pub mod adapt;
+pub mod align;
 pub mod asset;
 pub mod clipping;
 pub mod command;
@@ -16,6 +17,7 @@ pub mod render;
 pub mod text;
 pub mod textpath;
 
+pub use align::{AlignTo, AlignX, AlignY, Alignment};
 pub use asset::Asset;
 pub use command::{Command, Target};
 pub use geom::{Rect, turn, wrap_degrees};
