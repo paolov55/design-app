@@ -245,6 +245,12 @@ pub enum Command {
         width: u32,
         height: u32,
     },
+    /// Which brand the design is made for, for every format. The person's to
+    /// choose, so it cannot be sent in as data.
+    #[serde(skip)]
+    SetBrand {
+        brand: Option<String>,
+    },
     /// Background of all formats, or of the target format only.
     SetBackground {
         color: Rgba,
@@ -643,6 +649,10 @@ impl Command {
                 doc.replace_color(*from, *to, format, scope);
                 Vec::new()
             }
+            Command::SetBrand { brand } => {
+                doc.brand = brand.clone();
+                Vec::new()
+            }
             Command::SetBackground { color } => {
                 match scope {
                     Scope::All => {
@@ -788,6 +798,25 @@ mod tests {
         assert!(apply_all(&mut doc, &[(target, add.clone()), (target, bad)]).is_err());
         assert!(doc.layers.is_empty());
         assert_eq!(apply_all(&mut doc, &[(target, add)]).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_brand_is_kept_in_the_file_and_only_chosen_by_the_person() {
+        let mut doc = Document::new_social();
+        let target = Target {
+            format: doc.formats[0].id,
+            scope: Scope::Format,
+        };
+        let without = crate::io::to_json(&doc).unwrap();
+        assert!(!without.contains("\"brand\""));
+        let brand = Some("Acme".to_string());
+        apply_all(&mut doc, &[(target, Command::SetBrand { brand })]).unwrap();
+        let reopened = crate::io::from_json(&crate::io::to_json(&doc).unwrap()).unwrap();
+        assert_eq!(reopened.brand.as_deref(), Some("Acme"));
+        // Not something an AI client or a script can send.
+        let sent: Result<Command, _> =
+            serde_json::from_str(r#"{"command": "set_brand", "brand": "Other"}"#);
+        assert!(sent.is_err());
     }
 
     #[test]
