@@ -125,6 +125,8 @@ impl Profile {
                 self.effect(effect);
             }
             match &mut layer.kind {
+                // Only read from RGB files, and its numbers are settings.
+                LayerKind::Adjustment(_) => {}
                 LayerKind::Image(raster) => self.apply(&mut raster.rgba),
                 LayerKind::Group(group) => {
                     if let Some(color) = group.artboard.as_mut().and_then(|a| a.background.as_mut())

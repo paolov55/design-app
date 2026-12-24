@@ -25,6 +25,7 @@ mod types;
 use std::path::{Path, PathBuf};
 
 pub use error::{ImportError, Result};
+pub use raster_tools::Adjustment;
 pub use types::*;
 
 /// Limits and settings. The defaults suit files from real design work while
