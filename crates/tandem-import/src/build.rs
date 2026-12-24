@@ -74,6 +74,7 @@ fn same_layer(a: &Item, b: &Item) -> bool {
         LayerKind::Text => a.props.text.trim() == b.props.text.trim(),
         LayerKind::Image => named || a.image == b.image,
         LayerKind::Rect | LayerKind::Ellipse => named,
+        LayerKind::Adjustment => named || a.props.edits == b.props.edits,
         LayerKind::Path => named || same_outline(&a.props.outline, &b.props.outline),
     }
 }

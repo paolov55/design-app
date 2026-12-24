@@ -457,10 +457,9 @@ impl Canvas {
                     let mut selected = keep.clone();
                     let ids: Vec<LayerId> = editor.doc.layers.iter().map(|l| l.id).collect();
                     for id in ids {
-                        let usable = editor
-                            .doc
-                            .layer(id)
-                            .is_some_and(|l| !l.locked && l.props(format).visible);
+                        let usable = editor.doc.layer(id).is_some_and(|l| {
+                            !l.locked && l.props(format).visible && l.kind != LayerKind::Adjustment
+                        });
                         let Some(r) = usable.then(|| editor.bounds(id, format)).flatten() else {
                             continue;
                         };

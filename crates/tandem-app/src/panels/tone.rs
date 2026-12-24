@@ -32,7 +32,7 @@ pub(super) fn has_editor(adjustment: &Adjustment) -> bool {
 pub(super) fn adjustment_editor(
     ui: &mut egui::Ui,
     id: egui::Id,
-    asset: &Arc<Asset>,
+    histogram: &dyn Fn(&egui::Ui) -> Arc<Histogram>,
     adjustment: &Adjustment,
 ) -> Option<Adjustment> {
     let mut new = adjustment.clone();
@@ -44,7 +44,7 @@ pub(super) fn adjustment_editor(
             blue,
         } => {
             let channel = tabs(ui, id, &CHANNELS);
-            graph_strip(ui, &histogram_of(ui, asset), channel);
+            graph_strip(ui, &histogram(ui), channel);
             levels(ui, [rgb, red, green, blue].into_iter().nth(channel)?);
         }
         Adjustment::Curves {
@@ -55,7 +55,7 @@ pub(super) fn adjustment_editor(
         } => {
             let channel = tabs(ui, id, &CHANNELS);
             let points = [rgb, red, green, blue].into_iter().nth(channel)?;
-            curve(ui, id, points, &histogram_of(ui, asset), channel);
+            curve(ui, id, points, &histogram(ui), channel);
             if ui.button("Reset curve").clicked() {
                 points.clear();
             }
@@ -162,7 +162,7 @@ fn tabs(ui: &mut egui::Ui, id: egui::Id, names: &[&str]) -> usize {
 }
 
 /// The histogram of the untouched picture, counted once per picture.
-fn histogram_of(ui: &egui::Ui, asset: &Arc<Asset>) -> Arc<Histogram> {
+pub(super) fn histogram_of(ui: &egui::Ui, asset: &Arc<Asset>) -> Arc<Histogram> {
     type Cached = (Weak<Asset>, Arc<Histogram>);
     let key = egui::Id::unique(("histogram", Arc::as_ptr(asset) as usize));
     if let Some((owner, counts)) = ui.data(|d| d.get_temp::<Cached>(key))
@@ -412,7 +412,10 @@ mod tests {
             for _ in 0..2 {
                 let mut output = ctx.run_ui(Default::default(), |ui| {
                     let id = egui::Id::unique(tool);
-                    assert_eq!(adjustment_editor(ui, id, &asset, &adjustment), None);
+                    assert_eq!(
+                        adjustment_editor(ui, id, &|ui| histogram_of(ui, &asset), &adjustment),
+                        None
+                    );
                 });
                 output.textures_delta.clear();
             }

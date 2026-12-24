@@ -54,6 +54,10 @@ pub enum LayerKind {
     Image,
     /// A vector path; its geometry is in `Props::outline`.
     Path,
+    /// Changes the colours of everything below it, inside its box, by the
+    /// adjustments in `Props::edits` (added with `add_edit`). Make one as big as
+    /// the format to change the whole card.
+    Adjustment,
 }
 
 impl LayerKind {
@@ -64,6 +68,7 @@ impl LayerKind {
             LayerKind::Text => "Text",
             LayerKind::Image => "Image",
             LayerKind::Path => "Path",
+            LayerKind::Adjustment => "Adjustment",
         }
     }
 }

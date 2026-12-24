@@ -78,7 +78,7 @@ pub struct CloneSource {
 }
 
 /// What a filter or adjustment starts with when the catalog's own default would change nothing.
-fn starting_settings(filter: &str) -> serde_json::Value {
+pub fn starting_settings(filter: &str) -> serde_json::Value {
     match filter {
         "vignette" => json!({ "amount": -40 }),
         "shadows_highlights" => json!({ "shadows": 30 }),
@@ -278,6 +278,49 @@ impl Editor {
         // The panel scrolls to the new settings, which sit at the bottom of the list.
         if let Some(&new) = self.run_step(commands).first() {
             self.reveal = Some(new);
+        }
+    }
+
+    /// Adds a layer that applies `filter` to everything below it in the format.
+    pub fn add_adjustment_layer(&mut self, filter: &str) {
+        let Ok(step) = create_step(filter, &starting_settings(filter)) else {
+            return;
+        };
+        let Some(format) = self.doc.format(self.active) else {
+            return;
+        };
+        let (width, height) = format.size();
+        let kind = catalog().into_iter().find(|t| t.id == filter);
+        let label = kind.map_or("Adjustment", |t| t.label);
+        let number = 1
+            + (self.doc.layers.iter())
+                .filter_map(|l| l.name.strip_prefix(label)?.trim().parse::<u32>().ok())
+                .max()
+                .unwrap_or(0);
+        let add = Command::AddLayer {
+            kind: LayerKind::Adjustment,
+            rect: tandem_core::Rect::new(0.0, 0.0, width, height),
+            props: Box::default(),
+            name: Some(format!("{label} {number}")),
+        };
+        self.commit();
+        let target = self.target();
+        let created = self.change(|doc, _| {
+            let id = *add
+                .apply(doc, target)?
+                .first()
+                .ok_or("No layer was added")?;
+            let step = Box::new(step);
+            let steps = Command::AddEdit { id, step }.apply(doc, target)?;
+            Ok::<_, String>((id, steps))
+        });
+        self.commit();
+        match created {
+            Ok((id, steps)) => {
+                self.selection = vec![id];
+                self.reveal = steps.first().copied();
+            }
+            Err(error) => self.say(error),
         }
     }
 

@@ -1,6 +1,7 @@
 //! Tandem's document model and renderer, with no user interface.
 
 pub mod adapt;
+pub mod adjustment;
 pub mod align;
 pub mod asset;
 pub mod clipping;

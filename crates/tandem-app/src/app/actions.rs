@@ -30,6 +30,7 @@ impl TandemApp {
             Action::ReplaceImage => self.replace_image(),
             Action::Image(op) => self.editor.image_op(op),
             Action::Filter(filter) => self.editor.add_filter(filter),
+            Action::NewAdjustmentLayer(filter) => self.editor.add_adjustment_layer(filter),
             Action::ExportAll => self.open_export(None),
             Action::ExportFormat(id) => self.open_export(Some(id)),
             Action::ExportPreset(at) => self.export_preset(ctx, at),

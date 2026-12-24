@@ -10,7 +10,7 @@ use design_export::scene::{
     Paint, PathCmd, Scene, Shape, Stop, Stroke, Text, TextRun, Transform,
 };
 use tandem_core::raster_tools::Effect;
-use tandem_core::render::{Part, layer_rect, render_layer};
+use tandem_core::render::{Part, layer_rect, render_format, render_layer};
 use tandem_core::text::{FAKE_ITALIC_DEGREES, FontId, TextPiece};
 use tandem_core::textpath::glyphs_on_path;
 use tandem_core::vector_tools::stroke::render_outline;
@@ -123,6 +123,8 @@ fn mask_of(doc: &Document, format: &Format, layer: &Layer, text: &mut TextEngine
             }
             vector_commands(&placed)
         }
+        // Nothing is ever clipped to one.
+        LayerKind::Adjustment => return Mask::Nothing,
         LayerKind::Rect | LayerKind::Ellipse | LayerKind::Image => {
             if rect.w <= 0.0 || rect.h <= 0.0 {
                 return Mask::Nothing;
@@ -439,6 +441,20 @@ fn clipped(name: String, inside: Vec<Node>, clip: Shape, opacity: f32) -> Vec<No
     }
 }
 
+/// The first `count` layers of the format, background and all, as one picture.
+fn flattened(
+    doc: &Document,
+    format: &Format,
+    count: usize,
+    name: &str,
+    text: &mut TextEngine,
+) -> Option<Node> {
+    let mut below = doc.clone();
+    below.layers.truncate(count);
+    let pixels = render_format(&below, format.id, text, PICTURE_SCALE)?;
+    picture_node(name, &pixels)
+}
+
 /// The painted part of `pixels`, which are `PICTURE_SCALE` times the format's
 /// size, as a picture in its place.
 fn picture_node(name: &str, pixels: &tiny_skia::Pixmap) -> Option<Node> {
@@ -495,6 +511,20 @@ impl SceneBuilder {
             index = end;
             // A hidden mask hides what it clips.
             if !shows(base, format) {
+                continue;
+            }
+            // An adjustment changes what is already there, so from here down
+            // the file holds one picture of it.
+            let adjusts = |l: &Layer| l.kind == LayerKind::Adjustment && shows(l, format);
+            if adjusts(base) || run.iter().any(adjusts) {
+                if let Some(picture) = flattened(doc, format, index, &base.name, text) {
+                    scene.background = None;
+                    scene.nodes = vec![picture];
+                    self.note(
+                        &base.name,
+                        "everything under it became one picture in PDF and SVG",
+                    );
+                }
                 continue;
             }
             let node = self.layer_node(doc, format, base, text, &mut scene.fonts, &mut used);
@@ -854,6 +884,8 @@ impl SceneBuilder {
                 line_path = Some(placed);
                 shape
             }
+            // `scene` draws these as part of the picture they make.
+            LayerKind::Adjustment => return None,
             _ if w <= 0.0 || h <= 0.0 => return None,
             LayerKind::Ellipse => Shape::Ellipse {
                 cx: x + w / 2.0,

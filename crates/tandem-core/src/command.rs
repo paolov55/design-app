@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use raster_tools::Step;
+use raster_tools::{Op, Step};
 use serde::{Deserialize, Serialize};
 
 use crate::align::{AlignTo, AlignX, AlignY, Alignment};
@@ -384,6 +384,16 @@ impl Command {
             Some(_) => Err("Only images can be edited this way.".to_string()),
             None => Err(format!("There is no layer {id}.")),
         };
+        // Adjustment layers take edits too, but only colour adjustments.
+        let editable = |doc: &Document, id: LayerId, step: Option<&Step>| match doc.layer(id) {
+            Some(l) if l.kind == LayerKind::Adjustment => match step {
+                Some(s) if !matches!(s.op, Op::Adjust(_)) => {
+                    Err("Adjustment layers take colour adjustments only.".to_string())
+                }
+                _ => Ok(()),
+            },
+            _ => image(doc, id),
+        };
         let need_format = |doc: &Document, id: FormatId| {
             doc.format(id)
                 .map(|_| ())
@@ -590,20 +600,20 @@ impl Command {
                 Vec::new()
             }
             Command::AddEdit { id, step } => {
-                image(doc, *id)?;
+                editable(doc, *id, Some(step))?;
                 doc.add_edit(*id, format, scope, (**step).clone())
                     .into_iter()
                     .collect()
             }
             Command::UpdateEdit { id, step } => {
-                image(doc, *id)?;
+                editable(doc, *id, Some(step))?;
                 if !doc.update_edit(*id, format, scope, (**step).clone()) {
                     return Err(format!("There is no edit {}.", step.id));
                 }
                 Vec::new()
             }
             Command::RemoveEdit { id, step } => {
-                image(doc, *id)?;
+                editable(doc, *id, None)?;
                 doc.remove_edit(*id, format, scope, *step);
                 Vec::new()
             }
