@@ -1,8 +1,9 @@
-//! Export settings saved under a name, to run again in one step.
+//! Export settings saved under a name, to run again in one step, and those of
+//! the last export, kept for the next time Tandem is opened.
 
 use std::fs;
 use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use design_export::{ColorProfile, OnExisting};
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,58 @@ struct Preset {
     on_existing: OnExisting,
     #[serde(default)]
     folder: Option<PathBuf>,
+}
+
+impl Preset {
+    fn new(name: String, options: &ExportOptions) -> Self {
+        Preset {
+            name,
+            options: options.clone(),
+            color: options.color.clone(),
+            pattern: options.pattern.clone(),
+            on_existing: options.on_existing,
+            folder: options.folder.clone(),
+        }
+    }
+
+    fn restored(&self) -> ExportOptions {
+        let mut options = self.options.clone();
+        options.color = self.color.clone();
+        options.pattern = self.pattern.clone();
+        options.on_existing = self.on_existing;
+        options.folder = self.folder.clone();
+        options
+    }
+}
+
+/// Where the choices of the last export are kept.
+pub(super) fn last_path() -> Option<PathBuf> {
+    Some(Presets::default_path()?.with_file_name("export-last.json"))
+}
+
+/// Keeps `options` for next time. Not worth troubling anyone if it fails.
+pub(super) fn remember(path: &Path, options: &ExportOptions) {
+    let write = || {
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let last = Preset::new(String::new(), options);
+        fs::write(path, serde_json::to_vec(&last)?)
+    };
+    let _: std::io::Result<()> = write();
+}
+
+/// The choices of the last export, and the folder it went to if that is still
+/// there. The folder is given apart, as a design's own comes first. Replacing
+/// files is not carried over, so nothing is written over without being asked.
+pub(super) fn recall(path: &Path) -> Option<(ExportOptions, Option<PathBuf>)> {
+    let last: Preset = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    let mut options = last.restored();
+    let folder = options.folder.take().filter(|f| f.is_dir());
+    if options.on_existing == OnExisting::Replace {
+        options.on_existing = OnExisting::default();
+    }
+    Some((options, folder))
 }
 
 #[derive(Default)]
@@ -123,14 +176,7 @@ impl Presets {
         if name.is_empty() {
             return;
         }
-        let preset = Preset {
-            name,
-            options: options.clone(),
-            color: options.color.clone(),
-            pattern: options.pattern.clone(),
-            on_existing: options.on_existing,
-            folder: options.folder.clone(),
-        };
+        let preset = Preset::new(name, options);
         self.change(
             |list| match list.iter_mut().find(|p| same(&p.name, &preset.name)) {
                 Some(there) => *there = preset,
@@ -146,12 +192,7 @@ impl Presets {
     /// The settings saved as `name`.
     pub fn options(&self, name: &str) -> Option<ExportOptions> {
         let preset = self.list.iter().find(|p| same(&p.name, name))?;
-        let mut options = preset.options.clone();
-        options.color = preset.color.clone();
-        options.pattern = preset.pattern.clone();
-        options.on_existing = preset.on_existing;
-        options.folder = preset.folder.clone();
-        Some(options)
+        Some(preset.restored())
     }
 }
 
@@ -198,6 +239,39 @@ mod tests {
         broken.save("New", &options);
         assert!(broken.problem.is_some());
         assert_eq!(fs::read_to_string(&path).unwrap(), "not json");
+        let _ = fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn the_last_choices_come_back_without_the_power_to_replace() {
+        let folder = std::env::temp_dir().join(format!("tandem-last-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let path = folder.join("export-last.json");
+        assert!(recall(&path).is_none());
+
+        let out = folder.join("out");
+        fs::create_dir_all(&out).unwrap();
+        let options = ExportOptions {
+            png: false,
+            pdf: true,
+            color: ColorProfile::DisplayP3,
+            pattern: "{format}".into(),
+            on_existing: OnExisting::Replace,
+            folder: Some(out.clone()),
+            ..ExportOptions::default()
+        };
+        remember(&path, &options);
+        let (back, last) = recall(&path).unwrap();
+        assert!(!back.png && back.pdf && back.pattern == "{format}");
+        assert_eq!(back.color, ColorProfile::DisplayP3);
+        assert_eq!(back.on_existing, OnExisting::KeepBoth);
+        assert_eq!((back.folder, last), (None, Some(out.clone())));
+
+        // A folder that has gone is not offered, and a damaged file is ignored.
+        fs::remove_dir_all(&out).unwrap();
+        assert_eq!(recall(&path).unwrap().1, None);
+        fs::write(&path, "not json").unwrap();
+        assert!(recall(&path).is_none());
         let _ = fs::remove_dir_all(folder);
     }
 }
