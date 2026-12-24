@@ -899,7 +899,20 @@ fn pinned(
     let source = &ctx.design.format;
     let k = ctx.base.min(tgt.w / b.w).min(tgt.h / b.h);
     let (w, h) = (b.w * k, b.h * k);
-    let ax = guess_anchor(b.cx(), source.width);
+    // Text ranged to one side keeps that margin, even in a box wide enough to
+    // look centered.
+    let ranged = match cluster {
+        [i] => match &ctx.el(*i).kind {
+            ElementKind::Text(t) => match t.align {
+                TextAlign::Left if b.x < 0.15 * source.width => Some(0),
+                TextAlign::Right if b.right() > 0.85 * source.width => Some(2),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    };
+    let ax = ranged.unwrap_or_else(|| guess_anchor(b.cx(), source.width));
     let ay = if b.cy() < source.height / 2.0 { 0 } else { 2 };
     let x = anchored(ax, b.x, b.w, (src.x, src.w), (tgt.x, tgt.w), k, w);
     let y = anchored(ay, b.y, b.h, (src.y, src.h), (tgt.y, tgt.h), k, h);
