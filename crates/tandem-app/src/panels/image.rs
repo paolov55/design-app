@@ -211,6 +211,8 @@ pub(super) fn image_section(
                     .default_open(open)
                     .open(reveal.then_some(true))
                     .show(ui, |ui| {
+                        // Short sliders leave room for long names without widening the panel.
+                        ui.spacing_mut().slider_width = 80.0;
                         if let Some(changed) = edit_settings(ui, &asset, step) {
                             editor.run(Command::UpdateEdit {
                                 id,
@@ -590,5 +592,65 @@ mod tests {
         }
         assert!(actions.is_empty());
         assert_eq!(*editor.doc.layer(id).unwrap(), before);
+    }
+
+    /// Opening an adjustment's settings must not push the side panel wider.
+    #[test]
+    fn adjustment_settings_fit_the_side_panel() {
+        // The default 280 point panel less its margins.
+        const WIDTH: f32 = 256.0;
+        for tool in [
+            "levels",
+            "curves",
+            "color_balance",
+            "black_and_white",
+            "gradient_map",
+            "channel_mixer",
+        ] {
+            let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+            let mut png = Vec::new();
+            {
+                let mut encoder = png::Encoder::new(&mut png, 8, 4);
+                encoder.set_color(png::ColorType::Rgba);
+                encoder.set_depth(png::BitDepth::Eight);
+                encoder
+                    .write_header()
+                    .unwrap()
+                    .write_image_data(&[128u8; 8 * 4 * 4])
+                    .unwrap();
+            }
+            editor.add_image("photo.png", png, None).unwrap();
+            editor.add_filter(tool);
+            editor.commit();
+
+            let ctx = egui::Context::default();
+            crate::theme::apply(&ctx);
+            let (mut canvas, mut icons) = (Canvas::default(), Icons::default());
+            let (mut state, mut actions) = (PanelState::default(), Vec::new());
+            let mut width = 0.0;
+            // Enough frames for the section to finish opening.
+            for _ in 0..30 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(WIDTH, 3000.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    inspector(
+                        ui,
+                        &mut editor,
+                        &mut canvas,
+                        &mut icons,
+                        &mut state,
+                        &mut actions,
+                    );
+                    width = ui.min_rect().width();
+                });
+                output.textures_delta.clear();
+            }
+            assert!(width <= WIDTH, "{tool} needs {width}");
+        }
     }
 }
