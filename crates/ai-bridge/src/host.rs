@@ -69,8 +69,13 @@ pub trait DesignHost {
     }
 
     /// Writes the formats (all of them if none are named) to the folder the person
-    /// chose for the AI, and returns the file names.
-    fn export(&mut self, _formats: &[FormatId]) -> Result<Vec<String>, HostError> {
+    /// chose for the AI.
+    /// `settings` are the app's own export settings; none means its usual ones.
+    fn export(
+        &mut self,
+        _formats: &[FormatId],
+        _settings: Option<&serde_json::Value>,
+    ) -> Result<Exported, HostError> {
         Err(unavailable())
     }
 
@@ -86,6 +91,13 @@ pub trait DesignHost {
 
 fn unavailable() -> HostError {
     HostError::Rejected("this app cannot do that".into())
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Exported {
+    pub files: Vec<String>,
+    /// Such as what a file type could not keep.
+    pub notes: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -14,7 +14,9 @@ design-export = { path = "../design-export" }
 tandem-templates = { path = "../tandem-templates" }
 ai-bridge = { path = "../ai-bridge" }
 eframe.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+schemars = "1.2"
 tiny-skia.workspace = true
 rfd.workspace = true
 tandem-icons = { path = "../tandem-icons", features = ["raster"] }
@@ -22,3 +24,6 @@ tandem-macos-open = { path = "../tandem-macos-open" }
 
 [build-dependencies]
 winresource = "0.1"
+
+[dev-dependencies]
+png = "0.18"

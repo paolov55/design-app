@@ -19,6 +19,8 @@ use crate::theme;
 
 use super::*;
 
+use super::image;
+
 /// Marks a field whose value differs in this format.
 fn dot(ui: &egui::Ui, response: &egui::Response, on: bool) {
     if on {
@@ -253,6 +255,38 @@ pub(super) fn shown_again(before: Rgba, mut picked: Rgba) -> Rgba {
     picked
 }
 
+/// Small squares of the colours in the design. Returns the one clicked.
+fn swatches(ui: &mut egui::Ui, colors: &[Rgba], hint: &str) -> Option<Rgba> {
+    let mut out = None;
+    ui.label(RichText::new("In this design").small().color(theme::DIM));
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+        for &[r, g, b, a] in colors {
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+            let edge = if response.hovered() {
+                theme::TEXT
+            } else {
+                theme::DIM
+            };
+            ui.painter().rect(
+                rect,
+                3.0,
+                egui::Color32::from_rgb(r, g, b),
+                egui::Stroke::new(1.0, edge),
+                egui::StrokeKind::Inside,
+            );
+            if response
+                .on_hover_text(format!("{}\n{hint}", hex([r, g, b, a])))
+                .clicked()
+            {
+                out = Some([r, g, b, a]);
+            }
+        }
+    });
+    out
+}
+
 /// Swatch and hex code for one color.
 fn color_row(ui: &mut egui::Ui, label: &str, color: Rgba, overridden: bool) -> Option<Rgba> {
     let mut out = None;
@@ -362,6 +396,10 @@ fn format_inspector(ui: &mut egui::Ui, editor: &mut Editor, canvas: &mut Canvas)
     if let Some(color) = color_row(ui, "Color", color, format.background.is_some()) {
         editor.run(Command::SetBackground { color });
     }
+    let used = editor.design_colors();
+    if let Some(color) = swatches(ui, &used, "Use as background") {
+        editor.run(Command::SetBackground { color });
+    }
     ui.add_space(12.0);
     let note = match editor.scope {
         Scope::All => "Background changes apply to every format.",
@@ -386,6 +424,9 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::Italic => "Italic",
         Prop::Align => "Alignment",
         Prop::Outline => "Shape",
+        Prop::Edits => "Adjustments",
+        Prop::Framing => "Crop",
+        Prop::Focus => "Picture position",
         Prop::OnPath => "Text path",
         Prop::Line => "Line style",
         Prop::FillStyle => "Gradient",
@@ -635,13 +676,23 @@ fn layer_inspector(
     } else {
         [props.stroke[0], props.stroke[1], props.stroke[2], 0]
     };
-    if let Some(c) = color_row(ui, "Stroke", stroke_shown, over(Prop::Stroke)) {
+    let picked = color_row(ui, "Stroke", stroke_shown, over(Prop::Stroke));
+    if let Some(c) = picked {
         editor.set_selected(Value::Stroke(c));
         if c[3] > 0 && props.stroke_width <= 0.0 {
             editor.set_selected(Value::StrokeWidth(4.0));
         }
         if c[3] == 0 {
             editor.set_selected(Value::StrokeWidth(0.0));
+        }
+    }
+    let used = editor.design_colors();
+    if let Some(c) = swatches(ui, &used, "Click for the fill, Shift+click for the line") {
+        if ui.input(|i| i.modifiers.shift) || layer.kind == LayerKind::Image {
+            editor.set_line_color(c);
+        } else {
+            editor.set_selected(Value::FillStyle(FillStyle::Solid));
+            editor.set_selected(Value::Fill(c));
         }
     }
     if props.stroke_width > 0.0 {
@@ -749,6 +800,7 @@ fn layer_inspector(
         if button.clicked() {
             actions.push(Action::ReplaceImage);
         }
+        image::image_section(ui, editor, &props, over, actions);
     }
 }
 
