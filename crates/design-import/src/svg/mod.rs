@@ -465,6 +465,14 @@ fn import_here(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument>
     })
 }
 
+/// How a mask is carried over.
+enum Masking {
+    /// Outlines to clip to; `None` when they hide nothing.
+    Clip(Option<Clip>),
+    /// The element's stroke, seen only on one side of its outline.
+    Stroke(StrokeAlign),
+}
+
 impl<'a> Importer<'a> {
     fn new_id(&mut self) -> u32 {
         let id = self.next_id;
@@ -681,6 +689,20 @@ impl<'a> Importer<'a> {
         if let Some(value) = props.get("clip-path").filter(|v| **v != "none") {
             layer.clip = self.clip(value, node, &ctx, at);
         }
+        let mut stroke_side = None;
+        if let Some(value) = props.get("mask").filter(|v| **v != "none") {
+            match self.mask(value, node, &ctx, at) {
+                Some(Masking::Stroke(side)) => stroke_side = Some(side),
+                Some(Masking::Clip(clip)) if layer.clip.is_none() => layer.clip = clip,
+                // Outlines of a clip and a mask cannot be intersected.
+                Some(Masking::Clip(None)) => {}
+                _ => self.report.approximated(
+                    "svg.mask",
+                    Some(at),
+                    "A mask was not imported, so hidden parts are visible.",
+                ),
+            }
+        }
 
         match tag {
             "g" | "a" | "svg" | "use" | "switch" => {
@@ -738,6 +760,15 @@ impl<'a> Importer<'a> {
             }
             _ => self.shape(node, &ctx, layer, &path, out)?,
         }
+        // The mask only kept one side of the outline, drawn twice as wide.
+        if let Some(side) = stroke_side
+            && let Some(layer) = out.last_mut()
+            && let LayerKind::Shape(shape) = &mut layer.kind
+            && let Some(stroke) = &mut shape.stroke
+        {
+            stroke.align = side;
+            stroke.width /= 2.0;
+        }
         Ok(())
     }
 
@@ -791,13 +822,6 @@ impl<'a> Importer<'a> {
 
     fn unsupported_effects(&mut self, props: &style::Props<'_>, at: At<'_>) {
         let set = |name: &str| props.get(name).is_some_and(|v| *v != "none");
-        if set("mask") {
-            self.report.approximated(
-                "svg.mask",
-                Some(at),
-                "A mask was not imported, so hidden parts are visible.",
-            );
-        }
         if set("marker") || set("marker-start") || set("marker-mid") || set("marker-end") {
             self.report.approximated(
                 "svg.marker",
@@ -1085,31 +1109,122 @@ impl<'a> Importer<'a> {
             }
         }
         // Figma wraps each frame in a clip the size of the canvas.
-        if let [
+        if self.covers_canvas(&shapes) {
+            return None;
+        }
+        // An empty clipping path hides everything, but one we could not read
+        // must not.
+        (!shapes.is_empty() || !unsupported).then_some(Clip { shapes })
+    }
+
+    /// What a `mask` does, for masks made of solid shapes: those are outlines
+    /// to clip to, or how design tools draw inside and outside strokes. `None`
+    /// for any other mask.
+    fn mask(&mut self, value: &str, node: Node<'a, 'a>, ctx: &Ctx, at: At<'_>) -> Option<Masking> {
+        let target = value
+            .strip_prefix("url(")
+            .and_then(|v| v.strip_suffix(')'))
+            .map(|v| v.trim().trim_matches(['"', '\'']))
+            .and_then(|v| v.strip_prefix('#'))
+            .and_then(|id| self.ids.get(id).copied())
+            .filter(|n| n.tag_name().name() == "mask")?;
+        if target.attribute("maskContentUnits") == Some("objectBoundingBox") {
+            return None;
+        }
+        let own = style::props(target, &self.sheet);
+        // Otherwise white shows, black hides and grays are in between.
+        let by_alpha = own.get("mask-type") == Some(&"alpha");
+        let parent = Style::default().inherit(&own, ctx.viewport);
+        // Each shape, whether it shows or hides, and whether it is moved.
+        let mut shapes = Vec::new();
+        for child in target.children().filter(Node::is_element).take(1000) {
+            let p = style::props(child, &self.sheet);
+            let style = parent.inherit(&p, ctx.viewport);
+            if p.get("display") == Some(&"none") || !style.visible {
+                continue;
+            }
+            let effect = |name: &str| p.get(name).is_some_and(|v| *v != "none");
+            let faded = p.get("opacity").and_then(|v| style::opacity(v)) < Some(1.0)
+                && p.contains_key("opacity");
+            if faded
+                || style.fill_opacity < 1.0
+                || style.stroke != PaintRef::None
+                || effect("mask")
+                || effect("clip-path")
+                || effect("filter")
+            {
+                return None;
+            }
+            let shows = match style.fill {
+                PaintRef::None => continue,
+                PaintRef::Color(c) if c.a == 255 && by_alpha => true,
+                PaintRef::Color(c) if c == Color::WHITE => true,
+                PaintRef::Color(c) if c == Color::BLACK => false,
+                _ => return None,
+            };
+            let moved = child.attribute("transform").and_then(parse_transform);
+            let geometry = self.geometry(child, &style, ctx.viewport, at)?;
+            shapes.push((geometry, style.clip_rule, moved, shows));
+        }
+
+        // The element's own outline, when it is a shape with a stroke.
+        let element = (ctx.style.stroke != PaintRef::None)
+            .then(|| self.geometry(node, &ctx.style, ctx.viewport, at))
+            .flatten();
+        if let Some(element) = &element {
+            let same = |(geometry, _, moved, _): &(Geometry, _, Option<_>, _)| {
+                moved.is_none() && geometry == element
+            };
+            match shapes.as_slice() {
+                [shape @ (.., true)] if same(shape) => {
+                    return Some(Masking::Stroke(StrokeAlign::Inside));
+                }
+                // Everything around the shape shows, and the shape does not.
+                [(.., true), shape @ (.., false)]
+                    if same(shape) && ctx.style.fill == PaintRef::None =>
+                {
+                    return Some(Masking::Stroke(StrokeAlign::Outside));
+                }
+                _ => {}
+            }
+        }
+        if shapes.iter().any(|(.., shows)| !shows) {
+            return None;
+        }
+        let shapes: Vec<_> = shapes
+            .into_iter()
+            .map(|(geometry, fill_rule, moved, _)| ClipShape {
+                geometry,
+                transform: moved.map_or(ctx.transform, |m| ctx.transform.then_inner(&m)),
+                fill_rule,
+            })
+            .collect();
+        let whole = self.covers_canvas(&shapes);
+        Some(Masking::Clip((!whole).then_some(Clip { shapes })))
+    }
+
+    /// Whether clipping to these would change nothing on the page.
+    fn covers_canvas(&self, shapes: &[ClipShape]) -> bool {
+        let [
             ClipShape {
                 geometry: Geometry::Rect { rect, rx, ry },
                 transform: t,
                 ..
             },
-        ] = shapes.as_slice()
-            && t.b == 0.0
+        ] = shapes
+        else {
+            return false;
+        };
+        let r = rect.transformed(t);
+        let c = self.canvas;
+        t.b == 0.0
             && t.c == 0.0
             && *rx == 0.0
             && *ry == 0.0
-        {
-            let r = rect.transformed(t);
-            let c = self.canvas;
-            if r.x <= 0.5
-                && r.y <= 0.5
-                && r.x + r.width >= c.width - 0.5
-                && r.y + r.height >= c.height - 0.5
-            {
-                return None;
-            }
-        }
-        // An empty clipping path hides everything, but one we could not read
-        // must not.
-        (!shapes.is_empty() || !unsupported).then_some(Clip { shapes })
+            && r.x <= 0.5
+            && r.y <= 0.5
+            && r.x + r.width >= c.width - 0.5
+            && r.y + r.height >= c.height - 0.5
     }
 
     /// Local bounding box of an element, for `objectBoundingBox` units.
