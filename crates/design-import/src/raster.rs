@@ -235,6 +235,7 @@ pub(crate) fn import(
         bounds: Some(Rect::new(0.0, 0.0, width, height)),
         mask: None,
         soft_mask: None,
+        blur: 0.0,
         clip: None,
         preview: None,
         style: None,

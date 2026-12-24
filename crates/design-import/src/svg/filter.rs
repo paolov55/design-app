@@ -11,7 +11,9 @@ use crate::types::{BlendMode, Color, Effect, LayerStyle, Shadow, Transform};
 #[derive(Default)]
 pub(super) struct Reading {
     shadows: Vec<Found>,
-    /// Whether the shadows are all the filter does.
+    /// A blur of the drawing itself, as a standard deviation.
+    blur: f64,
+    /// Whether the shadows and the blur are all the filter does.
     pub complete: bool,
 }
 
@@ -42,6 +44,15 @@ impl Reading {
                 self.complete = false;
             }
         }
+    }
+
+    /// The blur of the element itself, in document pixels. Only a filter that
+    /// does nothing else has one that can be kept.
+    pub fn blur(&self, t: &Transform) -> f64 {
+        if !self.shadows.is_empty() {
+            return 0.0;
+        }
+        self.blur.max(0.0) * (t.a * t.d - t.b * t.c).abs().sqrt()
     }
 
     /// The effects, with lengths in document pixels. `t` takes the element's
@@ -113,6 +124,7 @@ fn attr(node: Node<'_, '_>, name: &str, default: f64) -> f64 {
 pub(super) fn element(filter: Node<'_, '_>, sheet: &StyleSheet<'_>) -> Reading {
     let mut reading = Reading {
         shadows: Vec::new(),
+        blur: 0.0,
         complete: true,
     };
     if filter.attribute("primitiveUnits") == Some("objectBoundingBox") {
@@ -161,8 +173,14 @@ pub(super) fn element(filter: Node<'_, '_>, sheet: &StyleSheet<'_>) -> Reading {
             "feGaussianBlur" => {
                 let input = node.attribute("in");
                 // A blur of the drawing itself is not a shadow.
-                if input == Some("SourceGraphic") || (input.is_none() && !found.started) {
-                    reading.complete = false;
+                // Exporters name the drawing on a cleared background "shape".
+                if matches!(input, Some("SourceGraphic" | "shape"))
+                    || (input.is_none() && !found.started)
+                {
+                    if reading.blur > 0.0 {
+                        reading.complete = false;
+                    }
+                    reading.blur = attr(node, "stdDeviation", 0.0);
                 } else {
                     found.sigma = attr(node, "stdDeviation", 0.0);
                     found.started = true;
@@ -200,6 +218,8 @@ pub(super) fn element(filter: Node<'_, '_>, sheet: &StyleSheet<'_>) -> Reading {
         }
     }
     reading.finish(found);
+    // Only one of the two can be kept.
+    reading.complete &= reading.blur <= 0.0 || reading.shadows.is_empty();
     reading
 }
 
@@ -207,9 +227,20 @@ pub(super) fn element(filter: Node<'_, '_>, sheet: &StyleSheet<'_>) -> Reading {
 pub(super) fn css(value: &str) -> Reading {
     let mut reading = Reading {
         shadows: Vec::new(),
+        blur: 0.0,
         complete: true,
     };
     let mut rest = value.trim();
+    if let Some(inside) = rest.strip_prefix("blur(") {
+        // The style sheet reader can drop the final parenthesis.
+        let inside = inside.strip_suffix(')').unwrap_or(inside).trim();
+        let length = inside.strip_suffix("px").unwrap_or(inside);
+        match length.parse::<f64>() {
+            Ok(v) if v.is_finite() => reading.blur = v,
+            _ => reading.complete = false,
+        }
+        return reading;
+    }
     while let Some(after) = rest.strip_prefix("drop-shadow(") {
         // The color may have parentheses of its own.
         let mut depth = 0;

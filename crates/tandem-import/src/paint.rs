@@ -1,8 +1,8 @@
 //! Draws imported layers, for the parts the app cannot keep as editable layers.
 
 use design_import as di;
-use tandem_core::raster_tools::Image;
 use tandem_core::raster_tools::blend::composite;
+use tandem_core::raster_tools::{Filter, Image};
 use tandem_core::textpath::coloured_on_path;
 use tandem_core::vector_tools::kurbo::Affine;
 use tandem_core::{Props, TextEngine};
@@ -279,13 +279,17 @@ impl Painter<'_> {
 
     /// One layer with its mask and clip, but not its opacity or blend mode.
     pub fn content(&mut self, layer: &di::Layer, target: &mut sk::Pixmap, view: View) {
-        if layer.mask.is_none() && layer.clip.is_none() {
+        if layer.mask.is_none() && layer.clip.is_none() && layer.blur <= 0.0 {
             return self.pixels(layer, target, view);
         }
         let Some(mut out) = sk::Pixmap::new(target.width(), target.height()) else {
             return;
         };
         self.pixels(layer, &mut out, view);
+        // The blur comes before the mask and clip, which stay sharp.
+        if layer.blur > 0.0 {
+            blur(&mut out, layer.blur * view.scale);
+        }
         if let Some(mask) = layer.mask.as_ref().filter(|m| m.enabled) {
             let width = out.width() as usize;
             for (i, p) in out.pixels_mut().iter_mut().enumerate() {
@@ -508,6 +512,18 @@ impl Painter<'_> {
             }
             out.fill_path(outline, &fill, sk::FillRule::Winding, at, None);
         }
+    }
+}
+
+/// A Gaussian blur, the one a picture's blur filter draws.
+fn blur(pixmap: &mut sk::Pixmap, sigma: f64) {
+    let (w, h) = (pixmap.width(), pixmap.height());
+    if let Some(image) = Image::from_premultiplied(w, h, pixmap.data().to_vec()) {
+        let soft = Filter::GaussianBlur {
+            radius: sigma as f32,
+        }
+        .apply(&image, 1.0);
+        pixmap.data_mut().copy_from_slice(&soft.to_premultiplied());
     }
 }
 
