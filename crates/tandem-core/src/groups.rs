@@ -458,8 +458,33 @@ mod tests {
             },
         )[0];
         assert_eq!(doc.group_path(one), vec![group]);
-        // It joins its group without moving the group up the stack.
-        assert_eq!(&order(&doc)[..3], &[l[0], l[1], one]);
+        // It joins its group, right above the layer it copies.
+        assert_eq!(&order(&doc)[..3], &[l[0], one, l[1]]);
+    }
+
+    #[test]
+    fn a_copy_lands_above_its_original_and_what_is_clipped_to_it() {
+        let (mut doc, l) = doc(4);
+        let copy = |doc: &mut Document, ids: &[LayerId]| {
+            run(
+                doc,
+                Command::Duplicate {
+                    ids: ids.to_vec(),
+                    offset: 24.0,
+                },
+            )
+        };
+        let one = copy(&mut doc, &[l[0]])[0];
+        assert_eq!(order(&doc), vec![l[0], one, l[1], l[2], l[3]]);
+        // Two copies stay in their order, above the upper original.
+        let two = copy(&mut doc, &[l[2], l[1]]);
+        assert_eq!(
+            order(&doc),
+            vec![l[0], one, l[1], l[2], two[0], two[1], l[3]]
+        );
+        doc.layer_mut(l[1]).unwrap().clipped = true;
+        let base = copy(&mut doc, &[one])[0];
+        assert_eq!(&order(&doc)[..4], &[l[0], one, l[1], base]);
     }
 
     #[test]
