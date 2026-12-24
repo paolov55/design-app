@@ -7,8 +7,8 @@ use tandem_core::raster_tools::effects::{Glow, Shadow};
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::{
-    ArrowKind, Cap, Color, FillStyle, Gradient, GradientKind, Join, LineStyle, PathOp, Props,
-    StrokeAlign,
+    ArrowKind, Cap, Color, FillStyle, Gradient, GradientKind, Join, LineProfile, LineStyle, PathOp,
+    Props, StrokeAlign,
 };
 use tandem_core::{
     Blend, Command, LayerKind, Pattern, Prop, Rect as DocRect, Rgba, Scope, TextAlign, Value,
@@ -191,6 +191,18 @@ fn line_section(ui: &mut egui::Ui, line: &mut LineStyle, scale: f32, open: bool,
             }
         });
     });
+    choice(
+        ui,
+        "profile",
+        &mut line.profile,
+        &[
+            (LineProfile::Uniform, "Even width"),
+            (LineProfile::TaperStart, "Taper start"),
+            (LineProfile::TaperEnd, "Taper end"),
+            (LineProfile::TaperBoth, "Taper both ends"),
+            (LineProfile::Pinch, "Thin middle"),
+        ],
+    );
     if open {
         let arrows = [
             (None, "No arrow"),
