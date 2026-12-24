@@ -485,6 +485,10 @@ impl Document {
         props.corner_radius /= scale;
         props.line.dash /= scale;
         props.line.gap /= scale;
+        for extra in &mut props.appearance {
+            extra.width /= scale;
+            extra.offset = extra.offset.map(|v| v / scale);
+        }
         let mut placements = BTreeMap::new();
         placements.insert(
             home,

@@ -423,6 +423,46 @@ macro_rules! properties {
     };
 }
 
+/// What an extra paint covers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum PaintKind {
+    /// A line round the shape or the letters.
+    #[default]
+    Line,
+    /// The inside of the shape or the letters.
+    Fill,
+}
+
+/// One more fill or line on a layer, as in Illustrator's Appearance panel.
+/// Lengths are design units.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(default)]
+pub struct ExtraPaint {
+    pub kind: PaintKind,
+    pub color: Rgba,
+    /// Width of a line. On text it is the width that shows outside the letters.
+    pub width: f32,
+    /// How far right and down of the layer it is drawn.
+    pub offset: [f32; 2],
+    /// Under the layer's own fill and line rather than over them.
+    pub behind: bool,
+}
+
+impl Default for ExtraPaint {
+    fn default() -> Self {
+        ExtraPaint {
+            kind: PaintKind::Line,
+            color: [0, 0, 0, 255],
+            width: 8.0,
+            offset: [0.0, 0.0],
+            behind: true,
+        }
+    }
+}
+
 // Lengths (stroke width, corner radius, font size) are design units. A format
 // multiplies them by its placement scale to get pixels. Tracking, the space
 // added between letters, is in thousandths of the font size.
@@ -476,6 +516,10 @@ properties! {
     /// or `{"type": "outer_glow", "color": [255, 255, 255], "size": 24}`.
     #[cfg_attr(feature = "schema", schemars(with = "serde_json::Value"))]
     Effects => effects: Vec<Effect>,
+    /// More fills and lines than the layer's own, drawn in the order listed,
+    /// such as a second outline around a headline:
+    /// `[{"kind": "line", "color": [255, 255, 255, 255], "width": 24}]`.
+    Appearance => appearance: Vec<ExtraPaint>,
 }
 
 impl Props {
@@ -522,6 +566,7 @@ impl Default for Props {
             focus: [0.5, 0.5],
             mask: None,
             effects: Vec::new(),
+            appearance: Vec::new(),
             line: LineStyle::default(),
             fill_style: FillStyle::Solid,
             runs: Vec::new(),

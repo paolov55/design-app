@@ -3,6 +3,7 @@
 pub mod adapt;
 pub mod adjustment;
 pub mod align;
+pub mod appearance;
 pub mod asset;
 pub mod clipping;
 pub mod command;
@@ -42,7 +43,7 @@ pub use props::{
     ArrowKind, Blend, Cap, Color, FillStyle, Gradient, GradientKind, Join, LineStyle, OnPath,
     PatternFill, Prop, Props, Rgba, Stop, StrokeAlign, TextAlign, Value, WarpStyle,
 };
-pub use props::{LineProfile, WIDTH_POINTS, Widths};
+pub use props::{ExtraPaint, LineProfile, PaintKind, WIDTH_POINTS, Widths};
 pub use raster_tools;
 pub use repeat::Pattern;
 pub use runs::{CharStyle, StyleRun};
