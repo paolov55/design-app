@@ -1,5 +1,7 @@
-//! What one request changed: every format before and after, and one undo for the
-//! whole of it, however many steps the assistant took.
+//! What the assistant changed: every format before and after, and one undo for
+//! the whole of it, however many steps it took. For the prompt box that is one
+//! request. A connected assistant has no requests the app can see, so it is
+//! everything since the person last changed the design.
 
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions, vec2};
 use tandem_core::render::render_format;
@@ -48,6 +50,18 @@ pub struct Review {
     revision: u64,
 }
 
+impl Baseline {
+    /// Whether the person has not changed the design since it was taken.
+    pub fn holds(&self, editor: &Editor, history: &mut AiHistory) -> bool {
+        history.position(editor).1 == self.resets
+    }
+
+    /// Whether the assistant has made changes on top of it.
+    pub fn changed(&self, editor: &Editor, history: &mut AiHistory) -> bool {
+        self.holds(editor, history) && history.position(editor).0 > self.steps
+    }
+}
+
 fn picture(doc: &Document, format: FormatId, text: &mut TextEngine) -> Option<ColorImage> {
     let size = doc.format(format)?;
     let factor = (SIDE / size.width.max(size.height).max(1) as f32).min(1.0);
@@ -59,11 +73,11 @@ fn picture(doc: &Document, format: FormatId, text: &mut TextEngine) -> Option<Co
 impl Review {
     /// `None` if the request changed nothing, or the person worked on the design
     /// meanwhile, so that there is no longer one thing to take back.
-    pub fn new(editor: &mut Editor, history: &mut AiHistory, from: Baseline) -> Option<Self> {
-        let (steps, resets) = history.position(editor);
-        if resets != from.resets || steps <= from.steps {
+    pub fn new(editor: &mut Editor, history: &mut AiHistory, from: &Baseline) -> Option<Self> {
+        if !from.changed(editor, history) {
             return None;
         }
+        let (steps, _) = history.position(editor);
         let formats: Vec<_> = editor
             .doc
             .formats

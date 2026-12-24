@@ -66,6 +66,11 @@ pub struct Ai {
     /// What the last request changed.
     review: Option<Review>,
     undo_review: bool,
+    /// The design before a connected assistant's changes, while connections are
+    /// allowed and no prompt is running.
+    before_connected: Option<Baseline>,
+    /// `review` shows those changes, not a prompt's.
+    review_connected: bool,
 }
 
 impl Ai {
@@ -96,6 +101,8 @@ impl Ai {
             baseline: None,
             review: None,
             undo_review: false,
+            before_connected: None,
+            review_connected: false,
         }
     }
 
@@ -116,6 +123,7 @@ impl Ai {
             self.baseline = None;
             self.review = None;
             self.undo_review = false;
+            self.before_connected = None;
             self.design_brand = editor.doc.brand.clone();
             self.pick_brand = None;
             self.delete_asked = false;
@@ -146,6 +154,16 @@ impl Ai {
             {
                 review.undo(editor, &mut self.history);
             }
+            // A prompt's changes have their own preview, so are not counted here.
+            if !service.connections_allowed() || service.is_busy() {
+                self.before_connected = None;
+            } else if !self
+                .before_connected
+                .as_ref()
+                .is_some_and(|b| b.holds(editor, &mut self.history))
+            {
+                self.before_connected = Some(Baseline::take(editor, &mut self.history));
+            }
             let brand_notes = self.brands.for_ai(editor.doc.brand.as_deref());
             service.pump(&mut EditorHost {
                 editor,
@@ -172,13 +190,24 @@ impl Ai {
                     self.review = self
                         .baseline
                         .take()
-                        .and_then(|from| Review::new(editor, &mut self.history, from));
+                        .and_then(|from| Review::new(editor, &mut self.history, &from));
+                    self.review_connected = false;
+                    self.before_connected = None;
                 }
             }
         }
         // Changed since, by the person or a connected assistant: no longer offered.
         if self.review.as_ref().is_some_and(|r| !r.is_current(editor)) {
             self.review = None;
+        }
+        // Drawn only while there is a window to show it in.
+        if self.open
+            && !busy
+            && self.review.is_none()
+            && let Some(from) = &self.before_connected
+        {
+            self.review = Review::new(editor, &mut self.history, from);
+            self.review_connected = self.review.is_some();
         }
     }
 
