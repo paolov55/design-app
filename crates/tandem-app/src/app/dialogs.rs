@@ -58,12 +58,12 @@ impl TandemApp {
                 ui.text_edit_singleline(&mut custom.name);
                 ui.horizontal(|ui| {
                     ui.add(
-                        egui::DragValue::new(&mut custom.width)
+                        crate::sums::drag(&mut custom.width)
                             .range(16..=8192)
                             .prefix("W  "),
                     );
                     ui.add(
-                        egui::DragValue::new(&mut custom.height)
+                        crate::sums::drag(&mut custom.height)
                             .range(16..=8192)
                             .prefix("H  "),
                     );

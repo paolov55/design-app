@@ -46,7 +46,7 @@ fn field(
 ) -> bool {
     let response = ui.add_sized(
         vec2((ui.available_width()).min(120.0), 26.0),
-        egui::DragValue::new(value)
+        crate::sums::drag(value)
             .range(range)
             .speed(1.0)
             .max_decimals(1)
@@ -684,7 +684,7 @@ fn layer_inspector(
     if editor.blend_ends().is_some() {
         ui.horizontal(|ui| {
             ui.add(
-                egui::DragValue::new(&mut editor.blend_steps)
+                crate::sums::drag(&mut editor.blend_steps)
                     .range(1..=tandem_core::cut::MAX_BLEND_STEPS)
                     .speed(0.2)
                     .prefix("Steps  "),
@@ -874,7 +874,7 @@ fn layer_inspector(
         heading(ui, "Path");
         ui.horizontal(|ui| {
             ui.add(
-                egui::DragValue::new(&mut editor.offset)
+                crate::sums::drag(&mut editor.offset)
                     .range(1.0..=500.0)
                     .prefix("Offset  "),
             );
@@ -898,7 +898,7 @@ fn layer_inspector(
         });
         ui.horizontal(|ui| {
             ui.add(
-                egui::DragValue::new(&mut editor.round)
+                crate::sums::drag(&mut editor.round)
                     .range(1.0..=500.0)
                     .prefix("Radius  "),
             );
@@ -953,7 +953,7 @@ fn layer_inspector(
         ui.horizontal(|ui| {
             choice(ui, "warp", &mut shape, &WARPS);
             ui.add(
-                egui::DragValue::new(&mut percent)
+                crate::sums::drag(&mut percent)
                     .range(-100.0..=100.0)
                     .prefix("Bend  ")
                     .suffix("%"),
@@ -1019,7 +1019,7 @@ fn layer_inspector(
         }
         ui.horizontal(|ui| {
             ui.add(
-                egui::DragValue::new(&mut editor.trace_colors)
+                crate::sums::drag(&mut editor.trace_colors)
                     .range(2..=tandem_core::trace::MAX_COLORS)
                     .speed(0.1)
                     .prefix("Colours  "),
@@ -1043,7 +1043,7 @@ fn repeat_section(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Acti
     ui.separator();
     heading(ui, "Repeat");
     let number = |value, prefix| {
-        egui::DragValue::new(value)
+        crate::sums::drag(value)
             .range(1..=20)
             .speed(0.1)
             .prefix(prefix)
@@ -1055,7 +1055,7 @@ fn repeat_section(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Acti
     });
     ui.horizontal(|ui| {
         ui.add(
-            egui::DragValue::new(gap)
+            crate::sums::drag(gap)
                 .range(-200.0..=1000.0)
                 .prefix("Gap  "),
         );
@@ -1070,13 +1070,13 @@ fn repeat_section(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Acti
     let (count, radius) = &mut editor.repeat_radial;
     ui.horizontal(|ui| {
         ui.add(
-            egui::DragValue::new(count)
+            crate::sums::drag(count)
                 .range(2..=72)
                 .speed(0.1)
                 .prefix("Copies  "),
         );
         ui.add(
-            egui::DragValue::new(radius)
+            crate::sums::drag(radius)
                 .range(1.0..=4000.0)
                 .prefix("Radius  "),
         );
@@ -1129,7 +1129,7 @@ fn text_section(
         set_size = field(a, "Size", &mut size, 1.0..=2000.0, over(Prop::FontSize), "");
         let response = b.add_sized(
             vec2(b.available_width().min(120.0), 26.0),
-            egui::DragValue::new(&mut leading)
+            crate::sums::drag(&mut leading)
                 .range(0.5..=4.0)
                 .speed(0.01)
                 .max_decimals(2)

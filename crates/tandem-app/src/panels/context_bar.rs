@@ -204,7 +204,7 @@ fn area_settings(ui: &mut egui::Ui, editor: &mut Editor) {
     }
     if editor.area_shape == AreaShape::Wand {
         ui.add(
-            egui::DragValue::new(&mut editor.tolerance)
+            crate::sums::drag(&mut editor.tolerance)
                 .range(0..=255)
                 .prefix("Tolerance  "),
         );
@@ -283,7 +283,7 @@ fn shape_settings(ui: &mut egui::Ui, editor: &mut Editor) {
     let shape = &mut editor.shape;
     let count = |ui: &mut egui::Ui, label: &str, value: &mut u32| {
         ui.add(
-            egui::DragValue::new(value)
+            crate::sums::drag(value)
                 .range(3..=60)
                 .speed(0.1)
                 .prefix(format!("{label}  ")),
@@ -313,7 +313,7 @@ fn number(
     suffix: &str,
 ) -> bool {
     ui.add(
-        egui::DragValue::new(value)
+        crate::sums::drag(value)
             .range(range)
             .speed(speed)
             .max_decimals(1)

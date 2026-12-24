@@ -46,6 +46,7 @@ const SECTIONS: &[Section] = &[
             ("Alt+drag", "Drag a copy"),
             ("Ctrl+A, Ctrl+Shift+A", "Select all, deselect"),
             ("Arrows, Shift+arrows", "Move 1 px, 10 px"),
+            ("A sum in a number field", "1080/2, 90+15*3"),
             ("1 to 9, 0", "Opacity 10% to 100%"),
             ("X or Shift+X", "Swap fill and line colours"),
             ("Ctrl+L, Ctrl+M", "Levels, curves"),
