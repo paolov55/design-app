@@ -79,6 +79,9 @@ fn belong_together(design: &Design, i: usize, j: usize) -> bool {
     {
         return true;
     }
+    if tiled(design, i, j) {
+        return true;
+    }
     let beside = |rule: usize, rr: Rect, other: &Element, ro: Rect| {
         let gap = (ro.x - rr.right()).max(rr.x - ro.right());
         let level = rr.bottom().min(ro.bottom()) - rr.y.max(ro.y);
@@ -88,6 +91,29 @@ fn belong_together(design: &Design, i: usize, j: usize) -> bool {
             && level > 0.5 * rr.h.min(ro.h)
     };
     beside(i, ra, b, rb) || beside(j, rb, a, ra)
+}
+
+/// A picture whose frame may be cropped to another shape.
+pub(crate) fn is_cropped_picture(e: &Element) -> bool {
+    matches!(&e.kind, ElementKind::Image(i) if i.fit == ImageFit::Cover) && e.rotation == 0.0
+}
+
+/// Two pictures laid edge to edge or with a thin gutter, lined up: tiles of one
+/// collage.
+fn tiled(design: &Design, i: usize, j: usize) -> bool {
+    let (a, b) = (&design.elements[i], &design.elements[j]);
+    if !is_cropped_picture(a) || !is_cropped_picture(b) {
+        return false;
+    }
+    let (p, q) = (a.rect, b.rect);
+    let short = design.format.width.min(design.format.height);
+    let (gutter, tol) = (0.04 * short, 0.01 * short);
+    let across = (q.x - p.right()).max(p.x - q.right());
+    let down = (q.y - p.bottom()).max(p.y - q.bottom());
+    let same = |x: f32, y: f32| (x - y).abs() <= tol;
+    let side_by_side = across >= -tol && across <= gutter && same(p.y, q.y) && same(p.h, q.h);
+    let stacked = down >= -tol && down <= gutter && same(p.x, q.x) && same(p.w, q.w);
+    side_by_side || stacked
 }
 
 /// A little shape right next to another shape is part of the same drawing

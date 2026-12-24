@@ -14,7 +14,18 @@ pub const FORMATS: [(&str, u32, u32); 4] = [
     ("Link", 1200, 628),
 ];
 
-pub const NAMES: [&str; 5] = ["sale", "event", "carousel", "quote", "checklist"];
+pub const NAMES: [&str; 10] = [
+    "sale",
+    "event",
+    "carousel",
+    "quote",
+    "checklist",
+    "testimonial",
+    "prices",
+    "collage",
+    "portuguese",
+    "numbers",
+];
 
 const W: f32 = 1080.0;
 const H: f32 = 1350.0;
@@ -407,6 +418,281 @@ pub fn card(name: &str) -> Card {
             );
             c.picture("Logo", logo(), [432.0, 1200.0, 216.0, 60.0], 0.0);
         }
+        "testimonial" => {
+            c = Card::new([40, 84, 72, 255]);
+            c.shape("Card", Box, [70.0, 260.0, 940.0, 830.0], WHITE, 36.0);
+            c.picture("Face", portrait(), [440.0, 160.0, 200.0, 200.0], 100.0);
+            for i in 0..5 {
+                let x = 390.0 + 62.0 * i as f32;
+                c.shape(
+                    &format!("Star {i}"),
+                    Ellipse,
+                    [x, 420.0, 48.0, 48.0],
+                    GOLD,
+                    0.0,
+                );
+            }
+            c.text(
+                "Quote",
+                "I booked on Monday and had my new kitchen plan by Friday. \
+                 Nothing was left for me to chase.",
+                [140.0, 540.0, 800.0],
+                54.0,
+                INK,
+                Center,
+                false,
+            );
+            c.text(
+                "Name",
+                "Bruno Tavares",
+                [140.0, 900.0, 800.0],
+                40.0,
+                INK,
+                Center,
+                true,
+            );
+            c.text(
+                "Role",
+                "Customer since 2021",
+                [140.0, 960.0, 800.0],
+                30.0,
+                INK,
+                Center,
+                false,
+            );
+            c.picture("Logo", logo(), [432.0, 1180.0, 216.0, 60.0], 0.0);
+        }
+        "prices" => {
+            c = Card::new([34, 30, 28, 255]);
+            c.text(
+                "Title",
+                "Price list",
+                [90.0, 100.0, 900.0],
+                110.0,
+                WHITE,
+                Center,
+                true,
+            );
+            c.text(
+                "Kicker",
+                "Barbershop Norte",
+                [90.0, 250.0, 900.0],
+                34.0,
+                GOLD,
+                Center,
+                false,
+            );
+            let items = [
+                ("Haircut", "R$ 45"),
+                ("Beard trim", "R$ 30"),
+                ("Cut and beard", "R$ 65"),
+                ("Kids cut", "R$ 35"),
+                ("Hot towel shave", "R$ 40"),
+                ("Colour", "R$ 90"),
+            ];
+            for (i, (item, price)) in items.iter().enumerate() {
+                let y = 370.0 + 120.0 * i as f32;
+                c.text(
+                    &format!("Item {i}"),
+                    item,
+                    [90.0, y, 560.0],
+                    44.0,
+                    WHITE,
+                    Left,
+                    false,
+                );
+                c.text(
+                    &format!("Price {i}"),
+                    price,
+                    [770.0, y, 220.0],
+                    44.0,
+                    GOLD,
+                    Right,
+                    true,
+                );
+                c.shape(
+                    &format!("Rule {i}"),
+                    Box,
+                    [90.0, y + 80.0, 900.0, 2.0],
+                    GOLD,
+                    0.0,
+                );
+            }
+            c.shape("Button", Box, [290.0, 1150.0, 500.0, 100.0], GOLD, 50.0);
+            c.text(
+                "Button label",
+                "Book a time",
+                [290.0, 1174.0, 500.0],
+                38.0,
+                INK,
+                Center,
+                true,
+            );
+        }
+        "collage" => {
+            c = Card::new([250, 250, 250, 255]);
+            c.picture("Photo A", scene(640, 640), [60.0, 60.0, 470.0, 470.0], 16.0);
+            c.picture(
+                "Photo B",
+                scene(640, 800),
+                [550.0, 60.0, 470.0, 470.0],
+                16.0,
+            );
+            c.picture(
+                "Photo C",
+                scene(800, 640),
+                [60.0, 550.0, 470.0, 470.0],
+                16.0,
+            );
+            c.picture(
+                "Photo D",
+                scene(900, 600),
+                [550.0, 550.0, 470.0, 470.0],
+                16.0,
+            );
+            c.text(
+                "Title",
+                "Summer at the studio",
+                [60.0, 1070.0, 960.0],
+                70.0,
+                INK,
+                Left,
+                true,
+            );
+            c.text(
+                "Caption",
+                "Four days, two murals and far too much coffee.",
+                [60.0, 1170.0, 960.0],
+                34.0,
+                INK,
+                Left,
+                false,
+            );
+            c.text(
+                "Handle",
+                "@studio.nimbus",
+                [60.0, 1250.0, 500.0],
+                28.0,
+                RED,
+                Left,
+                true,
+            );
+        }
+        "portuguese" => {
+            c = Card::new([255, 248, 232, 255]);
+            c.shape("Tag", Box, [80.0, 90.0, 330.0, 70.0], RED, 35.0);
+            c.text(
+                "Tag label",
+                "INSCRIÇÕES",
+                [80.0, 106.0, 330.0],
+                32.0,
+                WHITE,
+                Center,
+                true,
+            );
+            c.text(
+                "Title",
+                "Programação de férias para crianças e adolescentes",
+                [80.0, 210.0, 920.0],
+                84.0,
+                INK,
+                Left,
+                true,
+            );
+            c.text(
+                "Body",
+                "Oficinas de ilustração, fotografia e animação durante três semanas de \
+                 janeiro, com turmas de até doze participantes e materiais incluídos na \
+                 inscrição. Não é preciso ter experiência: cada aluno sai com um projeto \
+                 próprio e uma pequena exposição no último sábado.",
+                [80.0, 580.0, 920.0],
+                38.0,
+                INK,
+                Left,
+                false,
+            );
+            c.shape("Divider", Box, [80.0, 1040.0, 920.0, 3.0], INK, 0.0);
+            c.text(
+                "When",
+                "De 6 a 24 de janeiro, às 14h",
+                [80.0, 1080.0, 920.0],
+                40.0,
+                INK,
+                Left,
+                true,
+            );
+            c.text(
+                "Where",
+                "Fundação Cultural São João, Praça da Sé, 100",
+                [80.0, 1145.0, 920.0],
+                32.0,
+                INK,
+                Left,
+                false,
+            );
+            c.text(
+                "Fine print",
+                "Vagas limitadas. Consulte condições no regulamento.",
+                [80.0, 1260.0, 920.0],
+                24.0,
+                INK,
+                Left,
+                false,
+            );
+        }
+        "numbers" => {
+            c = Card::new([22, 40, 80, 255]);
+            c.picture("Logo", logo(), [80.0, 70.0, 216.0, 60.0], 0.0);
+            c.text(
+                "Title",
+                "Our year in numbers",
+                [80.0, 250.0, 920.0],
+                96.0,
+                WHITE,
+                Left,
+                true,
+            );
+            let stats = [("128", "projects"), ("42", "new clients"), ("9", "awards")];
+            for (i, (value, label)) in stats.iter().enumerate() {
+                let x = 80.0 + 320.0 * i as f32;
+                c.text(
+                    &format!("Value {i}"),
+                    value,
+                    [x, 620.0, 280.0],
+                    120.0,
+                    GOLD,
+                    Center,
+                    true,
+                );
+                c.text(
+                    &format!("Label {i}"),
+                    label,
+                    [x, 770.0, 280.0],
+                    34.0,
+                    WHITE,
+                    Center,
+                    false,
+                );
+            }
+            c.text(
+                "Thanks",
+                "Thank you for building it with us.",
+                [80.0, 1000.0, 920.0],
+                40.0,
+                WHITE,
+                Left,
+                false,
+            );
+            c.text(
+                "Site",
+                "nimbus.studio",
+                [80.0, 1240.0, 920.0],
+                28.0,
+                GOLD,
+                Left,
+                false,
+            );
+        }
         _ => {
             c = Card::new([250, 247, 240, 255]);
             c.text(
@@ -568,6 +854,45 @@ pub fn problems(
             && ((r.w / r.h) / (was[i].w / was[i].h) - 1.0).abs() > 0.05
         {
             out.push(format!("squashed: {name} {:.0} by {:.0}", r.w, r.h));
+        }
+        // A row of a price list stays a row: what it is, then what it costs.
+        for (j, other) in layers.iter().enumerate() {
+            if words
+                && other.kind == LayerKind::Text
+                && l.props(feed).align == Left
+                && other.props(feed).align == Right
+                && level(was[i], was[j])
+                && level(was[j], was[i])
+                && was[i].right() < was[j].x
+                && !(level(r, now[j]) && r.right() < now[j].x + 1.0)
+            {
+                out.push(format!("row broke: {name} and {}", other.name));
+            }
+        }
+        // Pictures neither pile up nor lose their common size.
+        if l.kind == LayerKind::Image && !logo {
+            for (j, other) in layers.iter().enumerate().skip(i + 1) {
+                if other.kind != LayerKind::Image || other.name == "Logo" {
+                    continue;
+                }
+                if overlap(was[i], was[j]) <= 0.0 && share(r, now[j]) > 0.02 {
+                    out.push(format!("overlap: {name} and {}", other.name));
+                }
+                let gutter = |a: Rect, b: Rect| {
+                    (b.x - a.right())
+                        .max(a.x - b.right())
+                        .max(b.y - a.bottom())
+                        .max(a.y - b.bottom())
+                };
+                if gutter(was[i], was[j]) <= 0.02 * W && gutter(r, now[j]) > 0.035 * w.min(h) {
+                    out.push(format!("collage torn: {name} and {}", other.name));
+                }
+                let area = |a: Rect| a.w * a.h;
+                let alike = (area(was[i]) / area(was[j]) - 1.0).abs() < 0.05;
+                if alike && (area(r) / area(now[j]) - 1.0).abs() > 0.25 {
+                    out.push(format!("uneven: {name} and {}", other.name));
+                }
+            }
         }
         // Words that sat beside a picture or badge stay beside it.
         for (j, figure) in layers.iter().enumerate() {

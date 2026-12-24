@@ -15,6 +15,7 @@ use crate::theme;
 
 mod context_bar;
 mod context_menu;
+mod fonts;
 mod formats;
 mod image;
 mod inspector;
@@ -159,7 +160,7 @@ pub struct PanelState {
     thumbs: thumbs::Thumbs,
     /// Groups shown closed in the layers panel.
     pub(super) collapsed: std::collections::HashSet<GroupId>,
-    pub(super) font_filter: String,
+    fonts: fonts::Fonts,
     /// The colour being changed everywhere, while its picker is open.
     pub(super) recolour: Option<Recolour>,
 }

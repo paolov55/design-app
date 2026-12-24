@@ -121,7 +121,35 @@ impl TextEngine {
         };
         buffer.set_text(&props.text, &attrs, Shaping::Advanced, Some(align));
         buffer.shape_until_scroll(&mut self.fonts, false);
+        if let Some(weight) = self.nearest_weight(&buffer, &props.font_family, &attrs) {
+            let attrs = attrs.weight(weight);
+            buffer.set_text(&props.text, &attrs, Shaping::Advanced, Some(align));
+            buffer.shape_until_scroll(&mut self.fonts, false);
+        }
         buffer
+    }
+
+    /// The weight to ask for instead when `family` has no face of the weight
+    /// wanted, which would otherwise set the text in another font altogether.
+    /// Nothing if `buffer` already uses the family or it is not installed. An
+    /// italic that is missing needs no help: the font is slanted instead.
+    fn nearest_weight(&self, buffer: &Buffer, family: &str, wanted: &Attrs) -> Option<Weight> {
+        let db = self.fonts.db();
+        let of_family =
+            |face: &fontdb::FaceInfo| face.families.iter().any(|(name, _)| name == family);
+        let mut glyphs = buffer.layout_runs().flat_map(|run| run.glyphs);
+        if glyphs.any(|g| db.face(g.font_id).is_some_and(of_family)) {
+            return None;
+        }
+        db.faces()
+            .filter(|face| of_family(face))
+            .min_by_key(|face| {
+                (
+                    face.style != wanted.style,
+                    face.weight.0.abs_diff(wanted.weight.0),
+                )
+            })
+            .map(|face| face.weight)
     }
 
     /// Height of the wrapped text. `size` is the font size in pixels.
@@ -200,5 +228,43 @@ fn add_outline(path: &mut PathBuilder, commands: &[Command], x: f32, y: f32) {
 impl Default for TextEngine {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_font_without_bold_or_italic_stays_itself() {
+        let mut engine = TextEngine::bundled_only();
+        let mut shape = |family: &str, bold: bool, italic: bool| {
+            let props = Props {
+                text: "Winter Blend".into(),
+                font_family: family.into(),
+                bold,
+                italic,
+                ..Props::default()
+            };
+            engine
+                .path(&props, 100.0, 4000.0)
+                .expect("outlines")
+                .bounds()
+        };
+        // Anton has one weight and no italic, so it is only slanted.
+        assert_eq!(shape("Anton", true, false), shape("Anton", false, false));
+        assert_eq!(shape("Anton", true, true), shape("Anton", false, true));
+        assert_ne!(shape("Anton", false, true), shape("Anton", false, false));
+        // An italic but no bold italic.
+        assert_eq!(
+            shape("DM Serif Display", true, true),
+            shape("DM Serif Display", false, true)
+        );
+        assert_ne!(shape("Anton", false, false), shape("Poppins", false, false));
+        // A family that has them keeps using them.
+        assert_ne!(
+            shape("Poppins", true, false),
+            shape("Poppins", false, false)
+        );
     }
 }

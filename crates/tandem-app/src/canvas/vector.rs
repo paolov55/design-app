@@ -639,21 +639,21 @@ impl Canvas {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use egui::{Event, PointerButton};
     use tandem_core::{LayerKind, TextEngine};
 
     /// The canvas driven by synthetic input, without a window.
-    struct Window {
+    pub(in crate::canvas) struct Window {
         ctx: egui::Context,
-        canvas: Canvas,
-        editor: Editor,
+        pub(in crate::canvas) canvas: Canvas,
+        pub(in crate::canvas) editor: Editor,
         time: f64,
     }
 
     impl Window {
-        fn new(tool: Tool) -> Self {
+        pub(in crate::canvas) fn new(tool: Tool) -> Self {
             let ctx = egui::Context::default();
             crate::theme::apply(&ctx);
             let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
@@ -670,7 +670,7 @@ mod tests {
             window
         }
 
-        fn frame(&mut self, events: Vec<Event>) {
+        pub(in crate::canvas) fn frame(&mut self, events: Vec<Event>) {
             self.time += 0.05;
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0))),
@@ -701,7 +701,7 @@ mod tests {
             }
         }
 
-        fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+        pub(in crate::canvas) fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
             let (a, b) = (self.at(from.0, from.1), self.at(to.0, to.1));
             self.frame(vec![Event::PointerMoved(a)]);
             self.frame(vec![Self::button(a, true)]);

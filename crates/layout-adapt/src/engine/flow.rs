@@ -5,7 +5,7 @@ use crate::geom::Rect;
 use crate::model::*;
 use crate::output::{Arrangement, Warning};
 
-use super::classify::{cluster, is_band, is_rule};
+use super::classify::{cluster, is_band, is_cropped_picture, is_rule};
 use super::{Ctx, Slot};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -18,6 +18,8 @@ enum Kind {
     Ruled { text: usize },
     /// A strip across the canvas, with whatever sits on it.
     Band { strip: usize },
+    /// Pictures tiled into a collage. The collage's frame may change shape.
+    Collage,
     /// A small picture or badge with the words beside it. Scales as one.
     Captioned,
     /// Anything else. Scales uniformly.
@@ -149,6 +151,8 @@ fn make_block(ctx: &Ctx<'_>, members: Vec<usize>, joined: bool) -> Block {
         Kind::Band { strip }
     } else if ruled {
         Kind::Ruled { text: texts[0] }
+    } else if members.len() > 1 && members.iter().all(|&i| is_cropped_picture(ctx.el(i))) {
+        Kind::Collage
     } else {
         match single {
             Some(e) if e.rotation == 0.0 => match &e.kind {
@@ -365,6 +369,20 @@ fn measure(ctx: &Ctx<'_>, region: &Region<'_>, b: &Block, s: f32) -> Size {
                 font: None,
                 lines: None,
                 scale: s,
+                spacing: s,
+            }
+        }
+        Kind::Collage => {
+            let k = s.min(dst.w / r.w.max(1.0));
+            let (w, h) = (r.w * k, r.h * k);
+            Size {
+                w,
+                h,
+                h_min: 0.6 * h,
+                h_max: 1.2 * h,
+                font: None,
+                lines: None,
+                scale: k,
                 spacing: s,
             }
         }
@@ -828,7 +846,7 @@ fn place(
                 ));
             }
         }
-        Kind::Captioned | Kind::Fixed => {
+        Kind::Collage | Kind::Captioned | Kind::Fixed => {
             let kx = at.w / b.bounds.w.max(1.0);
             let ky = at.h / b.bounds.h.max(1.0);
             for &i in &b.members {
