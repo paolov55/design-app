@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use vector_tools::boolean::{self, BooleanOp};
 use vector_tools::edit::{AnchorRef, join, round_corners};
 pub use vector_tools::effects::Warp;
-use vector_tools::effects::{perspective, pucker_bloat, roughen, skew, twirl, warp, zig_zag};
+use vector_tools::effects::{
+    corners_hold, free_distort, perspective, pucker_bloat, roughen, skew, twirl, warp, zig_zag,
+};
 use vector_tools::offset::offset;
 use vector_tools::shapes::Shape;
 use vector_tools::simplify::{SimplifyOptions, add_midpoints, simplify, smooth};
@@ -141,6 +143,12 @@ pub enum PathOp {
         horizontal: f32,
         vertical: f32,
     },
+    /// Moves the four corners of the box around the shape each on its own:
+    /// top left, top right, bottom right, bottom left, each as `[right, down]`
+    /// shares of the box's width and height. The corners must stay convex.
+    FreeDistort {
+        corners: [[f32; 2]; 4],
+    },
     /// Rounds the sharp corners between straight sides.
     RoundCorners {
         radius: f32,
@@ -172,6 +180,9 @@ impl PathOp {
                 horizontal,
                 vertical,
             } => horizontal.abs() <= 0.9 && vertical.abs() <= 0.9,
+            PathOp::FreeDistort { corners } => {
+                corners.iter().flatten().all(|v| v.abs() <= 10.0) && corners_hold(wide(corners))
+            }
             PathOp::RoundCorners { radius } => radius.is_finite() && radius > 0.0,
             PathOp::Warp { bend, .. } => bend.is_finite() && bend != 0.0 && bend.abs() <= 1.0,
             PathOp::OutlineStroke | PathOp::Smooth | PathOp::AddPoints => true,
@@ -226,6 +237,7 @@ impl PathOp {
                 horizontal,
                 vertical,
             } => perspective(path, f64::from(horizontal), f64::from(vertical)),
+            PathOp::FreeDistort { corners } => free_distort(path, wide(corners)),
             PathOp::RoundCorners { radius } => {
                 let mut rounded = path.clone();
                 round_corners(&mut rounded, length(radius), None);
@@ -234,6 +246,10 @@ impl PathOp {
             PathOp::Warp { shape, bend } => warp(path, shape, f64::from(bend)),
         })
     }
+}
+
+fn wide(corners: [[f32; 2]; 4]) -> [[f64; 2]; 4] {
+    corners.map(|c| c.map(f64::from))
 }
 
 /// Joins the two closest ends of open subpaths until one open subpath is left,

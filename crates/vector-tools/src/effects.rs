@@ -158,6 +158,49 @@ pub fn perspective(path: &Path, horizontal: f64, vertical: f64) -> Path {
     })
 }
 
+/// The corners of a box moved by `shifts`, as shares of its width and height:
+/// top left, top right, bottom right, bottom left. None unless the four still
+/// make a convex shape the same way round, which the distortion needs.
+fn moved_corners(shifts: [[f64; 2]; 4]) -> Option<[Point; 4]> {
+    let square = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    let quad: [Point; 4] = std::array::from_fn(|i| {
+        Point::new(square[i][0] + shifts[i][0], square[i][1] + shifts[i][1])
+    });
+    let convex = (0..4).all(|i| {
+        let [a, b, c] = [0, 1, 2].map(|k| quad[(i + k) % 4]);
+        (b - a).cross(c - b) > 0.01
+    });
+    convex.then_some(quad)
+}
+
+/// Whether `free_distort` can take these corners.
+pub fn corners_hold(shifts: [[f64; 2]; 4]) -> bool {
+    moved_corners(shifts).is_some()
+}
+
+/// Illustrator's Free Distort: moves the corners of the box around a shape
+/// each on its own, and the shape with them, as a picture seen at an angle.
+/// Straight sides stay straight. See `corners_hold` for the shifts it takes;
+/// any others leave the shape as it is.
+pub fn free_distort(path: &Path, shifts: [[f64; 2]; 4]) -> Path {
+    let (Some(b), Some([p0, p1, p2, p3])) = (path.bounds(), moved_corners(shifts)) else {
+        return path.clone();
+    };
+    // The projective map from the unit square onto the four points (Heckbert).
+    let (d1, d2) = (p1 - p2, p3 - p2);
+    let s = (p0 - p1) + (p2 - p3);
+    let under = d1.cross(d2);
+    let (g, h) = (s.cross(d2) / under, d1.cross(s) / under);
+    let along = (p1 - p0) + p1.to_vec2() * g;
+    let down = (p3 - p0) + p3.to_vec2() * h;
+    let (w, ht) = (b.width().max(SAME), b.height().max(SAME));
+    distort(path, |p| {
+        let (u, v) = ((p.x - b.x0) / w, (p.y - b.y0) / ht);
+        let at = (p0.to_vec2() + along * u + down * v) / (g * u + h * v + 1.0);
+        Point::new(b.x0 + at.x * w, b.y0 + at.y * ht)
+    })
+}
+
 /// Twirl: rotates points more the closer they are to the centre.
 pub fn twirl(path: &Path, angle_deg: f64) -> Path {
     let Some(b) = path.bounds() else {
