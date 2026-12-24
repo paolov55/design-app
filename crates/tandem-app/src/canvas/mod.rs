@@ -221,6 +221,7 @@ impl Canvas {
 
     pub fn finish_text_editing(&mut self, editor: &mut Editor) {
         if self.editing.take().is_some() {
+            editor.text_range = None;
             editor.commit();
         }
     }
@@ -409,6 +410,7 @@ impl Canvas {
         self.set_cursor(ui, &response, editor);
         self.text_cursor(ui, editor);
         self.text_input(ui, editor);
+        self.share_text_range(editor);
 
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 0.0, theme::CANVAS);

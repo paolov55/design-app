@@ -200,6 +200,18 @@ impl Canvas {
         true
     }
 
+    /// Tells the editor which characters are selected, for the style controls.
+    pub(super) fn share_text_range(&self, editor: &mut Editor) {
+        editor.text_range = self.editing.as_ref().and_then(|editing| {
+            let layer = editor.doc.layer(editing.layer)?;
+            let text = layer.props(editing.format).text;
+            let selected = editing.typing.selected();
+            let start = text.get(..selected.start)?.chars().count();
+            let length = text.get(selected)?.chars().count();
+            (length > 0).then_some((editing.layer, start..start + length))
+        });
+    }
+
     /// Takes what was typed this frame.
     pub(super) fn text_input(&mut self, ui: &mut egui::Ui, editor: &mut Editor) {
         let Some(editing) = &mut self.editing else {
