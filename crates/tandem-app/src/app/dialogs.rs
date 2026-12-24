@@ -117,6 +117,7 @@ impl TandemApp {
                         ("H or Space, Z", "Pan, Zoom"),
                         ("Ctrl+Z, Ctrl+Shift+Z", "Undo, redo"),
                         ("Ctrl+C, X, V, D", "Copy, cut, paste, duplicate"),
+                        ("Ctrl+Shift+C", "Copy the format as a picture"),
                         ("Alt+drag", "Drag a copy"),
                         ("Arrows, Shift+arrows", "Move 1 px, 10 px"),
                         ("Ctrl+], Ctrl+[", "Forward, backward"),
