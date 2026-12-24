@@ -220,6 +220,9 @@ impl TandemApp {
                 self.editor.tool = tool;
             }
         }
+        if shift && pressed(Key::X) {
+            self.editor.swap_fill_and_line();
+        }
         if pressed(Key::N) {
             self.next_format(if shift { -1 } else { 1 });
         }
