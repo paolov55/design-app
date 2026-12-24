@@ -22,7 +22,7 @@ pub use color::ColorProfile;
 pub use error::ExportError;
 pub use image_export::{EncodedImage, ImageFormat, ImageSettings, encode_image};
 pub use pdf::{Pdf, PdfSettings, to_pdf};
-pub use psd::{LayeredImage, Psd, PsdLayer, PsdSettings, to_psd};
+pub use psd::{LayeredImage, Psd, PsdBlend, PsdLayer, PsdSettings, to_psd};
 pub use raster::{MAX_PIXELS, MAX_SIDE, Raster};
 pub use report::{Note, NoteKind, Severity};
 pub use svg::{Svg, SvgSettings, to_svg};
