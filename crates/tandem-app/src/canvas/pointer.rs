@@ -119,7 +119,12 @@ impl Canvas {
             Tool::Crop => self.begin_crop(editor, pos),
             Tool::Area => self.begin_area(editor, pos, modifiers),
             Tool::Brush | Tool::Eraser | Tool::Clone | Tool::Heal => {
-                self.begin_paint(editor, pos, modifiers)
+                // On shapes the eraser takes away parts of them, not pixels.
+                if editor.tool == Tool::Eraser && self.erases_shapes(editor, pos) {
+                    self.begin_vector(editor, pos, modifiers);
+                } else {
+                    self.begin_paint(editor, pos, modifiers);
+                }
             }
             Tool::Format => self.drag = Drag::NewFormat { start: pos },
             Tool::Rect | Tool::Ellipse | Tool::Text => {
