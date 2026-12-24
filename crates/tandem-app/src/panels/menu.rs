@@ -169,7 +169,7 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                 for (label, op) in [
                     ("Auto tone", ImageOp::AutoTone),
                     ("Auto contrast", ImageOp::AutoContrast),
-                    ("Black and white", ImageOp::BlackAndWhite),
+                    ("Black & White", ImageOp::BlackAndWhite),
                     ("Invert", ImageOp::Invert),
                     ("Remove all adjustments", ImageOp::ResetAdjustments),
                 ] {

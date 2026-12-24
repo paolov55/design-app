@@ -31,7 +31,7 @@ pub(super) fn image_section(
     ui.horizontal_wrapped(|ui| {
         let cropping = editor.tool == Tool::Crop;
         if ui
-            .selectable_label(cropping, "Crop")
+            .add(egui::Button::new("Crop").selected(cropping))
             .on_hover_text("Drag over the picture (C)")
             .clicked()
         {
@@ -107,14 +107,14 @@ pub(super) fn image_section(
     ui.horizontal(|ui| {
         for (label, tool, op) in [
             (
-                "Black and white",
+                "Black & White",
                 Op::Adjust(black_and_white()),
                 ImageOp::BlackAndWhite,
             ),
             ("Invert", Op::Adjust(Adjustment::Invert), ImageOp::Invert),
         ] {
             let on = panel_step(&props.edits, &tool).is_some();
-            if ui.selectable_label(on, label).clicked() {
+            if ui.add(egui::Button::new(label).selected(on)).clicked() {
                 actions.push(Action::Image(op));
             }
         }
