@@ -27,9 +27,12 @@ Each layer has shared content and style, and a placement in every format. \
 An edit with scope \"all\" (the default) reaches every format but keeps what was set for one format \
 alone; scope \"one\" changes only the format you name. Coordinates are pixels from the top left of \
 the named format. Send all the changes of one request in a single edit_design call, so the person \
-can undo them in one step. After editing, call render_design and check every format: text that \
-overflows or is cut off, overlaps, poor contrast, and in tall story formats anything in the top 14% \
-or bottom 20%, which the platform covers. Fix what you find with scope \"one\". \
+can undo them in one step. get_design lists under `problems` text that runs outside a format, \
+reaches what the platform covers, breaks a word or overlaps other text, and edit_design notes \
+the problems an edit caused. After editing, call render_design and check every format for what \
+that cannot see, such as poor contrast or text lost against a picture, and in tall story formats \
+other things in the top 14% or bottom 20%, which the platform covers. Fix what you find with \
+scope \"one\". \
 To centre layers or put them against an edge, do not work out coordinates: send \
 {\"op\": \"app\", \"format\": id, \"command\": {\"command\": \"align\", \"ids\": [..], \
 \"horizontal\": \"left\"|\"center\"|\"right\", \"vertical\": \"top\"|\"middle\"|\"bottom\"}}, which places \
