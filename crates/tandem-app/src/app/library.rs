@@ -1,17 +1,20 @@
-//! Logos and other elements saved to use in any design. Each one is a file on
-//! this computer, so that saving one never rewrites the others.
+//! Logos and other elements saved to use in any design, and the colours and
+//! text styles kept with them. Each element is a file on this computer, so that
+//! saving one never rewrites the others; colours and styles share one.
 //!
 //! An element saved from a design that has a brand belongs to that brand and is
 //! offered only to its designs, so one client's logo never turns up in another's.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use tandem_core::Clip;
+use tandem_core::{Clip, Swatch, TextStyle};
 
 const ENDING: &str = ".element.json";
+const KITS: &str = "colours-and-styles.json";
 const MAX_NAME_CHARS: usize = 60;
 
 #[derive(Serialize, Deserialize)]
@@ -32,12 +35,32 @@ pub struct Element {
 impl Element {
     /// Whether a design of `brand` is offered this element.
     pub fn suits(&self, brand: Option<&str>) -> bool {
-        match (&self.brand, brand) {
-            (None, _) => true,
-            (Some(own), Some(design)) => own.to_lowercase() == design.to_lowercase(),
-            (Some(_), None) => false,
-        }
+        offered(self.brand.as_deref(), brand)
     }
+}
+
+/// The colours and text styles kept for the designs of one brand, or for all.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Kit {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brand: Option<String>,
+    #[serde(default)]
+    pub swatches: Vec<Swatch>,
+    #[serde(default)]
+    pub text_styles: Vec<TextStyle>,
+}
+
+/// Whether what was saved for `own` is offered to a design of `brand`.
+fn offered(own: Option<&str>, design: Option<&str>) -> bool {
+    match (own, design) {
+        (None, _) => true,
+        (Some(own), Some(design)) => own.to_lowercase() == design.to_lowercase(),
+        (Some(_), None) => false,
+    }
+}
+
+fn same_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
 }
 
 #[derive(Default)]
@@ -45,6 +68,7 @@ pub struct Library {
     /// Missing if this system has no folder for the app's files.
     folder: Option<PathBuf>,
     elements: Vec<Element>,
+    kits: Vec<Kit>,
     /// Why the last read or write failed, in words for the person.
     pub problem: Option<String>,
 }
@@ -75,7 +99,128 @@ impl Library {
         &self.elements
     }
 
+    fn reload_kits(&mut self) -> bool {
+        let Some(folder) = &self.folder else {
+            return true;
+        };
+        let read = match fs::read(folder.join(KITS)) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(e.to_string()),
+        };
+        match read {
+            Ok(kits) => {
+                self.kits = kits;
+                true
+            }
+            Err(e) => {
+                self.problem = Some(format!(
+                    "Your kept colours and styles could not be read: {e}"
+                ));
+                false
+            }
+        }
+    }
+
+    /// What is kept that a design of `brand` is offered: its brand's first, then
+    /// what is for every design.
+    pub fn kit(&self, brand: Option<&str>) -> Kit {
+        let mut offer: Vec<&Kit> = (self.kits.iter())
+            .filter(|k| offered(k.brand.as_deref(), brand))
+            .collect();
+        offer.sort_by_key(|k| k.brand.is_none());
+        let mut all = Kit::default();
+        for kit in offer {
+            for s in &kit.swatches {
+                if !all.swatches.iter().any(|a| a.color == s.color) {
+                    all.swatches.push(s.clone());
+                }
+            }
+            for s in &kit.text_styles {
+                if !all.text_styles.iter().any(|a| same_name(&a.name, &s.name)) {
+                    all.text_styles.push(s.clone());
+                }
+            }
+        }
+        all
+    }
+
+    /// Changes the kits as they are on disk now, so that another open window's
+    /// are kept. A file that cannot be read is left as it is.
+    fn change_kits(&mut self, edit: impl FnOnce(&mut Vec<Kit>)) {
+        self.problem = None;
+        if !self.reload_kits() {
+            return;
+        }
+        edit(&mut self.kits);
+        let Some(folder) = &self.folder else {
+            self.problem = Some("This computer has no folder to keep them in.".into());
+            return;
+        };
+        let file = folder.join(KITS);
+        let write = || {
+            fs::create_dir_all(folder)?;
+            let new = file.with_extension("new");
+            fs::write(&new, serde_json::to_vec_pretty(&self.kits)?)?;
+            fs::rename(new, &file)
+        };
+        self.problem = write()
+            .err()
+            .map(|e: std::io::Error| format!("They could not be kept: {e}"));
+    }
+
+    /// Keeps a design's colours and styles for the other designs of its brand.
+    /// One with the name of a kept one takes its place.
+    pub fn keep(&mut self, brand: Option<&str>, swatches: &[Swatch], styles: &[TextStyle]) {
+        self.change_kits(|kits| {
+            let owns = |k: &Kit| match (&k.brand, brand) {
+                (None, None) => true,
+                (Some(a), Some(b)) => same_name(a, b),
+                _ => false,
+            };
+            let at = kits.iter().position(owns).unwrap_or_else(|| {
+                kits.push(Kit {
+                    brand: brand.map(str::to_owned),
+                    ..Kit::default()
+                });
+                kits.len() - 1
+            });
+            let kit = &mut kits[at];
+            for new in swatches {
+                kit.swatches
+                    .retain(|s| s.color != new.color && !same_name(&s.name, &new.name));
+                kit.swatches.push(new.clone());
+            }
+            for new in styles {
+                kit.text_styles.retain(|s| !same_name(&s.name, &new.name));
+                kit.text_styles.push(new.clone());
+            }
+        });
+    }
+
+    /// Stops keeping a colour, wherever a design of `brand` would find it.
+    pub fn forget_swatch(&mut self, brand: Option<&str>, swatch: &Swatch) {
+        self.change_kits(|kits| {
+            for kit in kits {
+                if offered(kit.brand.as_deref(), brand) {
+                    kit.swatches.retain(|s| s.color != swatch.color);
+                }
+            }
+        });
+    }
+
+    pub fn forget_style(&mut self, brand: Option<&str>, style: &TextStyle) {
+        self.change_kits(|kits| {
+            for kit in kits {
+                if offered(kit.brand.as_deref(), brand) {
+                    kit.text_styles.retain(|s| !same_name(&s.name, &style.name));
+                }
+            }
+        });
+    }
+
     pub fn reload(&mut self) {
+        self.reload_kits();
         self.elements.clear();
         let Some(folder) = &self.folder else {
             return;
@@ -244,6 +389,31 @@ mod tests {
 
         library.rename(&logo, "Mark");
         library.remove(&library.elements()[0].clone());
+
+        let green = Swatch {
+            id: 1,
+            name: "Green".into(),
+            color: [23, 60, 54, 255],
+        };
+        library.keep(Some("Acme"), std::slice::from_ref(&green), &[]);
+        let blue = Swatch {
+            name: "Blue".into(),
+            color: [0, 0, 255, 255],
+            ..green.clone()
+        };
+        library.keep(None, std::slice::from_ref(&blue), &[]);
+        let kept = Library::load(Some(folder.clone()));
+        assert_eq!(
+            kept.kit(Some("ACME")).swatches,
+            [green.clone(), blue.clone()]
+        );
+        assert_eq!(
+            kept.kit(Some("Borealis")).swatches,
+            std::slice::from_ref(&blue)
+        );
+        assert_eq!(kept.kit(None).swatches, std::slice::from_ref(&blue));
+        library.forget_swatch(Some("Acme"), &green);
+        assert_eq!(library.kit(Some("Acme")).swatches, [blue]);
         let names: Vec<_> = library.elements().iter().map(|e| e.name.clone()).collect();
         assert_eq!(names, ["Mark"]);
         let _ = fs::remove_dir_all(&folder);
