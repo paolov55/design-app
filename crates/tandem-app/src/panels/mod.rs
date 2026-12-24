@@ -160,6 +160,8 @@ pub struct PanelState {
     /// The layers row last clicked without Shift, where a range starts.
     pub(super) anchor: Option<LayerId>,
     thumbs: thumbs::Thumbs,
+    /// The layer shown alone by Alt+click on its eye, and what that hid.
+    solo: Option<(LayerId, Vec<LayerId>)>,
     /// Groups shown closed in the layers panel.
     pub(super) collapsed: std::collections::HashSet<GroupId>,
     fonts: fonts::Fonts,

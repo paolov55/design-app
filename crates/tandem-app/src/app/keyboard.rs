@@ -92,8 +92,16 @@ impl TandemApp {
                 Tool::Brush | Tool::Eraser | Tool::BlobBrush | Tool::Clone | Tool::Heal
             ) && !ctx.input(|i| i.modifiers.command || i.modifiers.alt)
             {
-                for (bracket, factor) in [(Key::OpenBracket, 0.8), (Key::CloseBracket, 1.25)] {
-                    if key(none, bracket) {
+                for (bracket, curly, factor, hardness) in [
+                    (Key::OpenBracket, Key::OpenCurlyBracket, 0.8, -0.25),
+                    (Key::CloseBracket, Key::CloseCurlyBracket, 1.25, 0.25),
+                ] {
+                    // Shift changes the hardness, as in Photoshop. Some
+                    // keyboards then report a curly bracket.
+                    if key(shift, bracket) || key(none, curly) {
+                        let brush = &mut self.editor.brush;
+                        brush.hardness = (brush.hardness + hardness).clamp(0.0, 1.0);
+                    } else if key(none, bracket) {
                         let size = &mut self.editor.brush.size;
                         *size = (*size * factor).round().clamp(1.0, 2000.0);
                     }
@@ -344,6 +352,9 @@ impl TandemApp {
             if pressed(k) {
                 self.editor.tool = tool;
             }
+        }
+        if !shift && pressed(Key::D) {
+            self.editor.default_colors();
         }
         // X in Photoshop, Shift+X in Illustrator.
         if pressed(Key::X) {
