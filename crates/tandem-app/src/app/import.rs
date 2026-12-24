@@ -140,7 +140,11 @@ impl TandemApp {
                 let at = at.map(|(_, x, y)| (x, y));
                 let placed = match self.editor.frame_for(at) {
                     Some(frame) => self.editor.fill_frame(frame, &picture.name, picture.png),
-                    None => self.editor.add_image(&picture.name, picture.png, at),
+                    None => {
+                        let size = Some(picture.size);
+                        self.editor
+                            .add_image_sized(&picture.name, picture.png, at, size)
+                    }
                 };
                 if let Err(error) = placed {
                     self.editor.say(format!("Could not place {file}: {error}"));
