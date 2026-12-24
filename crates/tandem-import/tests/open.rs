@@ -925,3 +925,16 @@ fn two_sizes_on_one_line_become_two_layers() {
         .collect();
     assert_eq!(words, ["R$", "99"]);
 }
+
+#[test]
+fn a_blend_mode_over_an_empty_canvas_keeps_showing() {
+    let source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+            <rect width="100" height="100" fill="#f00" style="mix-blend-mode:screen"/>
+        </svg>"##,
+    );
+    let doc = convert_document(&source, "x", &mut TextEngine::bundled_only())
+        .unwrap()
+        .document;
+    assert_eq!(doc.background[3], 0);
+}
