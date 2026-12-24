@@ -157,6 +157,44 @@ impl Canvas {
         editor.select_area(id, MaskShape::Brush { stroke }, combine);
     }
 
+    /// Whether the point `(x, y)` of a format is on what is selected of
+    /// picture `id`.
+    pub(super) fn on_selection(
+        &self,
+        editor: &mut Editor,
+        format: FormatId,
+        id: LayerId,
+        (x, y): (f32, f32),
+    ) -> bool {
+        if editor.area_of(id).is_none() {
+            return false;
+        }
+        let degrees = editor.rotation(id, format);
+        let Some(rect) = editor.rect(id, format) else {
+            return false;
+        };
+        let Some(layer) = editor.doc.layer(id).filter(|l| !l.locked) else {
+            return false;
+        };
+        let props = layer.props(format);
+        let (x, y) = turn((x, y), rect.center(), -degrees);
+        let (u, v) = ((x - rect.x) / rect.w, (y - rect.y) / rect.h);
+        if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
+            return false;
+        }
+        let (Some(mask), Some(asset)) = (
+            editor.area_of(id),
+            props.asset.and_then(|a| editor.doc.asset(a)),
+        ) else {
+            return false;
+        };
+        let size = (rect.w.min(600.0), rect.h.min(600.0));
+        photo::mask_view(asset, &props, mask, size.0, size.1).is_some_and(|(w, h, alpha)| {
+            let (col, row) = ((u * w as f32) as usize, (v * h as f32) as usize);
+            alpha.get(row * w as usize + col).is_some_and(|&a| a >= 128)
+        })
+    }
+
     /// The pixel of picture `id` under a screen position.
     pub(super) fn in_picture(
         &self,
