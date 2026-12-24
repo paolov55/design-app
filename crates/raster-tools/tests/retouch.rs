@@ -337,3 +337,26 @@ fn dodge_burn_and_sponge_change_only_what_the_stroke_covers() {
     });
     assert!(r > 160 && b < 60);
 }
+
+#[test]
+fn the_blur_and_sharpen_tools_work_on_detail_under_the_stroke() {
+    // A hard step from dark to light, halfway across.
+    let mut picture = Image::new(40, 30);
+    picture.for_each_pixel(|x, _, p| {
+        let v = if x < 20 { 80 } else { 180 };
+        p.copy_from_slice(&[v, v, v, 255]);
+    });
+    let stroke = || {
+        let mut stroke = Stroke::new(Brush::default(), [(20.0, 8.0)]);
+        stroke.brush.size = 12.0;
+        stroke.brush.hardness = 1.0;
+        stroke
+    };
+    let soft = Retouch::BlurBrush { stroke: stroke() }.apply(&picture, &picture, 1.0);
+    assert!(soft.pixel(19, 8)[0] > 80 && soft.pixel(20, 8)[0] < 180);
+    let crisp = Retouch::SharpenBrush { stroke: stroke() }.apply(&picture, &picture, 1.0);
+    assert!(crisp.pixel(19, 8)[0] < 80 && crisp.pixel(20, 8)[0] > 180);
+    for out in [soft, crisp] {
+        assert_eq!(out.pixel(19, 25), picture.pixel(19, 25));
+    }
+}
