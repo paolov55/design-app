@@ -1202,6 +1202,8 @@ fn keep_runs(layer: &mut Layer, format: FormatId, scope: Scope, value: &Value) {
         Value::Underline(_) => |s| s.underline = None,
         Value::Strikethrough(_) => |s| s.strikethrough = None,
         Value::Fill(_) => |s| s.fill = None,
+        // A new size for the layer keeps the words in proportion to it.
+        Value::FontFamily(_) => |s| s.font = None,
         Value::Text(new) => {
             match scope {
                 Scope::All => {

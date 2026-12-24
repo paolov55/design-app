@@ -54,6 +54,9 @@ pub(crate) struct ExportOptions {
     /// Write adjustment layers Photoshop can edit, where it has the same ones,
     /// instead of pictures of the result. Colors can differ a little.
     pub(super) psd_editable_adjustments: bool,
+    /// Write layer effects as layer styles Photoshop draws, instead of making
+    /// them part of the pixels.
+    pub(super) psd_editable_effects: bool,
     /// Also write pictures at half the size (PNG, JPG, WebP, PSD).
     pub(super) half_size: bool,
     pub(super) full_size: bool,
@@ -110,6 +113,7 @@ impl Default for ExportOptions {
             psd: false,
             psd_editable_text: false,
             psd_editable_adjustments: false,
+            psd_editable_effects: false,
             half_size: false,
             full_size: true,
             double_size: false,
@@ -206,6 +210,7 @@ impl ExportOptions {
                     color: self.color.clone(),
                     editable_text: self.psd_editable_text,
                     editable_adjustments: self.psd_editable_adjustments,
+                    editable_effects: self.psd_editable_effects,
                     ..PsdSettings::default()
                 }),
                 scales: scales.iter().map(|s| Scale::Factor(*s)).collect(),
@@ -345,10 +350,11 @@ pub(super) fn run_export(
         .iter()
         .map(|f| vector.then(|| builder.scene(&doc, f, &mut text)))
         .collect();
-    let editable_adjustments = request
-        .outputs
-        .iter()
-        .any(|o| matches!(&o.output, Output::Psd(psd) if psd.editable_adjustments));
+    let layers = request.outputs.iter().find_map(|o| match &o.output {
+        Output::Psd(psd) => Some(psd.clone()),
+        _ => None,
+    });
+    let layers = &layers.unwrap_or_default();
     let text = Mutex::new(text);
     let (doc, text) = (&doc, &text);
     let boards: Vec<Artboard<'_>> = doc
@@ -366,7 +372,7 @@ pub(super) fn run_export(
                 });
             let board = board.with_layers(move |size| {
                 let mut text = text.lock().unwrap_or_else(PoisonError::into_inner);
-                export_layers::layered(doc, format, &mut text, size.scale, editable_adjustments)
+                export_layers::layered(doc, format, &mut text, size.scale, layers)
             });
             match scene {
                 Some(scene) => board.with_scene(scene),
@@ -580,6 +586,11 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
                 "Photoshop computes some adjustments its own way, so colors can differ a little. \
                  Ones it doesn't have become pictures.",
             );
+            ui.checkbox(&mut o.psd_editable_effects, "Editable layer effects in PSD")
+                .on_hover_text(
+                    "Shadows, glows, strokes and overlays become Photoshop layer styles. It \
+                     draws them its own way, so they can look a little different.",
+                );
         }
         // A size limit is for pictures; a PSD keeps every layer as it is.
         if o.images() {

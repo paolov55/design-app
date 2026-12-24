@@ -10,7 +10,7 @@ use crate::props::{Props, Rgba};
 /// Names one font face. Only meaningful to the engine that returned it.
 pub type FontId = fontdb::ID;
 
-/// A stretch of one line that uses a single font, colour and lines.
+/// A stretch of one line that uses a single font, size, colour and lines.
 #[derive(Clone)]
 pub struct TextPiece {
     pub text: String,
@@ -97,7 +97,10 @@ impl TextEngine {
         let mut pieces = Vec::new();
         for run in buffer.layout_runs() {
             let alike = |a: &LayoutGlyph, b: &LayoutGlyph| {
-                a.font_id == b.font_id && a.color_opt == b.color_opt && marked(a) == marked(b)
+                a.font_id == b.font_id
+                    && a.font_size == b.font_size
+                    && a.color_opt == b.color_opt
+                    && marked(a) == marked(b)
             };
             for glyphs in run.glyphs.chunk_by(alike) {
                 // Right-to-left glyphs come in visual order, so take the extremes.

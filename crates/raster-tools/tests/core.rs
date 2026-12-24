@@ -334,7 +334,7 @@ fn sample_params(id: &str) -> serde_json::Value {
         "color_lookup" => serde_json::json!({"size": 2, "table": vec![[0.0; 3]; 8]}),
         "red_eye" => serde_json::json!({"center": {"x": 4, "y": 4}}),
         "spot_healing" | "smudge" | "erase" | "dodge" | "burn" | "sponge" | "blur_brush"
-        | "sharpen_brush" => {
+        | "sharpen_brush" | "liquify" => {
             serde_json::json!({"stroke": {}})
         }
         "clone_stamp" | "healing" => serde_json::json!({"stroke": {}, "offset": {"x": 1, "y": 0}}),

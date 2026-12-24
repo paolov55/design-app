@@ -1,7 +1,8 @@
 //! A format's layers as separate pictures, for PSD files.
 
 use design_export::{
-    LayeredImage, PsdAlign, PsdBlend, PsdLayer, PsdMask, PsdSpan, PsdText, Raster, psd_can_adjust,
+    LayeredImage, PsdAlign, PsdBlend, PsdLayer, PsdMask, PsdSettings, PsdSpan, PsdText, Raster,
+    psd_can_adjust, psd_can_style,
 };
 use tandem_core::raster_tools::{BlendMode, Effect, Op};
 use tandem_core::render::{Part, adjustment_reach, layer_rect, render_format, render_layer};
@@ -48,11 +49,12 @@ fn right_to_left(c: char) -> bool {
 }
 
 /// Whether a text layer is plain enough for Photoshop to draw it the same.
-fn plain(props: &Props) -> bool {
+/// `styled` says its effects go along as layer styles.
+fn plain(props: &Props, styled: bool) -> bool {
     props.fill_style == FillStyle::Solid
         && props.fill[3] == 255
         && (props.stroke_width <= 0.0 || props.stroke[3] == 0)
-        && props.effects.is_empty()
+        && (styled || props.effects.is_empty())
         && props.mask.is_none()
         && !props.is_on_path()
         && !props.is_warped()
@@ -70,16 +72,21 @@ fn editable_text(
     format: &Format,
     text: &mut TextEngine,
     scale: f32,
+    styled: bool,
 ) -> Option<PsdText> {
     let props = layer.props(format.id);
-    if layer.kind != LayerKind::Text || !plain(&props) {
+    if layer.kind != LayerKind::Text || !plain(&props, styled) {
         return None;
     }
     let placement = layer.placements.get(&format.id)?;
     let size = props.font_size * placement.scale;
     let pieces = text.pieces(&props, size, placement.rect.w);
     let first = pieces.first()?;
-    if pieces.iter().any(|p| p.fake_italic || p.outline.is_some()) {
+    // PSD text here has one size, so words of another size stay as pixels.
+    if pieces
+        .iter()
+        .any(|p| p.size != first.size || p.fake_italic || p.outline.is_some())
+    {
         return None;
     }
     // One style of lines for the whole text.
@@ -226,6 +233,7 @@ fn applied(name: &str, pixels: Option<(Raster, i32, i32)>) -> PsdLayer {
         text: None,
         adjustment: None,
         mask: None,
+        effects: Vec::new(),
     }
 }
 
@@ -314,6 +322,7 @@ fn adjustment_layers(
                 text: None,
                 adjustment: Some(adjustment.clone()),
                 mask: mask.clone(),
+                effects: Vec::new(),
             })
         })
         .collect()
@@ -355,6 +364,55 @@ fn solid(base: &Layer, format: &Format, text: &mut TextEngine, doc: &Document, s
     area * 100 <= covered
 }
 
+/// `effect` with its lengths times `by`.
+fn scaled(effect: &Effect, by: f32) -> Effect {
+    let mut effect = effect.clone();
+    match &mut effect {
+        Effect::DropShadow(s) | Effect::InnerShadow(s) => {
+            s.distance *= by;
+            s.size *= by;
+        }
+        Effect::OuterGlow(g) | Effect::InnerGlow(g) => g.size *= by,
+        Effect::Stroke(s) => s.width *= by,
+        Effect::BevelEmboss(b) => {
+            b.size *= by;
+            b.soften *= by;
+        }
+        Effect::ColorOverlay(_) | Effect::GradientOverlay(_) => {}
+    }
+    effect
+}
+
+/// The effects of `layer` as layer styles, when Photoshop can hold them and
+/// draw them over the same things. `clipping` says other layers are clipped to
+/// this one: the canvas draws those over its effects, and Photoshop under
+/// all but the ones cast outside it.
+fn styles(layer: &Layer, format: &Format, scale: f32, clipping: bool) -> Option<Vec<Effect>> {
+    let placement = layer.placements.get(&format.id)?;
+    let effects = layer.props(format.id).effects;
+    let outside = |e: &Effect| matches!(e, Effect::DropShadow(_) | Effect::OuterGlow(_));
+    if clipping && !effects.iter().all(outside) {
+        return None;
+    }
+    let effects: Vec<_> = (effects.iter())
+        .map(|e| scaled(e, placement.scale * scale))
+        .collect();
+    psd_can_style(&effects).then_some(effects)
+}
+
+/// How far past the picture a layer is kept so that `effects` have what they
+/// are cast from, and no edge where the picture ends.
+fn overhang(effects: &[Effect]) -> u32 {
+    let reach = effects.iter().map(|effect| match effect {
+        Effect::DropShadow(s) | Effect::InnerShadow(s) => s.distance + s.size * 1.5,
+        Effect::OuterGlow(g) | Effect::InnerGlow(g) => g.size * 1.5,
+        Effect::Stroke(s) => s.width,
+        Effect::BevelEmboss(b) => b.size + b.soften * 1.5,
+        Effect::ColorOverlay(_) | Effect::GradientOverlay(_) => 0.0,
+    });
+    reach.fold(0.0f32, f32::max).min(1024.0).ceil() as u32 + 2
+}
+
 /// `format` at `scale`, with a background layer and one layer for each of the
 /// design's, hidden ones included.
 pub(super) fn layered(
@@ -362,8 +420,9 @@ pub(super) fn layered(
     format: &Format,
     text: &mut TextEngine,
     scale: f32,
-    editable_adjustments: bool,
+    keep: &PsdSettings,
 ) -> Result<LayeredImage, String> {
+    let editable_adjustments = keep.editable_adjustments;
     let too_large = "too large to draw";
     let composite = render_format(doc, format.id, text, scale).ok_or(too_large)?;
     let (width, height) = (composite.width(), composite.height());
@@ -387,6 +446,7 @@ pub(super) fn layered(
             text: None,
             adjustment: None,
             mask: None,
+            effects: Vec::new(),
         });
     }
 
@@ -447,9 +507,15 @@ pub(super) fn layered(
                 continue;
             }
             let full = at_full_strength(layer, format);
+            let clipping = i == index && doc.layers[index + 1..end].iter().any(shown);
+            let effects = keep
+                .editable_effects
+                .then(|| styles(layer, format, scale, clipping))
+                .flatten();
             // What is clipped to a layer would also show on its shadow or glow
             // if they shared its pixels, so those go in a layer below it.
-            let behind = i == index
+            let behind = effects.is_none()
+                && i == index
                 && end > index + 1
                 && !props.effects.is_empty()
                 && props
@@ -458,11 +524,15 @@ pub(super) fn layered(
                     .all(|e| matches!(e, Effect::DropShadow(_) | Effect::OuterGlow(_)));
             let parts: &[(Part, &str)] = if behind {
                 &[(Part::Effects, " effects"), (Part::Shape, "")]
+            } else if effects.is_some() {
+                &[(Part::Shape, "")]
             } else {
                 &[(Part::Styled, "")]
             };
             for &(part, suffix) in parts {
-                let mut alone = tiny_skia::Pixmap::new(width, height).ok_or(too_large)?;
+                let pad = effects.as_deref().map_or(0, overhang);
+                let mut alone =
+                    tiny_skia::Pixmap::new(width + 2 * pad, height + 2 * pad).ok_or(too_large)?;
                 render_layer(
                     doc,
                     &full,
@@ -470,10 +540,12 @@ pub(super) fn layered(
                     part,
                     text,
                     &mut alone.as_mut(),
-                    tiny_skia::Transform::from_scale(scale, scale),
+                    tiny_skia::Transform::from_scale(scale, scale)
+                        .post_translate(pad as f32, pad as f32),
                 );
+                let pad = pad as i32;
                 let (pixels, left, top) = match cropped(&alone) {
-                    Some((pixels, left, top)) => (Some(pixels), left, top),
+                    Some((pixels, left, top)) => (Some(pixels), left - pad, top - pad),
                     None => (None, 0, 0),
                 };
                 layers.push(PsdLayer {
@@ -487,10 +559,11 @@ pub(super) fn layered(
                     clipped: i > index,
                     text: match part {
                         Part::Effects => None,
-                        _ => editable_text(layer, format, text, scale),
+                        _ => editable_text(layer, format, text, scale, effects.is_some()),
                     },
                     adjustment: None,
                     mask: None,
+                    effects: effects.clone().unwrap_or_default(),
                 });
             }
         }
@@ -545,6 +618,13 @@ mod tests {
     use super::*;
     use crate::sample;
 
+    fn keeping_adjustments() -> PsdSettings {
+        PsdSettings {
+            editable_adjustments: true,
+            ..PsdSettings::default()
+        }
+    }
+
     #[test]
     fn every_layer_of_the_sample_is_in_the_psd() {
         let mut doc = sample::document();
@@ -558,7 +638,7 @@ mod tests {
         }
         let mut text = TextEngine::bundled_only();
         for format in &doc.formats {
-            let image = layered(&doc, format, &mut text, 0.5, false).unwrap();
+            let image = layered(&doc, format, &mut text, 0.5, &PsdSettings::default()).unwrap();
             assert_eq!(image.layers.len(), doc.layers.len() + 1);
             assert_eq!(image.composite.width(), format.width / 2);
             let named = |name: &str| image.layers.iter().find(|l| l.name == name).unwrap();
@@ -580,7 +660,14 @@ mod tests {
         base.shared.blend = Blend::LinearBurn;
         let name = base.name.clone();
         let mut text = TextEngine::bundled_only();
-        let image = layered(&doc, &doc.formats[0], &mut text, 0.5, false).unwrap();
+        let image = layered(
+            &doc,
+            &doc.formats[0],
+            &mut text,
+            0.5,
+            &PsdSettings::default(),
+        )
+        .unwrap();
         let found = image.layers.iter().position(|l| l.name == name).unwrap();
         let shadow = &image.layers[found - 1];
         assert_eq!(shadow.name, format!("{name} effects"));
@@ -596,7 +683,7 @@ mod tests {
         let mut text = TextEngine::bundled_only();
         let format = doc.formats[0].clone();
         let named = |doc: &Document, text: &mut TextEngine, name: &str| {
-            let image = layered(doc, &format, text, 2.0, false).unwrap();
+            let image = layered(doc, &format, text, 2.0, &PsdSettings::default()).unwrap();
             let layer = image.layers.into_iter().find(|l| l.name == name);
             layer.unwrap().text
         };
@@ -647,7 +734,7 @@ mod tests {
             },
         ];
         let [r, g, b, _] = layer.shared.fill;
-        let image = layered(&doc, &format, &mut text, 1.0, false).unwrap();
+        let image = layered(&doc, &format, &mut text, 1.0, &PsdSettings::default()).unwrap();
         let headline = image.layers.iter().find(|l| l.name == "Headline").unwrap();
         let headline = headline.text.as_ref().unwrap();
         assert_eq!(headline.content, "Winter\nBlend");
@@ -769,7 +856,14 @@ mod tests {
         doc.layers.insert(glow + 1, look);
 
         let mut text = TextEngine::bundled_only();
-        let image = layered(&doc, &doc.formats[0], &mut text, 0.25, false).unwrap();
+        let image = layered(
+            &doc,
+            &doc.formats[0],
+            &mut text,
+            0.25,
+            &PsdSettings::default(),
+        )
+        .unwrap();
         let names: Vec<_> = image.layers.iter().map(|l| l.name.as_str()).collect();
         assert_eq!(names[1..3], ["Glow", "Look (applied)"]);
         assert!(!image.layers[2].clipped);
@@ -844,7 +938,14 @@ mod tests {
         adjustment(&mut doc, "Whole", whole, Adjustment::Invert);
 
         let mut text = TextEngine::bundled_only();
-        let image = layered(&doc, &doc.formats[0], &mut text, 0.2, true).unwrap();
+        let image = layered(
+            &doc,
+            &doc.formats[0],
+            &mut text,
+            0.2,
+            &keeping_adjustments(),
+        )
+        .unwrap();
         let named = |name: &str| image.layers.iter().find(|l| l.name == name).unwrap();
         assert!(named("Part").pixels.is_none() && named("Part").adjustment.is_some());
         assert_eq!(named("Part").opacity, 0.7);
@@ -859,7 +960,14 @@ mod tests {
         to_psd(&image, &PsdSettings::default()).unwrap();
 
         // Without the choice, or with one Photoshop lacks, a picture stands in.
-        let image = layered(&doc, &doc.formats[0], &mut text, 0.2, false).unwrap();
+        let image = layered(
+            &doc,
+            &doc.formats[0],
+            &mut text,
+            0.2,
+            &PsdSettings::default(),
+        )
+        .unwrap();
         assert!(image.layers.iter().any(|l| l.name == "Whole (applied)"));
         assert!(image.layers.iter().all(|l| l.adjustment.is_none()));
         let warmer = Adjustment::Temperature {
@@ -867,7 +975,14 @@ mod tests {
             tint: 0.0,
         };
         adjustment(&mut doc, "Warm", whole, warmer);
-        let image = layered(&doc, &doc.formats[0], &mut text, 0.2, true).unwrap();
+        let image = layered(
+            &doc,
+            &doc.formats[0],
+            &mut text,
+            0.2,
+            &keeping_adjustments(),
+        )
+        .unwrap();
         let names: Vec<_> = image.layers.iter().map(|l| l.name.as_str()).collect();
         assert!(names.contains(&"Whole") && names.contains(&"Warm (applied)"));
     }
@@ -885,7 +1000,14 @@ mod tests {
         doc.layers.insert(base + 1, look);
 
         let mut text = TextEngine::bundled_only();
-        let image = layered(&doc, &doc.formats[0], &mut text, 0.2, true).unwrap();
+        let image = layered(
+            &doc,
+            &doc.formats[0],
+            &mut text,
+            0.2,
+            &keeping_adjustments(),
+        )
+        .unwrap();
         let found = image.layers.iter().position(|l| l.name == "Look").unwrap();
         assert_eq!(image.layers[found - 1].name, name);
         assert!(image.layers[found].clipped && image.layers[found].adjustment.is_some());
@@ -893,9 +1015,91 @@ mod tests {
 
         // Faded, the layer would fade the adjustment a second time.
         doc.layers[base].shared.opacity = 0.5;
-        let image = layered(&doc, &doc.formats[0], &mut text, 0.2, true).unwrap();
+        let image = layered(
+            &doc,
+            &doc.formats[0],
+            &mut text,
+            0.2,
+            &keeping_adjustments(),
+        )
+        .unwrap();
         assert!(image.layers.iter().any(|l| l.name == "Look (applied)"));
         assert!(image.layers.iter().all(|l| l.adjustment.is_none()));
         matches_canvas(&doc, &image, &mut text);
+    }
+
+    #[test]
+    fn effects_can_go_along_as_layer_styles() {
+        let mut doc = sample::document();
+        let mut text = TextEngine::bundled_only();
+        let format = doc.formats[0].clone();
+        let layer = doc
+            .layers
+            .iter_mut()
+            .find(|l| l.name == "Headline")
+            .unwrap();
+        layer.shared.effects = vec![
+            Effect::DropShadow(Default::default()),
+            Effect::Stroke(Default::default()),
+        ];
+        let size = layer.placements[&format.id].scale * 2.0;
+        let keep = PsdSettings {
+            editable_text: true,
+            editable_effects: true,
+            ..PsdSettings::default()
+        };
+        let named = |doc: &Document, text: &mut TextEngine, keep: &PsdSettings| {
+            let image = layered(doc, &format, text, 2.0, keep).unwrap();
+            let layer = image.layers.into_iter().find(|l| l.name == "Headline");
+            layer.unwrap()
+        };
+        let styled = named(&doc, &mut text, &keep);
+        assert!(styled.text.is_some());
+        let [Effect::DropShadow(shadow), Effect::Stroke(stroke)] = &styled.effects[..] else {
+            panic!("{:?}", styled.effects);
+        };
+        assert_eq!((shadow.distance, stroke.width), (5.0 * size, 3.0 * size));
+        // The pixels are the letters alone, so smaller than with the effects.
+        let flat = named(&doc, &mut text, &PsdSettings::default());
+        assert!(flat.effects.is_empty() && flat.text.is_none());
+        let width = |l: &PsdLayer| l.pixels.as_ref().unwrap().width();
+        assert!(width(&styled) < width(&flat));
+
+        // With something clipped to it, the stroke would go over that in
+        // Photoshop, so the effects stay in the pixels.
+        let at = doc
+            .layers
+            .iter()
+            .position(|l| l.name == "Headline")
+            .unwrap();
+        doc.layers[at + 1].clipped = true;
+        assert!(named(&doc, &mut text, &keep).effects.is_empty());
+        doc.layers[at].shared.effects = vec![Effect::DropShadow(Default::default())];
+        let image = layered(&doc, &format, &mut text, 2.0, &keep).unwrap();
+        assert!(image.layers.iter().all(|l| l.name != "Headline effects"));
+        assert_eq!(named(&doc, &mut text, &keep).effects.len(), 1);
+    }
+
+    #[test]
+    fn a_shape_past_the_edge_keeps_what_its_stroke_needs() {
+        let mut doc = Document::default();
+        let format = doc.add_format("Square", 100, 100);
+        let props = Props {
+            effects: vec![Effect::Stroke(Default::default())],
+            ..Props::default()
+        };
+        let rect = Rect::new(-20.0, -20.0, 60.0, 60.0);
+        doc.add_layer(LayerKind::Rect, format, rect, props);
+        doc.layers[0].placements.get_mut(&format).unwrap().scale = 1.0;
+        let mut text = TextEngine::bundled_only();
+        let keep = PsdSettings {
+            editable_effects: true,
+            ..PsdSettings::default()
+        };
+        let format = doc.format(format).unwrap().clone();
+        let image = layered(&doc, &format, &mut text, 1.0, &keep).unwrap();
+        let square = image.layers.last().unwrap();
+        // Cut a little past the reach of the stroke, not at the edge.
+        assert_eq!((square.left, square.top), (-5, -5));
     }
 }

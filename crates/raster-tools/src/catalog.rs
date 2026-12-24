@@ -447,6 +447,14 @@ pub fn catalog() -> Vec<Tool> {
         tool(
             "retouch",
             "Retouch",
+            "liquify",
+            "Liquify",
+            A,
+            vec![data("stroke", "Stroke")],
+        ),
+        tool(
+            "retouch",
+            "Retouch",
             "content_aware_fill",
             "Content-Aware Fill",
             A,

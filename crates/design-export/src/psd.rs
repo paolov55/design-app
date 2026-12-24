@@ -1,11 +1,12 @@
 //! Layered Photoshop files (PSD). Layers keep their names, blend modes,
 //! opacity, visibility and clipping masks. Their content is pixels.
 
-use raster_tools::Adjustment;
+use raster_tools::{Adjustment, Effect};
 
 use crate::color::{ColorProfile, Model, Target};
 use crate::error::ExportError;
 use crate::psd_adjustment::{self, Blocks};
+use crate::psd_effects;
 use crate::psd_text::{self, PsdText};
 use crate::raster::{Raster, check_size};
 use crate::report::{Note, NoteKind, Notes};
@@ -127,6 +128,10 @@ pub struct PsdLayer {
     pub adjustment: Option<Adjustment>,
     /// Where the layer has an effect. Without one, everywhere.
     pub mask: Option<PsdMask>,
+    /// Layer styles for Photoshop to draw, so `pixels` is the layer without
+    /// them. Lengths are in pixels of the image.
+    /// [`psd_can_style`](crate::psd_can_style) says which ones it has.
+    pub effects: Vec<Effect>,
 }
 
 /// A layer mask: gray values, row by row, over a part of the image. Black
@@ -162,6 +167,9 @@ pub struct PsdSettings {
     /// for adjustment layers where Photoshop has them, rather than pictures of
     /// the result. The writer keeps whatever it is given.
     pub editable_adjustments: bool,
+    /// The same for layer effects: layer styles Photoshop draws, rather than
+    /// effects that are part of the pixels.
+    pub editable_effects: bool,
 }
 
 impl Default for PsdSettings {
@@ -171,6 +179,7 @@ impl Default for PsdSettings {
             dpi: 72.0,
             editable_text: false,
             editable_adjustments: false,
+            editable_effects: false,
         }
     }
 }
@@ -263,7 +272,7 @@ fn layer(
     pixels: &mut Vec<u8>,
     layer: &PsdLayer,
     text: Option<Vec<u8>>,
-    adjustment: Blocks,
+    blocks: Blocks,
 ) {
     let (width, height) = layer
         .pixels
@@ -350,7 +359,7 @@ fn layer(
                 u16_be(data, unit);
             }
         });
-        for (key, data) in adjustment {
+        for (key, data) in blocks {
             extra.extend_from_slice(b"8BIM");
             extra.extend_from_slice(&key);
             block(extra, 4, |out| out.extend(data));
@@ -398,6 +407,14 @@ pub fn to_psd(image: &LayeredImage, settings: &PsdSettings) -> Result<Psd, Expor
             None,
             "adjustment layers stay editable in PSD; Photoshop works some of them out its \
              own way, so colors can differ a little",
+        );
+    }
+    if image.layers.iter().any(|l| !l.effects.is_empty()) {
+        notes.changed(
+            NoteKind::Editability,
+            None,
+            "layer effects stay editable in PSD; Photoshop draws them its own way, so they \
+             can look a little different",
         );
     }
     notes.changed(
@@ -476,27 +493,32 @@ pub fn to_psd(image: &LayeredImage, settings: &PsdSettings) -> Result<Psd, Expor
             let message = format!("the mask of \"{}\" does not fit its size", source.name);
             return Err(ExportError::Invalid(message));
         }
-        let adjustment = match &source.adjustment {
-            None => Vec::new(),
-            Some(adjustment) => {
-                let convert = |[r, g, b]: [u8; 3]| {
-                    Raster::from_rgba8(1, 1, vec![r, g, b, 255])
-                        .and_then(|pixel| target.convert_rgba(pixel))
-                        .map_or([r, g, b], |p| [p.data()[0], p.data()[1], p.data()[2]])
-                };
-                psd_adjustment::blocks(adjustment, convert).ok_or_else(|| {
-                    let message =
-                        format!("Photoshop cannot hold the adjustment \"{}\"", source.name);
-                    ExportError::Invalid(message)
-                })?
-            }
+        // Colors in settings have to match the converted pixels too.
+        let convert = |[r, g, b]: [u8; 3]| {
+            Raster::from_rgba8(1, 1, vec![r, g, b, 255])
+                .and_then(|pixel| target.convert_rgba(pixel))
+                .map_or([r, g, b], |p| [p.data()[0], p.data()[1], p.data()[2]])
         };
+        let mut blocks = match &source.adjustment {
+            None => Vec::new(),
+            Some(adjustment) => psd_adjustment::blocks(adjustment, convert).ok_or_else(|| {
+                let message = format!("Photoshop cannot hold the adjustment \"{}\"", source.name);
+                ExportError::Invalid(message)
+            })?,
+        };
+        if !source.effects.is_empty() {
+            if !psd_effects::psd_can_style(&source.effects) {
+                let message = format!("Photoshop cannot hold the effects of \"{}\"", source.name);
+                return Err(ExportError::Invalid(message));
+            }
+            blocks.push(psd_effects::block(&source.effects, convert));
+        }
         layer(
             &mut records,
             &mut pixels,
             &converted(&target, source.clone())?,
             text,
-            adjustment,
+            blocks,
         );
     }
     block(&mut out, 1, |section| {

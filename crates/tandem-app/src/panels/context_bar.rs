@@ -92,6 +92,7 @@ pub fn context_bar(
                     "Click a path to edit its points. Double-click adds or bends a point."
                 }
                 Tool::Pen => "Click for corners, drag for curves. Enter ends an open path.",
+                Tool::Curvature => "Click for curves, Alt+click for corners. Enter ends.",
                 Tool::Pencil => "Drag to draw freehand.",
                 Tool::Line => "Drag to draw a line. Shift for 45 degree steps.",
                 Tool::Polygon => "Drag to draw a polygon. Shift keeps it even.",
@@ -262,6 +263,7 @@ fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
             (HealKind::Sponge, "Sponge"),
             (HealKind::Blur, "Blur"),
             (HealKind::Sharpen, "Sharpen"),
+            (HealKind::Liquify, "Liquify"),
         ] {
             ui.selectable_value(&mut editor.brush.heal, kind, label);
         }
@@ -295,6 +297,7 @@ fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
         Some(HealKind::Smudge | HealKind::Blur | HealKind::Sharpen) => "Strength",
         Some(HealKind::Dodge | HealKind::Burn) => "Exposure",
         Some(HealKind::Sponge) => "Flow",
+        Some(HealKind::Liquify) => "Pressure",
         _ => "Opacity",
     };
     if number(ui, label, &mut opacity, 1.0..=100.0, 1.0, "%") {

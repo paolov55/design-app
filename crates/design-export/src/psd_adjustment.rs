@@ -273,7 +273,7 @@ pub(crate) fn blocks(
                     ("Bl  ", mix(blues)?),
                     ("Mgnt", mix(magentas)?),
                     ("useTint", Item::Bool(tint.is_some())),
-                    ("tintColor", Item::Object("RGBC", &shade_items)),
+                    ("tintColor", Item::Object("RGBC", shade_items.into())),
                     ("bwPresetKind", Item::Long(1)),
                     ("blackAndWhitePresetFileName", Item::Text("")),
                 ],
