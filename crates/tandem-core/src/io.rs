@@ -28,13 +28,16 @@ pub fn to_json(doc: &Document) -> Result<String, String> {
 }
 
 pub fn from_json(json: &str) -> Result<Document, String> {
-    let file: File<serde_json::Value> =
+    // The version first, without building the rest: a design with photos is
+    // large, and a second copy of it in memory is worth avoiding.
+    let file: File<serde::de::IgnoredAny> =
         serde_json::from_str(json).map_err(|e| format!("Not a Tandem file: {e}"))?;
     if file.version > VERSION {
         return Err("This file was made with a newer version of Tandem.".into());
     }
-    let doc: Document =
-        serde_json::from_value(file.document).map_err(|e| format!("The file is damaged: {e}"))?;
+    let doc = serde_json::from_str::<File<Document>>(json)
+        .map_err(|e| format!("The file is damaged: {e}"))?
+        .document;
     if doc.formats.is_empty() {
         return Err("The file has no formats.".into());
     }
