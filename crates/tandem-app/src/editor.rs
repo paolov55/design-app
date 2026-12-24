@@ -11,7 +11,8 @@ use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::vector_tools::{self, Affine, Point, Rect as PathRect};
 use tandem_core::{
     Asset, Clip, Command, Document, FillStyle, FormatId, GroupId, History, LayerId, LayerKind,
-    PathOp, Props, Rect, Rgba, Scope, Target, TextEngine, Value, Warp, command, io, turn,
+    PathOp, Props, Rect, Rgba, Scope, Target, TextEngine, Value, Warp, WarpStyle, command, io,
+    turn,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -709,21 +710,19 @@ impl Editor {
     /// Offsets, outlines, simplifies or distorts the selected shapes, as one
     /// undo step. The results become the selection.
     pub fn reshape_selected(&mut self, op: PathOp) {
-        // Warping text turns it into shapes first; other operations skip it.
-        let warping = matches!(op, PathOp::Warp { .. });
-        let mut words = false;
+        // Text stays text: a warp bends it live and other operations skip it.
         let mut commands = Vec::new();
         for id in self.unlocked_selection() {
             match self.doc.layer(id).map(|l| l.kind) {
-                None | Some(LayerKind::Image) => continue,
-                Some(LayerKind::Text) if !warping => continue,
+                None | Some(LayerKind::Image) => {}
                 Some(LayerKind::Text) => {
-                    words = true;
-                    commands.push(Command::ConvertToPath { id });
+                    if let PathOp::Warp { shape, bend } = op {
+                        let value = Value::Warp(WarpStyle { shape, bend });
+                        commands.push(Command::Set { id, value });
+                    }
                 }
-                Some(_) => {}
+                Some(_) => commands.push(Command::Reshape { id, op }),
             }
-            commands.push(Command::Reshape { id, op });
         }
         if commands.is_empty() {
             self.say("Select a shape or path first.");
@@ -732,9 +731,6 @@ impl Editor {
         let made = self.run_step(commands);
         if !made.is_empty() {
             self.selection = made;
-            if words {
-                self.say("The text is now shapes, in every format. Undo to edit the words.");
-            }
         }
     }
 
@@ -1192,6 +1188,19 @@ fn covers(
             return around.contains(x, y);
         }
     }
+    if layer.kind == LayerKind::Text {
+        let props = layer.props(format);
+        // Warped letters can stand outside the box too.
+        if props.is_warped()
+            && let Some(p) = layer.placements.get(&format)
+            && let Some(ink) = text.path(&props, props.font_size * p.scale, p.rect.w)
+        {
+            let b = ink.bounds();
+            if Rect::new(r.x + b.x(), r.y + b.y(), b.width(), b.height()).contains(x, y) {
+                return true;
+            }
+        }
+    }
     if !r.contains(x, y) {
         return false;
     }
@@ -1447,21 +1456,38 @@ mod tests {
     }
 
     #[test]
-    fn warping_text_turns_it_into_shapes_in_one_step() {
+    fn warped_text_stays_editable_and_bends_on_the_canvas() {
         let mut e = editor();
         let props = Props {
-            text: "Arch".into(),
+            text: "SUMMER SALE".into(),
             font_size: 100.0,
+            fill: [0, 0, 0, 255],
             ..Props::default()
         };
         let id = e
-            .add_layer(LayerKind::Text, Rect::new(0.0, 0.0, 400.0, 130.0), props)
+            .add_layer(
+                LayerKind::Text,
+                Rect::new(100.0, 500.0, 800.0, 130.0),
+                props,
+            )
             .unwrap();
-        let (shape, bend) = e.warp;
-        e.reshape_selected(PathOp::Warp { shape, bend });
-        assert_eq!(e.doc.layer(id).unwrap().kind, LayerKind::Path);
+        e.commit();
+        let straight = tandem_core::render::render_format(&e.doc, e.active, &mut e.text, 0.25);
+        // A point above the box, where only the arch reaches.
+        assert_eq!(e.hit(e.active, 500.0, 420.0), None);
+        e.reshape_selected(PathOp::Warp {
+            shape: Warp::Arc,
+            bend: 0.6,
+        });
+        let layer = e.doc.layer(id).unwrap();
+        assert_eq!(layer.kind, LayerKind::Text);
+        assert_eq!(layer.props(e.active).text, "SUMMER SALE");
+        assert!(layer.props(e.active).is_warped());
+        let bent = tandem_core::render::render_format(&e.doc, e.active, &mut e.text, 0.25);
+        assert_ne!(straight.unwrap().data(), bent.unwrap().data());
+        assert_eq!(e.hit(e.active, 500.0, 420.0), Some(id));
         e.undo();
-        assert_eq!(e.doc.layer(id).unwrap().kind, LayerKind::Text);
+        assert!(!e.doc.layer(id).unwrap().props(e.active).is_warped());
     }
 
     #[test]

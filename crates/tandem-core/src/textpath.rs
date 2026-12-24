@@ -12,7 +12,7 @@ use vector_tools::{Path, Point, Subpath};
 use crate::geom::Rect;
 use crate::model::{Document, FormatId, LayerId, LayerKind};
 use crate::outline::{differs, place, split};
-use crate::props::{LineStyle, OnPath, Prop, Props, TextAlign, Value};
+use crate::props::{LineStyle, OnPath, Prop, Props, TextAlign, Value, WarpStyle};
 use crate::render::layer_rect;
 use crate::text::TextEngine;
 
@@ -80,7 +80,7 @@ fn top_of(line: &Subpath, flip: bool) -> f64 {
 type Outlined = (FormatId, Option<(Path, Rect)>, Rect);
 
 /// A drawn path as an editable one.
-fn editable(path: &SkPath) -> Path {
+pub(crate) fn editable(path: &SkPath) -> Path {
     let at = |p: tiny_skia::Point| Point::new(f64::from(p.x), f64::from(p.y));
     let mut bez = BezPath::new();
     for segment in path.segments() {
@@ -136,6 +136,7 @@ impl Document {
         layer.kind = LayerKind::Path;
         layer.shared.outline = Some(shared.clone());
         layer.shared.on_path = OnPath::default();
+        layer.shared.warp = WarpStyle::default();
         // A line around text shows only outside the letters.
         layer.shared.line = LineStyle {
             join: Join::Round,
@@ -146,7 +147,7 @@ impl Document {
             let Some(p) = layer.placements.get_mut(&format) else {
                 continue;
             };
-            for prop in [Prop::Outline, Prop::OnPath, Prop::Line] {
+            for prop in [Prop::Outline, Prop::OnPath, Prop::Warp, Prop::Line] {
                 p.overrides.clear(prop);
             }
             match shape {
@@ -327,7 +328,12 @@ mod tests {
 
     #[test]
     fn outlined_text_looks_the_same_and_is_a_path() {
-        for (turn, on_circle) in [(0.0, false), (30.0, false), (0.0, true)] {
+        for (turn, on_circle, bend) in [
+            (0.0, false, 0.0),
+            (30.0, false, 0.0),
+            (0.0, true, 0.0),
+            (30.0, false, 0.6),
+        ] {
             let (mut doc, words, circle) = setup();
             let feed = doc.formats[0].id;
             if on_circle {
@@ -335,6 +341,13 @@ mod tests {
             } else {
                 doc.remove_layers(&[circle]);
                 doc.set_rotation(words, feed, Scope::All, turn);
+            }
+            if bend != 0.0 {
+                let warp = Value::Warp(WarpStyle {
+                    bend,
+                    ..WarpStyle::default()
+                });
+                doc.layer_mut(words).unwrap().shared.set(warp);
             }
             let before = ink(&doc);
             let target = Target {
@@ -346,7 +359,7 @@ mod tests {
                 .unwrap();
             let layer = doc.layer(words).unwrap();
             assert_eq!(layer.kind, LayerKind::Path);
-            assert!(!layer.props(feed).is_on_path());
+            assert!(!layer.props(feed).is_on_path() && !layer.props(feed).is_warped());
             let after = ink(&doc);
             for (a, b) in [
                 (before.0, after.0),

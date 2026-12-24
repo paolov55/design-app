@@ -117,7 +117,7 @@ fn image_paint(pixels: &Pixmap, place: Transform, opacity: f32, mode: BlendMode)
 }
 
 /// A vector path in format pixels as a tiny-skia path.
-fn skia_path(path: &vector_tools::Path) -> Option<Path> {
+pub(crate) fn skia_path(path: &vector_tools::Path) -> Option<Path> {
     use vector_tools::PathEl;
     let mut b = PathBuilder::new();
     let f = |p: vector_tools::Point| (p.x as f32, p.y as f32);
