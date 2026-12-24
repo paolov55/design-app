@@ -855,6 +855,18 @@ pub fn problems(
         {
             out.push(format!("squashed: {name} {:.0} by {:.0}", r.w, r.h));
         }
+        // Margins that lined up still do, or are clearly apart.
+        for (j, other) in layers.iter().enumerate().skip(i + 1) {
+            if words
+                && other.kind == LayerKind::Text
+                && l.props(feed).align == Left
+                && other.props(feed).align == Left
+                && (was[i].x - was[j].x).abs() < 0.01 * W
+                && (0.015 * w..0.25 * w).contains(&(r.x - now[j].x).abs())
+            {
+                out.push(format!("out of line: {name} and {}", other.name));
+            }
+        }
         // A row of a price list stays a row: what it is, then what it costs.
         for (j, other) in layers.iter().enumerate() {
             if words
