@@ -84,7 +84,7 @@ impl TandemApp {
             self.scope_key(ctx);
             if matches!(
                 self.editor.tool,
-                Tool::Brush | Tool::Eraser | Tool::Clone | Tool::Heal
+                Tool::Brush | Tool::Eraser | Tool::BlobBrush | Tool::Clone | Tool::Heal
             ) && !ctx.input(|i| i.modifiers.command || i.modifiers.alt)
             {
                 for (bracket, factor) in [(Key::OpenBracket, 0.8), (Key::CloseBracket, 1.25)] {
@@ -270,6 +270,10 @@ impl TandemApp {
         let shift = ctx.input(|i| i.modifiers.shift);
         if pressed(Key::P) {
             self.editor.tool = if shift { Tool::Pencil } else { Tool::Pen };
+        }
+        // Before B, which ignores an extra Shift.
+        if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::B)) {
+            self.editor.tool = Tool::BlobBrush;
         }
         if shift && pressed(Key::M) {
             self.editor.tool = Tool::ShapeBuilder;

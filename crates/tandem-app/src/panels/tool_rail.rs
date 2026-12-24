@@ -70,6 +70,7 @@ const SLOTS: &[&[Entry]] = &[
     &[
         entry(Tool::Brush, Icon::Brush, "Brush", "B"),
         entry(Tool::Eraser, Icon::Eraser, "Eraser", "E"),
+        entry(Tool::BlobBrush, Icon::BlobBrush, "Blob Brush", "Shift+B"),
     ],
     &[
         entry(Tool::Clone, Icon::Stamp, "Clone stamp", "S"),
@@ -266,6 +267,6 @@ mod tests {
         for (at, tool) in listed.iter().enumerate() {
             assert!(!listed[at + 1..].contains(tool), "{tool:?}");
         }
-        assert_eq!(listed.len(), 24);
+        assert_eq!(listed.len(), 25);
     }
 }

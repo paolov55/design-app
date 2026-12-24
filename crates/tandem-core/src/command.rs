@@ -132,6 +132,17 @@ pub enum Command {
         points: Vec<(f32, f32)>,
         width: f32,
     },
+    /// The Blob Brush: paints a round stroke `width` pixels wide, through
+    /// `points` (pixels of the target format), as a filled shape. It becomes one
+    /// with the shapes among `ids` that it touches and that are plainly filled
+    /// with `color`. Follows the edit scope. Returns the painted layer.
+    Blob {
+        #[serde(default)]
+        ids: Vec<LayerId>,
+        points: Vec<(f32, f32)>,
+        width: f32,
+        color: Rgba,
+    },
     /// Offsets, outlines, simplifies or distorts a shape or path. Returns the
     /// layer holding the result.
     Reshape {
@@ -532,6 +543,17 @@ impl Command {
                 }
                 doc.erase(ids, format, scope, points, *width)?;
                 Vec::new()
+            }
+            Command::Blob {
+                ids,
+                points,
+                width,
+                color,
+            } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                vec![doc.blob(ids, format, scope, points, *width, *color)?]
             }
             Command::Reshape { id, op } => {
                 need(doc, *id)?;
