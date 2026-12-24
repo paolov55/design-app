@@ -68,6 +68,7 @@ pub enum Action {
     /// A layer that applies this adjustment to everything below it.
     NewAdjustmentLayer(&'static str),
     ExportAll,
+    ExportAgain,
     /// Every format with the saved export settings at this place in the list,
     /// without the window.
     ExportPreset(usize),
