@@ -58,6 +58,8 @@ pub enum Action {
     /// Every format with the saved export settings at this place in the list,
     /// without the window.
     ExportPreset(usize),
+    /// The selected layers as a transparent PNG, this many times their size.
+    ExportSelection(u8),
     ExportFormat(FormatId),
     Quit,
     Undo,
