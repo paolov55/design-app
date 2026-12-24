@@ -20,6 +20,9 @@ unicode-bidi = "0.3"
 unicode-script = "0.5"
 zune-jpeg = "0.5"
 color_quant = "1.1"
+gif = "0.14"
+ravif = { version = "0.13", default-features = false, features = ["threading"] }
+rgb = "0.8"
 tiff = { version = "0.11", default-features = false, features = ["deflate"] }
 base64.workspace = true
 serde = { workspace = true, optional = true }
@@ -27,5 +30,5 @@ serde = { workspace = true, optional = true }
 [dev-dependencies]
 serde_json.workspace = true
 image-webp = "0.2"
-image = { version = "0.25", default-features = false, features = ["tiff"] }
+image = { version = "0.25", default-features = false, features = ["gif", "tiff"] }
 design-import = { path = "../design-import" }
