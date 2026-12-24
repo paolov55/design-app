@@ -198,6 +198,8 @@ pub struct Canvas {
     /// The selection tint, and the mask it shows.
     shade: Option<area::Shade>,
     shaded: Option<std::sync::Arc<tandem_core::raster_tools::MaskSpec>>,
+    /// The selection as it was before the stroke being painted over it.
+    area_before: Option<crate::image_edits::Area>,
 }
 
 impl Default for Canvas {
@@ -230,6 +232,7 @@ impl Default for Canvas {
             vector: vector::VectorState::default(),
             shade: None,
             shaded: None,
+            area_before: None,
         }
     }
 }
