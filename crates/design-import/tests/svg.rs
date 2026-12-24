@@ -303,11 +303,16 @@ fn masks_of_solid_shapes_become_clips_and_stroke_sides() {
 }
 
 #[test]
-fn soft_masks_are_still_reported() {
+fn other_masks_are_kept_as_layers_to_paint() {
     let doc = svg(
         r##"<linearGradient id="g"><stop stop-color="white"/><stop offset="1" stop-color="black"/></linearGradient>
         <mask id="fade"><rect width="100" height="100" fill="url(#g)"/></mask>
-        <rect width="50" height="50" mask="url(#fade)"/>"##,
+        <rect id="Faded" width="50" height="50" mask="url(#fade)"/>
+        <mask id="loop"><rect width="5" height="5" fill="gray" mask="url(#loop)"/></mask>
+        <rect width="50" height="50" mask="url(#loop)"/>"##,
     );
-    assert!(codes(&doc).contains(&"svg.mask"), "{:?}", doc.warnings);
+    let mask = find(&doc, "Faded").soft_mask.as_ref().unwrap();
+    assert_eq!(mask.layers.len(), 1);
+    assert!(!mask.alpha);
+    assert_eq!(mask.region, Rect::new(-5.0, -5.0, 60.0, 60.0));
 }

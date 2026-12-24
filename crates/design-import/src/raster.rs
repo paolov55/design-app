@@ -234,6 +234,7 @@ pub(crate) fn import(
         transform: Transform::IDENTITY,
         bounds: Some(Rect::new(0.0, 0.0, width, height)),
         mask: None,
+        soft_mask: None,
         clip: None,
         preview: None,
         style: None,
