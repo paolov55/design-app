@@ -544,6 +544,7 @@ fn recolour_section(ui: &mut egui::Ui, editor: &mut Editor, state: &mut PanelSta
 fn prop_name(prop: Prop) -> &'static str {
     match prop {
         Prop::Visible => "Visibility",
+        Prop::TextStyle => "Text style",
         Prop::Text => "Text",
         Prop::Runs => "Word styles",
         Prop::Asset => "Image",
@@ -1005,6 +1006,7 @@ fn layer_inspector(
     }
 
     if layer.kind == LayerKind::Text {
+        saved::style_row(ui, editor, id, &props);
         text_section(
             ui,
             editor,
