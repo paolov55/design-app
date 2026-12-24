@@ -8,6 +8,7 @@ name = "tandem"
 path = "src/main.rs"
 
 [dependencies]
+unicode-segmentation.workspace = true
 tandem-core = { path = "../tandem-core", features = ["schema"] }
 tandem-import = { path = "../tandem-import" }
 design-export = { path = "../design-export" }

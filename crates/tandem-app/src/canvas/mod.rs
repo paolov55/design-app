@@ -20,10 +20,12 @@ mod pointer;
 mod rulers;
 mod smart;
 mod text_edit;
+mod typing;
 mod vector;
 
 use geometry::*;
 use pointer::handle_cursor;
+use text_edit::TextEditing;
 
 pub(super) const MIN_ZOOM: f32 = 0.02;
 pub(super) const MAX_ZOOM: f32 = 64.0;
@@ -117,11 +119,6 @@ pub(super) enum Drag {
         points: Vec<Pos2>,
         step: Option<u64>,
     },
-}
-
-pub(super) struct TextEditing {
-    pub(super) layer: LayerId,
-    pub(super) first_frame: bool,
 }
 
 pub(super) struct Cached {
@@ -383,6 +380,8 @@ impl Canvas {
         self.settle_vector(editor);
         self.pointer(ui, &response, editor);
         self.set_cursor(ui, &response, editor);
+        self.text_cursor(ui, editor);
+        self.text_input(ui, editor);
 
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 0.0, theme::CANVAS);
@@ -392,7 +391,8 @@ impl Canvas {
         self.paint_area(&painter, editor);
         self.paint_brush(&painter, &response, editor);
         self.paint_rulers(&painter, editor);
-        self.text_editor(ui.ctx(), editor);
+        self.paint_text_editing(ui, &painter, editor);
+        self.text_box(ui.ctx(), editor);
         response
     }
 
