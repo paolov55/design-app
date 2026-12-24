@@ -212,6 +212,7 @@ impl TandemApp {
             (Key::A, Tool::Node),
             (Key::L, Tool::Line),
             (Key::K, Tool::Knife),
+            (Key::I, Tool::Eyedropper),
             (Key::F, Tool::Format),
             (Key::T, Tool::Text),
             (Key::R, Tool::Rect),

@@ -100,6 +100,10 @@ impl Canvas {
             | Tool::Polygon
             | Tool::Star
             | Tool::Knife => self.begin_vector(editor, pos, modifiers),
+            Tool::Eyedropper => match under {
+                Some((format, x, y)) => editor.eyedrop(format, x, y, modifiers.alt),
+                None => editor.say("Click a colour inside a format."),
+            },
             Tool::Move | Tool::Image | Tool::Hand => self.begin_move(editor, pos, under, modifiers),
         }
     }

@@ -86,6 +86,9 @@ pub fn context_bar(
                 Tool::Polygon => "Drag to draw a polygon. Shift keeps it even.",
                 Tool::Star => "Drag to draw a star. Shift keeps it even.",
                 Tool::Knife => "Drag across a shape to cut it. Shift for a straight cut.",
+                Tool::Eyedropper => {
+                    "Select what to paint, then click a colour. Alt+click takes the whole style."
+                }
                 Tool::Format => "Drag on the canvas to make a new format.",
                 Tool::Hand => "Drag to move the view.",
                 Tool::Zoom => "Click to zoom in, Alt+click to zoom out, or drag an area.",
