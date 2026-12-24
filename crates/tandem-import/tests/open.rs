@@ -394,3 +394,41 @@ fn layer_styles_become_effects_in_design_units() {
     assert!((shadow.distance * scale - 20.0).abs() < 0.01);
     assert!((shadow.size * scale - 10.0).abs() < 0.01);
 }
+
+#[test]
+fn adjustment_layers_change_what_is_under_them() {
+    let mut source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+  <rect id="Below" x="0" y="0" width="40" height="40" fill="#ff0000"/>
+  <rect id="Base" x="50" y="0" width="40" height="40" fill="#00ff00"/>
+  <rect id="Above" x="0" y="50" width="40" height="40" fill="#0000ff"/>
+</svg>"##,
+    );
+    // One adjustment clipped to the middle layer, and one over the two layers
+    // at the bottom.
+    let invert = |clipped| {
+        let mut layer = source.layers[0].clone();
+        layer.name = "Invert".into();
+        layer.clipped = clipped;
+        layer.bounds = None;
+        layer.kind = design_import::LayerKind::Adjustment(design_import::Adjustment::Invert);
+        layer
+    };
+    let (clipped, plain) = (invert(true), invert(false));
+    source.layers.insert(2, plain);
+    source.layers.insert(2, clipped);
+
+    let mut text = TextEngine::bundled_only();
+    let doc = convert_document(&source, "x", &mut text).unwrap().document;
+    let format = doc.formats[0].id;
+    let fills: Vec<_> = doc.layers.iter().map(|l| l.props(format).fill).collect();
+    assert_eq!(
+        fills,
+        [
+            [0, 255, 255, 255],
+            // Inverted twice: by the clipped layer, then by the one above.
+            [0, 255, 0, 255],
+            [0, 0, 255, 255],
+        ]
+    );
+}

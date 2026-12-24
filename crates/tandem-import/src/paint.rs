@@ -2,10 +2,14 @@
 
 use design_import as di;
 use tandem_core::TextEngine;
+use tandem_core::raster_tools::Image;
+use tandem_core::raster_tools::blend::composite;
 use tiny_skia as sk;
 
+use crate::adjust;
 use crate::styles;
 use crate::text::Block;
+use tandem_core::raster_tools::Adjustment;
 
 /// Maps document coordinates to the pixels of the pixmap being drawn.
 #[derive(Clone, Copy)]
@@ -181,13 +185,20 @@ impl Painter<'_> {
         let mut i = 0;
         while i < layers.len() {
             // A base layer and the layers clipped to it.
-            let mut j = i + 1;
-            while j < layers.len() && layers[j].clipped {
-                j += 1;
-            }
             let base = &layers[i];
+            if let di::LayerKind::Adjustment(adjustment) = &base.kind {
+                if base.visible {
+                    self.adjustment(base, adjustment, target, view);
+                }
+                i += 1;
+                continue;
+            }
+            let j = adjust::run_end(layers, i);
+            // Adjustments that sit inside the run without being clipped.
+            let (clipped, after): (Vec<_>, Vec<_>) = layers[i + 1..j]
+                .iter()
+                .partition(|l| l.clipped || !adjust::is_adjustment(l));
             if base.visible {
-                let clipped = &layers[i + 1..j];
                 let simple = clipped.is_empty()
                     && base.style.is_none()
                     && base.opacity >= 1.0
@@ -198,8 +209,19 @@ impl Painter<'_> {
                     self.content(base, target, view);
                 } else if let Some(mut out) = sk::Pixmap::new(target.width(), target.height()) {
                     self.content(base, &mut out, view);
-                    self.clipped(clipped, &mut out, view);
-                    match &base.style {
+                    let (inner, outer) = match &base.style {
+                        Some(style) if !clipped.is_empty() => styles::split(style),
+                        style => (None, style.clone()),
+                    };
+                    if let Some(inner) = &inner
+                        && let Some(mut styled) = sk::Pixmap::new(out.width(), out.height())
+                    {
+                        let zoom = view.scale as f32;
+                        styles::draw(inner, &out, &mut styled, zoom, di::BlendMode::Normal, 1.0);
+                        out = styled;
+                    }
+                    self.clipped(&clipped, &mut out, view);
+                    match &outer {
                         Some(style) => styles::draw(
                             style,
                             &out,
@@ -212,17 +234,26 @@ impl Painter<'_> {
                     }
                 }
             }
+            for layer in after.into_iter().filter(|l| l.visible) {
+                if let di::LayerKind::Adjustment(adjustment) = &layer.kind {
+                    self.adjustment(layer, adjustment, target, view);
+                }
+            }
             i = j;
         }
     }
 
     /// Draws clipping mask layers inside the pixels their base already has.
-    fn clipped(&mut self, layers: &[di::Layer], base: &mut sk::Pixmap, view: View) {
+    fn clipped(&mut self, layers: &[&di::Layer], base: &mut sk::Pixmap, view: View) {
         if layers.is_empty() {
             return;
         }
         let alpha: Vec<u8> = base.pixels().iter().map(|p| p.alpha()).collect();
         for layer in layers.iter().filter(|l| l.visible) {
+            if let di::LayerKind::Adjustment(adjustment) = &layer.kind {
+                self.adjustment(layer, adjustment, base, view);
+                continue;
+            }
             let Some(mut out) = sk::Pixmap::new(base.width(), base.height()) else {
                 return;
             };
@@ -256,21 +287,7 @@ impl Painter<'_> {
         if let Some(mask) = layer.mask.as_ref().filter(|m| m.enabled) {
             let width = out.width() as usize;
             for (i, p) in out.pixels_mut().iter_mut().enumerate() {
-                let dx = view.x + ((i % width) as f64 + 0.5) / view.scale;
-                let dy = view.y + ((i / width) as f64 + 0.5) / view.scale;
-                let x = (dx - f64::from(mask.x)).floor();
-                let y = (dy - f64::from(mask.y)).floor();
-                let inside =
-                    x >= 0.0 && y >= 0.0 && x < f64::from(mask.width) && y < f64::from(mask.height);
-                let value = if inside {
-                    mask.data
-                        .get(y as usize * mask.width as usize + x as usize)
-                        .copied()
-                        .unwrap_or(mask.default_value)
-                } else {
-                    mask.default_value
-                };
-                *p = faded(*p, value);
+                *p = faded(*p, masked_at(mask, view, i, width));
             }
         }
         if let Some(clip) = &layer.clip
@@ -285,6 +302,22 @@ impl Painter<'_> {
             out.apply_mask(&mask);
         }
         compose(target, &out, 1.0, di::BlendMode::Normal);
+    }
+
+    /// Runs an adjustment layer over what has been painted.
+    fn adjustment(
+        &mut self,
+        layer: &di::Layer,
+        adjustment: &Adjustment,
+        target: &mut sk::Pixmap,
+        view: View,
+    ) {
+        let step = adjust::step(adjustment, layer, 1.0);
+        let width = target.width() as usize;
+        match layer.mask.as_ref().filter(|m| m.enabled) {
+            Some(mask) => adjust::pixels(&step, target, |i| masked_at(mask, view, i, width)),
+            None => adjust::pixels(&step, target, |_| 255),
+        }
     }
 
     fn pixels(&mut self, layer: &di::Layer, out: &mut sk::Pixmap, view: View) {
@@ -323,6 +356,8 @@ impl Painter<'_> {
                     out.draw_pixmap(0, 0, pixmap.as_ref(), &bilinear(), place, None);
                 }
             }
+            // Changes what is already painted, in `layers`.
+            di::LayerKind::Adjustment(_) => {}
             di::LayerKind::Shape(shape) => {
                 let Some(path) = path(&shape.geometry) else {
                     return;
@@ -434,6 +469,22 @@ impl Painter<'_> {
     }
 }
 
+/// The mask's value at pixel `i` of a pixmap `width` pixels wide.
+fn masked_at(mask: &di::Mask, view: View, i: usize, width: usize) -> u8 {
+    let dx = view.x + ((i % width) as f64 + 0.5) / view.scale;
+    let dy = view.y + ((i / width) as f64 + 0.5) / view.scale;
+    let x = (dx - f64::from(mask.x)).floor();
+    let y = (dy - f64::from(mask.y)).floor();
+    let inside = x >= 0.0 && y >= 0.0 && x < f64::from(mask.width) && y < f64::from(mask.height);
+    if !inside {
+        return mask.default_value;
+    }
+    mask.data
+        .get(y as usize * mask.width as usize + x as usize)
+        .copied()
+        .unwrap_or(mask.default_value)
+}
+
 fn rule(rule: di::FillRule) -> sk::FillRule {
     match rule {
         di::FillRule::EvenOdd => sk::FillRule::EvenOdd,
@@ -449,6 +500,30 @@ fn bilinear() -> sk::PixmapPaint {
 }
 
 fn compose(target: &mut sk::Pixmap, source: &sk::Pixmap, opacity: f32, mode: di::BlendMode) {
+    use di::BlendMode as B;
+    // Modes the drawing library lacks are blended the way the app does it.
+    if matches!(
+        mode,
+        B::Dissolve
+            | B::LinearBurn
+            | B::DarkerColor
+            | B::LighterColor
+            | B::VividLight
+            | B::LinearLight
+            | B::PinLight
+            | B::HardMix
+            | B::Subtract
+            | B::Divide
+    ) {
+        let (w, h) = (target.width(), target.height());
+        let image = |p: &sk::Pixmap| Image::from_premultiplied(w, h, p.data().to_vec());
+        if let (Some(mut under), Some(over)) = (image(target), image(source)) {
+            let mode = crate::convert::blend(mode).raster();
+            composite(&mut under, &over, 0, 0, mode, opacity, None);
+            target.data_mut().copy_from_slice(&under.to_premultiplied());
+        }
+        return;
+    }
     let paint = sk::PixmapPaint {
         opacity: opacity.clamp(0.0, 1.0),
         blend_mode: blend(mode),

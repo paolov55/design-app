@@ -213,6 +213,9 @@ data! {
 
 data! {
     pub enum LayerKind {
+        /// Changes the colors of what is under it (or, when clipped, of its
+        /// base layer), using the layer's opacity, blend mode and mask.
+        Adjustment(raster_tools::Adjustment),
         Group(Group),
         /// Local coordinates are image pixels.
         Image(Raster),
