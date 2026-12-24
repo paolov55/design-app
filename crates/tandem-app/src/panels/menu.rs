@@ -14,7 +14,7 @@ use crate::theme;
 use super::image::MORE_ADJUSTMENTS;
 use super::*;
 
-fn item(ui: &mut egui::Ui, label: &str, keys: &str, enabled: bool) -> bool {
+pub(super) fn item(ui: &mut egui::Ui, label: &str, keys: &str, enabled: bool) -> bool {
     let command = if cfg!(target_os = "macos") {
         "Cmd"
     } else {
@@ -101,6 +101,9 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                 ui.separator();
                 act(ui, "Hide or show", "Ctrl+Shift+H", selected, Action::Hide);
                 act(ui, "Lock or unlock", "Ctrl+Shift+L", selected, Action::Lock);
+                let (locked, hidden) = (editor.any_locked(), editor.any_hidden());
+                act(ui, "Unlock all", "Ctrl+Alt+2", locked, Action::UnlockAll);
+                act(ui, "Show all", "Ctrl+Alt+3", hidden, Action::ShowAll);
                 ui.separator();
                 act(ui, "Group", "Ctrl+G", selected, Action::Group);
                 let grouped = !editor.doc.whole_groups(&editor.selection).is_empty();

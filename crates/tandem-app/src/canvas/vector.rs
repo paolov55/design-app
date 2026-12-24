@@ -427,7 +427,9 @@ mod tests {
                 ..Default::default()
             };
             let (canvas, editor) = (&mut self.canvas, &mut self.editor);
-            let mut output = self.ctx.run_ui(input, |ui| canvas.show(ui, editor));
+            let mut output = self.ctx.run_ui(input, |ui| {
+                canvas.show(ui, editor);
+            });
             output.textures_delta.clear();
         }
 

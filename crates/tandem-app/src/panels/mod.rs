@@ -14,6 +14,7 @@ use crate::image_edits::ImageOp;
 use crate::theme;
 
 mod context_bar;
+mod context_menu;
 mod formats;
 mod image;
 mod inspector;
@@ -29,6 +30,7 @@ use layers::layers;
 use widgets::*;
 
 pub use context_bar::context_bar;
+pub use context_menu::context_menu;
 pub use inspector::inspector;
 pub use menu::menu_bar;
 pub use status::status_bar;
@@ -67,6 +69,8 @@ pub enum Action {
     Back,
     Hide,
     Lock,
+    UnlockAll,
+    ShowAll,
     Group,
     Ungroup,
     ConvertToPath,
@@ -162,5 +166,5 @@ pub fn left_panel(
 ) {
     formats(ui, editor, canvas, icons, state, actions);
     ui.separator();
-    layers(ui, editor, icons, state);
+    layers(ui, editor, icons, state, actions);
 }
