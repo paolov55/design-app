@@ -8,6 +8,7 @@ use vector_tools::Path;
 use vector_tools::effects::Warp;
 pub use vector_tools::paint::{Color, Gradient, GradientKind, Stop};
 pub use vector_tools::stroke::{Align as StrokeAlign, ArrowKind, Cap, Join};
+use vector_tools::stroke::{Arrowhead, StrokeStyle, WidthPoint};
 
 /// sRGB color with straight alpha.
 pub type Rgba = [u8; 4];
@@ -79,6 +80,52 @@ blend_modes!(
     Luminosity,
 );
 
+/// How the width of a line changes from its start to its end.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum LineProfile {
+    #[default]
+    Uniform,
+    /// Starts at a point and grows to the full width.
+    TaperStart,
+    /// Starts at the full width and ends in a point.
+    TaperEnd,
+    /// A point at both ends and the full width in the middle.
+    TaperBoth,
+    /// Narrow in the middle.
+    Pinch,
+}
+
+impl LineProfile {
+    /// The width along the line, as multiples of the line's width. Empty for
+    /// a uniform line.
+    fn widths(self) -> Vec<WidthPoint> {
+        const STEPS: u32 = 16;
+        let width = |at: f64| {
+            let bulge = (at * std::f64::consts::PI).sin().max(0.0);
+            match self {
+                LineProfile::Uniform => 1.0,
+                LineProfile::TaperStart => at,
+                LineProfile::TaperEnd => 1.0 - at,
+                LineProfile::TaperBoth => bulge.powf(0.7),
+                LineProfile::Pinch => 1.0 - 0.75 * bulge,
+            }
+        };
+        if self == LineProfile::Uniform {
+            return Vec::new();
+        }
+        (0..=STEPS)
+            .map(|i| {
+                let at = f64::from(i) / f64::from(STEPS);
+                WidthPoint {
+                    at,
+                    width: width(at),
+                }
+            })
+            .collect()
+    }
+}
+
 /// How the line of a shape or path is drawn. Lengths are design units.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -93,6 +140,8 @@ pub struct LineStyle {
     pub gap: f32,
     pub start_arrow: Option<ArrowKind>,
     pub end_arrow: Option<ArrowKind>,
+    /// A line that tapers is drawn solid, without dashes.
+    pub profile: LineProfile,
 }
 
 impl LineStyle {
@@ -102,6 +151,29 @@ impl LineStyle {
             && self.dash <= 0.0
             && self.start_arrow.is_none()
             && self.end_arrow.is_none()
+            && self.profile == LineProfile::Uniform
+    }
+
+    /// The settings to draw a line `width` pixels wide with, where `scale` is
+    /// the pixels in a design unit.
+    pub fn stroke_style(&self, width: f32, scale: f32) -> StrokeStyle {
+        let dash = f64::from(self.dash * scale);
+        let gap = f64::from(self.gap * scale);
+        let arrow = |kind| Arrowhead { kind, scale: 1.0 };
+        StrokeStyle {
+            cap: self.cap,
+            join: self.join,
+            align: self.align,
+            dashes: if dash > 0.0 {
+                vec![dash, if gap > 0.0 { gap } else { dash }]
+            } else {
+                Vec::new()
+            },
+            start_arrow: self.start_arrow.map(arrow),
+            end_arrow: self.end_arrow.map(arrow),
+            profile: self.profile.widths(),
+            ..StrokeStyle::new(f64::from(width))
+        }
     }
 }
 

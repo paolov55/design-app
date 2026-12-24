@@ -356,3 +356,41 @@ fn a_turned_shape_keeps_its_form_in_a_new_format() {
     assert!((placed.rect.w / placed.rect.h - 3.0).abs() < 0.01);
     assert!(placed.rotation != 0.0);
 }
+
+#[test]
+fn layer_styles_become_effects_in_design_units() {
+    let mut source = design_import::import_bytes(
+        br##"<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350">
+  <rect id="Card" x="240" y="300" width="600" height="200" fill="#ffcc00"/>
+</svg>"##,
+        None,
+        &Default::default(),
+    )
+    .unwrap();
+    let shadow = design_import::Effect::DropShadow(design_import::Shadow {
+        color: design_import::Color::BLACK,
+        blend: design_import::BlendMode::Multiply,
+        angle: 90.0,
+        distance: 20.0,
+        spread: 0.0,
+        size: 10.0,
+    });
+    source.layers[0].style = Some(design_import::LayerStyle {
+        fill_opacity: 1.0,
+        effects: vec![shadow],
+    });
+    let mut text = TextEngine::bundled_only();
+    let doc = tandem_import::convert_document(&source, "x", &mut text)
+        .unwrap()
+        .document;
+    let format = doc.formats[0].id;
+    let layer = &doc.layers[0];
+    assert_eq!(layer.kind, LayerKind::Rect);
+    let scale = layer.placements[&format].scale;
+    let [tandem_core::raster_tools::Effect::DropShadow(shadow)] = &layer.props(format).effects[..]
+    else {
+        panic!("no shadow");
+    };
+    assert!((shadow.distance * scale - 20.0).abs() < 0.01);
+    assert!((shadow.size * scale - 10.0).abs() < 0.01);
+}

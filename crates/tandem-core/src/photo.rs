@@ -3,7 +3,8 @@
 //! remembers the results so that panning and slider drags stay quick.
 
 use std::cell::RefCell;
-use std::sync::{Arc, Weak};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use raster_tools::transform::render_framing;
 use raster_tools::{
@@ -14,6 +15,10 @@ use tiny_skia::{IntSize, Pixmap};
 
 use crate::asset::Asset;
 use crate::props::Props;
+
+mod background;
+
+pub use background::{busy, deferred, generation, on_ready};
 
 /// Longest side of a processed picture.
 const MAX_SIDE: f32 = 8192.0;
@@ -106,6 +111,16 @@ fn split(edits: &EditStack) -> (EditStack, EditStack) {
     (EditStack { steps: shared }, EditStack { steps: local })
 }
 
+/// Everything that decides how a picture looks, apart from the file it is of.
+#[derive(Clone, PartialEq)]
+struct Want {
+    framing: Framing,
+    width: u32,
+    height: u32,
+    edits: EditStack,
+    mask: Option<Arc<MaskSpec>>,
+}
+
 #[derive(PartialEq)]
 struct Key {
     source: u64,
@@ -119,31 +134,89 @@ struct Key {
 #[derive(Default)]
 struct Cache {
     renderer: Renderer,
-    sources: Vec<(Weak<Asset>, u64, Arc<Image>)>,
     /// Least recently used first.
     pictures: Vec<(Key, Arc<Pixmap>)>,
-    next: u64,
 }
 
 thread_local! {
     static CACHE: RefCell<Cache> = RefCell::default();
 }
 
-impl Cache {
-    fn source(&mut self, asset: &Arc<Asset>) -> (u64, Arc<Image>) {
-        self.sources.retain(|s| s.0.strong_count() > 0);
-        let weak = Arc::downgrade(asset);
-        if let Some((_, id, image)) = self.sources.iter().find(|s| s.0.ptr_eq(&weak)) {
-            return (*id, image.clone());
+impl Key {
+    fn new(source: u64, want: &Want) -> Self {
+        Self {
+            source,
+            framing: want.framing,
+            width: want.width,
+            height: want.height,
+            edits: want.edits.clone(),
+            mask: want.mask.clone(),
         }
-        let pixels = &asset.mips[0];
-        let image =
-            Image::from_premultiplied(pixels.width(), pixels.height(), pixels.data().into())
-                .expect("a pixmap holds width x height pixels");
-        let image = Arc::new(image);
-        self.next += 1;
-        self.sources.push((weak, self.next, image.clone()));
-        (self.next, image)
+    }
+}
+
+impl Cache {
+    fn lookup(&mut self, key: &Key) -> Option<Arc<Pixmap>> {
+        let i = self.pictures.iter().position(|(k, _)| k == key)?;
+        let entry = self.pictures.remove(i);
+        let pixmap = entry.1.clone();
+        self.pictures.push(entry);
+        Some(pixmap)
+    }
+
+    /// The newest finished picture that shows the same part of the same file,
+    /// whatever its edits, preferring one of the same size.
+    fn latest(&self, source: u64, want: &Want) -> Option<Arc<Pixmap>> {
+        let same = |k: &Key| k.source == source && k.framing == want.framing;
+        let sized = |k: &Key| same(k) && (k.width, k.height) == (want.width, want.height);
+        self.pictures
+            .iter()
+            .rfind(|p| sized(&p.0))
+            .or_else(|| self.pictures.iter().rfind(|p| same(&p.0)))
+            .map(|p| p.1.clone())
+    }
+
+    fn insert(&mut self, key: Key, pixmap: Arc<Pixmap>) {
+        self.pictures.retain(|(k, _)| *k != key);
+        self.pictures.push((key, pixmap));
+        let mut total: usize = self.pictures.iter().map(|p| p.1.data().len()).sum();
+        while total > PICTURES && self.pictures.len() > 1 {
+            total -= self.pictures.remove(0).1.data().len();
+        }
+    }
+
+    fn picture(&mut self, asset: &Arc<Asset>, want: &Want) -> Option<Arc<Pixmap>> {
+        let (source_id, source) = source_of(asset);
+        let key = Key::new(source_id, want);
+        if let Some(ready) = self.lookup(&key) {
+            return Some(ready);
+        }
+        let (w, h) = (want.width, want.height);
+        let (shared, local) = split(&want.edits);
+        let mut image = self.renderer.render_format(
+            source_id,
+            &source,
+            FormatView {
+                shared: &shared,
+                framing: &want.framing,
+                local: &local,
+                width: w,
+                height: h,
+                local_scale: 1.0,
+            },
+        );
+        if let Some(mask) = &want.mask {
+            let alpha = self.framed_mask(source_id, &source, mask, &want.framing, (w, h));
+            for (pixel, a) in image.data.chunks_exact_mut(4).zip(alpha) {
+                pixel[3] = ((u32::from(pixel[3]) * u32::from(a) + 127) / 255) as u8;
+            }
+        }
+        let pixmap = Arc::new(Pixmap::from_vec(
+            image.to_premultiplied(),
+            IntSize::from_wh(w, h)?,
+        )?);
+        self.insert(key, pixmap.clone());
+        Some(pixmap)
     }
 
     /// `mask` rendered on the untouched picture, then cut and turned like it.
@@ -185,7 +258,29 @@ impl Cache {
 
 /// The straight-alpha pixels of an asset, for tools that look at the picture.
 pub fn source(asset: &Arc<Asset>) -> Arc<Image> {
-    CACHE.with_borrow_mut(|c| c.source(asset).1)
+    source_of(asset).1
+}
+
+type Sources = Vec<(Weak<Asset>, u64, Arc<Image>)>;
+
+/// An asset's pixels and the number that stands for them, made once and shared
+/// by every thread that draws.
+fn source_of(asset: &Arc<Asset>) -> (u64, Arc<Image>) {
+    static SOURCES: Mutex<Sources> = Mutex::new(Vec::new());
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let mut sources = SOURCES.lock().unwrap_or_else(PoisonError::into_inner);
+    sources.retain(|s| s.0.strong_count() > 0);
+    let weak = Arc::downgrade(asset);
+    if let Some((_, id, image)) = sources.iter().find(|s| s.0.ptr_eq(&weak)) {
+        return (*id, image.clone());
+    }
+    let pixels = &asset.mips[0];
+    let image = Image::from_premultiplied(pixels.width(), pixels.height(), pixels.data().into())
+        .expect("a pixmap holds width x height pixels");
+    let image = Arc::new(image);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    sources.push((weak, id, image.clone()));
+    (id, image)
 }
 
 /// The crop a `width` x `height` box shows and the pixels it is worth rendering at:
@@ -231,7 +326,7 @@ pub fn mask_view(
 ) -> Option<(u32, u32, Vec<u8>)> {
     let (framing, w, h) = sized(asset, props, width, height)?;
     CACHE.with_borrow_mut(|cache| {
-        let (source_id, source) = cache.source(asset);
+        let (source_id, source) = source_of(asset);
         let alpha = cache.framed_mask(source_id, &source, mask, &framing, (w, h));
         Some((w, h, alpha))
     })
@@ -239,56 +334,22 @@ pub fn mask_view(
 
 /// What an image layer shows in a box that covers `width` x `height` pixels on the
 /// target. Rendered no larger than that (nor than the source), so previews are cheap
-/// and exports are full size.
+/// and exports are full size. Inside [`deferred`] it may show an earlier version
+/// while the new one is made.
 pub fn picture(asset: &Arc<Asset>, props: &Props, width: f32, height: f32) -> Option<Arc<Pixmap>> {
     let (framing, w, h) = sized(asset, props, width, height)?;
-    CACHE.with_borrow_mut(|cache| {
-        let (source_id, source) = cache.source(asset);
-        let key = Key {
-            source: source_id,
-            framing,
-            width: w,
-            height: h,
-            edits: props.edits.clone(),
-            mask: props.mask.clone(),
-        };
-        if let Some(i) = cache.pictures.iter().position(|(k, _)| *k == key) {
-            let entry = cache.pictures.remove(i);
-            let pixmap = entry.1.clone();
-            cache.pictures.push(entry);
-            return Some(pixmap);
-        }
-        let (shared, local) = split(&props.edits);
-        let image = cache.renderer.render_format(
-            source_id,
-            &source,
-            FormatView {
-                shared: &shared,
-                framing: &framing,
-                local: &local,
-                width: w,
-                height: h,
-                local_scale: 1.0,
-            },
-        );
-        let mut image = image;
-        if let Some(mask) = &props.mask {
-            let alpha = cache.framed_mask(source_id, &source, mask, &framing, (w, h));
-            for (pixel, a) in image.data.chunks_exact_mut(4).zip(alpha) {
-                pixel[3] = ((u32::from(pixel[3]) * u32::from(a) + 127) / 255) as u8;
-            }
-        }
-        let pixmap = Arc::new(Pixmap::from_vec(
-            image.to_premultiplied(),
-            IntSize::from_wh(w, h)?,
-        )?);
-        cache.pictures.push((key, pixmap.clone()));
-        let mut total: usize = cache.pictures.iter().map(|p| p.1.data().len()).sum();
-        while total > PICTURES && cache.pictures.len() > 1 {
-            total -= cache.pictures.remove(0).1.data().len();
-        }
-        Some(pixmap)
-    })
+    let want = Want {
+        framing,
+        width: w,
+        height: h,
+        edits: props.edits.clone(),
+        mask: props.mask.clone(),
+    };
+    if background::is_deferred() {
+        background::picture(asset, want)
+    } else {
+        CACHE.with_borrow_mut(|cache| cache.picture(asset, &want))
+    }
 }
 
 #[cfg(test)]

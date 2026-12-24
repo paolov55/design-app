@@ -406,3 +406,56 @@ fn the_documents_profile_converts_every_color() {
     );
     assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
 }
+
+#[test]
+fn layer_styles_are_read() {
+    let mut style = Out::default();
+    style.u32(0).u32(16).descriptor(2);
+    style.id("masterFXSwitch").bytes(b"bool").u8(1);
+    style
+        .id("DrSh")
+        .bytes(b"Objc")
+        .unicode("")
+        .id("DrSh")
+        .u32(8);
+    style.id("enab").bytes(b"bool").u8(1);
+    style.id("Md  ").bytes(b"enum").id("BlnM").id("Mltp");
+    style.id("Clr ").bytes(b"Objc").descriptor(3);
+    for (key, value) in [("Rd  ", 10.0), ("Grn ", 20.0), ("Bl  ", 30.0)] {
+        style.id(key).bytes(b"doub").f64(value);
+    }
+    style.id("uglg").bytes(b"bool").u8(1);
+    for (key, unit, value) in [
+        ("Opct", b"#Prc", 40.0),
+        ("Dstn", b"#Pxl", 12.0),
+        ("Ckmt", b"#Pxl", 5.0),
+        ("blur", b"#Pxl", 8.0),
+    ] {
+        style.id(key).bytes(b"UntF").bytes(unit).f64(value);
+    }
+    let mut layer = pixels("card", 0, 0, 4, 4, [200, 0, 0, 255]);
+    layer.opacity = 204;
+    layer.blocks = vec![(b"lfx2", style.0), (b"iOpa", vec![51, 0, 0, 0])];
+    let doc = import(&psd(10, 10, &[layer]));
+
+    let card = &doc.layers[0];
+    assert!((card.opacity - 0.8).abs() < 1e-6);
+    let style = card.style.as_ref().unwrap();
+    assert!((style.fill_opacity - 0.2).abs() < 1e-6);
+    let want = Effect::DropShadow(Shadow {
+        color: Color {
+            r: 10,
+            g: 20,
+            b: 30,
+            a: 102,
+        },
+        blend: BlendMode::Multiply,
+        // The file has no shared angle, so Photoshop's default is used.
+        angle: 30.0,
+        distance: 12.0,
+        spread: 5.0,
+        size: 8.0,
+    });
+    assert_eq!(style.effects, [want]);
+    assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+}

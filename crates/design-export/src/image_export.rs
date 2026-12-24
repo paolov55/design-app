@@ -482,7 +482,8 @@ fn search_quality(
     Ok(made(best.0, best.1))
 }
 
-pub(crate) fn human_size(bytes: u64) -> String {
+/// A file size in words, such as "412 KB".
+pub fn human_size(bytes: u64) -> String {
     match bytes {
         0..=999 => format!("{bytes} B"),
         1000..=999_999 => format!("{:.0} KB", bytes as f64 / 1000.0),

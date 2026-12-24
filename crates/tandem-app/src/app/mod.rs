@@ -17,7 +17,9 @@ mod actions;
 mod dialogs;
 mod distort;
 mod export_layers;
+mod export_presets;
 mod export_scene;
+mod export_sizes;
 mod export_window;
 
 pub(crate) use export_window::{ExportOptions, export_for_ai};
@@ -69,6 +71,7 @@ pub struct TandemApp {
     grid_open: bool,
     export_window: Option<export_window::ExportWindow>,
     export_options: export_window::ExportOptions,
+    export_presets: export_presets::Presets,
     q_down_since: Option<Instant>,
     title: String,
     ai: Ai,
@@ -112,6 +115,7 @@ impl TandemApp {
             grid_open: false,
             export_window: None,
             export_options: Default::default(),
+            export_presets: export_presets::Presets::load(export_presets::Presets::default_path()),
             q_down_since: None,
             title: String::new(),
             ai: Ai::new(&cc.egui_ctx),
@@ -173,7 +177,8 @@ impl eframe::App for TandemApp {
             .exact_size(40.0)
             .frame(bar(theme::PANEL))
             .show(root, |ui| {
-                panels::menu_bar(ui, &self.editor, &self.canvas, &mut actions);
+                let presets: Vec<&str> = self.export_presets.names().collect();
+                panels::menu_bar(ui, &self.editor, &self.canvas, &presets, &mut actions);
             });
         egui::Panel::top("context")
             .exact_size(40.0)
