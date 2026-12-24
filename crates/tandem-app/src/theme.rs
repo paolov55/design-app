@@ -44,6 +44,7 @@ pub fn apply(ctx: &egui::Context) {
     fonts
         .families
         .insert(FontFamily::Name("semibold".into()), strong);
+    crate::language_fonts::add(&mut fonts);
     ctx.set_fonts(fonts);
 
     ctx.set_theme(egui::Theme::Dark);

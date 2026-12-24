@@ -1,0 +1,13 @@
+[package]
+name = "tandem-i18n"
+version.workspace = true
+edition.workspace = true
+description = "The interface texts in every language, and the one in use"
+publish = false
+
+[dependencies]
+serde_json.workspace = true
+sys-locale = "0.3"
+
+[dev-dependencies]
+proc-macro2 = { version = "1", features = ["span-locations"] }
