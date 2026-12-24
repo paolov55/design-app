@@ -24,6 +24,7 @@ use super::*;
 use super::image;
 
 mod layer_styles;
+mod saved;
 
 /// Marks a field whose value differs in this format.
 pub(super) fn dot(ui: &egui::Ui, response: &egui::Response, on: bool) {
@@ -316,10 +317,10 @@ pub(super) fn shown_again(before: Rgba, mut picked: Rgba) -> Rgba {
     picked
 }
 
-/// Small squares of the colours in the design. Returns the one clicked.
-fn swatches(ui: &mut egui::Ui, colors: &[Rgba], hint: &str) -> Option<Rgba> {
+/// Small squares of colours under a title. Returns the one clicked.
+fn swatches(ui: &mut egui::Ui, title: &str, colors: &[Rgba], hint: &str) -> Option<Rgba> {
     let mut out = None;
-    ui.label(RichText::new("In this design").small().color(theme::DIM));
+    ui.label(RichText::new(title).small().color(theme::DIM));
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
         for &[r, g, b, a] in colors {
@@ -414,6 +415,7 @@ pub fn inspector(
         .show(ui, |ui| {
             if editor.selection.is_empty() {
                 format_inspector(ui, editor, canvas);
+                saved::section(ui, editor, state);
                 recolour_section(ui, editor, state);
             } else {
                 state.recolour = None;
@@ -466,7 +468,10 @@ fn format_inspector(ui: &mut egui::Ui, editor: &mut Editor, canvas: &mut Canvas)
         editor.run(Command::SetBackground { color });
     }
     let used = editor.design_colors();
-    if let Some(color) = swatches(ui, &used, "Use as background") {
+    if let Some(color) = swatches(ui, "In this design", &used, "Use as background") {
+        editor.run(Command::SetBackground { color });
+    }
+    if let Some(color) = saved::picker(ui, editor, "Use as background") {
         editor.run(Command::SetBackground { color });
     }
     ui.add_space(12.0);
@@ -839,7 +844,9 @@ fn layer_inspector(
         }
     }
     let used = editor.design_colors();
-    if let Some(c) = swatches(ui, &used, "Click for the fill, Shift+click for the line") {
+    let hint = "Click for the fill, Shift+click for the line";
+    let clicked = swatches(ui, "In this design", &used, hint);
+    if let Some(c) = saved::picker(ui, editor, hint).or(clicked) {
         if ui.input(|i| i.modifiers.shift) || layer.kind == LayerKind::Image {
             editor.set_line_color(c);
         } else {

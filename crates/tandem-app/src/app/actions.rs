@@ -2,10 +2,10 @@
 
 use eframe::egui::{self};
 use tandem_core::render::render_format;
-use tandem_core::{Command, Scope};
+use tandem_core::{Command, Scope, Value};
 
 use crate::editor::Editor;
-use crate::panels::Action;
+use crate::panels::{Action, TextStyle};
 
 use super::*;
 
@@ -96,9 +96,29 @@ impl TandemApp {
             }
             Action::SelectAll => self.editor.select_all(),
             Action::SelectSame(what) => self.editor.select_same(what),
+            // A part of a picture is let go of first, as with Esc.
             Action::Deselect => {
-                self.editor.selection.clear();
-                self.editor.entered = None;
+                let part = self.editor.area.as_ref();
+                if part.is_some_and(|a| self.editor.selection.contains(&a.layer)) {
+                    self.editor.deselect_area();
+                } else {
+                    self.editor.selection.clear();
+                    self.editor.entered = None;
+                }
+            }
+            Action::Reselect => self.editor.reselect_area(),
+            Action::SelectInverse => self.editor.invert_area(),
+            Action::SelectStep { up } => self.editor.step_selection(up),
+            Action::TextStyle(style) => self.toggle_style(match style {
+                TextStyle::Bold => Value::Bold,
+                TextStyle::Italic => Value::Italic,
+                TextStyle::Underline => Value::Underline,
+                TextStyle::Strikethrough => Value::Strikethrough,
+            }),
+            Action::TextSize(step) => self.editor.step_font_size(step),
+            Action::TextAlign(align) => {
+                self.editor.set_selected(Value::Align(align));
+                self.editor.commit();
             }
             Action::Forward => self.editor.reorder(true, false),
             Action::Backward => self.editor.reorder(false, false),

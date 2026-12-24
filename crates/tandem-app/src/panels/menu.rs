@@ -4,10 +4,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, Align, Layout, RichText, vec2};
-use tandem_core::PathOp;
 use tandem_core::raster_tools::catalog;
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
+use tandem_core::{PathOp, TextAlign};
 
 use crate::canvas::Canvas;
 use crate::editor::{Editor, Same};
@@ -253,20 +253,6 @@ pub fn menu_bar(
                 act(ui, "Paste in back", "Ctrl+B", true, Action::PasteBack);
                 act(ui, "Duplicate", "Ctrl+D", selected, Action::Duplicate);
                 act(ui, "Delete", "Del", selected, Action::Delete);
-                ui.separator();
-                act(ui, "Select all", "Ctrl+A", true, Action::SelectAll);
-                act(ui, "Deselect", "Esc", selected, Action::Deselect);
-                submenu(ui, "Select same", |ui| {
-                    for (label, what) in [
-                        ("Fill", Same::Fill),
-                        ("Line colour", Same::LineColour),
-                        ("Line width", Same::LineWidth),
-                        ("Appearance", Same::Appearance),
-                        ("Font", Same::Font),
-                    ] {
-                        act(ui, label, "", selected, Action::SelectSame(what));
-                    }
-                });
             });
             menu(ui, "Object", |ui| {
                 act(
@@ -292,15 +278,6 @@ pub fn menu_bar(
                 let grouped = !editor.doc.whole_groups(&editor.selection).is_empty();
                 act(ui, "Ungroup", "Ctrl+Shift+G", grouped, Action::Ungroup);
                 ui.separator();
-                let pair = editor.text_and_path().is_some();
-                act(ui, "Put text on path", "", pair, Action::TextOnPath);
-                act(
-                    ui,
-                    "Release text from path",
-                    "",
-                    selected,
-                    Action::ReleaseTextPath,
-                );
                 act(
                     ui,
                     "Make clipping mask",
@@ -447,6 +424,63 @@ pub fn menu_bar(
                 ui.separator();
                 act(ui, "Reset to shared", "", selected, Action::ResetToShared);
                 act(ui, "Apply to all formats", "", selected, Action::ApplyToAll);
+            });
+            menu(ui, "Type", |ui| {
+                let text = editor.has_text_selected();
+                for (label, keys, style) in [
+                    ("Bold", "Ctrl+B", TextStyle::Bold),
+                    ("Italic", "Ctrl+I", TextStyle::Italic),
+                    ("Underline", "Ctrl+Shift+U", TextStyle::Underline),
+                    ("Strikethrough", "Ctrl+Shift+/", TextStyle::Strikethrough),
+                ] {
+                    act(ui, label, keys, text, Action::TextStyle(style));
+                }
+                ui.separator();
+                let bigger = Action::TextSize(2.0);
+                act(ui, "Increase size", "Ctrl+Shift+>", text, bigger);
+                let smaller = Action::TextSize(-2.0);
+                act(ui, "Decrease size", "Ctrl+Shift+<", text, smaller);
+                for (label, align) in [
+                    ("Align text left", TextAlign::Left),
+                    ("Centre text", TextAlign::Center),
+                    ("Align text right", TextAlign::Right),
+                ] {
+                    act(ui, label, "", text, Action::TextAlign(align));
+                }
+                ui.separator();
+                let pair = editor.text_and_path().is_some();
+                act(ui, "Put text on path", "", pair, Action::TextOnPath);
+                let release = Action::ReleaseTextPath;
+                act(ui, "Release text from path", "", text, release);
+                let outlines = Action::ConvertToPath;
+                act(ui, "Create outlines", "Ctrl+Shift+O", text, outlines);
+            });
+            menu(ui, "Select", |ui| {
+                act(ui, "Select all", "Ctrl+A", true, Action::SelectAll);
+                act(ui, "Deselect", "Esc", selected, Action::Deselect);
+                let gone = editor.area.is_none() && editor.last_area.is_some();
+                act(ui, "Reselect", "Ctrl+Shift+D", gone, Action::Reselect);
+                let part = editor.area.as_ref();
+                let part = part.is_some_and(|a| editor.selection.contains(&a.layer));
+                act(ui, "Inverse", "Ctrl+Shift+I", part, Action::SelectInverse);
+                ui.separator();
+                let layers = !editor.doc.layers.is_empty();
+                let above = Action::SelectStep { up: true };
+                act(ui, "Layer above", "Alt+]", layers, above);
+                let below = Action::SelectStep { up: false };
+                act(ui, "Layer below", "Alt+[", layers, below);
+                ui.separator();
+                submenu(ui, "Select same", |ui| {
+                    for (label, what) in [
+                        ("Fill", Same::Fill),
+                        ("Line colour", Same::LineColour),
+                        ("Line width", Same::LineWidth),
+                        ("Appearance", Same::Appearance),
+                        ("Font", Same::Font),
+                    ] {
+                        act(ui, label, "", selected, Action::SelectSame(what));
+                    }
+                });
             });
             menu(ui, "Image", |ui| {
                 let on = !editor.selected_images().is_empty();
@@ -601,7 +635,7 @@ mod tests {
     fn long_menus_stay_inside_the_smallest_window() {
         let editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
         let canvas = Canvas::default();
-        for title in ["File", "Edit", "Object", "View"] {
+        for title in ["File", "Edit", "Object", "Type", "Select", "View"] {
             let ctx = egui::Context::default();
             crate::theme::apply(&ctx);
             let frame = |events: Vec<Event>| {

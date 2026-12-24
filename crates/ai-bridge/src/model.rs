@@ -451,6 +451,15 @@ pub struct GuidePosition {
     pub at: f32,
 }
 
+/// A colour saved by name in the design. Use it where the person asks for it
+/// by name; `set_swatch` changes it everywhere.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SwatchInfo {
+    pub id: u64,
+    pub name: String,
+    pub color: Color,
+}
+
 /// The layout grid, in design units (pixels of a 1080 px wide format).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GridInfo {
@@ -479,6 +488,8 @@ pub struct Snapshot {
     pub guides: Vec<GuideInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grid: Option<GridInfo>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub swatches: Vec<SwatchInfo>,
     /// What the person wants this design work to keep to, in their words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brand_notes: Option<String>,
