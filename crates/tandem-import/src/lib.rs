@@ -14,7 +14,7 @@ mod text;
 
 use std::path::Path;
 
-use design_import::{ImportOptions, ImportedDocument, import_path};
+use design_import::{ImportOptions, ImportedDocument, import_bytes, import_path};
 use tandem_core::{Document, TextEngine};
 
 /// File extensions that can be opened or placed.
@@ -84,6 +84,13 @@ fn read(path: &Path) -> Result<(ImportedDocument, String), String> {
 pub fn open(path: &Path, text: &mut TextEngine) -> Result<Opened, String> {
     let (doc, name) = read(path)?;
     convert_document(&doc, &name, text)
+}
+
+/// Reads a file already in memory, such as markup pasted from the clipboard.
+pub fn open_bytes(data: &[u8], name: &str, text: &mut TextEngine) -> Result<Opened, String> {
+    let doc =
+        import_bytes(data, Some(name), &ImportOptions::default()).map_err(|e| e.to_string())?;
+    convert_document(&doc, name, text)
 }
 
 /// Turns an already imported file into a document.

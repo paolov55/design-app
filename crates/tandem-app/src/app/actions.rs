@@ -53,6 +53,9 @@ impl TandemApp {
                 }
             }
             Action::Paste => self.editor.paste(false),
+            // Copied layers come back as `Action::Paste`; anything else arrives
+            // as pasted text or a picture.
+            Action::PasteClipboard => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
             Action::PasteInPlace => self.editor.paste(true),
             Action::Duplicate => self.editor.duplicate(),
             Action::Delete => self.editor.delete_selected(),
