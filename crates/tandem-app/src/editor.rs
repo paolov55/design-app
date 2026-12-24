@@ -901,7 +901,10 @@ impl Editor {
         let mut ids = self.unlocked_selection();
         ids.retain(|id| {
             let kind = self.doc.layer(*id).map(|l| l.kind);
-            !matches!(kind, None | Some(LayerKind::Text | LayerKind::Image))
+            !matches!(
+                kind,
+                None | Some(LayerKind::Text | LayerKind::Image | LayerKind::Adjustment)
+            )
         });
         ids
     }
@@ -1244,6 +1247,16 @@ impl Editor {
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned());
         self.place_picture(asset, rect, title)
+    }
+
+    /// The adjustment layer whose mask the brush and eraser paint: the only one selected.
+    pub fn painted_mask(&self) -> Option<LayerId> {
+        let [id] = self.selection[..] else {
+            return None;
+        };
+        let paints = matches!(self.tool, Tool::Brush | Tool::Eraser);
+        let layer = self.doc.layer(id).filter(|_| paints)?;
+        (layer.kind == LayerKind::Adjustment && !layer.locked).then_some(id)
     }
 
     /// Adds a see-through picture that covers the active format, to paint on.
