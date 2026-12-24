@@ -450,7 +450,10 @@ pub fn catalog() -> Vec<Tool> {
             "liquify",
             "Liquify",
             A,
-            vec![data("stroke", "Stroke")],
+            vec![
+                data("stroke", "Stroke"),
+                data("mode", "push, bloat, pucker, twirl_right or twirl_left"),
+            ],
         ),
         tool(
             "retouch",
