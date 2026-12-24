@@ -8,7 +8,7 @@ use tiny_skia::{
 };
 
 use crate::geom::Rect;
-use crate::model::{Document, FormatId, Layer, LayerKind};
+use crate::model::{Document, FormatId, Layer, LayerKind, Placement};
 use crate::photo;
 use crate::props::{Blend, Cap, FillStyle, Gradient, GradientKind, Join, LineStyle, Props, Rgba};
 use crate::text::TextEngine;
@@ -18,8 +18,10 @@ use vector_tools::stroke::{Arrowhead, StrokeStyle, render_outline};
 pub fn layer_rect(text: &mut TextEngine, layer: &Layer, format: FormatId) -> Option<Rect> {
     let placement = layer.placements.get(&format)?;
     let mut rect = placement.rect;
-    if layer.kind == LayerKind::Text {
-        let props = layer.props(format);
+    if layer.kind == LayerKind::Text
+        && let props = layer.props(format)
+        && !props.is_on_path()
+    {
         rect.h = text.height(&props, props.font_size * placement.scale, rect.w);
     }
     Some(rect)
@@ -245,31 +247,114 @@ pub fn render(
     if let Some(board) = SkRect::from_xywh(0.0, 0.0, w, h) {
         target.fill_rect(board, &solid(doc.background_of(format), 1.0), view, None);
     }
-    for layer in &doc.layers {
-        let Some(placement) = layer.placements.get(&format) else {
+    // Layers that show on their own, and the runs clipped to the one below.
+    let mut index = 0;
+    while index < doc.layers.len() {
+        let end = index + 1 + doc.clipped_above(index);
+        let base = &doc.layers[index];
+        let Some((props, placement)) = shown(base, format) else {
+            // A hidden mask hides what it clips.
+            index = end;
             continue;
         };
-        let props = layer.props(format);
-        if !props.visible || props.opacity <= 0.0 {
-            continue;
-        }
-        let view = match layer_rect(text, layer, format) {
-            Some(r) if placement.rotation != 0.0 => {
-                let (cx, cy) = r.center();
-                view.pre_concat(Transform::from_rotate_at(placement.rotation, cx, cy))
-            }
-            _ => view,
-        };
+        let upright = turned(view, text, base, format, placement);
         draw_layer(
             doc,
-            layer.kind,
+            base.kind,
             &props,
             placement.rect,
             placement.scale,
             text,
             target,
-            view,
+            upright,
         );
+        let run: Vec<_> = doc.layers[index + 1..end]
+            .iter()
+            .filter_map(|l| shown(l, format).map(|(props, p)| (l, props, p)))
+            .collect();
+        index = end;
+        if run.is_empty() {
+            continue;
+        }
+        // The mask is the base's own shape: no blend mode, and no effects.
+        let (Some(mut mask), Some(mut inside)) = (
+            Pixmap::new(target.width(), target.height()),
+            Pixmap::new(target.width(), target.height()),
+        ) else {
+            continue;
+        };
+        let plain = Props {
+            blend: Blend::Normal,
+            ..props
+        };
+        draw_layer(
+            doc,
+            base.kind,
+            &plain,
+            placement.rect,
+            placement.scale,
+            text,
+            &mut mask.as_mut(),
+            upright,
+        );
+        // Clipped layers blend with what is really under them.
+        inside.data_mut().copy_from_slice(target.data_mut());
+        for (layer, props, p) in run {
+            let upright = turned(view, text, layer, format, p);
+            draw_layer(
+                doc,
+                layer.kind,
+                &props,
+                p.rect,
+                p.scale,
+                text,
+                &mut inside.as_mut(),
+                upright,
+            );
+        }
+        through_mask(target.data_mut(), inside.data(), mask.data());
+    }
+}
+
+/// `view` turned the way the layer is, about the centre of its box.
+fn turned(
+    view: Transform,
+    text: &mut TextEngine,
+    layer: &Layer,
+    format: FormatId,
+    placement: &Placement,
+) -> Transform {
+    match layer_rect(text, layer, format) {
+        Some(r) if placement.rotation != 0.0 => {
+            let (cx, cy) = r.center();
+            view.pre_concat(Transform::from_rotate_at(placement.rotation, cx, cy))
+        }
+        _ => view,
+    }
+}
+
+/// A layer as `format` shows it, if it shows at all.
+fn shown(layer: &Layer, format: FormatId) -> Option<(Props, &Placement)> {
+    let placement = layer.placements.get(&format)?;
+    let props = layer.props(format);
+    (props.visible && props.opacity > 0.0).then_some((props, placement))
+}
+
+/// Moves `target` towards `inside` by the alpha of `mask`. All are
+/// premultiplied RGBA of one size.
+fn through_mask(target: &mut [u8], inside: &[u8], mask: &[u8]) {
+    let pixels = target
+        .chunks_exact_mut(4)
+        .zip(inside.chunks_exact(4))
+        .zip(mask.chunks_exact(4));
+    for ((t, i), m) in pixels {
+        let a = u32::from(m[3]);
+        if a == 0 {
+            continue;
+        }
+        for (t, i) in t.iter_mut().zip(i) {
+            *t = ((u32::from(*t) * (255 - a) + u32::from(*i) * a + 127) / 255) as u8;
+        }
     }
 }
 
@@ -295,7 +380,7 @@ fn draw_layer(
         ..solid(c, props.opacity)
     };
     // A gradient is laid over the layer's box; text is drawn from its corner.
-    let area = if kind == LayerKind::Text {
+    let area = if kind == LayerKind::Text && !props.is_on_path() {
         Rect::new(0.0, 0.0, rect.w, rect.h)
     } else {
         rect
@@ -331,10 +416,20 @@ fn draw_layer(
     }
 
     if kind == LayerKind::Text {
-        let Some(path) = text.path(props, props.font_size * scale, rect.w) else {
+        let size = props.font_size * scale;
+        // Text on a path is built in format pixels, other text from its box.
+        let (path, at) = if props.is_on_path() {
+            (
+                crate::textpath::glyphs_on_path(text, props, size, rect),
+                view,
+            )
+        } else {
+            let at = view.pre_translate(rect.x, rect.y);
+            (text.path(props, size, rect.w), at)
+        };
+        let Some(path) = path else {
             return;
         };
-        let at = view.pre_translate(rect.x, rect.y);
         // Outline behind the fill, so it does not eat into the letters.
         if stroked {
             let outline = Stroke {

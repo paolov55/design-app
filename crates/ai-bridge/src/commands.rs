@@ -12,6 +12,8 @@ pub const MIN_FORMAT_SIDE: u32 = 16;
 pub const MAX_FORMAT_SIDE: u32 = 8192;
 const MAX_TEXT_CHARS: usize = 20_000;
 const MAX_COORDINATE: f32 = 100_000.0;
+/// Items inside one app command, such as the anchors of a path.
+const MAX_APP_VALUES: usize = 40_000;
 
 /// Which formats an edit reaches. Matches the "All formats" / "This format" switch in the app.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -163,6 +165,62 @@ pub enum EditCommand {
         layer: LayerId,
         format: FormatId,
     },
+    /// Put a picture from `pictures` on a new image layer. Without a position it is
+    /// centred in `format`, and without a size it fits inside it; give only width or
+    /// only height to keep its shape.
+    AddImage {
+        picture: u64,
+        format: FormatId,
+        #[serde(default)]
+        scope: Scope,
+        #[serde(default)]
+        x: Option<f32>,
+        #[serde(default)]
+        y: Option<f32>,
+        #[serde(default)]
+        width: Option<f32>,
+        #[serde(default)]
+        height: Option<f32>,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Show another picture from `pictures` on an image layer. `format` is required
+    /// with scope "one".
+    ReplaceImage {
+        layer: LayerId,
+        picture: u64,
+        #[serde(default)]
+        scope: Scope,
+        #[serde(default)]
+        format: Option<FormatId>,
+    },
+    /// Any other command of the app, such as gradients, path shapes or combining
+    /// shapes: call list_app_commands for the forms `command` can take. It acts
+    /// from `format`, with `scope`.
+    App {
+        format: FormatId,
+        #[serde(default)]
+        scope: Scope,
+        command: serde_json::Value,
+    },
+}
+
+/// Keeps a free-form command within sizes the app can handle.
+fn app_values_ok(value: &serde_json::Value, budget: &mut usize) -> Result<(), String> {
+    use serde_json::Value;
+    *budget = budget
+        .checked_sub(1)
+        .ok_or("the command holds too many values")?;
+    match value {
+        Value::Number(n) => match n.as_f64() {
+            Some(v) if v.abs() <= f64::from(MAX_COORDINATE) => Ok(()),
+            _ => Err(format!("the number {n} is out of range")),
+        },
+        Value::String(s) if s.chars().count() > MAX_TEXT_CHARS => Err("a text is too long".into()),
+        Value::Array(items) => items.iter().try_for_each(|v| app_values_ok(v, budget)),
+        Value::Object(map) => map.values().try_for_each(|v| app_values_ok(v, budget)),
+        _ => Ok(()),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -254,6 +312,16 @@ pub fn validate(snapshot: &Snapshot, commands: &[EditCommand]) -> Result<(), Rej
             number("corner_radius", s.corner_radius, 0.0, MAX_COORDINATE)?;
             number("font_size", s.font_size, 1.0, 2000.0)?;
             number("line_height", s.line_height, 0.5, 5.0)
+        };
+        let picture_ok = |id: u64| {
+            if snapshot.pictures.iter().any(|p| p.id == id) {
+                Ok(())
+            } else {
+                Err(Rejected {
+                    index,
+                    reason: format!("there is no picture {id}"),
+                })
+            }
         };
         let text_ok = |text: &str| {
             if text.chars().count() > MAX_TEXT_CHARS {
@@ -392,6 +460,44 @@ pub fn validate(snapshot: &Snapshot, commands: &[EditCommand]) -> Result<(), Rej
             | EditCommand::ApplyToAll { layer, format } => {
                 layer_ok(*layer)?;
                 format_ok(*format)?;
+            }
+            EditCommand::AddImage {
+                picture,
+                format,
+                x,
+                y,
+                width,
+                height,
+                ..
+            } => {
+                picture_ok(*picture)?;
+                format_ok(*format)?;
+                geometry(*x, *y, *width, *height)?;
+            }
+            EditCommand::ReplaceImage {
+                layer,
+                picture,
+                scope,
+                format,
+            } => {
+                let layer = layer_ok(*layer)?;
+                if !matches!(layer.kind, LayerKind::Image) {
+                    return fail(format!("layer {} is not an image layer", layer.id));
+                }
+                picture_ok(*picture)?;
+                scoped(*scope, *format)?;
+            }
+            EditCommand::App {
+                format, command, ..
+            } => {
+                format_ok(*format)?;
+                if command.get("command").is_none_or(|c| !c.is_string()) {
+                    return fail("an app command needs a \"command\" name".into());
+                }
+                let mut budget = MAX_APP_VALUES;
+                if let Err(reason) = app_values_ok(command, &mut budget) {
+                    return fail(reason);
+                }
             }
         }
     }

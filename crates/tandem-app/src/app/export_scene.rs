@@ -1,0 +1,836 @@
+//! Describes a format as shapes, text and images for PDF and SVG, following
+//! what `tandem_core::render` draws on the canvas.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use design_export::Raster;
+use design_export::scene::{
+    Align, Blend as SceneBlend, Content, FontFace, ImageBox, ImageData, LineCap, LineJoin, Node,
+    Paint, PathCmd, Scene, Shape, Stop, Stroke, Text, TextRun, Transform,
+};
+use tandem_core::render::layer_rect;
+use tandem_core::text::{FAKE_ITALIC_DEGREES, FontId, TextPiece};
+use tandem_core::vector_tools::stroke::{Arrowhead, StrokeStyle, render_outline};
+use tandem_core::vector_tools::{Path as VectorPath, PathEl};
+use tandem_core::{
+    Asset, Blend, Cap, Document, FillStyle, Format, Gradient, GradientKind, Join, LayerKind,
+    LineStyle, Props, Rect, Rgba, StrokeAlign, TextAlign, TextEngine, outline, photo,
+};
+
+/// Builds scenes, sharing fonts and images between formats.
+#[derive(Default)]
+pub(super) struct SceneBuilder {
+    fonts: HashMap<FontId, Option<FontFace>>,
+    images: HashMap<u64, ImageData>,
+    /// What had to be drawn differently to look as on screen, by layer.
+    pub changed: Vec<String>,
+}
+
+/// What paints the inside of a layer.
+enum Fill {
+    /// In page coordinates.
+    Page(Paint),
+    /// A radial gradient on a box that is not square. It is round only in the
+    /// box's own space, where the box is 1 by 1.
+    Unit(Paint),
+}
+
+/// A gradient over `area`, laid as the canvas lays it. `None` where the canvas
+/// shows the plain colour instead.
+fn gradient(gradient: &Gradient, area: Rect, opacity: f32) -> Option<Fill> {
+    let mut reached = 0.0_f32;
+    let stops: Vec<Stop> = gradient
+        .stops
+        .iter()
+        .map(|s| {
+            reached = (s.offset as f32).clamp(reached, 1.0);
+            Stop {
+                offset: reached,
+                color: with_opacity(s.color.0, opacity),
+            }
+        })
+        .collect();
+    let last = stops.last()?.color;
+    let (w, h) = (area.w.max(0.001), area.h.max(0.001));
+    let on_page = |x: f64, y: f64| (area.x + x as f32 * w, area.y + y as f32 * h);
+    Some(match gradient.kind {
+        GradientKind::Linear { from, to } => {
+            let (dx, dy) = ((to.x - from.x) as f32, (to.y - from.y) as f32);
+            let length = dx * dx + dy * dy;
+            if length <= 1e-8 {
+                return Some(Fill::Page(Paint::Solid(last)));
+            }
+            // The lines of one colour are square to the gradient in the box's
+            // own space, so on the page the end point moves with the shape of
+            // the box.
+            let (nx, ny) = (dx / (length * w), dy / (length * h));
+            let from = on_page(from.x, from.y);
+            let n = nx * nx + ny * ny;
+            Fill::Page(Paint::Linear {
+                from,
+                to: (from.0 + nx / n, from.1 + ny / n),
+                stops,
+            })
+        }
+        GradientKind::Radial { center, radius } => {
+            if radius <= 0.0 {
+                Fill::Page(Paint::Solid(last))
+            } else if (w - h).abs() < 0.5 {
+                Fill::Page(Paint::Radial {
+                    center: on_page(center.x, center.y),
+                    radius: radius as f32 * w,
+                    stops,
+                })
+            } else {
+                Fill::Unit(Paint::Radial {
+                    center: (center.x as f32, center.y as f32),
+                    radius: radius as f32,
+                    stops,
+                })
+            }
+        }
+        GradientKind::Conic { .. } => return None,
+    })
+}
+
+/// The fill of a layer whose box is `area`.
+fn fill_of(props: &Props, area: Rect) -> Option<Fill> {
+    let graded = match &props.fill_style {
+        FillStyle::Gradient(g) => gradient(g, area, props.opacity),
+        FillStyle::Solid => None,
+    };
+    graded.or_else(|| {
+        (props.fill[3] > 0).then(|| Fill::Page(with_opacity(props.fill, props.opacity).into()))
+    })
+}
+
+/// A linear gradient as seen from inside fake italic text, which is slanted
+/// around its baseline after it is painted.
+fn unslant(paint: Paint, slant: f32, baseline: f32) -> Paint {
+    let Paint::Linear { from, to, stops } = paint else {
+        return paint;
+    };
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let length = dx * dx + dy * dy;
+    let (nx, ny) = (dx / length, dy / length);
+    let offset = nx * slant * baseline - (nx * from.0 + ny * from.1);
+    let (mx, my) = (nx, ny - slant * nx);
+    let m = mx * mx + my * my;
+    let from = (-offset * mx / m, -offset * my / m);
+    Paint::Linear {
+        from,
+        to: (from.0 + mx / m, from.1 + my / m),
+        stops,
+    }
+}
+
+fn vector_commands(path: &VectorPath) -> Vec<PathCmd> {
+    let f = |v: f64| v as f32;
+    path.to_bez()
+        .elements()
+        .iter()
+        .map(|el| match *el {
+            PathEl::MoveTo(p) => PathCmd::MoveTo(f(p.x), f(p.y)),
+            PathEl::LineTo(p) => PathCmd::LineTo(f(p.x), f(p.y)),
+            PathEl::QuadTo(c, p) => PathCmd::QuadTo(f(c.x), f(c.y), f(p.x), f(p.y)),
+            PathEl::CurveTo(c, d, p) => {
+                PathCmd::CubicTo(f(c.x), f(c.y), f(d.x), f(d.y), f(p.x), f(p.y))
+            }
+            PathEl::ClosePath => PathCmd::Close,
+        })
+        .collect()
+}
+
+/// Geometry in page coordinates moved into the space where `area` is 1 by 1.
+fn into_unit(shape: &Shape, area: Rect) -> Shape {
+    let x = |v: f32| (v - area.x) / area.w;
+    let y = |v: f32| (v - area.y) / area.h;
+    match shape {
+        Shape::Ellipse { cx, cy, rx, ry } => Shape::Ellipse {
+            cx: x(*cx),
+            cy: y(*cy),
+            rx: rx / area.w,
+            ry: ry / area.h,
+        },
+        Shape::Path(commands) => Shape::Path(
+            commands
+                .iter()
+                .map(|c| match *c {
+                    PathCmd::MoveTo(a, b) => PathCmd::MoveTo(x(a), y(b)),
+                    PathCmd::LineTo(a, b) => PathCmd::LineTo(x(a), y(b)),
+                    PathCmd::QuadTo(a, b, c, d) => PathCmd::QuadTo(x(a), y(b), x(c), y(d)),
+                    PathCmd::CubicTo(a, b, c, d, e, f) => {
+                        PathCmd::CubicTo(x(a), y(b), x(c), y(d), x(e), y(f))
+                    }
+                    PathCmd::Close => PathCmd::Close,
+                })
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn filled(name: &str, shape: Shape, even_odd: bool, fill: Fill, area: Rect) -> Node {
+    let (shape, paint, transform) = match fill {
+        Fill::Page(paint) => (shape, paint, Transform::IDENTITY),
+        Fill::Unit(paint) => {
+            // A rounded corner is not round any more in the 1 by 1 space.
+            let shape = match shape {
+                Shape::Rect { x, y, w, h, radius } if radius > 0.0 => {
+                    let rect = Rect::new(x, y, w, h);
+                    let outline = outline::shape_in(LayerKind::Rect, rect, radius);
+                    Shape::Path(vector_commands(&outline))
+                }
+                Shape::Rect { x, y, w, h, .. } => Shape::Path(vec![
+                    PathCmd::MoveTo(x, y),
+                    PathCmd::LineTo(x + w, y),
+                    PathCmd::LineTo(x + w, y + h),
+                    PathCmd::LineTo(x, y + h),
+                    PathCmd::Close,
+                ]),
+                other => other,
+            };
+            let area = Transform([area.w, 0.0, 0.0, area.h, area.x, area.y]);
+            (shape, paint, area)
+        }
+    };
+    let shape = if transform.is_identity() {
+        shape
+    } else {
+        into_unit(&shape, area)
+    };
+    let mut node = Node::new(
+        name,
+        Content::Shape {
+            shape,
+            fill: Some(paint),
+            even_odd,
+            stroke: None,
+        },
+    );
+    node.transform = transform;
+    node
+}
+
+fn with_opacity(c: Rgba, opacity: f32) -> Rgba {
+    let a = (f32::from(c[3]) * opacity.clamp(0.0, 1.0)).round() as u8;
+    [c[0], c[1], c[2], a]
+}
+
+fn blend(blend: Blend) -> SceneBlend {
+    match blend {
+        Blend::Normal => SceneBlend::Normal,
+        Blend::Multiply => SceneBlend::Multiply,
+        Blend::Screen => SceneBlend::Screen,
+        Blend::Overlay => SceneBlend::Overlay,
+        Blend::Darken => SceneBlend::Darken,
+        Blend::Lighten => SceneBlend::Lighten,
+        Blend::SoftLight => SceneBlend::SoftLight,
+        Blend::Difference => SceneBlend::Difference,
+    }
+}
+
+fn image_data(asset: &Asset) -> Option<ImageData> {
+    if asset.original_is_faithful() {
+        let data = Arc::new(asset.data.clone());
+        Some(if asset.data.starts_with(b"\x89PNG") {
+            ImageData::Png(data)
+        } else {
+            ImageData::Jpeg(data)
+        })
+    } else {
+        let pixels = asset.mips.first()?;
+        let raster = Raster::from_premultiplied_rgba8(
+            pixels.width(),
+            pixels.height(),
+            pixels.data().to_vec(),
+        )
+        .ok()?;
+        Some(ImageData::Pixels(Arc::new(raster)))
+    }
+}
+
+/// A cropped or edited picture, as it fills a `w` by `h` box, with as many pixels
+/// as the source can give it.
+fn edited_data(asset: &Arc<Asset>, props: &Props, w: f32, h: f32) -> Option<ImageData> {
+    let k = (asset.width() as f32 / w)
+        .max(asset.height() as f32 / h)
+        .max(1.0);
+    let pixels = photo::picture(asset, props, w * k, h * k)?;
+    let raster =
+        Raster::from_premultiplied_rgba8(pixels.width(), pixels.height(), pixels.data().to_vec())
+            .ok()?;
+    Some(ImageData::Pixels(Arc::new(raster)))
+}
+
+fn path_commands(path: &tiny_skia::Path, dx: f32, dy: f32) -> Vec<PathCmd> {
+    use tiny_skia::PathSegment as S;
+    path.segments()
+        .map(|segment| match segment {
+            S::MoveTo(p) => PathCmd::MoveTo(p.x + dx, p.y + dy),
+            S::LineTo(p) => PathCmd::LineTo(p.x + dx, p.y + dy),
+            S::QuadTo(c, p) => PathCmd::QuadTo(c.x + dx, c.y + dy, p.x + dx, p.y + dy),
+            S::CubicTo(a, b, p) => {
+                PathCmd::CubicTo(a.x + dx, a.y + dy, b.x + dx, b.y + dy, p.x + dx, p.y + dy)
+            }
+            S::Close => PathCmd::Close,
+        })
+        .collect()
+}
+
+impl SceneBuilder {
+    pub fn scene(&mut self, doc: &Document, format: &Format, text: &mut TextEngine) -> Scene {
+        let (width, height) = format.size();
+        let mut scene = Scene {
+            width,
+            height,
+            background: Some(doc.background_of(format.id)),
+            fonts: Vec::new(),
+            nodes: Vec::new(),
+        };
+        // Which entry of `scene.fonts` each font has.
+        let mut used: HashMap<FontId, usize> = HashMap::new();
+        for layer in &doc.layers {
+            let Some(placement) = layer.placements.get(&format.id) else {
+                continue;
+            };
+            let props = layer.props(format.id);
+            if !props.visible || props.opacity <= 0.0 {
+                continue;
+            }
+            let node = if layer.kind == LayerKind::Text {
+                let Some(rect) = layer_rect(text, layer, format.id) else {
+                    continue;
+                };
+                let pieces =
+                    text.pieces(&props, props.font_size * placement.scale, placement.rect.w);
+                self.text_node(
+                    &layer.name,
+                    &props,
+                    rect,
+                    placement.rect,
+                    placement.scale,
+                    pieces,
+                    text,
+                    &mut scene.fonts,
+                    &mut used,
+                )
+            } else {
+                self.shape_node(
+                    doc,
+                    &layer.name,
+                    layer.kind,
+                    &props,
+                    placement.rect,
+                    placement.scale,
+                )
+            };
+            if let Some(mut node) = node {
+                // The canvas turns a layer about the middle of the box it fills.
+                if placement.rotation != 0.0
+                    && let Some(rect) = layer_rect(text, layer, format.id)
+                {
+                    let (cx, cy) = rect.center();
+                    let turn = Transform::rotate_about(placement.rotation, cx, cy);
+                    // Fills that are already transformed keep theirs inside.
+                    if !node.transform.is_identity() {
+                        node = Node::new(layer.name.clone(), Content::Group(vec![node]));
+                    }
+                    node.transform = turn;
+                }
+                node.blend = blend(props.blend);
+                scene.nodes.push(node);
+            }
+        }
+        scene
+    }
+
+    fn note(&mut self, layer: &str, what: &str) {
+        let note = format!("{layer}: {what}");
+        if !self.changed.contains(&note) {
+            self.changed.push(note);
+        }
+    }
+
+    /// The line around a layer, on its own.
+    fn line_node(
+        &mut self,
+        name: &str,
+        props: &Props,
+        scale: f32,
+        shape: &Shape,
+        path: Option<&VectorPath>,
+    ) -> Option<Node> {
+        let width = props.stroke_width * scale;
+        if width <= 0.0 || props.stroke[3] == 0 {
+            return None;
+        }
+        let color = with_opacity(props.stroke, props.opacity);
+        let mut stroke = Stroke::new(color, width);
+        let mut geometry = shape.clone();
+        // `path` is there when the canvas draws the line from a path.
+        if let Some(path) = path {
+            let line: LineStyle = props.line;
+            let dash = line.dash * scale;
+            let gap = line.gap * scale;
+            stroke.cap = match line.cap {
+                Cap::Butt => LineCap::Butt,
+                Cap::Round => LineCap::Round,
+                Cap::Square => LineCap::Square,
+            };
+            stroke.join = match line.join {
+                Join::Miter => LineJoin::Miter,
+                Join::Round => LineJoin::Round,
+                Join::Bevel => LineJoin::Bevel,
+            };
+            geometry = Shape::Path(vector_commands(path));
+            // Dashes on a centred line are kept as dashes. Arrows and lines
+            // inside or outside a shape have no such setting in the files.
+            let plain_enough = line.align == StrokeAlign::Center
+                && line.start_arrow.is_none()
+                && line.end_arrow.is_none();
+            if plain_enough {
+                if dash > 0.0 {
+                    stroke.dash = vec![dash, if gap > 0.0 { gap } else { dash }];
+                }
+            } else {
+                let arrow = |kind| Arrowhead { kind, scale: 1.0 };
+                let style = StrokeStyle {
+                    cap: line.cap,
+                    join: line.join,
+                    align: line.align,
+                    dashes: if dash > 0.0 {
+                        vec![
+                            f64::from(dash),
+                            f64::from(if gap > 0.0 { gap } else { dash }),
+                        ]
+                    } else {
+                        Vec::new()
+                    },
+                    start_arrow: line.start_arrow.map(arrow),
+                    end_arrow: line.end_arrow.map(arrow),
+                    ..StrokeStyle::new(f64::from(width))
+                };
+                if let Ok(expanded) = render_outline(path, &style) {
+                    self.note(name, "its line became a shape in PDF and SVG");
+                    let expanded = VectorPath::from_bez(&expanded);
+                    return Some(Node::new(
+                        format!("{name} line"),
+                        Content::Shape {
+                            shape: Shape::Path(vector_commands(&expanded)),
+                            fill: Some(color.into()),
+                            even_odd: false,
+                            stroke: None,
+                        },
+                    ));
+                }
+            }
+        }
+        Some(Node::new(
+            format!("{name} outline"),
+            Content::Shape {
+                shape: geometry,
+                fill: None,
+                even_odd: false,
+                stroke: Some(stroke),
+            },
+        ))
+    }
+
+    fn shape_node(
+        &mut self,
+        doc: &Document,
+        name: &str,
+        kind: LayerKind,
+        props: &Props,
+        rect: Rect,
+        scale: f32,
+    ) -> Option<Node> {
+        let Rect { x, y, w, h } = rect;
+        let radius = props.corner_radius * scale;
+        let mut even_odd = false;
+        let mut line_path = None;
+        let shape = match kind {
+            LayerKind::Path => {
+                let placed = outline::place(props.outline.as_ref()?, rect);
+                even_odd = outline::even_odd(&placed);
+                let shape = Shape::Path(vector_commands(&placed));
+                line_path = Some(placed);
+                shape
+            }
+            _ if w <= 0.0 || h <= 0.0 => return None,
+            LayerKind::Ellipse => Shape::Ellipse {
+                cx: x + w / 2.0,
+                cy: y + h / 2.0,
+                rx: w / 2.0,
+                ry: h / 2.0,
+            },
+            LayerKind::Rect | LayerKind::Image | LayerKind::Text => {
+                Shape::Rect { x, y, w, h, radius }
+            }
+        };
+        if kind != LayerKind::Path && props.line != LineStyle::default() {
+            line_path = Some(outline::shape_in(kind, rect, radius));
+        }
+        let line = self.line_node(name, props, scale, &shape, line_path.as_ref());
+
+        let asset = props.asset.and_then(|id| doc.asset(id));
+        let inside = if let (LayerKind::Image, Some(asset)) = (kind, asset) {
+            let (data, at) = if photo::is_plain(props) {
+                let data = match self.images.get(&asset.id) {
+                    Some(data) => data.clone(),
+                    None => {
+                        let data = image_data(asset)?;
+                        self.images.insert(asset.id, data.clone());
+                        data
+                    }
+                };
+                // Cover the box, cropping what does not fit.
+                let (iw, ih) = (asset.width() as f32, asset.height() as f32);
+                let cover = (w / iw).max(h / ih);
+                let (cw, ch) = (iw * cover, ih * cover);
+                (
+                    data,
+                    Rect::new(x + (w - cw) / 2.0, y + (h - ch) / 2.0, cw, ch),
+                )
+            } else {
+                // The processed picture fills the box exactly.
+                (edited_data(asset, props, w, h)?, rect)
+            };
+            let mut image = Node::new(
+                name,
+                Content::Image(ImageBox {
+                    data,
+                    x: at.x,
+                    y: at.y,
+                    w: at.w,
+                    h: at.h,
+                }),
+            );
+            image.clip = Some(shape.clone());
+            image.opacity = props.opacity;
+            Some(image)
+        } else {
+            fill_of(props, rect).map(|fill| filled(name, shape.clone(), even_odd, fill, rect))
+        };
+
+        match (inside, line) {
+            (None, None) => None,
+            (Some(mut node), None) | (None, Some(mut node)) => {
+                node.name = name.to_string();
+                Some(node)
+            }
+            (Some(mut inside), Some(line)) => {
+                // One object with a fill and a line, where the file can say so.
+                if inside.transform.is_identity()
+                    && let Content::Shape {
+                        shape: filled_shape,
+                        stroke,
+                        ..
+                    } = &mut inside.content
+                    && let Content::Shape {
+                        shape: line_shape,
+                        stroke: Some(line_stroke),
+                        ..
+                    } = &line.content
+                    && filled_shape == line_shape
+                {
+                    *stroke = Some(line_stroke.clone());
+                    return Some(inside);
+                }
+                Some(Node::new(name, Content::Group(vec![inside, line])))
+            }
+        }
+    }
+
+    fn font(
+        &mut self,
+        id: FontId,
+        text: &TextEngine,
+        fonts: &mut Vec<FontFace>,
+        used: &mut HashMap<FontId, usize>,
+    ) -> Option<usize> {
+        if let Some(index) = used.get(&id) {
+            return Some(*index);
+        }
+        let face = self
+            .fonts
+            .entry(id)
+            .or_insert_with(|| {
+                text.font_file(id).map(|f| FontFace {
+                    family: f.family,
+                    weight: f.weight,
+                    italic: f.italic,
+                    data: Arc::new(f.data),
+                    index: f.index,
+                })
+            })
+            .clone()?;
+        fonts.push(face);
+        used.insert(id, fonts.len() - 1);
+        Some(fonts.len() - 1)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn text_node(
+        &mut self,
+        name: &str,
+        props: &Props,
+        rect: Rect,
+        area: Rect,
+        scale: f32,
+        pieces: Vec<TextPiece>,
+        text: &TextEngine,
+        fonts: &mut Vec<FontFace>,
+        used: &mut HashMap<FontId, usize>,
+    ) -> Option<Node> {
+        let fill = match fill_of(props, area) {
+            Some(Fill::Page(paint)) => paint,
+            // Text can't be stretched into the box's space, so the circle is
+            // sized to the box as a whole.
+            Some(Fill::Unit(Paint::Radial {
+                center,
+                radius,
+                stops,
+            })) => {
+                self.note(name, "its radial gradient is round in PDF and SVG");
+                Paint::Radial {
+                    center: (area.x + center.0 * area.w, area.y + center.1 * area.h),
+                    radius: radius * (area.w * area.h).sqrt(),
+                    stops,
+                }
+            }
+            _ => Paint::Solid([0, 0, 0, 0]),
+        };
+        let outline_width = props.stroke_width * scale;
+        let align = match props.align {
+            TextAlign::Left => Align::Left,
+            TextAlign::Center => Align::Center,
+            TextAlign::Right => Align::Right,
+        };
+        // The canvas draws the outline first, twice as wide, then the fill
+        // over it, so each is its own object here too.
+        let mut passes = Vec::new();
+        if outline_width > 0.0 && props.stroke[3] > 0 {
+            let mut stroke = Stroke::new(
+                with_opacity(props.stroke, props.opacity),
+                outline_width * 2.0,
+            );
+            stroke.join = LineJoin::Round;
+            let clear = Paint::Solid([0, 0, 0, 0]);
+            passes.push((format!("{name} outline"), clear, Some(stroke)));
+        }
+        passes.push((name.to_string(), fill, None));
+
+        let mut nodes = Vec::new();
+        for (label, paint, stroke) in passes {
+            let mut runs = Vec::new();
+            for piece in &pieces {
+                if let Some(path) = &piece.outline {
+                    self.note(name, "its variable font became shapes in PDF and SVG");
+                    nodes.push(Node::new(
+                        label.clone(),
+                        Content::Shape {
+                            shape: Shape::Path(path_commands(path, rect.x, rect.y)),
+                            fill: Some(paint.clone()),
+                            even_odd: false,
+                            stroke: stroke.clone(),
+                        },
+                    ));
+                    continue;
+                }
+                let Some(font) = self.font(piece.font, text, fonts, used) else {
+                    continue;
+                };
+                let baseline = rect.y + piece.baseline;
+                let run = TextRun {
+                    text: piece.text.clone(),
+                    x: rect.x + piece.x,
+                    y: baseline,
+                    width: Some(piece.width),
+                    font,
+                    size: piece.size,
+                    fill: paint.clone(),
+                    stroke: stroke.clone(),
+                    letter_spacing: 0.0,
+                    underline: false,
+                    strikethrough: false,
+                };
+                if piece.fake_italic {
+                    let slant = FAKE_ITALIC_DEGREES.to_radians().tan();
+                    let run = TextRun {
+                        fill: unslant(run.fill.clone(), slant, baseline),
+                        ..run
+                    };
+                    let mut node = Node::new(
+                        label.clone(),
+                        Content::Text(Text {
+                            align,
+                            runs: vec![run],
+                        }),
+                    );
+                    node.transform = Transform([1.0, 0.0, -slant, 1.0, slant * baseline, 0.0]);
+                    nodes.push(node);
+                } else {
+                    runs.push(run);
+                }
+            }
+            if !runs.is_empty() {
+                nodes.push(Node::new(label, Content::Text(Text { align, runs })));
+            }
+        }
+        match nodes.len() {
+            0 => None,
+            1 => nodes.pop().map(|mut node| {
+                node.name = name.to_string();
+                node
+            }),
+            _ => Some(Node::new(name, Content::Group(nodes))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use design_export::{PdfSettings, Severity, SvgSettings, to_pdf, to_svg};
+
+    use super::*;
+    use crate::sample;
+
+    #[test]
+    fn the_sample_design_loses_nothing_in_pdf_or_svg() {
+        let doc = sample::document();
+        let mut text = TextEngine::bundled_only();
+        let mut builder = SceneBuilder::default();
+        for format in &doc.formats {
+            let scene = builder.scene(&doc, format, &mut text);
+            assert!(!scene.nodes.is_empty());
+            let pdf = to_pdf(&[&scene], "Sample", &PdfSettings::default()).unwrap();
+            let svg = to_svg(&scene, &SvgSettings::default()).unwrap();
+            for note in pdf.notes.iter().chain(&svg.notes) {
+                assert!(note.severity != Severity::Lost, "{}", note.message);
+            }
+        }
+    }
+
+    #[test]
+    fn a_cropped_picture_reaches_the_files_as_it_looks() {
+        let mut png = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png, 40, 20);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(&[90u8; 40 * 20 * 4])
+                .unwrap();
+        }
+        let mut editor =
+            crate::editor::Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let id = editor.add_image("photo.png", png, None).unwrap();
+        editor.image_op(crate::image_edits::ImageOp::Invert);
+        let format = &editor.doc.formats[0].clone();
+        let scene = SceneBuilder::default().scene(&editor.doc, format, &mut editor.text);
+        let placed = editor.doc.layer(id).unwrap().placements[&format.id].rect;
+        let Content::Image(image) = &scene.nodes[0].content else {
+            panic!("expected a picture");
+        };
+        assert!(matches!(image.data, ImageData::Pixels(_)));
+        assert_eq!((image.w, image.h), (placed.w, placed.h));
+    }
+
+    #[test]
+    fn gradients_paths_and_line_styles_reach_the_files() {
+        let mut doc = sample::document();
+        let mut text = TextEngine::bundled_only();
+        let ramp = |kind| {
+            FillStyle::Gradient(Gradient {
+                kind,
+                stops: vec![
+                    tandem_core::Stop {
+                        offset: 0.0,
+                        color: tandem_core::Color([255, 0, 0, 255]),
+                    },
+                    tandem_core::Stop {
+                        offset: 1.0,
+                        color: tandem_core::Color([0, 0, 255, 255]),
+                    },
+                ],
+                spread: Default::default(),
+            })
+        };
+        let point = tandem_core::vector_tools::Point::new;
+        for layer in &mut doc.layers {
+            match layer.name.as_str() {
+                // A round glow, and a wide ellipse and rounded box whose
+                // circles the canvas stretches.
+                "Glow" | "Coffee" | "Cup" => {
+                    layer.shared.fill_style = ramp(GradientKind::Radial {
+                        center: point(0.5, 0.5),
+                        radius: 0.6,
+                    });
+                }
+                "Button" | "Headline" => {
+                    layer.shared.fill_style = ramp(GradientKind::Linear {
+                        from: point(0.0, 0.0),
+                        to: point(1.0, 1.0),
+                    });
+                }
+                "Handle" => {
+                    layer.shared.stroke = [255, 255, 255, 255];
+                    layer.shared.stroke_width = 12.0;
+                    layer.shared.line.align = StrokeAlign::Outside;
+                }
+                "Cup rim" => {
+                    layer.shared.stroke = [255, 255, 0, 255];
+                    layer.shared.stroke_width = 6.0;
+                    layer.shared.line.dash = 14.0;
+                }
+                "Steam left" => {
+                    layer.kind = LayerKind::Path;
+                    let star = tandem_core::vector_tools::shapes::Shape::Star {
+                        center: point(0.5, 0.5),
+                        outer: 0.5,
+                        inner: 0.22,
+                        points: 5,
+                        rotation_deg: 0.0,
+                        corner_radius: 0.0,
+                    };
+                    layer.shared.outline = Some(star.to_path());
+                }
+                _ => {}
+            }
+        }
+        for layer in &mut doc.layers {
+            let angle = match layer.name.as_str() {
+                "Headline" => -8.0,
+                "Button" | "Button label" => 12.0,
+                "Coffee" => 25.0,
+                "Steam left" => 45.0,
+                _ => continue,
+            };
+            for placement in layer.placements.values_mut() {
+                placement.rotation = angle;
+            }
+        }
+        let mut builder = SceneBuilder::default();
+        for format in &doc.formats {
+            let scene = builder.scene(&doc, format, &mut text);
+            assert!(scene.nodes.iter().any(|n| n.name == "Steam left"));
+            let pdf = to_pdf(&[&scene], "Sample", &PdfSettings::default()).unwrap();
+            let svg = to_svg(&scene, &SvgSettings::default()).unwrap();
+            for note in pdf.notes.iter().chain(&svg.notes) {
+                assert!(note.severity != Severity::Lost, "{}", note.message);
+            }
+            let svg = svg.text;
+            assert!(svg.contains("linearGradient") && svg.contains("radialGradient"));
+            assert!(svg.contains("stroke-dasharray"));
+        }
+        assert_eq!(
+            builder.changed,
+            ["Handle: its line became a shape in PDF and SVG"]
+        );
+    }
+}

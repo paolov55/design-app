@@ -69,6 +69,33 @@ impl Asset {
     pub fn height(&self) -> u32 {
         self.mips[0].height()
     }
+
+    /// True when the original file, placed as it is, looks like the decoded
+    /// pixels: a PNG or JPEG with no EXIF rotation and no CMYK ink.
+    pub fn original_is_faithful(&self) -> bool {
+        let Ok(reader) =
+            image::ImageReader::new(std::io::Cursor::new(&self.data)).with_guessed_format()
+        else {
+            return false;
+        };
+        if !matches!(
+            reader.format(),
+            Some(image::ImageFormat::Png | image::ImageFormat::Jpeg)
+        ) {
+            return false;
+        }
+        let Ok(mut decoder) = reader.into_decoder() else {
+            return false;
+        };
+        let upright = image::ImageDecoder::orientation(&mut decoder)
+            .is_ok_and(|o| o == image::metadata::Orientation::NoTransforms);
+        let color = image::ImageDecoder::original_color_type(&decoder);
+        upright
+            && !matches!(
+                color,
+                image::ExtendedColorType::Cmyk8 | image::ExtendedColorType::Cmyk16
+            )
+    }
 }
 
 fn premultiplied(img: image::RgbaImage) -> Result<Pixmap, String> {

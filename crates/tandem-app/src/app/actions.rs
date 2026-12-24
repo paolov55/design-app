@@ -24,15 +24,11 @@ impl TandemApp {
             Action::SaveAs => {
                 self.save(true);
             }
-            Action::PlaceImage => {
-                if let Some((name, data)) = self.pick_image() {
-                    self.place_image(&name, data, None);
-                }
-            }
+            Action::PlaceImage => self.pick_and_place(ctx),
             Action::ReplaceImage => self.replace_image(),
             Action::Image(op) => self.editor.image_op(op),
-            Action::ExportAll => self.export(None),
-            Action::ExportFormat(id) => self.export(Some(id)),
+            Action::ExportAll => self.open_export(None),
+            Action::ExportFormat(id) => self.open_export(Some(id)),
             Action::Undo => self.editor.undo(),
             Action::Redo => self.editor.redo(),
             Action::Copy => {
@@ -61,6 +57,12 @@ impl TandemApp {
             Action::ConvertToPath => self.editor.convert_selected_to_path(),
             Action::Combine(op) => self.editor.combine_selected(op),
             Action::Reshape(op) => self.editor.reshape_selected(op),
+            Action::Blend => self.editor.blend_selected(),
+            Action::TextOnPath => self.editor.put_text_on_path(),
+            Action::ReleaseTextPath => self.editor.release_text_from_path(),
+            Action::ClipMask => self.editor.set_clipped(true),
+            Action::ReleaseMask => self.editor.set_clipped(false),
+            Action::ToggleMask => self.editor.toggle_clipped(),
             Action::Flip { horizontal } => self.editor.flip(horizontal),
             Action::Distribute(axis) => self.editor.distribute(axis),
             Action::ResetToShared => self.editor.reset_selected(),

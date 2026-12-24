@@ -1,0 +1,188 @@
+//! Opening and placing files made in other design software. They are read in the
+//! background, because a large one takes a while.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+
+use eframe::egui::{self};
+use tandem_core::{FormatId, TextEngine};
+use tandem_import::{Flattened, Note, Opened};
+
+use crate::editor::Tool;
+use crate::theme;
+
+use super::*;
+
+/// Lower case extension, or nothing.
+pub(super) fn extension(path: &Path) -> String {
+    path.extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default()
+}
+
+pub(super) fn can_import(path: &Path) -> bool {
+    tandem_import::EXTENSIONS.contains(&extension(path).as_str())
+}
+
+pub(super) enum Imported {
+    Design(Opened),
+    Picture(Flattened),
+}
+
+pub(super) struct Importing {
+    file: String,
+    /// Where a placed picture goes.
+    at: Option<(FormatId, f32, f32)>,
+    result: Receiver<Result<Imported, String>>,
+}
+
+/// What did not come across exactly, shown once the file is in.
+pub(super) struct ImportNotes {
+    file: String,
+    notes: Vec<Note>,
+}
+
+impl TandemApp {
+    /// Opens a file from other software as a new design.
+    pub(super) fn import_design(&mut self, ctx: &egui::Context, path: PathBuf) {
+        self.start_import(ctx, path, None, |path, text| {
+            tandem_import::open(path, text).map(Imported::Design)
+        });
+    }
+
+    /// Adds a file from other software to the current design as one picture.
+    pub(super) fn import_picture(
+        &mut self,
+        ctx: &egui::Context,
+        path: PathBuf,
+        at: Option<(FormatId, f32, f32)>,
+    ) {
+        self.start_import(ctx, path, at, |path, text| {
+            tandem_import::flatten(path, text).map(Imported::Picture)
+        });
+    }
+
+    fn start_import(
+        &mut self,
+        ctx: &egui::Context,
+        path: PathBuf,
+        at: Option<(FormatId, f32, f32)>,
+        read: fn(&Path, &mut TextEngine) -> Result<Imported, String>,
+    ) {
+        let (send, result) = channel();
+        let file = files::file_name(&path);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let outcome = read(&path, &mut TextEngine::new());
+            // Nobody is listening if the user cancelled.
+            let _ = send.send(outcome);
+            ctx.request_repaint();
+        });
+        self.importing = Some(Importing { file, at, result });
+    }
+
+    pub(super) fn poll_import(&mut self) {
+        let Some(importing) = &self.importing else {
+            return;
+        };
+        let outcome = match importing.result.try_recv() {
+            Ok(outcome) => outcome,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("the file could not be read".into()),
+        };
+        let Some(Importing { file, at, .. }) = self.importing.take() else {
+            return;
+        };
+        let notes = match outcome {
+            Ok(Imported::Design(opened)) => {
+                self.canvas.finish_text_editing(&mut self.editor);
+                self.editor.replace_document(opened.document, None);
+                self.editor.name = Path::new(&file)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned());
+                self.canvas.reset();
+                opened.notes
+            }
+            Ok(Imported::Picture(picture)) => {
+                if let Some((format, ..)) = at
+                    && self.editor.doc.format(format).is_some()
+                {
+                    self.editor.active = format;
+                }
+                let placed =
+                    self.editor
+                        .add_image(&picture.name, picture.png, at.map(|(_, x, y)| (x, y)));
+                if let Err(error) = placed {
+                    self.editor.say(format!("Could not place {file}: {error}"));
+                    return;
+                }
+                self.editor.tool = Tool::Move;
+                picture.notes
+            }
+            Err(error) => {
+                self.editor.say(format!("Could not read {file}: {error}"));
+                return;
+            }
+        };
+        if !notes.is_empty() {
+            self.import_notes = Some(ImportNotes { file, notes });
+        }
+    }
+
+    pub(super) fn import_dialogs(&mut self, ctx: &egui::Context) {
+        if let Some(importing) = &self.importing {
+            let modal = egui::Modal::new(egui::Id::unique("importing")).show(ctx, |ui| {
+                ui.set_width(300.0);
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(format!("Reading {}…", importing.file));
+                });
+                ui.add_space(8.0);
+                ui.button("Cancel").clicked()
+            });
+            if modal.inner || modal.should_close() {
+                self.importing = None;
+            }
+            return;
+        }
+        let Some(report) = &self.import_notes else {
+            return;
+        };
+        let modal = egui::Modal::new(egui::Id::unique("import-notes")).show(ctx, |ui| {
+            ui.set_width(440.0);
+            ui.label(
+                egui::RichText::new(format!("{} came in with some differences", report.file))
+                    .font(theme::semibold(14.0)),
+            );
+            ui.add_space(8.0);
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    for note in &report.notes {
+                        ui.label(&note.message);
+                        if !note.layers.is_empty() {
+                            ui.label(
+                                egui::RichText::new(layer_list(&note.layers)).color(theme::DIM),
+                            );
+                        }
+                        ui.add_space(6.0);
+                    }
+                });
+            ui.add_space(8.0);
+            ui.button("OK").clicked()
+        });
+        if modal.inner || modal.should_close() {
+            self.import_notes = None;
+        }
+    }
+}
+
+/// The first few names, and how many more there are.
+fn layer_list(layers: &[String]) -> String {
+    const SHOWN: usize = 4;
+    let names = layers[..layers.len().min(SHOWN)].join(", ");
+    match layers.len().saturating_sub(SHOWN) {
+        0 => names,
+        more => format!("{names} and {more} more"),
+    }
+}

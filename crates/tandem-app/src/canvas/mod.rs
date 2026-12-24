@@ -418,7 +418,12 @@ impl Canvas {
         if layer.locked || !layer.props(format).visible {
             return None;
         }
-        let kind = layer.kind;
+        // Text on a path resizes like a shape: the box is the path, not the lines.
+        let kind = if layer.props(format).is_on_path() {
+            LayerKind::Path
+        } else {
+            layer.kind
+        };
         editor.rect(id, format).map(|r| (id, kind, r))
     }
 

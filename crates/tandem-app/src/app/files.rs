@@ -1,13 +1,14 @@
-//! New, open, save, images, export and drag and drop.
+//! New, open, save, images and drag and drop.
 
 use std::path::Path;
 
 use eframe::egui::{self};
-use tandem_core::{Document, FormatId, io};
+use tandem_core::{Document, io};
 
 use crate::editor::Tool;
 use crate::sample;
 
+use super::import::{can_import, extension};
 use super::*;
 
 pub(super) fn file_name(path: &Path) -> String {
@@ -49,7 +50,42 @@ impl TandemApp {
         }
     }
 
-    pub(super) fn open_path(&mut self, path: &Path) {
+    /// The dialog for File > Open, which also reads other programs' files.
+    fn open_dialog(&self) -> rfd::FileDialog {
+        let mut all = vec![io::EXTENSION];
+        all.extend(tandem_import::EXTENSIONS);
+        let dialog = rfd::FileDialog::new()
+            .add_filter("All designs and images", &all)
+            .add_filter("Tandem design", &[io::EXTENSION])
+            .add_filter("Photoshop", &["psd", "psb"])
+            .add_filter("SVG", &["svg", "svgz"]);
+        match self.editor.path.as_ref().and_then(|p| p.parent()) {
+            Some(folder) => dialog.set_directory(folder),
+            None => dialog,
+        }
+    }
+
+    /// File > Place: any image or design file, added to the current design.
+    pub(super) fn pick_and_place(&mut self, ctx: &egui::Context) {
+        let picked = rfd::FileDialog::new()
+            .add_filter("Images and designs", tandem_import::EXTENSIONS)
+            .pick_file();
+        let Some(path) = picked else {
+            return;
+        };
+        if IMAGE_TYPES.contains(&extension(&path).as_str()) {
+            let data = std::fs::read(&path).map_err(|e| e.to_string());
+            self.place_image(&file_name(&path), data, None);
+        } else {
+            self.import_picture(ctx, path, None);
+        }
+    }
+
+    pub(super) fn open_path(&mut self, ctx: &egui::Context, path: &Path) {
+        if can_import(path) {
+            self.import_design(ctx, path.to_path_buf());
+            return;
+        }
         match self.editor.open(path) {
             Ok(()) => self.canvas.reset(),
             Err(error) => self.editor.say(format!("Could not open: {error}")),
@@ -73,11 +109,11 @@ impl TandemApp {
                 }
             }
             Leaving::Open => {
-                if let Some(path) = self.file_dialog().pick_file() {
-                    self.open_path(&path);
+                if let Some(path) = self.open_dialog().pick_file() {
+                    self.open_path(ctx, &path);
                 }
             }
-            Leaving::OpenPath(path) => self.open_path(&path),
+            Leaving::OpenPath(path) => self.open_path(ctx, &path),
             Leaving::Quit => {
                 self.quitting = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -128,29 +164,6 @@ impl TandemApp {
         }
     }
 
-    pub(super) fn export(&mut self, only: Option<FormatId>) {
-        let Some(folder) = rfd::FileDialog::new()
-            .set_title("Choose a folder for the PNG files")
-            .pick_folder()
-        else {
-            return;
-        };
-        let mut doc = self.editor.doc.clone();
-        if let Some(only) = only {
-            doc.formats.retain(|f| f.id == only);
-        }
-        let stem = self.editor.stem();
-        match io::export_png(&doc, &mut self.editor.text, &folder, &stem, 1.0) {
-            Ok(files) => self.editor.say(format!(
-                "Exported {} PNG file{} to {}",
-                files.len(),
-                if files.len() == 1 { "" } else { "s" },
-                folder.display()
-            )),
-            Err(error) => self.editor.say(format!("Export failed: {error}")),
-        }
-    }
-
     /// Designs the system asks us to open, such as a double-click in Finder.
     pub(super) fn system_opened_files(&mut self, ctx: &egui::Context) {
         // One design is open at a time, so the last of several wins.
@@ -168,21 +181,25 @@ impl TandemApp {
         let (files, pointer) = ctx.input(|i| (i.raw.dropped_files.clone(), i.pointer.latest_pos()));
         for file in files {
             let path = file.path().to_path_buf();
-            let extension = path
-                .extension()
-                .map(|e| e.to_string_lossy().to_lowercase())
-                .unwrap_or_default();
-            if extension == io::EXTENSION {
+            let extension = extension(&path);
+            let at = pointer.and_then(|p| self.canvas.drop_target(&self.editor.doc, p));
+            let layered = matches!(extension.as_str(), "psd" | "psb");
+            if extension == io::EXTENSION || layered {
                 self.request_leave(ctx, Leaving::OpenPath(path));
             } else if IMAGE_TYPES.contains(&extension.as_str()) {
-                let at = pointer.and_then(|p| self.canvas.drop_target(&self.editor.doc, p));
                 if let Some((format, ..)) = at {
                     self.editor.active = format;
                 }
                 self.place_image(&file_name(&path), file.bytes(), at.map(|a| (a.1, a.2)));
+            } else if can_import(&path) {
+                // Onto an artboard places the file; anywhere else opens it.
+                match at {
+                    Some(_) => self.import_picture(ctx, path, at),
+                    None => self.request_leave(ctx, Leaving::OpenPath(path)),
+                }
             } else {
                 self.editor
-                    .say("Drop a .tandem design or a PNG, JPEG, WebP, GIF or BMP image.");
+                    .say("Drop a Tandem, Photoshop or SVG design, or an image.");
             }
         }
     }

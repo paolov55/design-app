@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 /// Axis aligned rectangle in the pixels of one format.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Rect {
     pub x: f32,
     pub y: f32,

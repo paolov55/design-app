@@ -2,7 +2,9 @@
 
 pub mod adapt;
 pub mod asset;
+pub mod clipping;
 pub mod command;
+pub mod cut;
 pub mod geom;
 pub mod history;
 pub mod io;
@@ -13,6 +15,7 @@ pub mod presets;
 pub mod props;
 pub mod render;
 pub mod text;
+pub mod textpath;
 
 pub use asset::Asset;
 pub use command::{Command, Target};
@@ -21,8 +24,8 @@ pub use history::History;
 pub use model::{Clip, Document, Format, FormatId, Layer, LayerId, LayerKind, Placement, Scope};
 pub use outline::PathOp;
 pub use props::{
-    ArrowKind, Blend, Cap, Color, FillStyle, Gradient, GradientKind, Join, LineStyle, Prop, Props,
-    Rgba, Stop, StrokeAlign, TextAlign, Value,
+    ArrowKind, Blend, Cap, Color, FillStyle, Gradient, GradientKind, Join, LineStyle, OnPath, Prop,
+    Props, Rgba, Stop, StrokeAlign, TextAlign, Value,
 };
 pub use raster_tools;
 pub use text::TextEngine;

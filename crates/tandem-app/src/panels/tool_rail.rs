@@ -26,6 +26,7 @@ pub fn tool_rail(
         Some((Tool::Ellipse, Icon::Ellipse, "Ellipse (O)")),
         Some((Tool::Polygon, Icon::Polygon, "Polygon")),
         Some((Tool::Star, Icon::Star, "Star")),
+        Some((Tool::Knife, Icon::Knife, "Knife (K)")),
         Some((Tool::Image, Icon::Image, "Place image (Ctrl+Shift+K)")),
         Some((Tool::Crop, Icon::Crop, "Crop image (C)")),
         None,

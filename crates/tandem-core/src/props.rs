@@ -10,6 +10,7 @@ pub use vector_tools::stroke::{Align as StrokeAlign, ArrowKind, Cap, Join};
 pub type Rgba = [u8; 4];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum TextAlign {
     #[default]
     Left,
@@ -18,6 +19,7 @@ pub enum TextAlign {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Blend {
     #[default]
     Normal,
@@ -59,6 +61,7 @@ impl Blend {
 /// How the line of a shape or path is drawn. Lengths are design units.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct LineStyle {
     pub cap: Cap,
     pub join: Join,
@@ -83,6 +86,7 @@ impl LineStyle {
 
 /// What paints the inside of a shape, path or text.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum FillStyle {
     /// The colour in `fill`.
     #[default]
@@ -91,13 +95,27 @@ pub enum FillStyle {
     Gradient(Gradient),
 }
 
+/// The line a text layer runs along instead of wrapping in its box.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OnPath {
+    /// In the unit box, like `Props::outline`. Empty for ordinary text.
+    pub path: Path,
+    /// Moves the text along the line, as a fraction of its length.
+    pub offset: f32,
+    /// Runs the other way, on the other side of the line.
+    pub flip: bool,
+}
+
 /// Declares the shared properties once and derives the matching override set.
 macro_rules! properties {
-    ($( $variant:ident => $field:ident : $ty:ty ),+ $(,)?) => {
+    ($( $(#[$schema:meta])* $variant:ident => $field:ident : $ty:ty ),+ $(,)?) => {
         #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         #[serde(default)]
         pub struct Props {
-            $( pub $field: $ty, )+
+            $( $(#[$schema])* pub $field: $ty, )+
         }
 
         #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -107,7 +125,9 @@ macro_rules! properties {
         }
 
         /// Names one property.
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+        #[serde(rename_all = "snake_case")]
         pub enum Prop {
             $( $variant, )+
         }
@@ -116,10 +136,13 @@ macro_rules! properties {
             pub const ALL: &'static [Prop] = &[ $( Prop::$variant, )+ ];
         }
 
-        /// A new value for one property.
-        #[derive(Clone, Debug, PartialEq)]
+        /// A new value for one property, such as `{"fill": [255, 0, 0, 255]}`.
+        /// Lengths are design units.
+        #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+        #[serde(rename_all = "snake_case")]
         pub enum Value {
-            $( $variant($ty), )+
+            $( $variant($(#[$schema])* $ty), )+
         }
 
         impl Value {
@@ -184,14 +207,23 @@ properties! {
     Outline => outline: Option<Path>,
     // Image layers only. The picture itself is never changed: these say how it is
     // edited, which part shows and where it sits in a box of another shape.
+    // The photo crate has no schema of its own; AI clients see plain JSON.
+    #[cfg_attr(feature = "schema", schemars(with = "serde_json::Value"))]
     Edits => edits: EditStack,
+    #[cfg_attr(feature = "schema", schemars(with = "serde_json::Value"))]
     Framing => framing: Framing,
     Focus => focus: [f32; 2],
     Line => line: LineStyle,
     FillStyle => fill_style: FillStyle,
+    OnPath => on_path: OnPath,
 }
 
 impl Props {
+    /// Whether this is text running along a path.
+    pub fn is_on_path(&self) -> bool {
+        !self.on_path.path.is_empty()
+    }
+
     /// Whether the inside is painted at all.
     pub fn has_fill(&self) -> bool {
         self.fill[3] > 0 || self.fill_style != FillStyle::Solid
@@ -222,6 +254,7 @@ impl Default for Props {
             focus: [0.5, 0.5],
             line: LineStyle::default(),
             fill_style: FillStyle::Solid,
+            on_path: OnPath::default(),
         }
     }
 }
