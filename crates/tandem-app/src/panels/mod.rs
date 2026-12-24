@@ -3,7 +3,7 @@
 use eframe::egui::{self, Color32};
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
-use tandem_core::{FormatId, GroupId, LayerId, PathOp, Scope};
+use tandem_core::{FormatId, GroupId, LayerId, PathOp, Pattern, Scope};
 
 use crate::canvas::Canvas;
 use crate::editor::Editor;
@@ -68,6 +68,7 @@ pub enum Action {
     Combine(BooleanOp),
     Reshape(PathOp),
     Blend,
+    Repeat(Pattern),
     TextOnPath,
     ReleaseTextPath,
     ClipMask,
