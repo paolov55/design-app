@@ -1,4 +1,5 @@
-//! PNG, JPG and WebP from finished pixels, with a file size target.
+//! PNG, JPG, WebP, TIFF, GIF and AVIF from finished pixels, with a file size
+//! target.
 
 use crate::color::{ColorProfile, Model, Target};
 use crate::encode::{self, JpegOptions, JpegPixels, PngMeta, TiffPixels};
@@ -14,6 +15,8 @@ pub enum ImageFormat {
     Jpeg,
     WebP,
     Tiff,
+    Gif,
+    Avif,
 }
 
 impl ImageFormat {
@@ -23,6 +26,8 @@ impl ImageFormat {
             Self::Jpeg => "jpg",
             Self::WebP => "webp",
             Self::Tiff => "tif",
+            Self::Gif => "gif",
+            Self::Avif => "avif",
         }
     }
 }
@@ -35,7 +40,7 @@ impl ImageFormat {
 )]
 pub struct ImageSettings {
     pub format: ImageFormat,
-    /// 1 to 100. JPG and lossy WebP.
+    /// 1 to 100. JPG, AVIF and lossy WebP.
     pub quality: u8,
     /// WebP only: keep every pixel exactly.
     pub lossless: bool,
@@ -46,7 +51,7 @@ pub struct ImageSettings {
     pub max_bytes: Option<u64>,
     /// Lowest quality the size target may go down to.
     pub min_quality: u8,
-    /// PNG: allow fewer colors to meet the size target.
+    /// PNG and GIF: allow fewer colors to meet the size target.
     pub allow_fewer_colors: bool,
     /// Allow smaller pixel dimensions to meet the size target.
     pub allow_downscale: bool,
@@ -121,13 +126,41 @@ pub fn encode_image(
     settings: &ImageSettings,
 ) -> Result<EncodedImage, ExportError> {
     let mut notes = Notes::default();
-    let target = settings.color.target()?;
+    let mut target = settings.color.target()?;
     let cmyk_capable = matches!(settings.format, ImageFormat::Jpeg | ImageFormat::Tiff);
     if matches!(target.model, Model::Cmyk) && !cmyk_capable {
         return Err(ExportError::Invalid(format!(
             "{} can't store CMYK; use JPG, TIFF or PDF",
             settings.format.extension().to_uppercase()
         )));
+    }
+
+    // No color profile is written into GIF or AVIF, so their pixels stay sRGB.
+    if matches!(settings.format, ImageFormat::Gif | ImageFormat::Avif)
+        && !matches!(settings.color, ColorProfile::Srgb | ColorProfile::Untagged)
+    {
+        notes.changed(
+            NoteKind::Color,
+            None,
+            format!(
+                "{} was saved in sRGB instead of \"{}\"",
+                settings.format.extension().to_uppercase(),
+                target.name
+            ),
+        );
+        target = ColorProfile::Srgb.target()?;
+    }
+    if settings.format == ImageFormat::Gif
+        && raster
+            .data()
+            .chunks_exact(4)
+            .any(|p| (1..255).contains(&p[3]))
+    {
+        notes.lost(
+            NoteKind::Transparency,
+            None,
+            "GIF has no partial transparency; soft edges and see-through areas became solid or empty",
+        );
     }
 
     let flattened;
@@ -197,13 +230,14 @@ pub fn encode_image(
         );
     }
     if let Some(n) = attempt.reduced_colors {
-        notes.changed(
-            NoteKind::Color,
-            None,
+        let why = if settings.format == ImageFormat::Gif && n == 256 {
+            "GIF holds 256 colors; gradients and photos may look grainy".to_string()
+        } else {
             format!(
                 "reduced to {n} colors to meet the size limit; gradients and photos may show bands"
-            ),
-        );
+            )
+        };
+        notes.changed(NoteKind::Color, None, why);
     }
     if let Some(q) = attempt.quality
         && q < settings.quality
@@ -217,11 +251,19 @@ pub fn encode_image(
             ),
         );
     }
-    if settings.format == ImageFormat::WebP && settings.dpi.is_some() {
+    let no_dpi = match settings.format {
+        ImageFormat::WebP => Some("WebP"),
+        ImageFormat::Gif => Some("GIF"),
+        ImageFormat::Avif => Some("AVIF"),
+        _ => None,
+    };
+    if let Some(name) = no_dpi
+        && settings.dpi.is_some()
+    {
         notes.lost(
             NoteKind::Dpi,
             None,
-            "WebP files don't carry a print resolution (DPI)",
+            format!("{name} files don't carry a print resolution (DPI)"),
         );
     }
     if cmyk_capable && matches!(target.model, Model::Cmyk) {
@@ -346,6 +388,32 @@ fn fit(raster: &Raster, settings: &ImageSettings, target: &Target) -> Result<Att
                 reduced_colors: None,
             })
         }
+        ImageFormat::Gif => {
+            let attempt = |colors| {
+                let (bytes, reduced_colors) = encode::gif(raster, colors)?;
+                Ok::<_, ExportError>(Attempt {
+                    bytes,
+                    quality: None,
+                    reduced_colors,
+                })
+            };
+            let mut best = attempt(256)?;
+            if !fits(&best.bytes) && settings.allow_fewer_colors {
+                for colors in [128, 64] {
+                    let next = attempt(colors)?;
+                    if next.bytes.len() < best.bytes.len() {
+                        best = next;
+                    }
+                    if fits(&best.bytes) {
+                        break;
+                    }
+                }
+            }
+            Ok(best)
+        }
+        ImageFormat::Avif => search_quality(quality, settings.min_quality, fits, |q| {
+            encode::avif(raster, q)
+        }),
         ImageFormat::WebP => {
             let converted = target.convert_rgba(raster.clone())?;
             if settings.lossless {

@@ -81,7 +81,117 @@ data! {
         /// object layer. Show these when the editable version cannot be
         /// reproduced (for example, a missing font).
         pub preview: Option<PlacedRaster>,
+        /// Shadows, glows and the other layer styles. `opacity` fades them
+        /// along with the layer. Without them it is `None`.
+        pub style: Option<LayerStyle>,
         pub kind: LayerKind,
+    }
+}
+
+data! {
+    pub struct LayerStyle {
+        /// Fades the layer's own pixels and not its effects, 0.0 to 1.0.
+        pub fill_opacity: f32,
+        pub effects: Vec<Effect>,
+    }
+}
+
+data! {
+    /// One layer effect. Lengths are document pixels, angles say where the
+    /// light comes from in degrees anticlockwise from the right, and the alpha
+    /// of a color is the effect's opacity.
+    pub enum Effect {
+        DropShadow(Shadow),
+        InnerShadow(Shadow),
+        OuterGlow(Glow),
+        InnerGlow(Glow),
+        Stroke(EffectStroke),
+        ColorOverlay(ColorOverlay),
+        GradientOverlay(GradientOverlay),
+        Bevel(Bevel),
+    }
+}
+
+data! {
+    pub struct Shadow {
+        pub color: Color,
+        pub blend: BlendMode,
+        pub angle: f32,
+        pub distance: f32,
+        /// Percent of `size` that stays solid.
+        pub spread: f32,
+        pub size: f32,
+    }
+}
+
+data! {
+    pub struct Glow {
+        pub color: Color,
+        pub blend: BlendMode,
+        /// Percent of `size` that stays solid.
+        pub spread: f32,
+        pub size: f32,
+        /// Percent; lower values make the glow stronger.
+        pub range: f32,
+        /// An inner glow can spread from the middle instead of the edge.
+        pub from_center: bool,
+    }
+}
+
+data! {
+    pub struct EffectStroke {
+        pub color: Color,
+        pub blend: BlendMode,
+        pub width: f32,
+        pub position: StrokeAlign,
+    }
+}
+
+data! {
+    pub struct ColorOverlay {
+        pub color: Color,
+        pub blend: BlendMode,
+    }
+}
+
+data! {
+    pub struct GradientOverlay {
+        pub stops: Vec<GradientStop>,
+        pub opacity: f32,
+        pub blend: BlendMode,
+        pub angle: f32,
+        /// Percent of the layer's size.
+        pub scale: f32,
+        pub radial: bool,
+        pub reverse: bool,
+    }
+}
+
+data! {
+    #[derive(Copy, Default, Eq)]
+    pub enum BevelStyle {
+        #[default]
+        Inner,
+        Outer,
+        Emboss,
+    }
+}
+
+data! {
+    pub struct Bevel {
+        pub style: BevelStyle,
+        pub down: bool,
+        /// Percent.
+        pub depth: f32,
+        pub size: f32,
+        pub soften: f32,
+        pub angle: f32,
+        /// Height of the light, 0 to 90 degrees.
+        pub altitude: f32,
+        pub highlight: Color,
+        pub highlight_blend: BlendMode,
+        pub shadow: Color,
+        pub shadow_blend: BlendMode,
     }
 }
 

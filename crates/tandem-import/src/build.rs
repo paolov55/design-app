@@ -9,6 +9,7 @@ use tandem_core::{
 };
 
 use crate::convert::{Board, Item};
+use crate::styles;
 
 /// One app layer, with its version on each artboard that has it.
 struct Shared {
@@ -167,6 +168,7 @@ impl Builder {
         wanted.corner_radius /= scale;
         wanted.line.dash /= scale;
         wanted.line.gap /= scale;
+        styles::scale(&mut wanted.effects, 1.0 / scale);
         for prop in Prop::ALL {
             // The picture is set when the layer is made; hiding comes last.
             if matches!(prop, Prop::Asset | Prop::Visible) {

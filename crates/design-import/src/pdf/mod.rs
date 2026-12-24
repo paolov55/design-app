@@ -179,6 +179,7 @@ fn read(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument> {
                 mask: None,
                 clip: None,
                 preview: None,
+                style: None,
                 kind: LayerKind::Group(Group {
                     children,
                     artboard: Some(Artboard {
