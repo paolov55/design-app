@@ -37,6 +37,9 @@ impl Ai {
         } else {
             self.key_entry(ui);
         }
+        if self.review_connected {
+            self.connected_changes(ui);
+        }
         ui.separator();
         let title = match &self.design_brand {
             Some(name) => format!("Brand: {name}"),
@@ -67,6 +70,24 @@ impl Ai {
                     self.set_key("");
                 }
             });
+        }
+    }
+
+    /// Shown with or without a key, as a connected assistant needs none.
+    fn connected_changes(&mut self, ui: &mut egui::Ui) {
+        let Some(review) = &mut self.review else {
+            return;
+        };
+        ui.separator();
+        ui.label(RichText::new("Changed by your connected assistant").font(theme::semibold(12.5)));
+        egui::ScrollArea::vertical()
+            .id_salt("ai-connected-review")
+            .max_height(280.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| review.show(ui));
+        if ui.button("Undo all of these changes").clicked() {
+            self.undo_review = true;
+            ui.ctx().request_repaint();
         }
     }
 
@@ -199,7 +220,11 @@ impl Ai {
         let mut picked = None;
         let busy = self.service.as_ref().is_some_and(|s| s.is_busy());
         egui::ScrollArea::vertical()
-            .max_height(if self.review.is_some() { 360.0 } else { 280.0 })
+            .max_height(if self.review.is_some() && !self.review_connected {
+                360.0
+            } else {
+                280.0
+            })
             .auto_shrink([false, true])
             .stick_to_bottom(true)
             .show(ui, |ui| {
@@ -230,13 +255,18 @@ impl Ai {
                         }
                     }
                 }
-                if let Some(review) = &mut self.review {
+                if let Some(review) = &mut self.review
+                    && !self.review_connected
+                {
                     ui.add_space(6.0);
                     review.show(ui);
                 }
             });
         // Outside the scrolling part, so it stays in sight however many formats changed.
-        if self.review.is_some() && ui.button("Undo all of these changes").clicked() {
+        if self.review.is_some()
+            && !self.review_connected
+            && ui.button("Undo all of these changes").clicked()
+        {
             self.undo_review = true;
             ui.ctx().request_repaint();
         }
