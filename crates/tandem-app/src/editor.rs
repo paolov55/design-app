@@ -12,8 +12,8 @@ use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::vector_tools::{self, Affine, Point, Rect as PathRect};
 use tandem_core::{
     Asset, Clip, Command, Document, FillStyle, FormatId, GroupId, History, LayerId, LayerKind,
-    PathOp, Pattern, Props, Rect, Rgba, Scope, Target, TextEngine, Value, Warp, WarpStyle, command,
-    io, turn,
+    PathOp, Pattern, Props, Rect, Rgba, Scope, Target, TextEngine, Trace, Value, Warp, WarpStyle,
+    command, io, turn,
 };
 
 use crate::image_edits::{Area, AreaShape, BrushSettings, CloneSource};
@@ -110,6 +110,8 @@ pub struct Editor {
     pub offset: f32,
     /// How many shapes "blend" adds.
     pub blend_steps: u32,
+    /// How many colours "image trace" keeps.
+    pub trace_colors: u8,
     /// Radius for "round corners", in design units.
     pub round: f32,
     /// What "warp" does next: the envelope and its bend from -1 to 1.
@@ -157,6 +159,7 @@ impl Editor {
             reveal: None,
             offset: 20.0,
             blend_steps: 5,
+            trace_colors: 6,
             round: 24.0,
             warp: (Warp::Arc, 0.3),
             repeat_grid: (3, 3, 24.0),
@@ -807,6 +810,28 @@ impl Editor {
         self.selection.extend(made);
     }
 
+    /// Image Trace on the selected pictures, as one undo step. The traced
+    /// shapes become the selection.
+    pub fn trace_selected(&mut self, trace: Trace) {
+        let commands: Vec<Command> = self
+            .selected_images()
+            .into_iter()
+            .map(|(id, ..)| Command::TraceImage { id, trace })
+            .collect();
+        if commands.is_empty() {
+            self.say("Select a picture first.");
+            return;
+        }
+        let made = self.run_step(commands);
+        if !made.is_empty() {
+            self.say(format!(
+                "Traced into {} shapes. The picture is hidden under them.",
+                made.len()
+            ));
+            self.selection = made;
+        }
+    }
+
     /// Cuts the selected shapes along `blade`, or with nothing selected every
     /// shape of the active format that it reaches.
     pub fn knife(&mut self, blade: vector_tools::Path) {
@@ -1100,6 +1125,47 @@ impl Editor {
         self.run_step(ids.into_iter().map(|id| Command::SetLocked {
             id,
             locked: !locked,
+        }));
+    }
+
+    pub fn any_locked(&self) -> bool {
+        self.doc.layers.iter().any(|l| l.locked)
+    }
+
+    /// Whether the active format hides any layer.
+    pub fn any_hidden(&self) -> bool {
+        let format = self.active;
+        self.doc.layers.iter().any(|l| !l.props(format).visible)
+    }
+
+    pub fn unlock_all(&mut self) {
+        let locked: Vec<LayerId> = self
+            .doc
+            .layers
+            .iter()
+            .filter(|l| l.locked)
+            .map(|l| l.id)
+            .collect();
+        self.run_step(
+            locked
+                .into_iter()
+                .map(|id| Command::SetLocked { id, locked: false }),
+        );
+    }
+
+    /// Shows what the active format hides, in the current scope.
+    pub fn show_all(&mut self) {
+        let format = self.active;
+        let hidden: Vec<LayerId> = self
+            .doc
+            .layers
+            .iter()
+            .filter(|l| !l.props(format).visible)
+            .map(|l| l.id)
+            .collect();
+        self.run_step(hidden.into_iter().map(|id| Command::Set {
+            id,
+            value: Value::Visible(true),
         }));
     }
 
@@ -1596,6 +1662,22 @@ mod tests {
             let width = e.doc.format(format).unwrap().size().0;
             let right = e.rect(id, format).unwrap().right();
             assert!((right - width).abs() < 0.01, "{right} {width}");
+        }
+    }
+
+    #[test]
+    fn unlock_all_and_show_all_bring_everything_back() {
+        let mut e = editor();
+        let id = rect(&mut e);
+        e.selection = vec![id];
+        e.toggle_hidden();
+        e.toggle_locked();
+        assert!(e.any_locked() && e.any_hidden());
+        e.unlock_all();
+        e.show_all();
+        assert!(!e.any_locked() && !e.any_hidden());
+        for format in &e.doc.formats {
+            assert!(e.doc.layer(id).unwrap().props(format.id).visible);
         }
     }
 
