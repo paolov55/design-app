@@ -147,8 +147,9 @@ impl TextEngine {
             }
         }
         // Warped letters no longer sit on lines of type, so they go out as
-        // one shape.
-        if props.is_warped()
+        // one shape. So do letters sent as outlines when lines cross them.
+        let lined = props.underline || props.strikethrough;
+        if (props.is_warped() || (lined && pieces.iter().any(|p| p.outline.is_some())))
             && let Some(mut whole) = pieces.first().cloned()
         {
             whole.text = props.text.clone();

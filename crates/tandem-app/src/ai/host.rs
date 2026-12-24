@@ -215,6 +215,8 @@ fn values(patch: &StylePatch) -> Vec<Value> {
         p.font_size.map(Value::FontSize),
         p.bold.map(Value::Bold),
         p.italic.map(Value::Italic),
+        p.underline.map(Value::Underline),
+        p.strikethrough.map(Value::Strikethrough),
         p.align.map(|v| Value::Align(align_in(v))),
         p.line_height.map(Value::LineHeight),
     ]
@@ -828,6 +830,8 @@ impl DesignHost for EditorHost<'_> {
                 font_size: s.font_size,
                 bold: s.bold,
                 italic: s.italic,
+                underline: s.underline,
+                strikethrough: s.strikethrough,
                 align: align_out(s.align),
                 line_height: s.line_height,
             };
@@ -861,6 +865,8 @@ impl DesignHost for EditorHost<'_> {
                             font_size: o.font_size,
                             bold: o.bold,
                             italic: o.italic,
+                            underline: o.underline,
+                            strikethrough: o.strikethrough,
                             align: o.align.map(align_out),
                             line_height: o.line_height,
                         },

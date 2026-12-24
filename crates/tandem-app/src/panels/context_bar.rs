@@ -162,7 +162,7 @@ pub fn context_bar(
     });
 }
 
-/// Bold, italic and alignment, where other editors keep them.
+/// Bold, italic, the lines and alignment, where other editors keep them.
 fn text_style(ui: &mut egui::Ui, editor: &mut Editor, icons: &mut Icons, props: &Props) {
     if icons
         .button(ui, Icon::Bold, 26.0, props.bold, "Bold (Ctrl+B)")
@@ -175,6 +175,30 @@ fn text_style(ui: &mut egui::Ui, editor: &mut Editor, icons: &mut Icons, props: 
         .clicked()
     {
         editor.set_selected(Value::Italic(!props.italic));
+    }
+    if icons
+        .button(
+            ui,
+            Icon::Underline,
+            26.0,
+            props.underline,
+            "Underline (Ctrl+Shift+U)",
+        )
+        .clicked()
+    {
+        editor.set_selected(Value::Underline(!props.underline));
+    }
+    if icons
+        .button(
+            ui,
+            Icon::Strikethrough,
+            26.0,
+            props.strikethrough,
+            "Strikethrough (Ctrl+Shift+/)",
+        )
+        .clicked()
+    {
+        editor.set_selected(Value::Strikethrough(!props.strikethrough));
     }
     for (align, icon, tip) in [
         (TextAlign::Left, Icon::TextAlignLeft, "Align text left"),

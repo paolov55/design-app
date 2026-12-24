@@ -373,6 +373,30 @@ mod tests {
     }
 
     #[test]
+    fn outlined_text_keeps_its_lines_filled() {
+        let (mut doc, words, circle) = setup();
+        let feed = doc.formats[0].id;
+        doc.remove_layers(&[circle]);
+        doc.layer_mut(words).unwrap().shared.underline = true;
+        doc.layer_mut(words).unwrap().shared.strikethrough = true;
+        let dark = |doc: &Document| {
+            let mut text = TextEngine::bundled_only();
+            let picture = crate::render::render_format(doc, feed, &mut text, 1.0).unwrap();
+            picture.pixels().iter().filter(|p| p.red() < 100).count()
+        };
+        let before = dark(&doc);
+        let target = Target {
+            format: feed,
+            scope: Scope::All,
+        };
+        Command::ConvertToPath { id: words }
+            .apply(&mut doc, target)
+            .unwrap();
+        let after = dark(&doc);
+        assert!(before.abs_diff(after) < before / 50, "{before} {after}");
+    }
+
+    #[test]
     fn letter_spacing_widens_straight_and_curved_text() {
         for on_circle in [false, true] {
             let (mut doc, words, circle) = setup();

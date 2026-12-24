@@ -586,6 +586,8 @@ impl Editor {
                     set(Value::FontSize(look.font_size));
                     set(Value::Bold(look.bold));
                     set(Value::Italic(look.italic));
+                    set(Value::Underline(look.underline));
+                    set(Value::Strikethrough(look.strikethrough));
                     set(Value::LineHeight(look.line_height));
                     set(Value::Tracking(look.tracking));
                 }

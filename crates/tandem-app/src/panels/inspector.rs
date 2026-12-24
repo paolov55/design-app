@@ -549,6 +549,8 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::FontSize => "Font size",
         Prop::Bold => "Bold",
         Prop::Italic => "Italic",
+        Prop::Underline => "Underline",
+        Prop::Strikethrough => "Strikethrough",
         Prop::Align => "Alignment",
         Prop::Outline => "Shape",
         Prop::Edits => "Adjustments",
@@ -1165,7 +1167,30 @@ fn text_section(
         if italic.clicked() {
             editor.set_selected(Value::Italic(!props.italic));
         }
-        ui.separator();
+        let under = icons.button(
+            ui,
+            Icon::Underline,
+            28.0,
+            props.underline,
+            "Underline (Ctrl+Shift+U)",
+        );
+        dot(ui, &under, over(Prop::Underline));
+        if under.clicked() {
+            editor.set_selected(Value::Underline(!props.underline));
+        }
+        let struck = icons.button(
+            ui,
+            Icon::Strikethrough,
+            28.0,
+            props.strikethrough,
+            "Strikethrough (Ctrl+Shift+/)",
+        );
+        dot(ui, &struck, over(Prop::Strikethrough));
+        if struck.clicked() {
+            editor.set_selected(Value::Strikethrough(!props.strikethrough));
+        }
+    });
+    ui.horizontal(|ui| {
         for (align, icon, tip) in [
             (TextAlign::Left, Icon::TextAlignLeft, "Align text left"),
             (TextAlign::Center, Icon::TextAlignCenter, "Centre text"),

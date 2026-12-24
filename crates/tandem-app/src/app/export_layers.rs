@@ -118,6 +118,8 @@ fn editable_text(
         size: first.size * scale,
         leading: leading * scale,
         tracking: props.tracking,
+        underline: props.underline,
+        strikethrough: props.strikethrough,
         color: [props.fill[0], props.fill[1], props.fill[2]],
         align,
         transform: [cos, sin, -sin, cos, at.0 * scale, at.1 * scale],

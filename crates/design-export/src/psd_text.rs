@@ -25,6 +25,8 @@ pub struct PsdText {
     pub leading: f32,
     /// Extra space between letters, in thousandths of the font size.
     pub tracking: f32,
+    pub underline: bool,
+    pub strikethrough: bool,
     /// sRGB.
     pub color: [u8; 3],
     pub align: PsdAlign,
@@ -388,6 +390,14 @@ fn engine_data(text: &PsdText, color_in_file: [u8; 3], lines: &str) -> Vec<u8> {
                                     ("AutoKerning", "true"),
                                     ("Kerning", "0"),
                                 ]);
+                                for (key, on) in [
+                                    ("Underline", text.underline),
+                                    ("Strikethrough", text.strikethrough),
+                                ] {
+                                    if on {
+                                        e.values(&[(key, "true")]);
+                                    }
+                                }
                                 color(e, "FillColor", color_in_file);
                             });
                         });
