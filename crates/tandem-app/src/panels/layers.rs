@@ -252,7 +252,9 @@ pub(super) fn layers(
                             editor.run_step([Command::Rename { id, name: new }]);
                         }
 
-                        if eye.clicked() {
+                        if eye.clicked() && ui.input(|i| i.modifiers.alt) {
+                            solo(editor, &mut state.solo, id);
+                        } else if eye.clicked() {
                             let target = editor.target();
                             editor.change(|doc, _| {
                                 let _ = Command::Set {
@@ -482,6 +484,39 @@ fn drop_row(
     }
 }
 
+/// Shows only this layer, and the same again brings back what that hid, as
+/// Alt+click on an eye does in Photoshop.
+fn solo(editor: &mut Editor, state: &mut Option<(LayerId, Vec<LayerId>)>, id: LayerId) {
+    let format = editor.active;
+    let shows = |l: &tandem_core::Layer| l.props(format).visible;
+    let others = |visible_only: bool| -> Vec<LayerId> {
+        let layers = editor.doc.layers.iter();
+        layers
+            .filter(|l| l.id != id && (!visible_only || shows(l)))
+            .map(|l| l.id)
+            .collect()
+    };
+    let showing = others(true);
+    let alone = showing.is_empty() && editor.doc.layer(id).is_some_and(shows);
+    let (changed, visible) = if alone {
+        let back = match state.take() {
+            Some((from, hidden)) if from == id => hidden,
+            _ => others(false),
+        };
+        (back, true)
+    } else {
+        *state = Some((id, showing.clone()));
+        (showing, false)
+    };
+    let set = |id, on| Command::Set {
+        id,
+        value: Value::Visible(on),
+    };
+    let mut commands: Vec<_> = changed.into_iter().map(|o| set(o, visible)).collect();
+    commands.push(set(id, true));
+    editor.run_step(commands);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -517,5 +552,37 @@ mod tests {
         let list = lines(&editor, &state);
         let got = range(&list, ids[3], &editor.doc.group_members(group)).unwrap();
         assert_eq!(got.len(), 3);
+    }
+
+    #[test]
+    fn alt_click_on_an_eye_shows_one_layer_and_then_the_rest_again() {
+        let mut editor = Editor::new(
+            tandem_core::Document::new_social(),
+            tandem_core::TextEngine::bundled_only(),
+        );
+        let ids: Vec<LayerId> = (0..3)
+            .map(|_| {
+                let rect = tandem_core::Rect::new(0.0, 0.0, 10.0, 10.0);
+                editor
+                    .add_layer(tandem_core::LayerKind::Rect, rect, Default::default())
+                    .unwrap()
+            })
+            .collect();
+        editor.commit();
+        let format = editor.active;
+        let visible = |editor: &Editor| -> Vec<bool> {
+            let layers = editor.doc.layers.iter();
+            layers.map(|l| l.props(format).visible).collect()
+        };
+        // One is hidden to begin with, and stays so.
+        editor.run_step([Command::Set {
+            id: ids[2],
+            value: Value::Visible(false),
+        }]);
+        let mut state = None;
+        solo(&mut editor, &mut state, ids[0]);
+        assert_eq!(visible(&editor), [true, false, false]);
+        solo(&mut editor, &mut state, ids[0]);
+        assert_eq!(visible(&editor), [true, true, false]);
     }
 }

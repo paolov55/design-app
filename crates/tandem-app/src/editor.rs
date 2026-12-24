@@ -699,6 +699,42 @@ impl Editor {
         }
     }
 
+    /// D: white shapes with a black line and black text, as Illustrator resets
+    /// them; with a brush in hand, black paint, as in Photoshop.
+    pub fn default_colors(&mut self) {
+        const BLACK: Rgba = [0, 0, 0, 255];
+        match self.tool {
+            Tool::Brush => return self.brush.color = [0; 3],
+            Tool::BlobBrush => return self.brush.blob = [0; 3],
+            _ => {}
+        }
+        let mut commands = Vec::new();
+        for &id in &self.selection {
+            let Some(layer) = self.doc.layer(id) else {
+                continue;
+            };
+            let (fill, width) = match layer.kind {
+                LayerKind::Image | LayerKind::Adjustment => continue,
+                LayerKind::Text => (BLACK, 0.0),
+                _ => ([255; 4], 4.0),
+            };
+            if layer.locked {
+                continue;
+            }
+            for value in [
+                Value::FillStyle(FillStyle::Solid),
+                Value::Fill(fill),
+                Value::Stroke(BLACK),
+                Value::StrokeWidth(width),
+            ] {
+                commands.push(Command::Set { id, value });
+            }
+        }
+        if !commands.is_empty() {
+            self.run_step(commands);
+        }
+    }
+
     /// Clips the selection (see `Command::SetClipped`) or releases it.
     pub fn set_clipped(&mut self, clipped: bool) {
         let ids = self.selection.clone();
