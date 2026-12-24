@@ -28,6 +28,14 @@ impl TandemApp {
             }
             Action::PlaceImage => self.pick_and_place(ctx),
             Action::ReplaceImage => self.replace_image(),
+            Action::PatternPicture => {
+                if let Some((name, data)) = self.pick_image()
+                    && let Err(error) =
+                        data.and_then(|data| self.editor.pattern_from_file(&name, data))
+                {
+                    self.editor.say(error);
+                }
+            }
             Action::Image(op) => self.editor.image_op(op),
             Action::NewPaintLayer => {
                 if self.editor.add_paint_layer().is_some() {

@@ -8,7 +8,7 @@ use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::{
     ArrowKind, Cap, Color, FillStyle, Gradient, GradientKind, Join, LineProfile, LineStyle, PathOp,
-    Props, StrokeAlign,
+    PatternFill, Props, StrokeAlign,
 };
 use tandem_core::{
     Blend, Command, LayerKind, Pattern, Prop, Rect as DocRect, Rgba, Scope, TextAlign, Value,
@@ -70,24 +70,27 @@ enum FillKind {
     Solid,
     Linear,
     Radial,
+    Pattern,
 }
 
-/// The inside of a layer: one colour or a two-colour gradient.
+/// The inside of a layer: one colour, a two-colour gradient or a picture.
 fn fill_section(
     ui: &mut egui::Ui,
     editor: &mut Editor,
     props: &Props,
     colour_overridden: bool,
     style_overridden: bool,
+    actions: &mut Vec<Action>,
 ) {
     let current = match &props.fill_style {
         FillStyle::Gradient(g) => Some(g),
-        FillStyle::Solid => None,
+        FillStyle::Solid | FillStyle::Pattern(_) => None,
     };
-    let kind = match current.map(|g| g.kind) {
-        Some(GradientKind::Linear { .. }) => FillKind::Linear,
-        Some(_) => FillKind::Radial,
-        None => FillKind::Solid,
+    let kind = match &props.fill_style {
+        FillStyle::Solid => FillKind::Solid,
+        FillStyle::Gradient(g) if matches!(g.kind, GradientKind::Linear { .. }) => FillKind::Linear,
+        FillStyle::Gradient(_) => FillKind::Radial,
+        FillStyle::Pattern(_) => FillKind::Pattern,
     };
     let mut chosen = kind;
     ui.horizontal(|ui| {
@@ -101,6 +104,7 @@ fn fill_section(
                 (FillKind::Solid, "Solid"),
                 (FillKind::Linear, "Linear"),
                 (FillKind::Radial, "Radial"),
+                (FillKind::Pattern, "Pattern"),
             ],
         );
     });
@@ -120,8 +124,20 @@ fn fill_section(
             FillKind::Solid => FillStyle::Solid,
             FillKind::Linear => FillStyle::Gradient(Gradient::linear(90.0, start, end)),
             FillKind::Radial => FillStyle::Gradient(Gradient::radial(start, end)),
+            // The picture last brought into the design, or else one from a file.
+            FillKind::Pattern => {
+                match editor.doc.assets.last().map(|a| a.0.id) {
+                    Some(asset) => editor.set_pattern(asset),
+                    None => actions.push(Action::PatternPicture),
+                }
+                return;
+            }
         };
         editor.set_selected(Value::FillStyle(style));
+        return;
+    }
+    if let FillStyle::Pattern(tile) = &props.fill_style {
+        pattern_settings(ui, editor, *tile, actions);
         return;
     }
 
@@ -150,6 +166,35 @@ fn fill_section(
     }
     if changed != *gradient {
         editor.set_selected(Value::FillStyle(FillStyle::Gradient(changed)));
+    }
+}
+
+/// Which picture tiles the shape, how large and which way up.
+fn pattern_settings(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    tile: PatternFill,
+    actions: &mut Vec<Action>,
+) {
+    let mut changed = tile;
+    let pictures: Vec<(u64, String)> = (editor.doc.assets.iter())
+        .map(|a| (a.0.id, a.0.name.clone()))
+        .collect();
+    let options: Vec<(u64, &str)> = pictures.iter().map(|p| (p.0, p.1.as_str())).collect();
+    ui.horizontal(|ui| {
+        ui.label("Picture");
+        choice(ui, "pattern-picture", &mut changed.asset, &options);
+    });
+    if ui.button("Picture from a file…").clicked() {
+        actions.push(Action::PatternPicture);
+    }
+    let mut percent = tile.scale * 100.0;
+    if field(ui, "Scale", &mut percent, 1.0..=10_000.0, false, "%") {
+        changed.scale = percent / 100.0;
+    }
+    field(ui, "Angle", &mut changed.angle, -180.0..=180.0, false, "°");
+    if changed != tile {
+        editor.set_selected(Value::FillStyle(FillStyle::Pattern(changed)));
     }
 }
 
@@ -768,7 +813,8 @@ fn layer_inspector(
         editor.set_selected(Value::BlendMode(blend));
     }
     if layer.kind != LayerKind::Image {
-        fill_section(ui, editor, &props, over(Prop::Fill), over(Prop::FillStyle));
+        let (colour, style) = (over(Prop::Fill), over(Prop::FillStyle));
+        fill_section(ui, editor, &props, colour, style, actions);
     }
     let stroke_shown = if props.stroke_width > 0.0 {
         props.stroke

@@ -37,8 +37,8 @@ pub use model::{Clip, Document, Format, FormatId, Layer, LayerId, LayerKind, Pla
 pub use outline::{PathOp, Warp};
 pub use props::LineProfile;
 pub use props::{
-    ArrowKind, Blend, Cap, Color, FillStyle, Gradient, GradientKind, Join, LineStyle, OnPath, Prop,
-    Props, Rgba, Stop, StrokeAlign, TextAlign, Value, WarpStyle,
+    ArrowKind, Blend, Cap, Color, FillStyle, Gradient, GradientKind, Join, LineStyle, OnPath,
+    PatternFill, Prop, Props, Rgba, Stop, StrokeAlign, TextAlign, Value, WarpStyle,
 };
 pub use raster_tools;
 pub use repeat::Pattern;

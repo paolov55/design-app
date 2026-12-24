@@ -2,7 +2,7 @@
 //! than at the commands, so they also hold for commands added later.
 
 use tandem_core::vector_tools::Path;
-use tandem_core::{Document, FillStyle, Layer, Props};
+use tandem_core::{Document, FillStyle, Layer, PatternFill, Props};
 
 const MAX_LAYERS: usize = 2000;
 /// Points in one path, and in the whole design.
@@ -148,6 +148,16 @@ fn check_props(doc: &Document, old: Option<&Props>, new: &Props) -> Result<(), S
         && !(2..=32).contains(&gradient.stops.len())
     {
         return Err("A gradient needs 2 to 32 colour stops.".into());
+    }
+    if changed!(fill_style)
+        && let FillStyle::Pattern(tile) = &new.fill_style
+    {
+        if doc.asset(tile.asset).is_none() {
+            return Err("There is no such picture in the design.".into());
+        }
+        if !PatternFill::SCALES.contains(&tile.scale) || !tile.angle.is_finite() {
+            return Err("A pattern's scale is 0.01 to 100.".into());
+        }
     }
     if changed!(asset) && new.asset.is_some_and(|id| doc.asset(id).is_none()) {
         return Err("There is no such picture in the design.".into());

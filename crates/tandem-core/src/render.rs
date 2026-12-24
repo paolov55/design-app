@@ -495,7 +495,7 @@ pub(crate) fn draw_layer(
     };
     let gradient = match &props.fill_style {
         FillStyle::Gradient(g) => gradient_paint(g, area, props.opacity, mode),
-        FillStyle::Solid => None,
+        FillStyle::Solid | FillStyle::Pattern(_) => None,
     };
     let filled = gradient.is_some() || props.fill[3] > 0;
     let fill_paint = gradient.unwrap_or_else(|| painted(props.fill));

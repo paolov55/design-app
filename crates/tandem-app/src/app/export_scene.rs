@@ -222,7 +222,7 @@ fn gradient(gradient: &Gradient, area: Rect, opacity: f32) -> Option<Fill> {
 fn fill_of(props: &Props, area: Rect) -> Option<Fill> {
     let graded = match &props.fill_style {
         FillStyle::Gradient(g) => gradient(g, area, props.opacity),
-        FillStyle::Solid => None,
+        FillStyle::Solid | FillStyle::Pattern(_) => None,
     };
     graded.or_else(|| {
         (props.fill[3] > 0).then(|| Fill::Page(with_opacity(props.fill, props.opacity).into()))

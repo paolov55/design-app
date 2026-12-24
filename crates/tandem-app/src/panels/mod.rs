@@ -93,6 +93,8 @@ pub enum Action {
     Join,
     CutPoints,
     Repeat(Pattern),
+    /// Picks a picture file to fill the selection with, tiled.
+    PatternPicture,
     TextOnPath,
     ReleaseTextPath,
     ClipMask,

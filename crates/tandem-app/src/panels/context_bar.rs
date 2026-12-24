@@ -120,7 +120,9 @@ pub fn context_bar(
         let props = layer.props(format);
         let scale = layer.placements.get(&format).map_or(1.0, |p| p.scale);
         let kind = layer.kind;
-        if kind != LayerKind::Image && props.fill_style != FillStyle::Solid {
+        if kind != LayerKind::Image && props.fill_style.asset().is_some() {
+            ui.label(RichText::new("Pattern fill").color(theme::DIM));
+        } else if kind != LayerKind::Image && props.fill_style != FillStyle::Solid {
             ui.label(RichText::new("Gradient fill").color(theme::DIM));
         } else if kind != LayerKind::Image {
             ui.label(RichText::new("Fill").color(theme::DIM));
