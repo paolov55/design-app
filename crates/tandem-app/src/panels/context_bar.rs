@@ -196,11 +196,8 @@ fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
         || tool == Tool::Eraser && !editor.reshapable_selection().is_empty();
     let copies = editor.copies();
     let brush = &mut editor.brush;
-    if tool == Tool::Brush {
+    if matches!(tool, Tool::Brush | Tool::BlobBrush) {
         ui.color_edit_button_srgb(&mut brush.color);
-    }
-    if tool == Tool::BlobBrush {
-        ui.color_edit_button_srgb(&mut brush.blob);
     }
     number(ui, "Size", &mut brush.size, 1.0..=2000.0, 1.0, "");
     if shapes {

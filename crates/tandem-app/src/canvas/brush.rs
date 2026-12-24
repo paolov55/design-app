@@ -29,14 +29,29 @@ impl Canvas {
     /// nothing is and there is no picture to rub out under the pointer.
     pub(super) fn erases_shapes(&self, editor: &mut Editor, pos: Pos2) -> bool {
         if editor.selection.is_empty() {
-            self.picture_under(editor, pos).is_none()
+            // A shape showing through the bare part of a paint layer counts too.
+            let hit = self
+                .format_at(&editor.doc, pos)
+                .and_then(|(format, x, y)| editor.hit(format, x, y));
+            let on_shape = hit
+                .and_then(|id| editor.doc.layer(id))
+                .is_some_and(|l| !matches!(l.kind, LayerKind::Image | LayerKind::Text));
+            on_shape || self.picture_under(editor, pos).is_none()
         } else {
             !editor.reshapable_selection().is_empty()
         }
     }
 
     pub(super) fn begin_paint(&mut self, editor: &mut Editor, pos: Pos2, modifiers: Modifiers) {
-        let Some((format, id)) = self.picture_under(editor, pos) else {
+        // The brush makes its own layer where there is no picture to paint on.
+        let found = self.picture_under(editor, pos).or_else(|| {
+            if editor.tool != Tool::Brush {
+                return None;
+            }
+            let (format, ..) = self.format_at(&editor.doc, pos)?;
+            editor.add_paint_layer().map(|id| (format, id))
+        });
+        let Some((format, id)) = found else {
             editor.say("Paint on a picture.");
             return;
         };

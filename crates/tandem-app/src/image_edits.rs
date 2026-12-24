@@ -39,9 +39,6 @@ pub struct BrushSettings {
     /// 0..1; how strongly a smudge drags.
     pub opacity: f32,
     pub color: [u8; 3],
-    /// The Blob Brush's own colour: it paints on the page, where the brush's
-    /// white would not show.
-    pub blob: [u8; 3],
     pub heal: HealKind,
 }
 
@@ -51,8 +48,7 @@ impl Default for BrushSettings {
             size: 60.0,
             hardness: 0.8,
             opacity: 1.0,
-            color: [255, 255, 255],
-            blob: [20, 20, 20],
+            color: [0, 0, 0],
             heal: HealKind::Spot,
         }
     }

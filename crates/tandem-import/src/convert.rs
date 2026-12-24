@@ -258,6 +258,35 @@ fn shapes_in(layer: &di::Layer) -> Option<usize> {
     }
 }
 
+/// The group with its effects on the one layer that gives it its outline: its
+/// only layer, or a backdrop that the others sit within, as in a card.
+fn effects_moved_inside(layer: &di::Layer) -> Option<di::Layer> {
+    let style = layer.style.as_ref()?;
+    let di::LayerKind::Group(group) = &layer.kind else {
+        return None;
+    };
+    let (first, rest) = group.children.split_first()?;
+    let outline = first.bounds?;
+    let holds = |b: di::Rect| {
+        b.x >= outline.x - 0.5
+            && b.y >= outline.y - 0.5
+            && b.x + b.width <= outline.x + outline.width + 0.5
+            && b.y + b.height <= outline.y + outline.height + 0.5
+    };
+    if first.style.is_some()
+        || matches!(first.kind, di::LayerKind::Adjustment(_))
+        || !rest.iter().all(|l| l.bounds.is_some_and(holds))
+    {
+        return None;
+    }
+    let mut moved = layer.clone();
+    moved.style = None;
+    if let di::LayerKind::Group(group) = &mut moved.kind {
+        group.children[0].style = Some(style.clone());
+    }
+    Some(moved)
+}
+
 /// Whether a drawing only looks right, or only stays manageable, as one
 /// picture: too many shapes, or a clip, mask, opacity or blend mode that acts
 /// on them together.
@@ -563,6 +592,9 @@ impl Converter<'_> {
                     return self.rasterize(layer, area, inherited, out);
                 }
                 // The app's groups cannot carry effects.
+                if let Some(moved) = effects_moved_inside(layer) {
+                    return self.layer(&moved, area, inherited, out);
+                }
                 if layer.style.is_some() {
                     self.notes
                         .add("Effects on layer groups were not carried over", &layer.name);

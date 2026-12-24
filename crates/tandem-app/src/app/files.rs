@@ -178,8 +178,8 @@ impl TandemApp {
         }
     }
 
-    pub(super) fn dropped_files(&mut self, ctx: &egui::Context) {
-        let (files, pointer) = ctx.input(|i| (i.raw.dropped_files.clone(), i.pointer.latest_pos()));
+    pub(super) fn dropped_files(&mut self, ctx: &egui::Context, pointer: Option<egui::Pos2>) {
+        let files = ctx.input(|i| i.raw.dropped_files.clone());
         for file in files {
             let path = file.path().to_path_buf();
             let extension = extension(&path);
@@ -204,4 +204,41 @@ impl TandemApp {
             }
         }
     }
+}
+
+/// Where files being dragged in, or just dropped, are. The system is asked,
+/// because the window hears of no pointer movement during such a drag.
+pub(super) fn file_drag_position(
+    ctx: &egui::Context,
+    window: &eframe::Frame,
+) -> Option<egui::Pos2> {
+    let (dragging, scale, last) = ctx.input(|i| {
+        (
+            !i.raw.dropped_files.is_empty() || !i.raw.hovered_files.is_empty(),
+            i.viewport().native_pixels_per_point.unwrap_or(1.0),
+            i.pointer.latest_pos(),
+        )
+    });
+    if !dragging {
+        return None;
+    }
+    // Keep following it while it hovers.
+    ctx.request_repaint();
+    tandem_cursor::position(window, scale)
+        .map(|(x, y)| egui::pos2(x, y) / ctx.zoom_factor())
+        .or(last)
+}
+
+/// Whether anything being dragged in would be placed into a format, and not
+/// opened as a design of its own.
+pub(super) fn placeable_hovering(ctx: &egui::Context) -> bool {
+    ctx.input(|i| {
+        i.raw.hovered_files.iter().any(|f| {
+            f.path.as_deref().is_some_and(|path| {
+                let extension = extension(path);
+                !matches!(extension.as_str(), "psd" | "psb")
+                    && (IMAGE_TYPES.contains(&extension.as_str()) || can_import(path))
+            })
+        })
+    })
 }

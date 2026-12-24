@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use tandem_core::align::{AlignTo, AlignX, AlignY};
 use tandem_core::outline;
+use tandem_core::photo;
 use tandem_core::render::layer_rect;
 use tandem_core::vector_tools::arrange::{Axis, distribute_spacing};
 use tandem_core::vector_tools::boolean::BooleanOp;
@@ -418,8 +419,24 @@ impl Editor {
         layer_rect(&mut self.text, layer, format)
     }
 
-    /// Topmost visible, unlocked layer under a point of a format.
+    /// Topmost visible, unlocked layer under a point of a format. A paint layer is
+    /// only there where something was painted on it.
     pub fn hit(&mut self, format: FormatId, x: f32, y: f32) -> Option<LayerId> {
+        self.topmost(format, x, y, true)
+    }
+
+    /// [`Self::hit`] with paint layers taken whole, for the tools that paint on them.
+    pub fn hit_to_paint(&mut self, format: FormatId, x: f32, y: f32) -> Option<LayerId> {
+        self.topmost(format, x, y, false)
+    }
+
+    fn topmost(
+        &mut self,
+        format: FormatId,
+        x: f32,
+        y: f32,
+        through_unpainted: bool,
+    ) -> Option<LayerId> {
         for (index, layer) in self.doc.layers.iter().enumerate().rev() {
             if layer.locked || !layer.props(format).visible {
                 continue;
@@ -435,6 +452,9 @@ impl Editor {
                 {
                     continue;
                 }
+            }
+            if through_unpainted && unpainted(&self.doc, layer, format, &mut self.text, x, y) {
+                continue;
             }
             return Some(layer.id);
         }
@@ -975,7 +995,7 @@ impl Editor {
         self.selection.retain(|id| self.doc.layer(*id).is_some());
     }
 
-    /// The Blob Brush, in its own colour. It joins shapes of that colour that
+    /// The Blob Brush, in the brush colour. It joins shapes of that colour that
     /// it touches: among the selected ones, or with nothing selected any.
     pub fn blob(&mut self, points: Vec<(f32, f32)>) {
         let selected = !self.selection.is_empty();
@@ -984,7 +1004,7 @@ impl Editor {
         } else {
             self.doc.layers.iter().map(|l| l.id).collect()
         };
-        let [r, g, b] = self.brush.blob;
+        let [r, g, b] = self.brush.color;
         let made = self.run_step([Command::Blob {
             ids,
             points,
@@ -1166,13 +1186,50 @@ impl Editor {
         let title = Path::new(name)
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned());
+        self.place_picture(asset, rect, title)
+    }
+
+    /// Adds a see-through picture that covers the active format, to paint on.
+    pub fn add_paint_layer(&mut self) -> Option<LayerId> {
+        match self.new_paint_layer() {
+            Ok(id) => Some(id),
+            Err(error) => {
+                self.say(error);
+                None
+            }
+        }
+    }
+
+    fn new_paint_layer(&mut self) -> Result<LayerId, String> {
+        let format = self.doc.format(self.active).ok_or("No format selected")?;
+        let (width, height) = format.size();
+        let data = see_through(width.round() as u32, height.round() as u32)?;
+        let number = 1
+            + (self.doc.layers.iter())
+                .filter_map(|l| l.name.strip_prefix("Paint ")?.parse::<u32>().ok())
+                .max()
+                .unwrap_or(0);
+        let name = format!("Paint {number}");
+        self.place_picture(
+            Asset::decode(&name, data)?,
+            Rect::new(0.0, 0.0, width, height),
+            Some(name),
+        )
+    }
+
+    fn place_picture(
+        &mut self,
+        asset: Asset,
+        rect: Rect,
+        name: Option<String>,
+    ) -> Result<LayerId, String> {
         self.commit();
         let target = self.target();
         let created = self.change(|doc, _| {
             Command::AddImage {
                 asset: Arc::new(asset),
                 rect,
-                name: title,
+                name,
             }
             .apply(doc, target)
         })?;
@@ -1600,6 +1657,49 @@ fn covers(
         return dx * dx + dy * dy <= 1.0;
     }
     true
+}
+
+/// Whether a point falls on a part of a paint layer where nothing was painted.
+fn unpainted(
+    doc: &Document,
+    layer: &tandem_core::Layer,
+    format: FormatId,
+    text: &mut TextEngine,
+    x: f32,
+    y: f32,
+) -> bool {
+    if layer.kind != LayerKind::Image {
+        return false;
+    }
+    let props = layer.props(format);
+    let Some(asset) = props.asset.and_then(|id| doc.asset(id)) else {
+        return false;
+    };
+    if !asset.is_blank() {
+        return false;
+    }
+    let Some(r) = layer_rect(text, layer, format) else {
+        return false;
+    };
+    // A quarter of the size is plenty to tell where the strokes are.
+    let Some(picture) = photo::picture(asset, &props, r.w / 4.0, r.h / 4.0) else {
+        return true;
+    };
+    let degrees = layer.placements.get(&format).map_or(0.0, |p| p.rotation);
+    let (x, y) = turn((x, y), r.center(), -degrees);
+    let along = |at: f32, size: u32| ((at * size as f32) as u32).min(size - 1);
+    picture
+        .pixel(
+            along((x - r.x) / r.w.max(1.0), picture.width()),
+            along((y - r.y) / r.h.max(1.0), picture.height()),
+        )
+        .is_none_or(|p| p.alpha() == 0)
+}
+
+/// A PNG of the given size with nothing in it.
+fn see_through(width: u32, height: u32) -> Result<Vec<u8>, String> {
+    let empty = tiny_skia::Pixmap::new(width.max(1), height.max(1)).ok_or("Format too large")?;
+    empty.encode_png().map_err(|e| e.to_string())
 }
 
 /// Whether a point is on the fill or the line of a path layer.
@@ -2084,5 +2184,41 @@ mod tests {
             (b.w - 100.0).abs() < 0.1 && (b.h - 400.0).abs() < 0.1,
             "{b:?}"
         );
+    }
+
+    #[test]
+    fn a_paint_layer_covers_every_format_and_is_clicked_only_where_painted() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let below = editor.add_paint_layer().unwrap();
+        let id = editor.add_paint_layer().unwrap();
+        assert_eq!(editor.selection, [id]);
+        assert_eq!(editor.doc.layer(id).unwrap().name, "Paint 2");
+        let formats: Vec<_> = editor
+            .doc
+            .formats
+            .iter()
+            .map(|f| (f.id, f.size()))
+            .collect();
+        for &(format, (w, h)) in &formats {
+            let r = editor.rect(id, format).unwrap();
+            assert!(
+                r.x <= 0.0 && r.y <= 0.0 && r.x + r.w >= w && r.y + r.h >= h,
+                "{r:?}"
+            );
+        }
+
+        let feed = editor.active;
+        let (w, h) = editor.doc.format(feed).unwrap().size();
+        let (cx, cy) = (w / 2.0, h / 2.0);
+        assert_eq!(editor.hit(feed, cx, cy), None);
+        assert_eq!(editor.hit_to_paint(feed, cx, cy), Some(id));
+
+        editor.tool = Tool::Brush;
+        let middle = tandem_core::raster_tools::Point::new(w / 2.0, h / 2.0);
+        let stroke = editor.stroke_edit(vec![middle], 100.0).unwrap();
+        editor.put_stroke(below, None, stroke).unwrap();
+        editor.commit();
+        assert_eq!(editor.hit(feed, cx, cy), Some(below));
+        assert_eq!(editor.hit(feed, 5.0, 5.0), None);
     }
 }

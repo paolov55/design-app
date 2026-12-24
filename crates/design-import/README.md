@@ -66,6 +66,9 @@ app has no adjustment layers, so `tandem-import` applies each one to what lies
 under it: pictures get an editable photo step, plain colors are changed. Masked
 ones are only applied where the layers are painted into one picture.
 
+In SVG, drop and inner shadow filters (as Figma and CSS write them) become the
+same kind of style.
+
 ## Color
 
 Everything comes out in sRGB. Embedded ICC profiles of PNG, JPEG (CMYK
@@ -78,7 +81,8 @@ and in 32 bit PSD files, are ignored.
 
 Satin and pattern effects, contours and noise in other effects, the old `lrFX`
 effects block, selective color and color lookup adjustments, adjustment layers
-in documents that are not RGB, smart object contents (pixels are kept), SVG filters and masks, SVG patterns other than a single
+in documents that are not RGB, smart object contents (pixels are kept), SVG
+filter effects other than shadows, SVG masks, SVG patterns other than a single
 image, text warp and text on a path, animation.
 
 From PDF and AI: soft masks, gradient meshes, repeating patterns, gradients on
