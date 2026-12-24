@@ -15,7 +15,7 @@ pub const FORMATS: [(&str, u32, u32); 5] = [
     ("Link", 1200, 628),
 ];
 
-pub const NAMES: [&str; 26] = [
+pub const NAMES: [&str; 30] = [
     "sale",
     "event",
     "carousel",
@@ -42,6 +42,10 @@ pub const NAMES: [&str; 26] = [
     "tiles",
     "sticker",
     "halves",
+    "steps",
+    "coupon",
+    "location",
+    "lookbook",
 ];
 
 const W: f32 = 1080.0;
@@ -655,6 +659,216 @@ pub fn card(name: &str) -> Card {
                 WHITE,
                 Center,
                 true,
+            );
+        }
+        "steps" => {
+            c = Card::new([250, 248, 244, 255]);
+            c.text(
+                "Title",
+                "How it works",
+                [80.0, 260.0, 920.0],
+                84.0,
+                INK,
+                Center,
+                true,
+            );
+            for (i, (word, more)) in [
+                ("Pick", "a plan"),
+                ("Send", "your files"),
+                ("Get", "it printed"),
+            ]
+            .iter()
+            .enumerate()
+            {
+                let x = 100.0 + 330.0 * i as f32;
+                c.shape(
+                    &format!("Disc {i}"),
+                    Ellipse,
+                    [x + 35.0, 520.0, 150.0, 150.0],
+                    RED,
+                    0.0,
+                );
+                c.text(
+                    &format!("Digit {i}"),
+                    &(i + 1).to_string(),
+                    [x + 35.0, 552.0, 150.0],
+                    72.0,
+                    WHITE,
+                    Center,
+                    true,
+                );
+                c.text(
+                    &format!("Word {i}"),
+                    word,
+                    [x, 710.0, 220.0],
+                    48.0,
+                    INK,
+                    Center,
+                    true,
+                );
+                c.text(
+                    &format!("More {i}"),
+                    more,
+                    [x, 780.0, 220.0],
+                    34.0,
+                    INK,
+                    Center,
+                    false,
+                );
+                if i < 2 {
+                    c.shape(
+                        &format!("Link {i}"),
+                        Box,
+                        [x + 205.0, 592.0, 140.0, 6.0],
+                        INK,
+                        3.0,
+                    );
+                }
+            }
+            c.text(
+                "Foot",
+                "First order ships free",
+                [80.0, 1080.0, 920.0],
+                40.0,
+                INK,
+                Center,
+                false,
+            );
+        }
+        "coupon" => {
+            c = Card::new([214, 69, 52, 255]);
+            c.text(
+                "Title",
+                "A gift for you",
+                [80.0, 140.0, 920.0],
+                90.0,
+                WHITE,
+                Center,
+                true,
+            );
+            c.shape("Ticket", Box, [90.0, 380.0, 900.0, 640.0], WHITE, 36.0);
+            c.text(
+                "Off",
+                "20% off",
+                [90.0, 450.0, 900.0],
+                150.0,
+                RED,
+                Center,
+                true,
+            );
+            c.text(
+                "On",
+                "on your next order",
+                [90.0, 650.0, 900.0],
+                44.0,
+                INK,
+                Center,
+                false,
+            );
+            c.shape("Rule", Box, [150.0, 760.0, 780.0, 4.0], INK, 2.0);
+            c.text(
+                "Code",
+                "THANKS20",
+                [90.0, 810.0, 900.0],
+                72.0,
+                INK,
+                Center,
+                true,
+            );
+            c.text(
+                "Until",
+                "Valid until 31 January",
+                [90.0, 930.0, 900.0],
+                30.0,
+                INK,
+                Center,
+                false,
+            );
+            c.picture("Logo", logo(), [432.0, 1180.0, 216.0, 60.0], 0.0);
+        }
+        "location" => {
+            c = Card::new([28, 58, 70, 255]);
+            c.picture("Map", scene(1080, 800), [0.0, 0.0, W, 800.0], 0.0);
+            c.shape("Pin", Ellipse, [490.0, 300.0, 100.0, 100.0], RED, 0.0);
+            c.shape("Pin dot", Ellipse, [522.0, 332.0, 36.0, 36.0], WHITE, 0.0);
+            c.text(
+                "Title",
+                "We have moved",
+                [80.0, 880.0, 920.0],
+                80.0,
+                WHITE,
+                Left,
+                true,
+            );
+            c.text(
+                "Address",
+                "Rua das Flores, 210\nSecond floor, door B",
+                [80.0, 1000.0, 600.0],
+                38.0,
+                WHITE,
+                Left,
+                false,
+            );
+            c.text(
+                "Hours",
+                "Mon to Fri\n9 to 6",
+                [720.0, 1000.0, 280.0],
+                38.0,
+                GOLD,
+                Right,
+                false,
+            );
+            c.picture("Logo", logo(), [80.0, 1220.0, 216.0, 60.0], 0.0);
+        }
+        "lookbook" => {
+            c = Card::new([245, 240, 232, 255]);
+            c.text(
+                "Title",
+                "Autumn, three ways",
+                [60.0, 120.0, 960.0],
+                76.0,
+                INK,
+                Left,
+                true,
+            );
+            for (i, (what, price)) in [("Coat", "R$ 420"), ("Knit", "R$ 180"), ("Boot", "R$ 360")]
+                .iter()
+                .enumerate()
+            {
+                let x = 60.0 + 330.0 * i as f32;
+                c.picture(
+                    &format!("Look {i}"),
+                    scene(600, 1200),
+                    [x, 290.0, 300.0, 700.0],
+                    16.0,
+                );
+                c.text(
+                    &format!("What {i}"),
+                    what,
+                    [x, 1020.0, 300.0],
+                    40.0,
+                    INK,
+                    Left,
+                    true,
+                );
+                c.text(
+                    &format!("Price {i}"),
+                    price,
+                    [x, 1080.0, 300.0],
+                    34.0,
+                    RED,
+                    Left,
+                    false,
+                );
+            }
+            c.text(
+                "Foot",
+                "In store from Friday",
+                [60.0, 1220.0, 960.0],
+                34.0,
+                INK,
+                Left,
+                false,
             );
         }
         "sale" => {
@@ -1559,7 +1773,19 @@ pub fn problems(
     let pictured = layers
         .iter()
         .any(|l| l.kind == LayerKind::Image && l.name != "Logo");
-    if w > 1.15 * h && !pictured {
+    // Words set on one panel (a ticket) are one object, which may sit centred.
+    let ticket = layers.iter().zip(&now).any(|(panel, p)| {
+        let words = layers
+            .iter()
+            .zip(&now)
+            .filter(|(l, _)| l.kind == LayerKind::Text);
+        let on = words
+            .clone()
+            .filter(|(_, r)| overlap(*p, **r) >= 0.9 * r.w * r.h)
+            .count();
+        panel.kind == LayerKind::Rect && 2 * on > words.count()
+    });
+    if w > 1.15 * h && !pictured && !ticket {
         let right = layers
             .iter()
             .zip(&now)
@@ -1700,7 +1926,7 @@ pub fn problems(
         for (j, picture) in layers.iter().enumerate() {
             let (t, p) = (was[i], was[j]);
             if words
-                && picture.kind == LayerKind::Image
+                && matches!(picture.kind, LayerKind::Image | LayerKind::Ellipse)
                 && picture.name != "Logo"
                 && p.w <= 0.6 * sw
                 && l.props(feed).font_size <= 0.05 * sw.min(sh)
