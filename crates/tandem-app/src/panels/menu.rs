@@ -30,6 +30,24 @@ pub(super) fn item(ui: &mut egui::Ui, label: &str, keys: &str, enabled: bool) ->
     clicked
 }
 
+/// The menu bar and the gap left under a menu, in points.
+const AROUND_A_MENU: f32 = 56.0;
+
+/// A menu of the bar. A short window cannot show all of a long one, so it
+/// scrolls instead of leaving its last commands out of reach.
+fn menu(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui)) {
+    ui.menu_button(title, |ui| {
+        let room = ui.ctx().content_rect().height() - AROUND_A_MENU;
+        ui.spacing_mut().scroll.floating_allocated_width = 10.0;
+        // A popup offers its first pass little height; ask for all there is.
+        ui.set_max_height(room);
+        egui::ScrollArea::vertical()
+            .max_height(room)
+            .min_scrolled_height(room)
+            .show(ui, content);
+    });
+}
+
 pub fn menu_bar(
     ui: &mut egui::Ui,
     editor: &Editor,
@@ -47,7 +65,7 @@ pub fn menu_bar(
                     actions.push(action);
                 }
             };
-            ui.menu_button("File", |ui| {
+            menu(ui, "File", |ui| {
                 act(ui, "New", "Ctrl+N", true, Action::New);
                 act(
                     ui,
@@ -86,7 +104,7 @@ pub fn menu_bar(
                 ui.separator();
                 act(ui, "Quit", "", true, Action::Quit);
             });
-            ui.menu_button("Edit", |ui| {
+            menu(ui, "Edit", |ui| {
                 act(ui, "Undo", "Ctrl+Z", editor.can_undo(), Action::Undo);
                 act(ui, "Redo", "Ctrl+Shift+Z", editor.can_redo(), Action::Redo);
                 ui.separator();
@@ -124,7 +142,7 @@ pub fn menu_bar(
                     }
                 });
             });
-            ui.menu_button("Object", |ui| {
+            menu(ui, "Object", |ui| {
                 act(
                     ui,
                     "New paint layer",
@@ -287,7 +305,7 @@ pub fn menu_bar(
                 act(ui, "Reset to shared", "", selected, Action::ResetToShared);
                 act(ui, "Apply to all formats", "", selected, Action::ApplyToAll);
             });
-            ui.menu_button("Image", |ui| {
+            menu(ui, "Image", |ui| {
                 let on = !editor.selected_images().is_empty();
                 for (label, op) in [
                     ("Rotate 90° left", ImageOp::RotateLeft),
@@ -317,7 +335,7 @@ pub fn menu_bar(
                     }
                 });
             });
-            ui.menu_button("Filter", |ui| {
+            menu(ui, "Filter", |ui| {
                 let on = !editor.selected_images().is_empty();
                 let filters: Vec<_> = catalog().into_iter().filter(|t| t.op == "filter").collect();
                 for category in ["Blur", "Sharpen", "Noise", "Light", "Stylize"] {
@@ -328,7 +346,7 @@ pub fn menu_bar(
                     });
                 }
             });
-            ui.menu_button("View", |ui| {
+            menu(ui, "View", |ui| {
                 act(ui, "Zoom in", "Ctrl+=", true, Action::ZoomIn);
                 act(ui, "Zoom out", "Ctrl+-", true, Action::ZoomOut);
                 act(ui, "Actual size", "Ctrl+1", true, Action::Zoom100);
@@ -371,7 +389,7 @@ pub fn menu_bar(
                 act(ui, "Show or hide panels", "Tab", true, Action::TogglePanels);
                 act(ui, "AI assistant", "", true, Action::Assistant);
             });
-            ui.menu_button("Help", |ui| {
+            menu(ui, "Help", |ui| {
                 act(ui, "Keyboard shortcuts", "", true, Action::Shortcuts);
             });
         });
@@ -395,4 +413,82 @@ pub fn menu_bar(
             ui.label(RichText::new(format!("{}{mark}", editor.title())).color(theme::DIM));
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect};
+    use tandem_core::{Document, TextEngine};
+
+    /// The smallest window allowed.
+    const WINDOW: egui::Vec2 = vec2(1100.0, 700.0);
+
+    #[test]
+    fn long_menus_stay_inside_the_smallest_window() {
+        let editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let canvas = Canvas::default();
+        for title in ["File", "Edit", "Object", "View"] {
+            let ctx = egui::Context::default();
+            crate::theme::apply(&ctx);
+            let frame = |events: Vec<Event>| {
+                let input = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, WINDOW)),
+                    events,
+                    ..RawInput::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    menu_bar(ui, &editor, &canvas, &[], &mut Vec::new());
+                });
+                output.textures_delta.clear();
+                output
+            };
+            let click = |at: Pos2, pressed| Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::default(),
+            };
+            let at = frame(Vec::new())
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == title => {
+                        Some(text.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .expect("the menu is on the bar");
+            frame(vec![Event::PointerMoved(at), click(at, true)]);
+            frame(vec![click(at, false)]);
+            for _ in 0..4 {
+                frame(Vec::new());
+            }
+            let lowest = ctx.memory(|memory| {
+                memory
+                    .areas()
+                    .visible_layer_ids()
+                    .iter()
+                    .filter_map(|layer| memory.area_rect(layer.id))
+                    .map(|rect| rect.bottom())
+                    .fold(0.0, f32::max)
+            });
+            assert!(lowest > 100.0, "{title} did not open");
+            assert!(lowest <= WINDOW.y, "{title} reaches {lowest}");
+            // The long one takes the height there is before it scrolls.
+            if title == "Object" {
+                let tall = ctx.memory(|memory| {
+                    memory
+                        .areas()
+                        .visible_layer_ids()
+                        .iter()
+                        .filter(|layer| layer.order == egui::Order::Foreground)
+                        .filter_map(|layer| memory.area_rect(layer.id))
+                        .map(|rect| rect.height())
+                        .fold(0.0, f32::max)
+                });
+                assert!(tall > 600.0, "{title} is only {tall} tall");
+            }
+        }
+    }
 }
