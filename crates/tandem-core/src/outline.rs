@@ -295,7 +295,7 @@ impl Document {
     }
 
     /// `outline_in`, turned the way the layer shows in that format.
-    fn shown_outline(&self, id: LayerId, format: FormatId) -> Option<Path> {
+    pub(crate) fn shown_outline(&self, id: LayerId, format: FormatId) -> Option<Path> {
         let path = self.outline_in(id, format)?;
         let p = self.layer(id)?.placements.get(&format)?;
         if p.rotation == 0.0 {

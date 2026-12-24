@@ -163,6 +163,7 @@ impl<'b, 'o> Builder<'b, 'o> {
             mask: None,
             clip: None,
             preview: None,
+            style: None,
             kind,
         })
     }

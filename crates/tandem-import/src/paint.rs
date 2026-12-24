@@ -4,6 +4,7 @@ use design_import as di;
 use tandem_core::TextEngine;
 use tiny_skia as sk;
 
+use crate::styles;
 use crate::text::Block;
 
 /// Maps document coordinates to the pixels of the pixmap being drawn.
@@ -188,6 +189,7 @@ impl Painter<'_> {
             if base.visible {
                 let clipped = &layers[i + 1..j];
                 let simple = clipped.is_empty()
+                    && base.style.is_none()
                     && base.opacity >= 1.0
                     && base.blend_mode == di::BlendMode::Normal
                     && base.mask.is_none()
@@ -197,7 +199,17 @@ impl Painter<'_> {
                 } else if let Some(mut out) = sk::Pixmap::new(target.width(), target.height()) {
                     self.content(base, &mut out, view);
                     self.clipped(clipped, &mut out, view);
-                    compose(target, &out, base.opacity, base.blend_mode);
+                    match &base.style {
+                        Some(style) => styles::draw(
+                            style,
+                            &out,
+                            target,
+                            view.scale as f32,
+                            base.blend_mode,
+                            base.opacity,
+                        ),
+                        None => compose(target, &out, base.opacity, base.blend_mode),
+                    }
                 }
             }
             i = j;
@@ -214,7 +226,17 @@ impl Painter<'_> {
             let Some(mut out) = sk::Pixmap::new(base.width(), base.height()) else {
                 return;
             };
-            self.content(layer, &mut out, view);
+            match &layer.style {
+                Some(style) => {
+                    let Some(mut alone) = sk::Pixmap::new(base.width(), base.height()) else {
+                        return;
+                    };
+                    self.content(layer, &mut alone, view);
+                    let zoom = view.scale as f32;
+                    styles::draw(style, &alone, &mut out, zoom, di::BlendMode::Normal, 1.0);
+                }
+                None => self.content(layer, &mut out, view),
+            }
             for (p, a) in out.pixels_mut().iter_mut().zip(&alpha) {
                 *p = faded(*p, *a);
             }

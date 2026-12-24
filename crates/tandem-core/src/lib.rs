@@ -21,6 +21,7 @@ pub mod recolour;
 pub mod render;
 pub mod repeat;
 pub mod scale;
+pub mod shapebuild;
 pub mod text;
 pub mod textpath;
 pub mod trace;

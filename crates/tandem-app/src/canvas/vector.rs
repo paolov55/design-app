@@ -4,6 +4,7 @@
 use eframe::egui::{self, Color32, Key, Modifiers, Pos2, Stroke, StrokeKind, vec2};
 use tandem_core::vector_tools::edit::AnchorRef;
 use tandem_core::vector_tools::freehand::{FitOptions, fit};
+use tandem_core::vector_tools::kurbo::{self, PathEl};
 use tandem_core::vector_tools::pen::snap_45;
 use tandem_core::vector_tools::shapes::{Shape, drag_rect};
 use tandem_core::vector_tools::{Path, Point, Rect as PathRect, Subpath};
@@ -48,6 +49,12 @@ pub(super) enum Gesture {
     Shape {
         format: FormatId,
         start: Pos2,
+    },
+    /// A Shape Builder drag and the areas it has passed over.
+    Build {
+        format: FormatId,
+        points: Vec<(f32, f32)>,
+        area: Path,
     },
     /// The line the knife is drawing.
     Knife {
@@ -110,6 +117,7 @@ impl Canvas {
         match editor.tool {
             Tool::Pen => self.pen_press(editor, pos, modifiers),
             Tool::Node => self.node_press(editor, pos, modifiers),
+            Tool::ShapeBuilder => self.build_press(editor, pos),
             tool => {
                 // A cut may start outside the format, next to what it cuts.
                 let format = match self.format_at(&editor.doc, pos) {
@@ -138,6 +146,88 @@ impl Canvas {
         }
     }
 
+    /// Stripes the inside of an area, which egui cannot fill when it has
+    /// hollows.
+    fn hatch(&self, painter: &egui::Painter, board: egui::Rect, area: &Path, accent: Color32) {
+        let mut edges = Vec::new();
+        let (mut first, mut last) = (Point::ZERO, Point::ZERO);
+        let tolerance = f64::from(0.5 / self.zoom);
+        kurbo::flatten(area.to_bez(), tolerance, |el| match el {
+            PathEl::MoveTo(p) => (first, last) = (p, p),
+            PathEl::LineTo(p) => {
+                edges.push((last, p));
+                last = p;
+            }
+            PathEl::ClosePath => edges.push((last, first)),
+            PathEl::QuadTo(..) | PathEl::CurveTo(..) => {}
+        });
+        let Some(bounds) = area.bounds() else {
+            return;
+        };
+        let stripe = Stroke::new(1.0, accent.gamma_multiply(0.8));
+        let step = f64::from(6.0 / self.zoom);
+        let mut y = bounds.y0 + step / 2.0;
+        while y < bounds.y1 {
+            let mut crossings: Vec<f64> = edges
+                .iter()
+                .filter(|(a, b)| (a.y <= y) != (b.y <= y))
+                .map(|(a, b)| a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x))
+                .collect();
+            crossings.sort_by(f64::total_cmp);
+            for pair in crossings.chunks_exact(2) {
+                let ends =
+                    [pair[0], pair[1]].map(|x| self.point_on_screen(board, Point::new(x, y)));
+                painter.line_segment(ends, stripe);
+            }
+            y += step;
+        }
+    }
+
+    fn build_press(&mut self, editor: &mut Editor, pos: Pos2) {
+        if editor.reshapable_selection().len() < 2 {
+            editor.say("Select two or more overlapping shapes, then drag across them.");
+            return;
+        }
+        // A drag may start outside the format, next to the shapes.
+        let format = self
+            .format_at(&editor.doc, pos)
+            .map_or(editor.active, |(format, ..)| format);
+        editor.active = format;
+        let mut gesture = Gesture::Build {
+            format,
+            points: Vec::new(),
+            area: Path::default(),
+        };
+        self.build_point(editor, &mut gesture, pos);
+        self.vector.gesture = gesture;
+        self.drag = Drag::Vector;
+    }
+
+    /// Adds a point to a Shape Builder drag, and the area it lands on.
+    fn build_point(&self, editor: &Editor, gesture: &mut Gesture, pos: Pos2) {
+        let Gesture::Build {
+            format,
+            points,
+            area,
+        } = gesture
+        else {
+            return;
+        };
+        let p = self.point_in(&editor.doc, *format, pos);
+        let point = (p.x as f32, p.y as f32);
+        points.push(point);
+        if area.contains(p) {
+            return;
+        }
+        let ids = editor.reshapable_selection();
+        if let Ok(piece) = editor.doc.shape_area(&ids, *format, &[point])
+            && !piece.is_empty()
+        {
+            // Pieces never overlap, so they can simply sit side by side.
+            area.subpaths.extend(piece.subpaths);
+        }
+    }
+
     pub(super) fn update_vector(&mut self, editor: &mut Editor, pos: Pos2, modifiers: Modifiers) {
         let mut gesture = std::mem::take(&mut self.vector.gesture);
         match &mut gesture {
@@ -153,6 +243,7 @@ impl Canvas {
                     points.push(p);
                 }
             }
+            Gesture::Build { .. } => self.build_point(editor, &mut gesture, pos),
             Gesture::Line { .. } | Gesture::Shape { .. } | Gesture::Idle => {}
         }
         self.vector.gesture = gesture;
@@ -187,6 +278,10 @@ impl Canvas {
                     editor.add_path(&path, Props::default());
                     editor.tool = Tool::Move;
                 }
+            }
+            Gesture::Build { format, points, .. } => {
+                editor.active = format;
+                editor.shape_build(points, modifiers.alt);
             }
             Gesture::Knife { format, mut points } => {
                 if (modifiers.shift && points.len() > 1)
@@ -368,6 +463,23 @@ impl Canvas {
                         .map(|p| self.point_on_screen(board, *p))
                         .collect();
                     painter.add(egui::Shape::line(line, Stroke::new(1.5, accent)));
+                }
+            }
+            Gesture::Build {
+                format,
+                points,
+                area,
+            } => {
+                if let Some(board) = self.board(&editor.doc, *format) {
+                    let line = points
+                        .iter()
+                        .map(|&(x, y)| self.to_screen(board.min + vec2(x, y)))
+                        .collect();
+                    painter.add(egui::Shape::line(line, Stroke::new(1.0, accent)));
+                    self.hatch(painter, board, area, accent);
+                    for segment in area.subpaths.iter().flat_map(|s| s.segments()) {
+                        self.paint_segment(painter, board, segment, Stroke::new(2.0, accent));
+                    }
                 }
             }
             Gesture::Shape { format, start } => {
@@ -608,5 +720,32 @@ mod tests {
         assert_eq!(path.subpaths[0].anchors.len(), 4);
         w.editor.undo();
         assert!(w.path().subpaths[0].closed);
+    }
+
+    #[test]
+    fn a_shape_builder_drag_merges_the_shapes_it_crosses() {
+        let mut w = Window::new(Tool::Rect);
+        w.drag((200.0, 300.0), (500.0, 600.0));
+        w.editor.commit();
+        let first = w.editor.selection[0];
+        w.editor.tool = Tool::Rect;
+        w.drag((350.0, 300.0), (650.0, 600.0));
+        w.editor.commit();
+        let second = w.editor.selection[0];
+        w.editor.selection = vec![first, second];
+
+        w.editor.tool = Tool::ShapeBuilder;
+        w.time += 1.0;
+        let points = [w.at(250.0, 450.0), w.at(420.0, 450.0), w.at(600.0, 450.0)];
+        w.frame(vec![Event::PointerMoved(points[0])]);
+        w.frame(vec![Window::button(points[0], true)]);
+        w.frame(vec![Event::PointerMoved(points[1])]);
+        w.frame(vec![Event::PointerMoved(points[2])]);
+        w.frame(vec![Window::button(points[2], false)]);
+        // Both squares were crossed from end to end, so one shape is left.
+        assert_eq!(w.editor.doc.layers.len(), 1);
+        assert_eq!(w.editor.selection, [w.editor.doc.layers[0].id]);
+        w.editor.undo();
+        assert_eq!(w.editor.doc.layers.len(), 2);
     }
 }

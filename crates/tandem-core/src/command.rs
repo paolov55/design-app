@@ -115,6 +115,15 @@ pub enum Command {
     Join {
         ids: Vec<LayerId>,
     },
+    /// Shape Builder: the overlap areas of these shapes under `points` (pixels
+    /// of the target format) become one new shape, or are removed when `erase`
+    /// is set. Applies to every format. Returns the new shape.
+    ShapeBuild {
+        ids: Vec<LayerId>,
+        points: Vec<(f32, f32)>,
+        #[serde(default)]
+        erase: bool,
+    },
     /// Offsets, outlines, simplifies or distorts a shape or path. Returns the
     /// layer holding the result.
     Reshape {
@@ -501,6 +510,13 @@ impl Command {
                     need(doc, *id)?;
                 }
                 vec![doc.join_paths(ids)?]
+            }
+            Command::ShapeBuild { ids, points, erase } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                let made = doc.shape_build(ids, format, points, *erase)?;
+                made.into_iter().collect()
             }
             Command::Reshape { id, op } => {
                 need(doc, *id)?;

@@ -136,7 +136,8 @@ impl Canvas {
             | Tool::Pencil
             | Tool::Polygon
             | Tool::Star
-            | Tool::Knife => self.begin_vector(editor, pos, modifiers),
+            | Tool::Knife
+            | Tool::ShapeBuilder => self.begin_vector(editor, pos, modifiers),
             Tool::Eyedropper => match under {
                 Some((format, x, y)) => editor.eyedrop(format, x, y, modifiers.alt),
                 None => editor.say("Click a colour inside a format."),

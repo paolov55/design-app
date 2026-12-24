@@ -259,6 +259,7 @@ pub(super) fn blank_layer(id: u32, name: String) -> Layer {
         mask: None,
         clip: None,
         preview: None,
+        style: None,
         kind: LayerKind::Group(Group {
             children: Vec::new(),
             artboard: None,
