@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::asset::Asset;
 use crate::geom::Rect;
+use crate::groups::GroupId;
 use crate::guides::{Grid, GuideId};
 use crate::model::{Clip, Document, FormatId, LayerId, LayerKind, Scope};
 use crate::props::{Prop, Props, Rgba, Value};
@@ -210,6 +211,31 @@ pub enum Command {
     /// The layout grid of the document, or none.
     SetGrid {
         grid: Option<Grid>,
+    },
+    /// Groups the layers, and any group they cover completely. Returns the new
+    /// group. Grouping is shared by all formats.
+    Group {
+        ids: Vec<LayerId>,
+    },
+    /// Takes apart the groups whose layers are all listed.
+    Ungroup {
+        ids: Vec<LayerId>,
+    },
+    RenameGroup {
+        id: GroupId,
+        name: String,
+    },
+    /// Moves a layer into a group, or out of all groups.
+    SetLayerGroup {
+        id: LayerId,
+        #[serde(default)]
+        group: Option<GroupId>,
+    },
+    /// Moves a whole group to a position in the stack, counted from the bottom
+    /// among the layers outside it.
+    MoveGroup {
+        id: GroupId,
+        to: usize,
     },
 }
 
@@ -539,7 +565,46 @@ impl Command {
                 doc.grid = *grid;
                 Vec::new()
             }
+            Command::Group { ids } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                vec![doc.group_layers(ids)?]
+            }
+            Command::Ungroup { ids } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                doc.ungroup_layers(ids)?;
+                Vec::new()
+            }
+            Command::RenameGroup { id, name } => {
+                let group = doc.groups.iter_mut().find(|g| g.id == *id);
+                group.ok_or(format!("There is no group {id}."))?.name = name.clone();
+                Vec::new()
+            }
+            Command::SetLayerGroup { id, group } => {
+                need(doc, *id)?;
+                if let Some(group) = group
+                    && doc.group(*group).is_none()
+                {
+                    return Err(format!("There is no group {group}."));
+                }
+                if let Some(layer) = doc.layer_mut(*id) {
+                    layer.group = *group;
+                }
+                Vec::new()
+            }
+            Command::MoveGroup { id, to } => {
+                if doc.group(*id).is_none() {
+                    return Err(format!("There is no group {id}."));
+                }
+                doc.move_group(*id, *to);
+                Vec::new()
+            }
         };
+        // Whatever changed the stack, groups stay whole.
+        doc.tidy_groups();
         Ok(created)
     }
 }

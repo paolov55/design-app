@@ -46,13 +46,18 @@ impl TandemApp {
             Action::Duplicate => self.editor.duplicate(),
             Action::Delete => self.editor.delete_selected(),
             Action::SelectAll => self.editor.select_all(),
-            Action::Deselect => self.editor.selection.clear(),
+            Action::Deselect => {
+                self.editor.selection.clear();
+                self.editor.entered = None;
+            }
             Action::Forward => self.editor.reorder(true, false),
             Action::Backward => self.editor.reorder(false, false),
             Action::Front => self.editor.reorder(true, true),
             Action::Back => self.editor.reorder(false, true),
             Action::Hide => self.editor.toggle_hidden(),
             Action::Lock => self.editor.toggle_locked(),
+            Action::Group => self.editor.group_selected(),
+            Action::Ungroup => self.editor.ungroup_selected(),
             Action::ConvertToPath => self.editor.convert_selected_to_path(),
             Action::Combine(op) => self.editor.combine_selected(op),
             Action::Reshape(op) => self.editor.reshape_selected(op),

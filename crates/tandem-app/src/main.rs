@@ -8,6 +8,7 @@ mod editor;
 mod icons;
 mod panels;
 mod sample;
+mod selection;
 mod theme;
 
 use std::path::PathBuf;

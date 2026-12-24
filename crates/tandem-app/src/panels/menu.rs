@@ -98,6 +98,11 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                 ui.separator();
                 act(ui, "Hide or show", "Ctrl+Shift+H", selected, Action::Hide);
                 act(ui, "Lock or unlock", "Ctrl+Shift+L", selected, Action::Lock);
+                ui.separator();
+                act(ui, "Group", "Ctrl+G", selected, Action::Group);
+                let grouped = !editor.doc.whole_groups(&editor.selection).is_empty();
+                act(ui, "Ungroup", "Ctrl+Shift+G", grouped, Action::Ungroup);
+                ui.separator();
                 let pair = editor.text_and_path().is_some();
                 act(ui, "Put text on path", "", pair, Action::TextOnPath);
                 act(

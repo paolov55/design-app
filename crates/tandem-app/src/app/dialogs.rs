@@ -117,6 +117,8 @@ impl TandemApp {
                         ("Alt+drag", "Drag a copy"),
                         ("Arrows, Shift+arrows", "Move 1 px, 10 px"),
                         ("Ctrl+], Ctrl+[", "Forward, backward"),
+                        ("Ctrl+G, Ctrl+Shift+G", "Group, ungroup"),
+                        ("Enter, Shift+Enter", "Go into or out of a group"),
                         ("1 to 9, 0", "Opacity 10% to 100%"),
                         ("N, Shift+N", "Next, previous format"),
                         ("Ctrl+0, Ctrl+1", "Fit all, actual size"),

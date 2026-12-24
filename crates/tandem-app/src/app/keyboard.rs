@@ -57,6 +57,8 @@ impl TandemApp {
                 (command_shift, Key::Z, Action::Redo),
                 (command, Key::Z, Action::Undo),
                 (command, Key::Y, Action::Redo),
+                (command_shift, Key::G, Action::Ungroup),
+                (command, Key::G, Action::Group),
                 (command_shift, Key::A, Action::Deselect),
                 (command, Key::A, Action::SelectAll),
                 (command, Key::D, Action::Duplicate),
@@ -109,10 +111,23 @@ impl TandemApp {
                 self.toggle_style(false);
             }
             self.single_keys(ctx);
+            self.group_keys(ctx);
             self.arrows(ctx);
         }
         for action in actions {
             self.run(ctx, action);
+        }
+    }
+
+    /// Enter goes into the selected group, Shift+Enter back out.
+    pub(super) fn group_keys(&mut self, ctx: &egui::Context) {
+        if self.editor.tool != Tool::Move {
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::Enter)) {
+            self.editor.leave_group();
+        } else if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+            self.editor.enter_group(None);
         }
     }
 

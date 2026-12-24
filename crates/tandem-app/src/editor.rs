@@ -10,8 +10,8 @@ use tandem_core::vector_tools::arrange::{Axis, distribute_spacing};
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::vector_tools::{self, Affine, Point, Rect as PathRect};
 use tandem_core::{
-    Asset, Clip, Command, Document, FormatId, History, LayerId, LayerKind, PathOp, Props, Rect,
-    Scope, Target, TextEngine, Value, command, io, turn,
+    Asset, Clip, Command, Document, FormatId, GroupId, History, LayerId, LayerKind, PathOp, Props,
+    Rect, Scope, Target, TextEngine, Value, command, io, turn,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +71,8 @@ pub struct Editor {
     pub doc: Document,
     pub text: TextEngine,
     pub selection: Vec<LayerId>,
+    /// The group that clicks reach into; see `selection`.
+    pub entered: Option<GroupId>,
     /// The format that was last clicked or edited.
     pub active: FormatId,
     pub scope: Scope,
@@ -106,6 +108,7 @@ impl Editor {
             doc,
             text,
             selection: Vec::new(),
+            entered: None,
             active,
             scope: Scope::All,
             tool: Tool::Move,
@@ -815,7 +818,7 @@ impl Editor {
         }]);
     }
 
-    fn note_shared_only(&mut self, what: &str) {
+    pub(crate) fn note_shared_only(&mut self, what: &str) {
         if self.scope == Scope::Format {
             self.say(format!("{what} is always shared by all formats."));
         }
@@ -906,6 +909,7 @@ impl Editor {
         self.path = path;
         self.name = None;
         self.selection.clear();
+        self.entered = None;
         self.history = History::default();
         self.pending = None;
         self.scope = Scope::All;

@@ -6,8 +6,9 @@ use crate::model::{Document, LayerId};
 impl Document {
     /// Whether the layer at `upper` can be clipped to the one at `base`. The
     /// one place to add conditions such as "in the same group".
-    fn can_clip(&self, _base: usize, upper: usize) -> bool {
-        self.layers[upper].clipped
+    fn can_clip(&self, base: usize, upper: usize) -> bool {
+        let (base, upper) = (&self.layers[base], &self.layers[upper]);
+        upper.clipped && upper.group == base.group
     }
 
     /// How many layers above `index` are clipped to it. Zero for a layer that

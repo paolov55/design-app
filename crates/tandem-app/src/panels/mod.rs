@@ -3,7 +3,7 @@
 use eframe::egui::{self, Color32};
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
-use tandem_core::{FormatId, LayerId, PathOp, Scope};
+use tandem_core::{FormatId, GroupId, LayerId, PathOp, Scope};
 
 use crate::canvas::Canvas;
 use crate::editor::Editor;
@@ -59,6 +59,8 @@ pub enum Action {
     Back,
     Hide,
     Lock,
+    Group,
+    Ungroup,
     ConvertToPath,
     Combine(BooleanOp),
     Reshape(PathOp),
@@ -97,12 +99,16 @@ pub enum Action {
 pub struct PanelState {
     pub(super) renaming: Option<(Renamed, String, bool)>,
     pub(super) dragged_layer: Option<LayerId>,
+    pub(super) dragged_group: Option<GroupId>,
+    /// Groups shown closed in the layers panel.
+    pub(super) collapsed: std::collections::HashSet<GroupId>,
     pub(super) font_filter: String,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Renamed {
     Layer(LayerId),
+    Group(GroupId),
     Format(FormatId),
 }
 

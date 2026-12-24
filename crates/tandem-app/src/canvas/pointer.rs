@@ -55,6 +55,7 @@ impl Canvas {
             && editor.tool == Tool::Move
             && let Some((format, x, y)) = self.format_at(&editor.doc, pos)
             && let Some(id) = editor.hit(format, x, y)
+            && !editor.enter_group(Some(id))
             && editor
                 .doc
                 .layer(id)
@@ -172,17 +173,22 @@ impl Canvas {
             self.drag = Drag::Marquee { start: pos, keep };
             return;
         };
+        // Ctrl (Cmd on macOS) reaches the layer inside its groups.
+        let deep = modifiers.command && !additive;
+        let picked = editor.pick(id, deep);
+        let held = picked.iter().all(|p| editor.selection.contains(p));
         let mut click_selects = None;
         if additive {
-            if let Some(i) = editor.selection.iter().position(|s| *s == id) {
-                editor.selection.remove(i);
+            if held {
+                editor.selection.retain(|s| !picked.contains(s));
                 return;
             }
-            editor.selection.push(id);
-        } else if editor.selection.contains(&id) {
+            editor.selection.retain(|s| !picked.contains(s));
+            editor.selection.extend(picked);
+        } else if held && !deep {
             click_selects = Some(id);
         } else {
-            editor.selection = vec![id];
+            editor.selection = picked;
         }
         let originals = self.originals(editor, format);
         self.drag = Drag::Move {
@@ -424,7 +430,15 @@ impl Canvas {
                             }
                         }
                     }
-                    editor.selection = selected;
+                    let mut whole = selected.clone();
+                    for id in selected {
+                        for member in editor.pick(id, false) {
+                            if !whole.contains(&member) {
+                                whole.push(member);
+                            }
+                        }
+                    }
+                    editor.selection = whole;
                 }
             }
             Drag::Vector => self.update_vector(editor, pos, modifiers),
@@ -453,7 +467,7 @@ impl Canvas {
                 moved: false,
                 click_selects: Some(id),
                 ..
-            } => editor.selection = vec![id],
+            } => editor.selection = editor.pick(id, false),
             Drag::Create { format, start } => self.create(editor, format, start, pos, modifiers),
             Drag::NewFormat { start } => {
                 let size = (pos - start) / self.zoom;
