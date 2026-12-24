@@ -487,6 +487,23 @@ fn selection_section(
     let Some(mask) = props.mask.as_deref() else {
         return;
     };
+    let mut brushing = editor.masking == Some(id);
+    if ui
+        .toggle_value(&mut brushing, "Brush the mask")
+        .on_hover_text("Fix by hand what the mask hides")
+        .changed()
+    {
+        editor.masking = brushing.then_some(id);
+        if brushing && !matches!(editor.tool, Tool::Brush | Tool::Eraser) {
+            editor.tool = Tool::Brush;
+        }
+    }
+    if brushing {
+        ui.label(
+            RichText::new("The brush (B) shows what you paint over, the eraser (E) hides it.")
+                .small(),
+        );
+    }
     let mut changed = None;
     let mut feather = mask.feather;
     let slider = egui::Slider::new(&mut feather, 0.0..=300.0)
