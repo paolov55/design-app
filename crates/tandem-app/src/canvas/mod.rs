@@ -285,6 +285,21 @@ impl Canvas {
         self.format_at(doc, screen)
     }
 
+    /// Outlines the format that files dragged in from the desktop would go to.
+    pub fn mark_drop_target(&self, ui: &egui::Ui, doc: &Document, screen: Pos2) {
+        if let Some((format, ..)) = self.format_at(doc, screen)
+            && let Some(board) = self.board(doc, format)
+        {
+            let rect = Rect::from_min_max(self.to_screen(board.min), self.to_screen(board.max));
+            ui.painter().with_clip_rect(self.area).rect_stroke(
+                rect,
+                0.0,
+                egui::Stroke::new(3.0, theme::SHARED),
+                egui::StrokeKind::Outside,
+            );
+        }
+    }
+
     /// A board position as an offset from the closest format. The gap between
     /// formats depends on the zoom, so only this stays true across a zoom.
     fn pin(&self, doc: &Document, p: Pos2) -> Pin {

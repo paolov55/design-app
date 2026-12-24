@@ -5473,6 +5473,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tandem-core",
+ "tandem-cursor",
  "tandem-icons",
  "tandem-import",
  "tandem-macos-open",
@@ -5496,6 +5497,17 @@ dependencies = [
  "tiny-skia 0.12.0",
  "vector-tools",
  "vtracer",
+]
+
+[[package]]
+name = "tandem-cursor"
+version = "0.1.0"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "raw-window-handle",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
