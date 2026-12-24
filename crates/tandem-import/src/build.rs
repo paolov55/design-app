@@ -388,5 +388,17 @@ pub(crate) fn document(mut boards: Vec<Board>) -> Result<Document, String> {
         builder.add(&shared)?;
     }
     builder.group()?;
+    // A lone canvas shares its guides with formats added later, each keeping
+    // its distance to the nearest edge or the middle.
+    let scope = if boards.len() == 1 {
+        Scope::All
+    } else {
+        Scope::Format
+    };
+    for (board, id) in boards.iter().zip(&builder.formats) {
+        for &(vertical, at) in &board.guides {
+            builder.doc.add_guide(*id, scope, vertical, at);
+        }
+    }
     Ok(builder.doc)
 }
