@@ -646,6 +646,7 @@ impl Editor {
                 set(Value::Stroke(look.stroke));
                 set(Value::StrokeWidth(look.stroke_width));
                 set(Value::Line(look.line));
+                set(Value::Appearance(look.appearance.clone()));
                 set(Value::Opacity(look.opacity));
                 set(Value::BlendMode(look.blend));
                 if *kind == LayerKind::Text && layer.kind == LayerKind::Text {

@@ -23,6 +23,7 @@ use super::*;
 
 use super::image;
 
+mod appearance;
 mod layer_styles;
 mod saved;
 
@@ -919,6 +920,8 @@ fn layer_inspector(
             }
         });
     }
+
+    appearance::section(ui, editor, &props, scale, over(Prop::Appearance));
 
     effects_section(ui, editor, &props, over(Prop::Effects));
 
