@@ -890,6 +890,30 @@ mod tests {
     }
 
     #[test]
+    fn the_eraser_reaches_a_shape_under_a_bare_paint_layer() {
+        let mut w = Window::new(Tool::Rect);
+        w.drag((200.0, 300.0), (600.0, 700.0));
+        w.editor.commit();
+        let id = w.editor.selection[0];
+        w.editor.add_paint_layer().unwrap();
+        w.editor.selection.clear();
+        w.editor.tool = Tool::Eraser;
+        w.editor.brush.size = 60.0;
+        w.time += 1.0;
+        w.drag((400.0, 500.0), (700.0, 500.0));
+        assert_eq!(w.editor.doc.layer(id).unwrap().kind, LayerKind::Path);
+    }
+
+    #[test]
+    fn a_blob_brush_drag_paints_a_shape() {
+        let mut w = Window::new(Tool::BlobBrush);
+        w.drag((200.0, 300.0), (600.0, 300.0));
+        assert_eq!(w.editor.doc.layers.len(), 1);
+        assert_eq!(w.editor.doc.layers[0].kind, LayerKind::Path);
+        assert!(w.editor.selection.is_empty());
+    }
+
+    #[test]
     fn the_eraser_takes_a_piece_out_of_a_selected_shape() {
         let mut w = Window::new(Tool::Rect);
         w.drag((200.0, 300.0), (600.0, 700.0));
