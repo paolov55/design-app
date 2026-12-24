@@ -62,6 +62,15 @@ pub(super) fn best_snap(own: &[f32], lines: &[f32], reach: f32) -> Option<(f32, 
         .min_by(|a, b| a.0.abs().total_cmp(&b.0.abs()))
 }
 
+/// The box of text placed with a single click: it stops at the right edge of
+/// the format, and moves left when too little room is left there.
+pub(super) fn point_text(click: (f32, f32), format_width: f32, unit: f32) -> DocRect {
+    let narrowest = 360.0 * unit;
+    let x = click.0.min(format_width - narrowest).max(click.0.min(0.0));
+    let width = (format_width - x).clamp(narrowest, 600.0 * unit);
+    DocRect::new(x, click.1 - 40.0 * unit, width, 80.0 * unit)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -75,6 +84,15 @@ mod tests {
         assert_eq!(out, DocRect::new(0.0, 5.0, 110.0, 55.0));
         let locked = resized(r, (1, 1), vec2(100.0, 0.0), true, false);
         assert_eq!(locked, DocRect::new(10.0, 10.0, 200.0, 100.0));
+    }
+
+    #[test]
+    fn clicked_text_stays_inside_the_format() {
+        assert_eq!(point_text((100.0, 200.0), 1080.0, 1.0).w, 600.0);
+        let near = point_text((600.0, 200.0), 1080.0, 1.0);
+        assert_eq!((near.x, near.w), (600.0, 480.0));
+        let edge = point_text((1000.0, 200.0), 1080.0, 1.0);
+        assert_eq!((edge.x, edge.w), (720.0, 360.0));
     }
 
     #[test]

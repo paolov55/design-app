@@ -19,6 +19,7 @@ mod export_scene;
 mod export_window;
 mod files;
 mod keyboard;
+mod recovery;
 mod templates;
 
 /// Put on the system clipboard so that paste events arrive for copied layers.
@@ -62,6 +63,7 @@ pub struct TandemApp {
     q_down_since: Option<Instant>,
     title: String,
     ai: Ai,
+    autosave: recovery::Autosave,
 }
 
 impl TandemApp {
@@ -78,6 +80,7 @@ impl TandemApp {
         {
             editor.say(error);
         }
+        let autosave = recovery::Autosave::start(&mut editor);
         TandemApp {
             editor,
             canvas: Canvas::default(),
@@ -95,6 +98,7 @@ impl TandemApp {
             q_down_since: None,
             title: String::new(),
             ai: Ai::new(&cc.egui_ctx),
+            autosave,
         }
     }
 }
@@ -104,6 +108,12 @@ impl eframe::App for TandemApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let dragging = ctx.input(|i| i.pointer.any_down()) || self.canvas.is_dragging();
         self.ai.update(&mut self.editor, dragging);
+        self.autosave.update(ctx, &mut self.editor, dragging);
+    }
+
+    fn on_exit(&mut self) {
+        // `quitting` means the user chose to close, saved or not.
+        self.autosave.close(&self.editor, self.quitting);
     }
 
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -116,6 +126,7 @@ impl eframe::App for TandemApp {
             self.leaving = Some(Leaving::Quit);
         }
         self.dropped_files(&ctx);
+        self.system_opened_files(&ctx);
         self.keyboard(&ctx);
 
         let mut actions = Vec::new();
@@ -196,6 +207,7 @@ impl eframe::App for TandemApp {
         self.template_picker(&ctx);
         self.dialogs(&ctx);
         self.export_dialog(&ctx);
+        self.recovery_dialog(&ctx);
         self.ai.window(&ctx);
 
         // An edit becomes one undo step when the mouse and text fields let go.

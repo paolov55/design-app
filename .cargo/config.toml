@@ -1,0 +1,9 @@
+# Link the Microsoft C runtime statically so Tandem starts on a clean Windows
+# machine without the Visual C++ redistributable.
+# Note: setting the RUSTFLAGS environment variable replaces these flags.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[env]
+# Oldest macOS the app runs on. Keep in step with packaging/macos/Info.plist.
+MACOSX_DEPLOYMENT_TARGET = "11.0"

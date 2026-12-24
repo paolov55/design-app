@@ -1,0 +1,480 @@
+//! Autosave: a copy of unsaved work, offered again after a crash.
+//!
+//! Each running app owns `<session>.tandem` (the copy), `<session>.path` (the
+//! file it belongs to) and `<session>.lock`, which it keeps locked. A copy
+//! whose lock is free was left behind by an app that did not close properly.
+//! The user's own file is never written here.
+
+use std::fs::{self, File, TryLockError};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime};
+
+use eframe::egui;
+use tandem_core::{Document, io};
+
+use crate::editor::Editor;
+use crate::theme;
+
+use super::TandemApp;
+
+/// The longest a change stays only in memory.
+const DELAY: Duration = Duration::from_secs(10);
+
+/// A copy left behind by an app that stopped without closing.
+pub struct Orphan {
+    copy: PathBuf,
+    /// The design it was made from, if that had been saved.
+    pub source: Option<PathBuf>,
+    pub saved: SystemTime,
+    /// Held so that no other window offers the same copy.
+    _lock: File,
+}
+
+impl Orphan {
+    pub fn name(&self) -> String {
+        self.source
+            .as_deref()
+            .and_then(Path::file_name)
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Untitled".into())
+    }
+
+    pub fn open(&self) -> Result<Document, String> {
+        io::open(&self.copy)
+    }
+
+    /// The file that Save may write to: the original, unless something else
+    /// changed it after this copy was made.
+    pub fn save_target(&self) -> Option<PathBuf> {
+        let source = self.source.clone()?;
+        match fs::metadata(&source).and_then(|m| m.modified()) {
+            Ok(changed) if changed > self.saved => None,
+            _ => Some(source),
+        }
+    }
+
+    pub fn delete(self) {
+        remove_files(&self.copy);
+    }
+}
+
+enum Job {
+    Write(Box<Document>, Option<PathBuf>),
+    Remove,
+}
+
+pub struct Recovery {
+    copy: PathBuf,
+    lock: Option<File>,
+    jobs: Option<Sender<Job>>,
+    errors: Receiver<String>,
+    writer: Option<JoinHandle<()>>,
+    /// The revision in the copy on disk, if there is one.
+    written: Option<u64>,
+    /// When the oldest change that is not on disk yet was made.
+    since: Option<Instant>,
+}
+
+impl Recovery {
+    /// Starts a session in `folder` and collects what earlier ones left behind.
+    pub fn start(folder: &Path) -> Result<(Recovery, Vec<Orphan>), String> {
+        fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+        let orphans = scan(folder);
+        let stamp = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let copy = folder.join(format!("{stamp}-{}.{}", std::process::id(), io::EXTENSION));
+        let lock = File::create(copy.with_extension("lock")).map_err(|e| e.to_string())?;
+        lock.try_lock().map_err(|e| e.to_string())?;
+
+        let (jobs, inbox) = mpsc::channel::<Job>();
+        let (report, errors) = mpsc::channel();
+        let target = copy.clone();
+        // Images make large files, so writing happens off the UI thread.
+        let writer = std::thread::spawn(move || {
+            for job in inbox {
+                match job {
+                    Job::Write(doc, source) => {
+                        if let Err(error) = write(&target, &doc, source.as_deref()) {
+                            let _ = report.send(error);
+                        }
+                    }
+                    Job::Remove => {
+                        let _ = fs::remove_file(&target);
+                        let _ = fs::remove_file(target.with_extension("path"));
+                    }
+                }
+            }
+        });
+        let recovery = Recovery {
+            copy,
+            lock: Some(lock),
+            jobs: Some(jobs),
+            errors,
+            writer: Some(writer),
+            written: None,
+            since: None,
+        };
+        Ok((recovery, orphans))
+    }
+
+    /// Writes or removes the copy as the document calls for. Returns how long
+    /// until it wants to be called again, when a write is waiting.
+    pub fn tick(&mut self, editor: &mut Editor, now: Instant) -> Option<Duration> {
+        if let Ok(error) = self.errors.try_recv() {
+            editor.say(format!("Autosave failed: {error}"));
+            // Try again with the next change or after the delay.
+            self.written = None;
+        }
+        if !editor.dirty {
+            self.since = None;
+            if self.written.take().is_some() {
+                self.send(Job::Remove);
+            }
+            return None;
+        }
+        if self.written == Some(editor.revision) {
+            self.since = None;
+            return None;
+        }
+        let since = *self.since.get_or_insert(now);
+        let waited = now.duration_since(since);
+        if waited < DELAY {
+            return Some(DELAY - waited);
+        }
+        self.write_now(editor);
+        None
+    }
+
+    pub fn write_now(&mut self, editor: &Editor) {
+        self.written = Some(editor.revision);
+        self.since = None;
+        self.send(Job::Write(
+            Box::new(editor.doc.clone()),
+            editor.path.clone(),
+        ));
+    }
+
+    fn send(&self, job: Job) {
+        if let Some(jobs) = &self.jobs {
+            let _ = jobs.send(job);
+        }
+    }
+
+    /// Ends the session. `keep` leaves the copy to be offered next time.
+    pub fn close(&mut self, keep: bool) {
+        // Dropping the sender lets the writer finish what it has and stop.
+        self.jobs = None;
+        if let Some(writer) = self.writer.take() {
+            let _ = writer.join();
+        }
+        self.lock = None;
+        if keep {
+            return;
+        }
+        remove_files(&self.copy);
+    }
+}
+
+fn write(copy: &Path, doc: &Document, source: Option<&Path>) -> Result<(), String> {
+    io::save(doc, copy)?;
+    let note = copy.with_extension("path");
+    match source.and_then(Path::to_str) {
+        Some(source) => fs::write(note, source).map_err(|e| e.to_string()),
+        None => {
+            let _ = fs::remove_file(note);
+            Ok(())
+        }
+    }
+}
+
+fn remove_files(copy: &Path) {
+    for extension in [io::EXTENSION, "path", "lock"] {
+        let _ = fs::remove_file(copy.with_extension(extension));
+    }
+}
+
+/// Copies whose owner is gone, newest first. Clears away empty sessions.
+fn scan(folder: &Path) -> Vec<Orphan> {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut found: Vec<Orphan> = entries
+        .filter_map(|entry| {
+            let path = entry.ok()?.path();
+            if path.extension()? != "lock" {
+                return None;
+            }
+            let lock = File::options().read(true).write(true).open(&path).ok()?;
+            match lock.try_lock() {
+                Ok(()) => {}
+                Err(TryLockError::WouldBlock | TryLockError::Error(_)) => return None,
+            }
+            let copy = path.with_extension(io::EXTENSION);
+            let Ok(saved) = fs::metadata(&copy).and_then(|m| m.modified()) else {
+                drop(lock);
+                remove_files(&copy);
+                return None;
+            };
+            let source = fs::read_to_string(copy.with_extension("path"))
+                .ok()
+                .map(PathBuf::from);
+            Some(Orphan {
+                copy,
+                source,
+                saved,
+                _lock: lock,
+            })
+        })
+        .collect();
+    found.sort_by_key(|o| std::cmp::Reverse(o.saved));
+    found
+}
+
+/// Where recovery copies live on this system.
+pub fn default_folder() -> Option<PathBuf> {
+    let var = |name: &str| {
+        std::env::var_os(name)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    if cfg!(windows) {
+        Some(var("LOCALAPPDATA")?.join("Tandem").join("Recovery"))
+    } else if cfg!(target_os = "macos") {
+        Some(var("HOME")?.join("Library/Application Support/Tandem/Recovery"))
+    } else {
+        var("XDG_STATE_HOME")
+            .or_else(|| Some(var("HOME")?.join(".local/state")))
+            .map(|base| base.join("tandem/recovery"))
+    }
+}
+
+fn age(saved: SystemTime) -> String {
+    let minutes = saved.elapsed().map_or(0, |d| d.as_secs() / 60);
+    let plural = |n: u64, what: &str| format!("{n} {what}{} ago", if n == 1 { "" } else { "s" });
+    match minutes {
+        0 => "moments ago".into(),
+        1..60 => plural(minutes, "minute"),
+        60..1440 => plural(minutes / 60, "hour"),
+        _ => plural(minutes / 1440, "day"),
+    }
+}
+
+/// The app's side of autosave.
+#[derive(Default)]
+pub struct Autosave {
+    recovery: Option<Recovery>,
+    /// Waiting for the user to decide.
+    orphans: Vec<Orphan>,
+}
+
+impl Autosave {
+    pub fn start(editor: &mut Editor) -> Self {
+        let Some(folder) = default_folder() else {
+            return Autosave::default();
+        };
+        match Recovery::start(&folder) {
+            Ok((recovery, orphans)) => Autosave {
+                recovery: Some(recovery),
+                orphans,
+            },
+            Err(error) => {
+                editor.say(format!("Autosave is off: {error}"));
+                Autosave::default()
+            }
+        }
+    }
+
+    pub fn update(&mut self, ctx: &egui::Context, editor: &mut Editor, dragging: bool) {
+        // Half a drag is not worth keeping.
+        if dragging {
+            return;
+        }
+        if let Some(recovery) = &mut self.recovery
+            && let Some(wait) = recovery.tick(editor, Instant::now())
+        {
+            // Nothing else may wake the app before the write is due.
+            ctx.request_repaint_after(wait);
+        }
+    }
+
+    /// Called as the app closes. Work that the user did not save or give up
+    /// stays behind for the next start.
+    pub fn close(&mut self, editor: &Editor, discarded: bool) {
+        if let Some(recovery) = &mut self.recovery {
+            let keep = editor.dirty && !discarded;
+            if keep {
+                recovery.write_now(editor);
+            }
+            recovery.close(keep);
+        }
+    }
+
+    fn recover(&mut self, index: usize, editor: &mut Editor) -> bool {
+        match self.orphans[index].open() {
+            Ok(doc) => {
+                let orphan = self.orphans.remove(index);
+                editor.replace_document(doc, orphan.save_target());
+                editor.dirty = true;
+                if let Some(recovery) = &mut self.recovery {
+                    // Keep a copy of our own before dropping the old one.
+                    recovery.write_now(editor);
+                    orphan.delete();
+                }
+                editor.say("Recovered. Save to keep it.");
+                true
+            }
+            Err(error) => {
+                editor.say(format!("Could not recover: {error}"));
+                false
+            }
+        }
+    }
+}
+
+impl TandemApp {
+    pub(super) fn recovery_dialog(&mut self, ctx: &egui::Context) {
+        if self.autosave.orphans.is_empty() {
+            return;
+        }
+        let mut recover = None;
+        let mut delete = None;
+        let mut later = false;
+        let modal = egui::Modal::new(egui::Id::unique("recovery")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.label(egui::RichText::new("Recover unsaved work").font(theme::semibold(14.0)));
+            ui.label("Tandem closed before these changes were saved.");
+            ui.add_space(8.0);
+            egui::ScrollArea::vertical()
+                .max_height(240.0)
+                .show(ui, |ui| {
+                    for (i, orphan) in self.autosave.orphans.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("{}, {}", orphan.name(), age(orphan.saved)));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.button("Delete").clicked() {
+                                        delete = Some(i);
+                                    }
+                                    if ui.button("Recover").clicked() {
+                                        recover = Some(i);
+                                    }
+                                },
+                            );
+                        });
+                    }
+                });
+            ui.add_space(8.0);
+            later = ui.button("Ask me next time").clicked();
+        });
+        if let Some(i) = delete {
+            self.autosave.orphans.remove(i).delete();
+        } else if let Some(i) = recover {
+            self.canvas.finish_text_editing(&mut self.editor);
+            if self.autosave.recover(i, &mut self.editor) {
+                self.canvas.reset();
+                // The rest are offered again at the next start.
+                self.autosave.orphans.clear();
+            }
+        } else if later || modal.should_close() {
+            self.autosave.orphans.clear();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tandem_core::{LayerKind, Props, Rect, TextEngine};
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("tandem-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn edited() -> Editor {
+        let mut e = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        e.add_layer(
+            LayerKind::Rect,
+            Rect::new(10.0, 10.0, 100.0, 100.0),
+            Props::default(),
+        );
+        e.commit();
+        e
+    }
+
+    /// Stops the writer without cleaning up, as a crash would.
+    fn crash(mut recovery: Recovery) {
+        recovery.close(true);
+    }
+
+    #[test]
+    fn a_copy_is_written_after_the_delay_and_offered_after_a_crash() {
+        let dir = folder("crash");
+        let mut editor = edited();
+        let (mut first, orphans) = Recovery::start(&dir).unwrap();
+        assert!(orphans.is_empty());
+        let start = Instant::now();
+        assert_eq!(first.tick(&mut editor, start), Some(DELAY));
+        assert_eq!(first.tick(&mut editor, start + DELAY), None);
+        // While the first app is alive, a second one leaves its copy alone.
+        let (second, orphans) = Recovery::start(&dir).unwrap();
+        assert!(orphans.is_empty());
+        crash(first);
+        crash(second);
+
+        let (mut third, mut orphans) = Recovery::start(&dir).unwrap();
+        assert_eq!(orphans.len(), 1);
+        assert_eq!(orphans[0].name(), "Untitled");
+        assert_eq!(orphans[0].open().unwrap().layers, editor.doc.layers);
+        orphans.remove(0).delete();
+        third.close(false);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn saving_and_closing_leave_nothing_behind() {
+        let dir = folder("clean");
+        let mut editor = edited();
+        let file = dir.join("saved").join("post.tandem");
+        let (mut recovery, _) = Recovery::start(&dir).unwrap();
+        recovery.write_now(&editor);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        editor.save_to(&file).unwrap();
+        recovery.tick(&mut editor, Instant::now());
+        recovery.close(false);
+        let (_next, orphans) = Recovery::start(&dir).unwrap();
+        assert!(orphans.is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn save_goes_to_the_original_only_if_it_has_not_changed_since() {
+        let dir = folder("target");
+        let mut editor = edited();
+        let file = dir.join("post.tandem");
+        fs::create_dir_all(&dir).unwrap();
+        editor.save_to(&file).unwrap();
+        editor.nudge(1.0, 0.0);
+        let (mut recovery, _) = Recovery::start(&dir.join("recovery")).unwrap();
+        recovery.write_now(&editor);
+        crash(recovery);
+        let (_next, orphans) = Recovery::start(&dir.join("recovery")).unwrap();
+        assert_eq!(orphans[0].name(), "post.tandem");
+        assert_eq!(orphans[0].save_target(), Some(file.clone()));
+        let later = orphans[0].saved + Duration::from_secs(5);
+        File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert_eq!(orphans[0].save_target(), None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

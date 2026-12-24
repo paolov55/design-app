@@ -25,6 +25,9 @@ Every format shows the same layers. The switch at the top left (or **Q**) sets t
 Tools and shortcuts follow common design software: V move, T text, R rectangle,
 O ellipse, H or Space pan, Z zoom, Ctrl (Cmd on macOS) + Z, C, V, D, Alt+drag to copy.
 
+Unsaved work is copied aside every few seconds. If the app stops without closing,
+it offers that copy at the next start. Your own file is only written when you save.
+
 ## AI assistant
 
 **Ask AI** (top right) opens the assistant.
@@ -42,6 +45,8 @@ Each change made by the AI is one undo step.
 | `crates/tandem-core` | Document model, commands, adaptation, renderer, file format, export |
 | `crates/tandem-app` | The `tandem` program: window, canvas, panels, shortcuts |
 | `crates/tandem-icons` | Icons and app icon |
+| `crates/tandem-macos-open` | Files opened from Finder on macOS |
+| `packaging` | Windows installer and macOS disk image |
 | `crates/tandem-templates` | Starter designs, each laid out in five formats |
 | `crates/layout-adapt` | Lays a design out in another format (no UI, no app types) |
 | `crates/design-export` | PNG, JPG, WebP, PDF and SVG export of every format at once |
@@ -49,6 +54,11 @@ Each change made by the AI is one undo step.
 | `crates/design-import` | Reads SVG, PSD and image files made in other software |
 | `crates/ai-bridge` | AI access: local MCP server and in-app prompt (see its README) |
 | `assets/fonts` | Bundled fonts (Inter, Poppins, Anton, DM Serif Display; SIL Open Font License) |
+
+## Installers
+
+See [docs/BUILDING.md](docs/BUILDING.md) to build the Windows installer and the
+macOS disk image, and [docs/SIGNING.md](docs/SIGNING.md) for what signing needs.
 
 ## Tests
 
