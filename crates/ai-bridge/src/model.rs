@@ -468,6 +468,9 @@ pub struct Snapshot {
     pub guides: Vec<GuideInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grid: Option<GridInfo>,
+    /// What the person wants this design work to keep to, in their words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brand_notes: Option<String>,
 }
 
 impl Snapshot {

@@ -9,6 +9,7 @@ use crate::editor::{Editor, Tool};
 use crate::theme;
 
 mod area;
+mod brush;
 mod crop;
 mod geometry;
 mod many;
@@ -107,6 +108,14 @@ pub(super) enum Drag {
         id: LayerId,
         combine: tandem_core::raster_tools::Combine,
         points: Vec<Pos2>,
+    },
+    /// Painting on a picture; `points` are on screen. `step` is the edit being
+    /// drawn, for the tools that show their stroke as it goes.
+    Paint {
+        format: FormatId,
+        id: LayerId,
+        points: Vec<Pos2>,
+        step: Option<u64>,
     },
 }
 
@@ -381,6 +390,7 @@ impl Canvas {
         self.paint_overlays(&painter, &response, editor);
         self.paint_crop(&painter, editor);
         self.paint_area(&painter, editor);
+        self.paint_brush(&painter, &response, editor);
         self.paint_rulers(&painter, editor);
         self.text_editor(ui.ctx(), editor);
     }

@@ -82,6 +82,8 @@ pub struct EditorHost<'a> {
     pub shares: &'a Shares,
     /// Built on first use, as laying the templates out takes a moment.
     pub templates: &'a mut Option<Library>,
+    /// What the person wrote about their brand, if anything.
+    pub brand_notes: Option<&'a str>,
     /// Set when the canvas should show the whole design again.
     pub fit: &'a mut bool,
 }
@@ -939,6 +941,7 @@ impl DesignHost for EditorHost<'_> {
             pictures,
             guides,
             grid,
+            brand_notes: self.brand_notes.map(str::to_owned),
         }
     }
 
@@ -1211,6 +1214,7 @@ mod tests {
                 history,
                 shares: &self.shares,
                 templates: &mut self.templates,
+                brand_notes: None,
                 fit: &mut self.fit,
             }
         }
@@ -1782,6 +1786,20 @@ mod tests {
             let rect = editor.doc.layer(id).unwrap().placements[&format].rect;
             assert!((rect.center().0 - width / 2.0).abs() < 0.01);
         }
+    }
+
+    #[test]
+    fn the_assistant_reads_what_the_person_wrote_about_their_brand() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let mut history = AiHistory::default();
+        let mut rest = Rest::default();
+        let mut host = rest.host(&mut editor, &mut history);
+        assert_eq!(host.snapshot().brand_notes, None);
+        host.brand_notes = Some("Write in Portuguese.");
+        assert_eq!(
+            host.snapshot().brand_notes.as_deref(),
+            Some("Write in Portuguese.")
+        );
     }
 
     #[test]
