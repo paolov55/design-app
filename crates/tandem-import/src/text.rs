@@ -7,6 +7,40 @@ use tandem_core::{Props, StyleRun, TextEngine};
 
 /// The text box that shows one piece of imported text, in the layer's local
 /// coordinates.
+/// The text's gradient, with coordinates that run over `block`'s box from
+/// (0, 0) at one corner to `size` at the other.
+pub(crate) fn gradient_over(
+    gradient: &di::TextGradient,
+    block: &Block,
+    height: f32,
+    size: (f64, f64),
+) -> di::Paint {
+    let (w, h) = (f64::from(block.width), f64::from(height));
+    let (sx, sy) = (size.0 / w.max(1e-6), size.1 / h.max(1e-6));
+    let to_box = if gradient.boxed {
+        di::Transform {
+            a: size.0,
+            d: size.1,
+            ..di::Transform::IDENTITY
+        }
+    } else {
+        di::Transform {
+            a: sx,
+            d: sy,
+            e: -f64::from(block.x) * sx,
+            f: -f64::from(block.y) * sy,
+            ..di::Transform::IDENTITY
+        }
+    };
+    let mut paint = gradient.paint.clone();
+    if let di::Paint::LinearGradient { transform, .. }
+    | di::Paint::RadialGradient { transform, .. } = &mut paint
+    {
+        *transform = to_box.then_inner(transform);
+    }
+    paint
+}
+
 pub(crate) struct Block {
     /// Lengths in `props` are local units.
     pub props: Props,
@@ -143,6 +177,8 @@ pub(crate) fn split_styles(
         frame: di::TextFrame::Point,
         line_height,
         warp: None,
+        // Laid over the whole text, so a part of it cannot take it along.
+        gradient: None,
     };
 
     let mut pieces: Vec<(di::Text, f64, f64)> = Vec::new();

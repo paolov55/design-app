@@ -477,8 +477,17 @@ impl Painter<'_> {
                 out.stroke_path(outline, &paint(block.props.stroke), &line, at, None);
             }
         }
+        // A gradient runs over the box the letters are set in.
+        let gradient = text.gradient.as_ref().and_then(|g| {
+            let height = self.text.height(&block.props, block.size, block.width);
+            let size = (f64::from(block.width), f64::from(height));
+            shader(&crate::text::gradient_over(g, &block, height, size))
+        });
         for (colour, outline) in &outlines {
-            let fill = paint(colour.unwrap_or(block.props.fill));
+            let mut fill = paint(colour.unwrap_or(block.props.fill));
+            if let Some(gradient) = &gradient {
+                fill.shader = gradient.clone();
+            }
             out.fill_path(outline, &fill, sk::FillRule::Winding, at, None);
         }
     }

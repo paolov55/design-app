@@ -622,6 +622,18 @@ data! {
         pub line_height: Option<f64>,
         /// Letters bent as a whole, such as along an arch.
         pub warp: Option<Warp>,
+        /// A gradient that fills all the letters. The runs' colour is then
+        /// its first stop, for when the gradient cannot be drawn.
+        pub gradient: Option<TextGradient>,
+    }
+}
+
+data! {
+    pub struct TextGradient {
+        pub paint: Paint,
+        /// Its coordinates are fractions of the box around the letters,
+        /// rather than the text's local units.
+        pub boxed: bool,
     }
 }
 

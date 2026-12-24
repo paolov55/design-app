@@ -4,15 +4,16 @@ use std::sync::Arc;
 
 use design_import as di;
 use tandem_core::props::Blend;
-use tandem_core::{LayerKind, Props, Rect, TextEngine};
+use tandem_core::vector_tools::kurbo::Affine;
+use tandem_core::{FillStyle, LayerKind, Props, Rect, TextEngine};
 use tiny_skia as sk;
 
 use crate::Notes;
 use crate::adjust;
 use crate::paint::{Painter, View};
-use crate::shapes::{self, Frame, affine, local};
+use crate::shapes::{self, Frame, affine, gradient_of, local};
 use crate::styles;
-use crate::text::{Block, has_family, holds_all_styles, split_styles};
+use crate::text::{Block, gradient_over, has_family, holds_all_styles, split_styles};
 use tandem_core::raster_tools::{Adjustment, EditStack, Step};
 
 /// Largest side of an image the app accepts.
@@ -802,6 +803,15 @@ impl Converter<'_> {
                 &layer.name,
             );
         }
+        let gradient = text.gradient.as_ref().and_then(|g| {
+            let paint = gradient_over(g, &block, height, (1.0, 1.0));
+            let found = gradient_of(&paint, Affine::IDENTITY);
+            if found.is_none() {
+                self.notes
+                    .add("A gradient on text became a single colour", &layer.name);
+            }
+            found
+        });
         let mut item = self.item(layer, inherited, LayerKind::Text);
         let k = scale as f32;
         item.rect = local(rect, area);
@@ -815,6 +825,9 @@ impl Converter<'_> {
             stroke_width: block.props.stroke_width * k,
             ..block.props
         };
+        if let Some(gradient) = gradient {
+            item.props.fill_style = FillStyle::Gradient(gradient);
+        }
         out.push(item);
         true
     }
