@@ -529,6 +529,14 @@ impl Editor {
     }
 
     fn selection_to_layer(&mut self, cut: bool) -> bool {
+        let made = self.lift_selection(cut);
+        self.commit();
+        made
+    }
+
+    /// The selection becomes a layer of its own, left as the start of an edit in
+    /// progress, so that dragging it away is one undo step with the lifting.
+    pub fn lift_selection(&mut self, cut: bool) -> bool {
         let Some(area) = self.area.clone() else {
             return false;
         };
@@ -583,7 +591,6 @@ impl Editor {
                 self.say(error);
             }
         }
-        self.commit();
         self.area = None;
         self.selection = made;
         self.say("The selection is now a layer of its own.");
@@ -1150,6 +1157,27 @@ mod tests {
         };
         let hole = props(&editor, id).mask.unwrap();
         assert_eq!(hole.parts[0].combine, Combine::Subtract);
+        editor.undo();
+        assert!(editor.doc.layer(copy).is_none());
+        assert_eq!(props(&editor, id).mask, None);
+    }
+
+    #[test]
+    fn a_lifted_selection_moves_in_the_same_undo_step() {
+        let (mut editor, id) = editor_with_photo();
+        let rect = MaskShape::Rect {
+            rect: Rect::new(0.0, 0.0, 4.0, 4.0),
+        };
+        editor.select_area(id, rect, Combine::Replace);
+        assert!(editor.lift_selection(true));
+        let [copy] = editor.selection[..] else {
+            panic!("the new layer is selected");
+        };
+        editor.run(Command::ResetProp {
+            id: copy,
+            prop: Prop::Visible,
+        });
+        editor.commit();
         editor.undo();
         assert!(editor.doc.layer(copy).is_none());
         assert_eq!(props(&editor, id).mask, None);
