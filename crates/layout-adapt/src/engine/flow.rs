@@ -32,6 +32,9 @@ const FIGURE_MAX: f32 = 0.12;
 /// Smaller pictures than this are never a column of their own.
 const VISUAL_MIN: f32 = 0.05;
 
+/// How much wider for its height than in the source a picture's frame may get.
+const MOST_CUT: f32 = 1.6;
+
 /// How much longer than in the source the lines of a paragraph may get.
 const LONGEST_LINE: f32 = 1.3;
 
@@ -1013,6 +1016,12 @@ fn solve(ctx: &Ctx<'_>, region: &Region<'_>, slots: &mut [Option<Slot>]) -> bool
             z.h -= d;
             line.height -= d;
             total -= d;
+            // Squeezing a frame crops its picture. Rather than leave a thin
+            // strip of it, the frame narrows too, and type keeps its size.
+            let b = blocks[line.items[0]];
+            if b.kind == Kind::Media {
+                z.w = z.w.min(z.h * MOST_CUT * b.bounds.w / b.bounds.h.max(1.0));
+            }
         }
     } else if total < dst.h {
         // Room beyond what the source leaves empty goes to pictures, then gaps.
