@@ -8,7 +8,7 @@ use tandem_core::{Document, TextEngine};
 
 use crate::ai::Ai;
 use crate::canvas::Canvas;
-use crate::editor::Editor;
+use crate::editor::{Editor, Tool};
 use crate::icons::Icons;
 use crate::panels::{self, PanelState};
 use crate::{sample, theme};
@@ -81,6 +81,7 @@ pub struct TandemApp {
     templates: Option<templates::Picker>,
     chosen_template: Option<Document>,
     shortcuts_open: bool,
+    search: Option<panels::Search>,
     grid_open: bool,
     export_window: Option<export_window::ExportWindow>,
     export_options: export_window::ExportOptions,
@@ -144,6 +145,7 @@ impl TandemApp {
             templates: None,
             chosen_template: None,
             shortcuts_open: false,
+            search: None,
             grid_open: false,
             export_window: None,
             export_options,
@@ -165,6 +167,36 @@ impl TandemApp {
             app.import_together(&cc.egui_ctx, together);
         }
         app
+    }
+}
+
+impl TandemApp {
+    fn command_search(&mut self, ctx: &egui::Context) {
+        let Some(search) = &mut self.search else {
+            return;
+        };
+        let presets: Vec<&str> = self.export_presets.offered().collect();
+        let outcome = panels::command_search(
+            ctx,
+            search,
+            &self.editor,
+            &self.canvas,
+            &presets,
+            self.recent.files(),
+        );
+        if matches!(outcome, panels::Outcome::Stay) {
+            return;
+        }
+        self.search = None;
+        match outcome {
+            panels::Outcome::Pick(panels::Found::Run(action)) => self.run(ctx, action),
+            // Its button places a picture straight away.
+            panels::Outcome::Pick(panels::Found::Tool(Tool::Image)) => {
+                self.run(ctx, panels::Action::PlaceImage)
+            }
+            panels::Outcome::Pick(panels::Found::Tool(tool)) => self.editor.tool = tool,
+            _ => {}
+        }
     }
 }
 
@@ -303,6 +335,7 @@ impl eframe::App for TandemApp {
         for action in actions {
             self.run(&ctx, action);
         }
+        self.command_search(&ctx);
         self.template_picker(&ctx);
         self.dialogs(&ctx);
         self.grid_dialog(&ctx);
