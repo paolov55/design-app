@@ -882,3 +882,20 @@ fn text_on_a_line_stays_on_its_line() {
     let notes: Vec<_> = opened.notes.iter().map(|n| &n.message).collect();
     assert!(notes.is_empty(), "{notes:?}");
 }
+
+#[test]
+fn two_sizes_on_one_line_become_two_layers() {
+    let source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">
+            <text x="100" y="500" font-family="Inter" font-size="40">R$<tspan font-size="90">99</tspan></text>
+        </svg>"##,
+    );
+    let opened = convert_document(&source, "x", &mut TextEngine::bundled_only()).unwrap();
+    let doc = opened.document;
+    let words: Vec<_> = doc
+        .layers
+        .iter()
+        .map(|l| l.props(doc.formats[0].id).text)
+        .collect();
+    assert_eq!(words, ["R$", "99"]);
+}
