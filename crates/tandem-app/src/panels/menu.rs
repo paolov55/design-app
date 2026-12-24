@@ -274,6 +274,8 @@ pub fn menu_bar(
                     let ring = Pattern::Radial { count, radius };
                     act(ui, "Radial", "", selected, Action::Repeat(ring));
                 });
+                let keys = "Ctrl+Alt+Shift+D";
+                act(ui, "Transform each…", keys, selected, Action::TransformEach);
                 ui.menu_button("Path", |ui| {
                     act(ui, "Join ends", "", selected, Action::Join);
                     let points = editor.tool == crate::editor::Tool::Node;
@@ -372,6 +374,7 @@ pub fn menu_bar(
                     ("Black & White", ImageOp::BlackAndWhite),
                     ("Invert", ImageOp::Invert),
                     ("Remove all adjustments", ImageOp::ResetAdjustments),
+                    ("Remove background", ImageOp::RemoveBackground),
                 ] {
                     act(ui, label, "", on, Action::Image(op));
                 }
@@ -380,7 +383,12 @@ pub fn menu_bar(
                     act(ui, "Levels", "Ctrl+L", on, Action::Filter("levels"));
                     act(ui, "Curves", "Ctrl+M", on, Action::Filter("curves"));
                     for (label, tool) in MORE_ADJUSTMENTS {
-                        act(ui, label, "", on, Action::Filter(tool));
+                        let keys = if tool == "hue_saturation" {
+                            "Ctrl+U"
+                        } else {
+                            ""
+                        };
+                        act(ui, label, keys, on, Action::Filter(tool));
                     }
                 });
                 ui.menu_button("New adjustment layer", |ui| {

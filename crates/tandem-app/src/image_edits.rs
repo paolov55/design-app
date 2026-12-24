@@ -16,6 +16,9 @@ use tandem_core::{
 
 use crate::editor::{Editor, Tool};
 
+/// How far from the background's colour Remove Background still counts as background.
+const BACKGROUND_TOLERANCE: u8 = 24;
+
 /// A change that the menu or a button asks for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ImageOp {
@@ -27,6 +30,7 @@ pub enum ImageOp {
     AutoContrast,
     BlackAndWhite,
     Invert,
+    RemoveBackground,
     ResetCrop,
     ResetAdjustments,
 }
@@ -535,9 +539,16 @@ impl Editor {
         };
         let mut mask = match layer.props(self.active).mask.as_deref() {
             None => MaskSpec::default(),
-            // A soft or inverted mask would do the same to the hole.
+            // A soft or inverted mask would do the same to the hole. A removed
+            // background's rim is too thin to matter, and its slider stays.
             Some(old)
-                if old.invert || old.grow != 0.0 || old.feather > 0.0 || old.density < 1.0 =>
+                if old.invert
+                    || old.density < 1.0
+                    || (old.grow != 0.0 || old.feather > 0.0)
+                        && !old
+                            .parts
+                            .iter()
+                            .any(|p| matches!(p.shape, MaskShape::NotBackground { .. })) =>
             {
                 MaskSpec {
                     parts: vec![nested(Combine::Replace, old.clone())],
@@ -654,6 +665,34 @@ impl Editor {
     fn image_op_on(&mut self, op: ImageOp, id: LayerId, props: &Props, asset: &Arc<Asset>) {
         let (framing, focus) = (props.framing, props.focus);
         match op {
+            ImageOp::RemoveBackground => {
+                // A mask that is there already, such as a fade, stays.
+                let mut mask = match &props.mask {
+                    Some(old) if !old.invert => (**old).clone(),
+                    _ => {
+                        // Trim the rim of background colour around the subject.
+                        let rim = asset.width().max(asset.height()) as f32 / 2000.0;
+                        MaskSpec {
+                            grow: -rim,
+                            feather: rim,
+                            ..MaskSpec::default()
+                        }
+                    }
+                };
+                let cut = |p: &MaskPart| matches!(p.shape, MaskShape::NotBackground { .. });
+                if !mask.parts.iter().any(cut) {
+                    let combine = if mask.parts.is_empty() {
+                        Combine::Replace
+                    } else {
+                        Combine::Intersect
+                    };
+                    let shape = MaskShape::NotBackground {
+                        tolerance: BACKGROUND_TOLERANCE,
+                    };
+                    mask.parts.push(MaskPart { combine, shape });
+                    self.set_mask(id, Some(mask));
+                }
+            }
             ImageOp::FlipHorizontal => {
                 self.set_framing(
                     id,
@@ -901,6 +940,19 @@ mod tests {
     }
 
     #[test]
+    fn removing_the_background_keeps_a_mask_that_was_there() {
+        let (mut editor, id) = editor_with_photo();
+        editor.fade(true);
+        editor.image_op(ImageOp::RemoveBackground);
+        editor.image_op(ImageOp::RemoveBackground);
+        let mask = props(&editor, id).mask.unwrap();
+        assert_eq!(mask.parts.len(), 2);
+        assert_eq!(mask.parts[1].combine, Combine::Intersect);
+        editor.undo();
+        assert_eq!(props(&editor, id).mask.unwrap().parts.len(), 1);
+    }
+
+    #[test]
     fn delete_clears_the_selection_and_keeps_the_layer() {
         let (mut editor, id) = editor_with_photo();
         assert!(!editor.clear_selection());
@@ -915,6 +967,20 @@ mod tests {
         assert!(editor.doc.layer(id).is_some());
         editor.undo();
         assert_eq!(props(&editor, id).mask, None);
+
+        // A removed background stays where its slider can find it.
+        editor.image_op(ImageOp::RemoveBackground);
+        editor.select_area(
+            id,
+            MaskShape::Rect {
+                rect: Rect::new(0.0, 0.0, 4.0, 4.0),
+            },
+            Combine::Replace,
+        );
+        assert!(editor.clear_selection());
+        let parts = props(&editor, id).mask.unwrap().parts.clone();
+        assert!(matches!(parts[0].shape, MaskShape::NotBackground { .. }));
+        assert_eq!(parts[1].combine, Combine::Subtract);
     }
 
     #[test]
@@ -932,6 +998,7 @@ mod tests {
         // Every adjustment the menus offer can be added.
         for tool in [
             "levels",
+            "hue_saturation",
             "color_balance",
             "photo_filter",
             "channel_mixer",

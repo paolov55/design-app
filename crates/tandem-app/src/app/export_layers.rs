@@ -1,9 +1,10 @@
 //! A format's layers as separate pictures, for PSD files.
 
-use design_export::{LayeredImage, PsdAlign, PsdBlend, PsdLayer, PsdText, Raster};
-use tandem_core::raster_tools::Effect;
-use tandem_core::render::layer_rect;
-use tandem_core::render::{Part, render_format, render_layer};
+use design_export::{
+    LayeredImage, PsdAlign, PsdBlend, PsdLayer, PsdMask, PsdText, Raster, psd_can_adjust,
+};
+use tandem_core::raster_tools::{BlendMode, Effect, Op};
+use tandem_core::render::{Part, adjustment_reach, layer_rect, render_format, render_layer};
 use tandem_core::{
     Blend, Document, FillStyle, Format, Layer, LayerKind, Prop, Props, TextAlign, TextEngine,
 };
@@ -175,7 +176,135 @@ fn applied(name: &str, pixels: Option<(Raster, i32, i32)>) -> PsdLayer {
         visible: true,
         clipped: false,
         text: None,
+        adjustment: None,
+        mask: None,
     }
+}
+
+/// Photoshop's mode for a photo edit's.
+fn step_blend(blend: BlendMode) -> Option<PsdBlend> {
+    let found = Blend::ALL.iter().find(|b| b.raster() == blend)?;
+    Some(psd_blend(*found))
+}
+
+/// The part of a mask of `width` by `height` that is not black.
+fn cropped_mask(values: &[u8], width: u32, height: u32) -> PsdMask {
+    let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
+    for (i, value) in values.iter().enumerate() {
+        if *value > 0 {
+            let (x, y) = (i as u32 % width, i as u32 / width);
+            (left, top) = (left.min(x), top.min(y));
+            (right, bottom) = (right.max(x + 1), bottom.max(y + 1));
+        }
+    }
+    if right <= left || bottom <= top {
+        (left, top, right, bottom) = (0, 0, 0, 0);
+    }
+    let mut part = Vec::with_capacity(((right - left) * (bottom - top)) as usize);
+    for y in top..bottom {
+        let row = (y * width) as usize;
+        part.extend_from_slice(&values[row + left as usize..row + right as usize]);
+    }
+    PsdMask {
+        left: left as i32,
+        top: top as i32,
+        width: right - left,
+        height: bottom - top,
+        values: part,
+    }
+}
+
+/// An adjustment layer as adjustment layers Photoshop computes itself, one for
+/// each of its edits. `None` when Photoshop could not do it the same way, so a
+/// picture has to stand for it.
+fn adjustment_layers(
+    layer: &Layer,
+    format: &Format,
+    text: &mut TextEngine,
+    (width, height): (u32, u32),
+    scale: f32,
+) -> Option<Vec<PsdLayer>> {
+    let props = layer.props(format.id);
+    let steps: Vec<_> = (props.edits.steps.iter())
+        .filter(|s| s.enabled)
+        .filter_map(|s| match &s.op {
+            Op::Adjust(adjustment) => Some((s, adjustment)),
+            _ => None,
+        })
+        .collect();
+    // Edits one after the other only add up to separate layers where the layer
+    // applies all of each.
+    let plain = props.opacity >= 1.0 && props.blend == Blend::Normal && props.mask.is_none();
+    if steps.is_empty() || (steps.len() > 1 && !plain) {
+        return None;
+    }
+    let reach = adjustment_reach(layer, format.id, text, width, height, scale);
+    let mask = reach
+        .iter()
+        .any(|v| *v < 255)
+        .then(|| cropped_mask(&reach, width, height));
+    steps
+        .into_iter()
+        .map(|(step, adjustment)| {
+            let strength = step.opacity.clamp(0.0, 1.0);
+            // The layer and the edit each have a strength and a mode, and the
+            // PSD layer has one of each.
+            let blend = if step.blend == BlendMode::Normal {
+                (props.blend == Blend::Normal || strength >= 1.0).then(|| psd_blend(props.blend))?
+            } else {
+                (props.blend == Blend::Normal).then(|| step_blend(step.blend))??
+            };
+            (step.mask.is_none() && psd_can_adjust(adjustment)).then(|| PsdLayer {
+                name: layer.name.clone(),
+                pixels: None,
+                left: 0,
+                top: 0,
+                opacity: props.opacity * strength,
+                blend,
+                visible: props.visible,
+                clipped: false,
+                text: None,
+                adjustment: Some(adjustment.clone()),
+                mask: mask.clone(),
+            })
+        })
+        .collect()
+}
+
+/// Whether adjusting `base` on its own, as a clipped adjustment layer does,
+/// looks like adjusting the picture through its outline, as the canvas does:
+/// so when it covers what it covers completely, edges aside.
+fn solid(base: &Layer, format: &Format, text: &mut TextEngine, doc: &Document, scale: f32) -> bool {
+    let props = base.props(format.id);
+    if props.opacity < 1.0 || props.blend != Blend::Normal || !props.effects.is_empty() {
+        return false;
+    }
+    let size = |side: u32| (side as f32 * scale).round().max(1.0) as u32;
+    let Some(mut alone) = tiny_skia::Pixmap::new(size(format.width), size(format.height)) else {
+        return false;
+    };
+    render_layer(
+        doc,
+        &at_full_strength(base, format),
+        format.id,
+        Part::Styled,
+        text,
+        &mut alone.as_mut(),
+        tiny_skia::Transform::from_scale(scale, scale),
+    );
+    let width = alone.width() as usize;
+    let alpha: Vec<u8> = alone.data().chunks_exact(4).map(|p| p[3]).collect();
+    let soft = |i: usize| alpha.get(i).is_some_and(|a| (8..248).contains(a));
+    let covered = alpha.iter().filter(|a| **a > 0).count();
+    // A see-through pixel among others is part of an area, not of an edge.
+    let area = (width..alpha.len().saturating_sub(width))
+        .filter(|&i| {
+            [i, i - 1, i + 1, i - width, i + width]
+                .into_iter()
+                .all(soft)
+        })
+        .count();
+    area * 100 <= covered
 }
 
 /// `format` at `scale`, with a background layer and one layer for each of the
@@ -185,6 +314,7 @@ pub(super) fn layered(
     format: &Format,
     text: &mut TextEngine,
     scale: f32,
+    editable_adjustments: bool,
 ) -> Result<LayeredImage, String> {
     let too_large = "too large to draw";
     let composite = render_format(doc, format.id, text, scale).ok_or(too_large)?;
@@ -207,6 +337,8 @@ pub(super) fn layered(
             visible: true,
             clipped: false,
             text: None,
+            adjustment: None,
+            mask: None,
         });
     }
 
@@ -218,14 +350,41 @@ pub(super) fn layered(
         let has_mask = doc.layers[index].placements.contains_key(&format.id);
         // The last adjustment that only reaches what is under it, if any.
         let mut within = None;
+        // Those can stay editable only if all of them can.
+        let shown = |layer: &Layer| {
+            layer.placements.contains_key(&format.id) && layer.props(format.id).visible
+        };
+        let mut editable_clipped = editable_adjustments
+            && doc.layers[index + 1..end]
+                .iter()
+                .any(|l| l.kind == LayerKind::Adjustment && shown(l))
+            && solid(&doc.layers[index], format, text, doc, scale);
+        for layer in &doc.layers[index + 1..end] {
+            if editable_clipped && layer.kind == LayerKind::Adjustment && shown(layer) {
+                editable_clipped =
+                    adjustment_layers(layer, format, text, (width, height), scale).is_some();
+            }
+        }
         for i in index..end {
             let layer = &doc.layers[i];
             if !layer.placements.contains_key(&format.id) {
                 continue;
             }
             let props = layer.props(format.id);
-            // PSD readers would not apply our adjustment, so its layer holds the
-            // picture as adjusted so far. Hiding it shows the originals.
+            if layer.kind == LayerKind::Adjustment
+                && editable_adjustments
+                && (i == index || editable_clipped || !props.visible)
+                && let Some(live) = adjustment_layers(layer, format, text, (width, height), scale)
+            {
+                layers.extend(live.into_iter().map(|mut l| {
+                    l.visible &= i == index || has_mask;
+                    l.clipped = i > index;
+                    l
+                }));
+                continue;
+            }
+            // Otherwise its layer holds the picture as adjusted so far. Hiding
+            // it shows the originals.
             if layer.kind == LayerKind::Adjustment && props.visible {
                 // One limited to the layer under it comes after that layer and
                 // all that is clipped to it.
@@ -282,6 +441,8 @@ pub(super) fn layered(
                         Part::Effects => None,
                         _ => editable_text(layer, format, text, scale),
                     },
+                    adjustment: None,
+                    mask: None,
                 });
             }
         }
@@ -348,7 +509,7 @@ mod tests {
         }
         let mut text = TextEngine::bundled_only();
         for format in &doc.formats {
-            let image = layered(&doc, format, &mut text, 0.5).unwrap();
+            let image = layered(&doc, format, &mut text, 0.5, false).unwrap();
             assert_eq!(image.layers.len(), doc.layers.len() + 1);
             assert_eq!(image.composite.width(), format.width / 2);
             let named = |name: &str| image.layers.iter().find(|l| l.name == name).unwrap();
@@ -370,7 +531,7 @@ mod tests {
         base.shared.blend = Blend::LinearBurn;
         let name = base.name.clone();
         let mut text = TextEngine::bundled_only();
-        let image = layered(&doc, &doc.formats[0], &mut text, 0.5).unwrap();
+        let image = layered(&doc, &doc.formats[0], &mut text, 0.5, false).unwrap();
         let found = image.layers.iter().position(|l| l.name == name).unwrap();
         let shadow = &image.layers[found - 1];
         assert_eq!(shadow.name, format!("{name} effects"));
@@ -386,7 +547,7 @@ mod tests {
         let mut text = TextEngine::bundled_only();
         let format = doc.formats[0].clone();
         let named = |doc: &Document, text: &mut TextEngine, name: &str| {
-            let image = layered(doc, &format, text, 2.0).unwrap();
+            let image = layered(doc, &format, text, 2.0, false).unwrap();
             let layer = image.layers.into_iter().find(|l| l.name == name);
             layer.unwrap().text
         };
@@ -437,14 +598,45 @@ mod tests {
                 under[c] + (mixed - under[c]) * alpha
             })
         };
+        // What the mask of an adjustment layer lets through here.
+        let through = |layer: &PsdLayer| {
+            let Some(mask) = &layer.mask else { return 1.0 };
+            let (x, y) = (x as i32 - mask.left, y as i32 - mask.top);
+            let inside =
+                (0..mask.width as i32).contains(&x) && (0..mask.height as i32).contains(&y);
+            if inside {
+                f32::from(mask.values[(y * mask.width as i32 + x) as usize]) / 255.0
+            } else {
+                0.0
+            }
+        };
+        let inverted = |under: [f32; 3], layer: &PsdLayer| {
+            assert_eq!(layer.adjustment, Some(Adjustment::Invert));
+            let alpha = through(layer) * layer.opacity;
+            std::array::from_fn(|c| under[c] + (1.0 - 2.0 * under[c]) * alpha)
+        };
         let mut result = [0.0; 3];
         let mut index = 0;
         while index < image.layers.len() {
             let base = &image.layers[index];
+            if base.adjustment.is_some() {
+                if base.visible {
+                    result = inverted(result, base);
+                }
+                index += 1;
+                continue;
+            }
             let mut group = at(base).filter(|_| base.visible);
             index += 1;
             while index < image.layers.len() && image.layers[index].clipped {
                 let layer = &image.layers[index];
+                if let Some(g) = &mut group
+                    && layer.adjustment.is_some()
+                    && layer.visible
+                {
+                    let mixed: [f32; 3] = inverted([g[0], g[1], g[2]], layer);
+                    g[..3].copy_from_slice(&mixed);
+                }
                 if let (Some(g), Some(p)) = (&mut group, at(layer).filter(|_| layer.visible)) {
                     let mixed: [f32; 3] = over([g[0], g[1], g[2]], layer, p[3] * layer.opacity, p);
                     g[..3].copy_from_slice(&mixed);
@@ -489,7 +681,7 @@ mod tests {
         doc.layers.insert(glow + 1, look);
 
         let mut text = TextEngine::bundled_only();
-        let image = layered(&doc, &doc.formats[0], &mut text, 0.25).unwrap();
+        let image = layered(&doc, &doc.formats[0], &mut text, 0.25, false).unwrap();
         let names: Vec<_> = image.layers.iter().map(|l| l.name.as_str()).collect();
         assert_eq!(names[1..3], ["Glow", "Look (applied)"]);
         assert!(!image.layers[2].clipped);
@@ -506,5 +698,116 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Adds an adjustment layer of one edit on the first format of `doc`.
+    fn adjustment(doc: &mut Document, name: &str, rect: Rect, adjustment: Adjustment) -> usize {
+        let feed = doc.formats[0].id;
+        let id = doc.add_layer(LayerKind::Adjustment, feed, rect, Props::default());
+        Command::AddEdit {
+            id,
+            step: Box::new(Step::new(Op::Adjust(adjustment))),
+        }
+        .apply(
+            doc,
+            Target {
+                format: feed,
+                scope: Scope::All,
+            },
+        )
+        .unwrap();
+        let at = doc.layers.len() - 1;
+        doc.layers[at].name = name.into();
+        at
+    }
+
+    fn matches_canvas(doc: &Document, image: &LayeredImage, text: &mut TextEngine) {
+        let canvas = render_format(doc, doc.formats[0].id, text, 0.2).unwrap();
+        let mut worst: f32 = 0.0;
+        let mut off = 0;
+        let mut total = 0;
+        for y in 0..canvas.height() {
+            for x in 0..canvas.width() {
+                let got = flattened(image, x, y);
+                let want = canvas.pixel(x, y).unwrap();
+                for (got, want) in got.into_iter().zip([want.red(), want.green(), want.blue()]) {
+                    let by = (got - f32::from(want)).abs();
+                    worst = worst.max(by);
+                    off += usize::from(by > 3.0);
+                    total += 1;
+                }
+            }
+        }
+        // A clipped adjustment may differ on the soft edge of its layer, where
+        // the canvas also adjusts what shows through. Areas may not differ.
+        assert!(
+            off * 100 < total,
+            "{off} of {total} differ, by up to {worst}"
+        );
+    }
+
+    #[test]
+    fn adjustments_stay_editable_where_the_picture_stays_the_same() {
+        let mut doc = sample::document();
+        let part = Rect::new(100.0, 200.0, 600.0, 500.0);
+        let at = adjustment(&mut doc, "Part", part, Adjustment::Invert);
+        doc.layers[at].shared.opacity = 0.7;
+        let whole = Rect::new(-10.0, -10.0, 1100.0, 1400.0);
+        adjustment(&mut doc, "Whole", whole, Adjustment::Invert);
+
+        let mut text = TextEngine::bundled_only();
+        let image = layered(&doc, &doc.formats[0], &mut text, 0.2, true).unwrap();
+        let named = |name: &str| image.layers.iter().find(|l| l.name == name).unwrap();
+        assert!(named("Part").pixels.is_none() && named("Part").adjustment.is_some());
+        assert_eq!(named("Part").opacity, 0.7);
+        let mask = named("Part").mask.as_ref().unwrap();
+        assert_eq!(
+            (mask.left, mask.top, mask.width, mask.height),
+            (20, 40, 120, 100)
+        );
+        // Over the whole picture there is nothing to mask.
+        assert!(named("Whole").mask.is_none());
+        matches_canvas(&doc, &image, &mut text);
+        to_psd(&image, &PsdSettings::default()).unwrap();
+
+        // Without the choice, or with one Photoshop lacks, a picture stands in.
+        let image = layered(&doc, &doc.formats[0], &mut text, 0.2, false).unwrap();
+        assert!(image.layers.iter().any(|l| l.name == "Whole (applied)"));
+        assert!(image.layers.iter().all(|l| l.adjustment.is_none()));
+        let warmer = Adjustment::Temperature {
+            temperature: 30.0,
+            tint: 0.0,
+        };
+        adjustment(&mut doc, "Warm", whole, warmer);
+        let image = layered(&doc, &doc.formats[0], &mut text, 0.2, true).unwrap();
+        let names: Vec<_> = image.layers.iter().map(|l| l.name.as_str()).collect();
+        assert!(names.contains(&"Whole") && names.contains(&"Warm (applied)"));
+    }
+
+    #[test]
+    fn a_clipped_adjustment_stays_editable_on_a_solid_layer_only() {
+        let mut doc = sample::document();
+        let base = doc.layers.iter().position(|l| l.name == "Cup").unwrap();
+        let name = doc.layers[base].name.clone();
+        let whole = Rect::new(0.0, 0.0, 1080.0, 1350.0);
+        let at = adjustment(&mut doc, "Look", whole, Adjustment::Invert);
+        let mut look = doc.layers.remove(at);
+        look.clipped = true;
+        look.group = doc.layers[base].group;
+        doc.layers.insert(base + 1, look);
+
+        let mut text = TextEngine::bundled_only();
+        let image = layered(&doc, &doc.formats[0], &mut text, 0.2, true).unwrap();
+        let found = image.layers.iter().position(|l| l.name == "Look").unwrap();
+        assert_eq!(image.layers[found - 1].name, name);
+        assert!(image.layers[found].clipped && image.layers[found].adjustment.is_some());
+        matches_canvas(&doc, &image, &mut text);
+
+        // Faded, the layer would fade the adjustment a second time.
+        doc.layers[base].shared.opacity = 0.5;
+        let image = layered(&doc, &doc.formats[0], &mut text, 0.2, true).unwrap();
+        assert!(image.layers.iter().any(|l| l.name == "Look (applied)"));
+        assert!(image.layers.iter().all(|l| l.adjustment.is_none()));
+        matches_canvas(&doc, &image, &mut text);
     }
 }

@@ -168,6 +168,58 @@ pub fn magic_wand(image: &Image, x: u32, y: u32, tolerance: u8, contiguous: bool
     m
 }
 
+/// Everything but a plain background: what is not joined to the edge of the picture by
+/// colours within `tolerance` of the edge's own. The edge's colour is the middle one of
+/// all the pixels round it, so a subject that runs off one side is kept.
+pub fn not_background(image: &Image, tolerance: u8) -> Mask {
+    let (w, h) = (image.width as usize, image.height as usize);
+    let mut m = Mask::filled(image.width, image.height, 255);
+    if w == 0 || h == 0 {
+        return m;
+    }
+    let pixel = |i: usize| {
+        let p = &image.data[i * 4..i * 4 + 4];
+        [p[0], p[1], p[2], p[3]]
+    };
+    let border: Vec<usize> = (0..w)
+        .chain((0..w).map(|x| (h - 1) * w + x))
+        .chain((1..h.saturating_sub(1)).flat_map(|y| [y * w, y * w + w - 1]))
+        .collect();
+    let target = std::array::from_fn(|channel| {
+        let mut values: Vec<u8> = border.iter().map(|&i| pixel(i)[channel]).collect();
+        let middle = values.len() / 2;
+        *values.select_nth_unstable(middle).1
+    });
+    // Holes that are already see-through count as background too.
+    let matches = |i: usize| pixel(i)[3] == 0 || distance_to(pixel(i), target) <= tolerance;
+    let mut stack = Vec::new();
+    let visit = |m: &mut Mask, stack: &mut Vec<usize>, j: usize| {
+        if m.data[j] != 0 && matches(j) {
+            m.data[j] = 0;
+            stack.push(j);
+        }
+    };
+    for &i in &border {
+        visit(&mut m, &mut stack, i);
+    }
+    while let Some(i) = stack.pop() {
+        let (x, y) = (i % w, i / w);
+        if x > 0 {
+            visit(&mut m, &mut stack, i - 1);
+        }
+        if x + 1 < w {
+            visit(&mut m, &mut stack, i + 1);
+        }
+        if y > 0 {
+            visit(&mut m, &mut stack, i - w);
+        }
+        if y + 1 < h {
+            visit(&mut m, &mut stack, i + w);
+        }
+    }
+    m
+}
+
 /// Select > Color Range: soft selection of everything near `target`. `fuzziness` 1..200.
 pub fn color_range(image: &Image, target: [u8; 3], fuzziness: f32) -> Mask {
     let t = color::from_u8(target);

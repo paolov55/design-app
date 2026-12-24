@@ -1,8 +1,11 @@
 //! Layered Photoshop files (PSD). Layers keep their names, blend modes,
 //! opacity, visibility and clipping masks. Their content is pixels.
 
+use raster_tools::Adjustment;
+
 use crate::color::{ColorProfile, Model, Target};
 use crate::error::ExportError;
+use crate::psd_adjustment::{self, Blocks};
 use crate::psd_text::{self, PsdText};
 use crate::raster::{Raster, check_size};
 use crate::report::{Note, NoteKind, Notes};
@@ -118,6 +121,23 @@ pub struct PsdLayer {
     /// Set for a layer that is plain text. Written as editable text when
     /// [`PsdSettings::editable_text`] asks for it.
     pub text: Option<PsdText>,
+    /// Makes this an adjustment layer, which has no pixels and changes what is
+    /// under it. [`psd_can_adjust`](crate::psd_can_adjust) says which ones
+    /// Photoshop has.
+    pub adjustment: Option<Adjustment>,
+    /// Where the layer has an effect. Without one, everywhere.
+    pub mask: Option<PsdMask>,
+}
+
+/// A layer mask: gray values, row by row, over a part of the image. Black
+/// hides the layer, as does everything outside that part.
+#[derive(Clone, Debug)]
+pub struct PsdMask {
+    pub left: i32,
+    pub top: i32,
+    pub width: u32,
+    pub height: u32,
+    pub values: Vec<u8>,
 }
 
 /// An image with its layers, at the size it is written.
@@ -138,6 +158,10 @@ pub struct PsdSettings {
     pub dpi: f32,
     /// Keep plain text layers editable. Photoshop needs the same fonts.
     pub editable_text: bool,
+    /// Asks whoever gives the layers ([`Artboard::with_layers`](crate::Artboard::with_layers))
+    /// for adjustment layers where Photoshop has them, rather than pictures of
+    /// the result. The writer keeps whatever it is given.
+    pub editable_adjustments: bool,
 }
 
 impl Default for PsdSettings {
@@ -146,6 +170,7 @@ impl Default for PsdSettings {
             color: ColorProfile::Srgb,
             dpi: 72.0,
             editable_text: false,
+            editable_adjustments: false,
         }
     }
 }
@@ -233,7 +258,13 @@ fn plane(raster: &Raster, channel: usize) -> Vec<u8> {
 }
 
 /// The layer's record, and its channels in the order the record lists them.
-fn layer(record: &mut Vec<u8>, pixels: &mut Vec<u8>, layer: &PsdLayer, text: Option<Vec<u8>>) {
+fn layer(
+    record: &mut Vec<u8>,
+    pixels: &mut Vec<u8>,
+    layer: &PsdLayer,
+    text: Option<Vec<u8>>,
+    adjustment: Blocks,
+) {
     let (width, height) = layer
         .pixels
         .as_ref()
@@ -246,7 +277,7 @@ fn layer(record: &mut Vec<u8>, pixels: &mut Vec<u8>, layer: &PsdLayer, text: Opt
     for v in [top, left, top + height as i32, left + width as i32] {
         i32_be(record, v);
     }
-    u16_be(record, 4);
+    u16_be(record, 4 + u16::from(layer.mask.is_some()));
     // Alpha is channel -1, then red, green and blue.
     for (id, channel) in [(-1, 3), (0, 0), (1, 1), (2, 2)] {
         let at = pixels.len();
@@ -262,6 +293,19 @@ fn layer(record: &mut Vec<u8>, pixels: &mut Vec<u8>, layer: &PsdLayer, text: Opt
         i16_be(record, id);
         u32_be(record, (pixels.len() - at) as u32);
     }
+    if let Some(mask) = &layer.mask {
+        let at = pixels.len();
+        if mask.values.is_empty() {
+            u16_be(pixels, 0);
+        } else {
+            u16_be(pixels, 1);
+            let (lengths, rows) = packed_rows(&mask.values, mask.width as usize);
+            pixels.extend(lengths);
+            pixels.extend(rows);
+        }
+        i16_be(record, -2);
+        u32_be(record, (pixels.len() - at) as u32);
+    }
     record.extend_from_slice(b"8BIM");
     record.extend_from_slice(layer.blend.key());
     record.push((layer.opacity.clamp(0.0, 1.0) * 255.0).round() as u8);
@@ -270,7 +314,19 @@ fn layer(record: &mut Vec<u8>, pixels: &mut Vec<u8>, layer: &PsdLayer, text: Opt
     record.push(if layer.visible { 0x08 } else { 0x0a });
     record.push(0);
     block(record, 2, |extra| {
-        u32_be(extra, 0); // no layer mask
+        match &layer.mask {
+            None => u32_be(extra, 0), // no layer mask
+            Some(mask) => {
+                u32_be(extra, 20);
+                let (top, left) = (mask.top, mask.left);
+                let bottom = top + mask.height as i32;
+                for v in [top, left, bottom, left + mask.width as i32] {
+                    i32_be(extra, v);
+                }
+                // Black outside, no flags, and two bytes of padding.
+                extra.extend_from_slice(&[0; 4]);
+            }
+        }
         u32_be(extra, 0); // no blending ranges
 
         // The old name field is bytes; the full name follows as UTF-16.
@@ -294,6 +350,11 @@ fn layer(record: &mut Vec<u8>, pixels: &mut Vec<u8>, layer: &PsdLayer, text: Opt
                 u16_be(data, unit);
             }
         });
+        for (key, data) in adjustment {
+            extra.extend_from_slice(b"8BIM");
+            extra.extend_from_slice(&key);
+            block(extra, 4, |out| out.extend(data));
+        }
         if let Some(text) = text {
             extra.extend_from_slice(b"8BIMTySh");
             block(extra, 2, |data| data.extend(text));
@@ -331,6 +392,14 @@ pub fn to_psd(image: &LayeredImage, settings: &PsdSettings) -> Result<Psd, Expor
     }
     let mut notes = Notes::default();
     let editable = settings.editable_text && image.layers.iter().any(|l| l.text.is_some());
+    if image.layers.iter().any(|l| l.adjustment.is_some()) {
+        notes.changed(
+            NoteKind::Editability,
+            None,
+            "adjustment layers stay editable in PSD; Photoshop works some of them out its \
+             own way, so colors can differ a little",
+        );
+    }
     notes.changed(
         NoteKind::Editability,
         None,
@@ -394,11 +463,33 @@ pub fn to_psd(image: &LayeredImage, settings: &PsdSettings) -> Result<Psd, Expor
             }
             _ => None,
         };
+        if let Some(mask) = &source.mask
+            && mask.values.len() as u64 != u64::from(mask.width) * u64::from(mask.height)
+        {
+            let message = format!("the mask of \"{}\" does not fit its size", source.name);
+            return Err(ExportError::Invalid(message));
+        }
+        let adjustment = match &source.adjustment {
+            None => Vec::new(),
+            Some(adjustment) => {
+                let convert = |[r, g, b]: [u8; 3]| {
+                    Raster::from_rgba8(1, 1, vec![r, g, b, 255])
+                        .and_then(|pixel| target.convert_rgba(pixel))
+                        .map_or([r, g, b], |p| [p.data()[0], p.data()[1], p.data()[2]])
+                };
+                psd_adjustment::blocks(adjustment, convert).ok_or_else(|| {
+                    let message =
+                        format!("Photoshop cannot hold the adjustment \"{}\"", source.name);
+                    ExportError::Invalid(message)
+                })?
+            }
+        };
         layer(
             &mut records,
             &mut pixels,
             &converted(&target, source.clone())?,
             text,
+            adjustment,
         );
     }
     block(&mut out, 1, |section| {

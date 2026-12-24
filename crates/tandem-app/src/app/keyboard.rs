@@ -115,6 +115,12 @@ impl TandemApp {
                 (command, Key::G, Action::Group),
                 (command_shift, Key::A, Action::Deselect),
                 (command, Key::A, Action::SelectAll),
+                // Before Duplicate, which ignores an extra Shift and Alt.
+                (
+                    command_shift | Modifiers::ALT,
+                    Key::D,
+                    Action::TransformEach,
+                ),
                 (command, Key::D, Action::Duplicate),
                 (command, Key::J, Action::LayerViaCopy),
                 // "Copy merged" elsewhere. Plain Ctrl+C arrives as a copy event.
@@ -138,6 +144,7 @@ impl TandemApp {
                 (command, Key::F, Action::PasteFront),
                 (command, Key::L, Action::Filter("levels")),
                 (command, Key::M, Action::Filter("curves")),
+                (command, Key::U, Action::Filter("hue_saturation")),
                 (command_shift, Key::CloseBracket, Action::Front),
                 (command_shift, Key::OpenBracket, Action::Back),
                 (command, Key::CloseBracket, Action::Forward),

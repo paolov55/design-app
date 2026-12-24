@@ -999,4 +999,17 @@ pub(super) mod tests {
         assert_eq!(w.editor.brush.color, [fill[0], fill[1], fill[2]]);
         assert_eq!(w.editor.doc.layers.len(), layers, "nothing is painted");
     }
+
+    #[test]
+    fn ctrl_space_borrows_the_zoom_tool() {
+        let mut w = Window::new(Tool::Rect);
+        let layers = w.editor.doc.layers.len();
+        let zoom = w.canvas.zoom;
+        w.canvas.space_held = true;
+        w.frame(vec![Event::ModifiersChanged(Modifiers::COMMAND)]);
+        w.drag((100.0, 100.0), (100.0, 100.0));
+        assert!(w.canvas.zoom > zoom);
+        assert_eq!(w.editor.doc.layers.len(), layers, "nothing is drawn");
+        assert_eq!(w.editor.tool, Tool::Rect);
+    }
 }
