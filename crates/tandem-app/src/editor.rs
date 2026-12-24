@@ -27,6 +27,8 @@ pub enum Tool {
     Move,
     /// Turns the selection about a chosen centre.
     Rotate,
+    /// Resizes the selection about a chosen centre.
+    Scale,
     Format,
     Text,
     Rect,
@@ -215,6 +217,15 @@ impl Default for ShapeSettings {
             decay: 0.8,
         }
     }
+}
+
+/// How a copy differs from what it was copied from.
+struct CopyStep {
+    /// How far its middle moved.
+    by: (f32, f32),
+    degrees: f32,
+    /// How much its width and height grew.
+    factor: (f32, f32),
 }
 
 /// Offset of pasted and duplicated layers, in design units.
@@ -1725,7 +1736,7 @@ impl Editor {
     }
 
     /// Copies the selection. When the selection is a copy that has since been
-    /// moved or turned, the next one goes the same step further, as
+    /// moved, turned or resized, the next one goes the same step further, as
     /// Illustrator's Transform Again does.
     pub fn duplicate(&mut self) {
         let ids = self.in_stack_order(&self.selection);
@@ -1739,12 +1750,22 @@ impl Editor {
             ids: ids.clone(),
             offset,
         });
-        for (&id, (dx, dy, degrees)) in made.iter().zip(steps.into_iter().flatten()) {
-            // The step turns with the object, which keeps copies on their ring.
-            let (dx, dy) = turn((dx, dy), (0.0, 0.0), degrees);
+        for (&id, step) in made.iter().zip(steps.into_iter().flatten()) {
+            // The step turns and shrinks with the object, which keeps copies
+            // on their ring and a shrinking row in line.
+            let (sx, sy) = step.factor;
+            let by = (step.by.0 * sx, step.by.1 * sy);
+            let (dx, dy) = turn(by, (0.0, 0.0), step.degrees);
+            if step.factor != (1.0, 1.0) {
+                self.run(Command::Scale {
+                    ids: vec![id],
+                    anchor: (0.5, 0.5),
+                    factor: step.factor,
+                });
+            }
             self.run(Command::Translate { id, dx, dy });
-            if degrees != 0.0 {
-                let turned = wrap_degrees(self.rotation(id, self.active) + degrees);
+            if step.degrees != 0.0 {
+                let turned = wrap_degrees(self.rotation(id, self.active) + step.degrees);
                 self.run(Command::SetRotation {
                     id,
                     degrees: turned,
@@ -1774,28 +1795,50 @@ impl Editor {
         })
     }
 
-    /// How far each of `ids` has moved and turned from the layer it was copied
-    /// from, if they are the last copies and have not been resized.
-    fn copy_steps(&self, ids: &[LayerId]) -> Option<Vec<(f32, f32, f32)>> {
+    /// What changed between each of `ids` and the layer it was copied from, if
+    /// they are the last copies.
+    fn copy_steps(&self, ids: &[LayerId]) -> Option<Vec<CopyStep>> {
         let (sources, copies) = self.copied.as_ref()?;
         if copies != ids || sources.len() != ids.len() {
             return None;
         }
         let at = |id: LayerId| Some(self.doc.layer(id)?.placements.get(&self.active)?.rect);
-        let steps: Vec<(f32, f32, f32)> = sources
+        // Rounding in a move is not a change of size.
+        let grown = |from: f32, to: f32| {
+            if (from - to).abs() < 0.5 || from <= 0.0 {
+                1.0
+            } else {
+                to / from
+            }
+        };
+        let steps: Vec<CopyStep> = sources
             .iter()
             .zip(copies)
             .map(|(&source, &copy)| {
                 let (from, to) = (at(source)?, at(copy)?);
-                let same = (from.w - to.w).abs() < 0.5 && (from.h - to.h).abs() < 0.5;
+                let (a, b) = (from.center(), to.center());
                 let turned = self.rotation(copy, self.active) - self.rotation(source, self.active);
-                same.then_some((to.x - from.x, to.y - from.y, wrap_degrees(turned)))
+                let (mut sx, mut sy) = (grown(from.w, to.w), grown(from.h, to.h));
+                // A flat line has no height to measure; it grew as its length did.
+                if from.h <= 1.5 {
+                    sy = sx;
+                } else if from.w <= 1.5 {
+                    sx = sy;
+                }
+                Some(CopyStep {
+                    by: (b.0 - a.0, b.1 - a.1),
+                    degrees: wrap_degrees(turned),
+                    factor: (sx, sy),
+                })
             })
             .collect::<Option<_>>()?;
-        let moved = steps
-            .iter()
-            .any(|(x, y, turned)| x.abs() > 0.01 || y.abs() > 0.01 || turned.abs() > 0.01);
-        moved.then_some(steps)
+        let changed = steps.iter().any(|s| {
+            s.by.0.abs() > 0.01
+                || s.by.1.abs() > 0.01
+                || s.degrees.abs() > 0.01
+                || s.factor != (1.0, 1.0)
+        });
+        changed.then_some(steps)
     }
 
     pub fn select_all(&mut self) {
