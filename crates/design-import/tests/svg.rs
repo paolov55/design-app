@@ -212,3 +212,53 @@ fn deepest_allowed_nesting_fits_in_a_small_stack() {
         .join()
         .unwrap();
 }
+
+#[test]
+fn shadow_filters_become_layer_effects() {
+    let doc = svg(r##"
+<defs>
+  <filter id="figma" filterUnits="userSpaceOnUse">
+    <feFlood flood-opacity="0" result="BackgroundImageFix"/>
+    <feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+    <feMorphology radius="4" operator="dilate" in="SourceAlpha"/>
+    <feOffset dy="12"/>
+    <feGaussianBlur stdDeviation="8"/>
+    <feComposite in2="hardAlpha" operator="out"/>
+    <feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0.4 0"/>
+    <feBlend mode="multiply" in2="BackgroundImageFix"/>
+    <feBlend mode="normal" in="SourceGraphic" result="shape"/>
+    <feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+    <feOffset dx="-3"/>
+    <feGaussianBlur stdDeviation="2"/>
+    <feComposite in2="hardAlpha" operator="arithmetic" k2="-1" k3="1"/>
+    <feColorMatrix type="matrix" values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.5 0"/>
+    <feBlend mode="normal" in2="shape"/>
+  </filter>
+  <filter id="soft"><feGaussianBlur stdDeviation="4"/></filter>
+</defs>
+<g transform="scale(2)"><rect id="Card" width="20" height="20" filter="url(#figma)"/></g>
+<rect id="Css" width="20" height="20" style="filter: drop-shadow(0px 10px 5px rgba(0, 0, 0, 0.2))"/>
+<rect id="Soft" width="20" height="20" filter="url(#soft)"/>
+"##);
+
+    let effects = |name| find(&doc, name).style.clone().map(|s| s.effects);
+    let [Effect::DropShadow(drop), Effect::InnerShadow(inner)] = &effects("Card").unwrap()[..]
+    else {
+        panic!("wrong effects");
+    };
+    // Twice the size in the document: a 4px spread and a blur of 16.
+    assert_eq!((drop.distance, drop.angle), (24.0, 90.0));
+    assert_eq!((drop.size, drop.spread), (40.0, 20.0));
+    assert_eq!(drop.blend, BlendMode::Multiply);
+    assert_eq!((drop.color.b, drop.color.a), (255, 102));
+    // Falling to the left means the light is on the right.
+    assert_eq!((inner.distance, inner.angle, inner.size), (6.0, 0.0, 8.0));
+
+    let [Effect::DropShadow(css)] = &effects("Css").unwrap()[..] else {
+        panic!("wrong effects");
+    };
+    assert_eq!((css.distance, css.size, css.color.a), (10.0, 10.0, 51));
+
+    assert_eq!(effects("Soft"), None);
+    assert_eq!(codes(&doc), ["svg.filter"]);
+}
