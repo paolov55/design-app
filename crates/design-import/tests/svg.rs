@@ -318,3 +318,35 @@ fn other_masks_are_kept_as_layers_to_paint() {
     assert!(!mask.alpha);
     assert_eq!(mask.region, Rect::new(-5.0, -5.0, 60.0, 60.0));
 }
+
+#[test]
+fn markers_are_drawn_on_the_points_of_lines() {
+    let doc = svg(r##"
+<marker id="tip" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="4" markerHeight="4" orient="auto">
+  <path d="M0 0L10 5L0 10z" fill="context-stroke"/>
+</marker>
+<path id="Arrow" d="M10 10H110V60" fill="none" stroke="#ff0000" stroke-width="5" marker-end="url(#tip)"/>
+<rect id="Box" width="20" height="20" marker-end="url(#tip)"/>
+"##);
+    assert!(codes(&doc).is_empty(), "{:?}", codes(&doc));
+    let LayerKind::Group(group) = &find(&doc, "Arrow").kind else {
+        panic!("the line and its head are one group");
+    };
+    let [line, head] = &group.children[..] else {
+        panic!("{} layers", group.children.len());
+    };
+    assert!(matches!(line.kind, LayerKind::Shape(_)));
+    let LayerKind::Shape(shape) = &head.kind else {
+        panic!("a head");
+    };
+    assert!(matches!(shape.fill, Some(Paint::Solid(c)) if (c.r, c.g) == (255, 0)));
+    // The tip rests on the end of the line, pointing down, at four line widths.
+    let bounds = head.bounds.unwrap();
+    assert!(
+        (bounds.x - 100.0).abs() < 0.01 && (bounds.y - 40.0).abs() < 0.01,
+        "{bounds:?}"
+    );
+    assert!((bounds.width - 20.0).abs() < 0.01 && (bounds.height - 20.0).abs() < 0.01);
+    // Rectangles take none.
+    assert!(matches!(find(&doc, "Box").kind, LayerKind::Shape(_)));
+}
