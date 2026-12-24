@@ -6,6 +6,7 @@ use eframe::egui::{self, Event, Key, Modifiers};
 use tandem_core::{LayerKind, TextAlign, Value};
 
 use crate::editor::Tool;
+use crate::image_edits::ImageOp;
 use crate::panels::Action;
 
 use super::*;
@@ -105,12 +106,25 @@ impl TandemApp {
                     actions.push(Action::PasteBack);
                 }
             }
-            if key(command, Key::I) {
-                self.toggle_style(Value::Italic);
-            }
-            // Photoshop's keys for the two lines.
+            // With only pictures selected these are Photoshop's Invert and
+            // Desaturate; otherwise italic and underline.
+            let picture = !self.canvas.is_editing_text()
+                && !self.text_is_selected()
+                && !self.editor.selected_images().is_empty();
+            // Before plain Ctrl+I, which would match with Shift held too.
             if key(command_shift, Key::U) {
-                self.toggle_style(Value::Underline);
+                if picture {
+                    actions.push(Action::Image(ImageOp::BlackAndWhite));
+                } else {
+                    self.toggle_style(Value::Underline);
+                }
+            }
+            if key(command, Key::I) {
+                if picture {
+                    actions.push(Action::Image(ImageOp::Invert));
+                } else {
+                    self.toggle_style(Value::Italic);
+                }
             }
             // Shift and / reach some keyboards as a question mark.
             if key(command_shift, Key::Slash) || key(command_shift, Key::Questionmark) {
