@@ -124,6 +124,14 @@ pub enum Command {
         #[serde(default)]
         erase: bool,
     },
+    /// The eraser: rubs a round stroke `width` pixels wide, through `points`
+    /// (pixels of the target format), out of these filled shapes. Follows the
+    /// edit scope.
+    Erase {
+        ids: Vec<LayerId>,
+        points: Vec<(f32, f32)>,
+        width: f32,
+    },
     /// Offsets, outlines, simplifies or distorts a shape or path. Returns the
     /// layer holding the result.
     Reshape {
@@ -517,6 +525,13 @@ impl Command {
                 }
                 let made = doc.shape_build(ids, format, points, *erase)?;
                 made.into_iter().collect()
+            }
+            Command::Erase { ids, points, width } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                doc.erase(ids, format, scope, points, *width)?;
+                Vec::new()
             }
             Command::Reshape { id, op } => {
                 need(doc, *id)?;

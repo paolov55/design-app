@@ -960,6 +960,19 @@ impl Editor {
         }
     }
 
+    /// The eraser on shapes: the selected ones, or with nothing selected every
+    /// shape of the active format that the stroke reaches.
+    pub fn erase_shapes(&mut self, points: Vec<(f32, f32)>) {
+        let ids = if self.selection.is_empty() {
+            self.doc.layers.iter().map(|l| l.id).collect()
+        } else {
+            self.reshapable_selection()
+        };
+        let width = self.brush.size;
+        self.run_step([Command::Erase { ids, points, width }]);
+        self.selection.retain(|id| self.doc.layer(*id).is_some());
+    }
+
     /// Shape Builder on the selected shapes, along a drag over the active
     /// format. The shapes stay selected, ready for the next drag.
     pub fn shape_build(&mut self, points: Vec<(f32, f32)>, erase: bool) {
