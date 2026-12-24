@@ -265,6 +265,7 @@ fn area_settings(ui: &mut egui::Ui, editor: &mut Editor) {
         (AreaShape::Rectangle, "Rectangle"),
         (AreaShape::Ellipse, "Ellipse"),
         (AreaShape::Lasso, "Lasso"),
+        (AreaShape::Quick, "Quick select"),
         (AreaShape::Wand, "Magic wand"),
         (AreaShape::Brush, "Paint"),
         (AreaShape::ColorRange, "Colour range"),
@@ -277,15 +278,22 @@ fn area_settings(ui: &mut egui::Ui, editor: &mut Editor) {
             editor.set_fuzziness(fuzziness);
         }
     }
-    if editor.area_shape == AreaShape::Brush {
+    if matches!(editor.area_shape, AreaShape::Brush | AreaShape::Quick) {
         number(ui, "Size", &mut editor.brush.size, 1.0..=2000.0, 1.0, "");
     }
-    if editor.area_shape == AreaShape::Wand {
+    let tolerance = match editor.area_shape {
+        AreaShape::Wand => Some(&mut editor.tolerance),
+        AreaShape::Quick => Some(&mut editor.quick_tolerance),
+        _ => None,
+    };
+    if let Some(tolerance) = tolerance {
         ui.add(
-            crate::sums::drag(&mut editor.tolerance)
+            crate::sums::drag(tolerance)
                 .range(0..=255)
                 .prefix("Tolerance  "),
         );
+    }
+    if editor.area_shape == AreaShape::Wand {
         ui.checkbox(&mut editor.contiguous, "Connected only")
             .on_hover_text("Off selects the colour everywhere in the picture");
     }

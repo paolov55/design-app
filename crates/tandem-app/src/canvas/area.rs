@@ -106,7 +106,7 @@ impl Canvas {
         end: Pos2,
     ) {
         points.push(end);
-        if editor.area_shape == AreaShape::Brush {
+        if matches!(editor.area_shape, AreaShape::Brush | AreaShape::Quick) {
             self.brush_area(editor, format, id, combine, &points);
             return;
         }
@@ -154,7 +154,13 @@ impl Canvas {
             Combine::Replace => Combine::Add,
             other => other,
         };
-        editor.select_area(id, MaskShape::Brush { stroke }, combine);
+        let shape = if editor.area_shape == AreaShape::Quick {
+            let tolerance = editor.quick_tolerance;
+            MaskShape::Quick { stroke, tolerance }
+        } else {
+            MaskShape::Brush { stroke }
+        };
+        editor.select_area(id, shape, combine);
     }
 
     /// Whether the point `(x, y)` of a format is on what is selected of
@@ -223,7 +229,7 @@ impl Canvas {
         if let Drag::Area { points, .. } = &self.drag {
             let mut points = points.clone();
             points.extend(painter.ctx().input(|i| i.pointer.interact_pos()));
-            if editor.area_shape == AreaShape::Brush {
+            if matches!(editor.area_shape, AreaShape::Brush | AreaShape::Quick) {
                 let width = editor.brush.size * self.zoom;
                 let tint = Color32::from_white_alpha(70);
                 for &end in [points.first(), points.last()].into_iter().flatten() {
@@ -240,7 +246,7 @@ impl Canvas {
         }
         self.paint_shade(painter, editor);
         if editor.tool == Tool::Area
-            && editor.area_shape == AreaShape::Brush
+            && matches!(editor.area_shape, AreaShape::Brush | AreaShape::Quick)
             && let Some(hover) = painter.ctx().input(|i| i.pointer.hover_pos())
             && self.area.contains(hover)
         {
@@ -360,9 +366,11 @@ fn outline(shape: AreaShape, points: &[Pos2]) -> Vec<Pos2> {
     };
     let area = eframe::egui::Rect::from_two_pos(a, b);
     match shape {
-        AreaShape::Lasso | AreaShape::Wand | AreaShape::Brush | AreaShape::ColorRange => {
-            points.to_vec()
-        }
+        AreaShape::Lasso
+        | AreaShape::Wand
+        | AreaShape::Brush
+        | AreaShape::Quick
+        | AreaShape::ColorRange => points.to_vec(),
         AreaShape::Rectangle => vec![
             area.left_top(),
             area.right_top(),

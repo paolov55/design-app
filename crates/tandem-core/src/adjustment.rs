@@ -37,7 +37,7 @@ fn stretched(spec: &MaskSpec, width: f32, height: f32) -> MaskSpec {
                 (*center, *radius) = (at(*center), *radius * sx);
             }
             MaskShape::Nested { mask } => **mask = stretched(mask, width, height),
-            MaskShape::Brush { stroke } => {
+            MaskShape::Brush { stroke } | MaskShape::Quick { stroke, .. } => {
                 stroke.brush.size *= sx;
                 for p in &mut stroke.points {
                     (p.x, p.y) = (p.x * sx, p.y * sy);

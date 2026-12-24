@@ -70,6 +70,13 @@ pub enum MaskShape {
     Brush {
         stroke: Stroke,
     },
+    /// Quick Selection: the colours under the middle of the stroke, as far as they
+    /// stay joined to it; see [`select::quick`].
+    Quick {
+        stroke: Stroke,
+        #[serde(default)]
+        tolerance: u8,
+    },
     /// Any mask, run-length encoded; see [`MaskShape::bitmap`].
     Bitmap {
         width: u32,
@@ -163,6 +170,20 @@ impl MaskShape {
             } => select::radial_gradient(w, h, p(*center), radius * scale, *hardness),
             MaskShape::Nested { mask } => mask.render(reference, scale),
             MaskShape::Brush { stroke } => stroke.coverage(w, h, scale),
+            MaskShape::Quick { stroke, tolerance } => {
+                // Half the brush's width, so a rim that strays over the edge of
+                // the subject does not take the background's colour with it.
+                let mut middle = stroke.clone();
+                middle.brush.size *= 0.5;
+                middle.brush.hardness = 1.0;
+                let mut picked =
+                    select::quick(reference, &middle.coverage(w, h, scale), *tolerance);
+                // Close the hairlines that blended pixels leave where two colours of
+                // the subject meet, and take in the blended pixel round its edge.
+                let gap = (3.0 * scale).round().max(1.0) as usize;
+                select::close(&mut picked, gap, 1);
+                picked
+            }
             MaskShape::Bitmap {
                 width,
                 height,
