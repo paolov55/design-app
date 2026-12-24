@@ -116,12 +116,10 @@ pub fn menu_bar(
                     Action::ExportAll,
                 );
                 act(ui, "Export again", "Ctrl+Alt+E", true, Action::ExportAgain);
-                ui.add_enabled_ui(!presets.is_empty(), |ui| {
-                    ui.menu_button("Export with preset", |ui| {
-                        for (at, name) in presets.iter().enumerate() {
-                            act(ui, name, "", true, Action::ExportPreset(at));
-                        }
-                    });
+                ui.menu_button("Export with preset", |ui| {
+                    for (at, name) in presets.iter().enumerate() {
+                        act(ui, name, "", true, Action::ExportPreset(at));
+                    }
                 });
                 ui.add_enabled_ui(!editor.selection.is_empty(), |ui| {
                     ui.menu_button("Export selection", |ui| {
