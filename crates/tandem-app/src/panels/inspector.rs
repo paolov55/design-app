@@ -338,6 +338,9 @@ fn color_row(ui: &mut egui::Ui, label: &str, color: Rgba, overridden: bool) -> O
     out
 }
 
+/// Room kept for the panel's scroll bar while it is showing.
+const SCROLL_BAR: f32 = 10.0;
+
 pub fn inspector(
     ui: &mut egui::Ui,
     editor: &mut Editor,
@@ -346,6 +349,9 @@ pub fn inspector(
     state: &mut PanelState,
     actions: &mut Vec<Action>,
 ) {
+    // A floating scroll bar takes no room of its own and would cover the
+    // right-hand labels and fields once the panel needs scrolling.
+    ui.spacing_mut().scroll.floating_allocated_width = SCROLL_BAR;
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         .show(ui, |ui| {
@@ -1206,6 +1212,60 @@ fn effect_color(ui: &mut egui::Ui, id: &str, color: &mut [u8; 3]) {
         ui.push_id(id, |ui| ui.color_edit_button_srgb(color));
         ui.label("Color");
     });
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    use super::*;
+    use tandem_core::{LayerKind, Props, Rect, TextEngine};
+
+    #[test]
+    fn the_scroll_bar_does_not_cover_labels() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        editor.add_layer(
+            LayerKind::Rect,
+            Rect::new(0.0, 0.0, 90.0, 90.0),
+            Props::default(),
+        );
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let (mut canvas, mut icons) = (Canvas::default(), Icons::default());
+        let mut state = PanelState::default();
+        let size = egui::vec2(236.0, 300.0);
+        let mut right = 0.0_f32;
+        // The bar appears a frame after the content is found to be too tall.
+        for _ in 0..20 {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.allocate_ui(size, |ui| {
+                    ui.set_max_width(size.x);
+                    right = ui.cursor().left() + size.x;
+                    inspector(
+                        ui,
+                        &mut editor,
+                        &mut canvas,
+                        &mut icons,
+                        &mut state,
+                        &mut Vec::new(),
+                    );
+                });
+            });
+            output.textures_delta.clear();
+            let text_right = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some(text.visual_bounding_rect().right()),
+                    _ => None,
+                })
+                .fold(0.0, f32::max);
+            if text_right > 0.0 && ctx.cumulative_frame_nr() > 3 {
+                assert!(
+                    text_right <= right - SCROLL_BAR,
+                    "text reaches {text_right} of {right}"
+                );
+            }
+        }
+    }
 }
 
 #[cfg(test)]
