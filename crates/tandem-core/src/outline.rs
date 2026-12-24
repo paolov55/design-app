@@ -4,7 +4,9 @@
 
 use serde::{Deserialize, Serialize};
 use vector_tools::boolean::{self, BooleanOp};
-use vector_tools::effects::{pucker_bloat, roughen, twirl, zig_zag};
+use vector_tools::edit::round_corners;
+pub use vector_tools::effects::Warp;
+use vector_tools::effects::{pucker_bloat, roughen, twirl, warp, zig_zag};
 use vector_tools::offset::offset;
 use vector_tools::shapes::Shape;
 use vector_tools::simplify::{SimplifyOptions, add_midpoints, simplify, smooth};
@@ -127,6 +129,16 @@ pub enum PathOp {
     Twirl {
         degrees: f32,
     },
+    /// Rounds the sharp corners between straight sides.
+    RoundCorners {
+        radius: f32,
+    },
+    /// Bends the whole shape into an envelope, such as an arch or a wave.
+    /// `bend` runs from -1 to 1.
+    Warp {
+        shape: Warp,
+        bend: f32,
+    },
 }
 
 impl PathOp {
@@ -140,6 +152,8 @@ impl PathOp {
             }
             PathOp::PuckerBloat { amount } => amount.is_finite() && amount.abs() <= 1.0,
             PathOp::Twirl { degrees } => degrees.is_finite(),
+            PathOp::RoundCorners { radius } => radius.is_finite() && radius > 0.0,
+            PathOp::Warp { bend, .. } => bend.is_finite() && bend != 0.0 && bend.abs() <= 1.0,
             PathOp::OutlineStroke | PathOp::Smooth | PathOp::AddPoints => true,
         };
         if ok {
@@ -200,6 +214,12 @@ impl PathOp {
             ),
             PathOp::PuckerBloat { amount } => pucker_bloat(path, f64::from(amount)),
             PathOp::Twirl { degrees } => twirl(path, f64::from(degrees)),
+            PathOp::RoundCorners { radius } => {
+                let mut rounded = path.clone();
+                round_corners(&mut rounded, length(radius), None);
+                rounded
+            }
+            PathOp::Warp { shape, bend } => warp(path, shape, f64::from(bend)),
         })
     }
 }
@@ -875,5 +895,38 @@ mod tests {
         let (doc, _, _, id) = setup();
         let back = crate::io::from_json(&crate::io::to_json(&doc).unwrap()).unwrap();
         assert_eq!(back.layer(id), doc.layer(id));
+    }
+
+    #[test]
+    fn corners_round_and_shapes_warp_in_every_format() {
+        let mut doc = Document::new_social();
+        let (feed, story) = (doc.formats[0].id, doc.formats[1].id);
+        let id = doc.add_layer(
+            LayerKind::Rect,
+            feed,
+            Rect::new(100.0, 300.0, 600.0, 200.0),
+            Props::default(),
+        );
+        let round = PathOp::RoundCorners { radius: 40.0 };
+        doc.reshape(id, feed, Scope::All, &round).unwrap();
+        // A rounded corner is two points where there was one.
+        assert_eq!(doc.outline_in(id, feed).unwrap().anchor_count(), 8);
+
+        let top = |doc: &Document, f| doc.layer(id).unwrap().placements[&f].rect.y;
+        let before = (top(&doc, feed), top(&doc, story));
+        let arch = PathOp::Warp {
+            shape: Warp::Arc,
+            bend: 0.5,
+        };
+        doc.reshape(id, feed, Scope::All, &arch).unwrap();
+        // The middle of a wide shape rises by the bend times 0.6 of its half
+        // width, in each format's size.
+        assert!((before.0 - top(&doc, feed) - 90.0).abs() < 1.0);
+        assert!(before.1 - top(&doc, story) > 20.0);
+        let flat = PathOp::Warp {
+            shape: Warp::Arc,
+            bend: 0.0,
+        };
+        assert!(doc.reshape(id, feed, Scope::All, &flat).is_err());
     }
 }

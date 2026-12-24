@@ -156,6 +156,12 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                         ("Simplify", PathOp::Simplify { tolerance: 2.0 }),
                         ("Smooth", PathOp::Smooth),
                         ("Add points", PathOp::AddPoints),
+                        (
+                            "Round corners",
+                            PathOp::RoundCorners {
+                                radius: editor.round,
+                            },
+                        ),
                     ] {
                         act(ui, label, "", selected, Action::Reshape(op));
                     }
@@ -179,6 +185,13 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                         ("Bloat", PathOp::PuckerBloat { amount: 0.3 }),
                         ("Twirl", PathOp::Twirl { degrees: 45.0 }),
                     ] {
+                        act(ui, label, "", selected, Action::Reshape(op));
+                    }
+                });
+                ui.menu_button("Warp", |ui| {
+                    let bend = editor.warp.1;
+                    for (shape, label) in WARPS {
+                        let op = PathOp::Warp { shape, bend };
                         act(ui, label, "", selected, Action::Reshape(op));
                     }
                 });
