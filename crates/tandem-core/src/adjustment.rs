@@ -70,30 +70,11 @@ pub(crate) fn apply(
     if stack.steps.is_empty() {
         return;
     }
-    let Some(mut cover) = Pixmap::new(target.width(), target.height()) else {
+    let (width, height) = (target.width(), target.height());
+    let Some(Reach { amount, left, top }) = reach(props, rect, shape, view, width, height) else {
         return;
     };
-    let mut white = Paint::default();
-    white.set_color_rgba8(255, 255, 255, 255);
-    cover.fill_path(shape, &white, FillRule::Winding, view, None);
-
-    // Where the box lands, kept inside the target.
-    let Some(bounds) = shape.clone().transform(view).map(|p| p.bounds()) else {
-        return;
-    };
-    let edge = |v: f32, max: u32| (v.max(0.0) as u32).min(max);
-    let (left, right) = (
-        edge(bounds.left().floor(), target.width()),
-        edge(bounds.right().ceil(), target.width()),
-    );
-    let (top, bottom) = (
-        edge(bounds.top().floor(), target.height()),
-        edge(bounds.bottom().ceil(), target.height()),
-    );
-    let (w, h) = (right - left, bottom - top);
-    if w == 0 || h == 0 {
-        return;
-    }
+    let (w, h) = (amount.width, amount.height);
 
     let stride = target.width() as usize * 4;
     let row_of = |y: u32| {
@@ -114,36 +95,6 @@ pub(crate) fn apply(
         }
     }
     let edited = raster_tools::render(&below, &stack, 1.0);
-
-    let painted = props.mask.as_ref().map(|spec| {
-        // At the box's own shape, so that brush dabs stay round.
-        let (w, h) = (rect.w.clamp(1.0, MAX_SIDE), rect.h.clamp(1.0, MAX_SIDE));
-        let size = |v: f32| ((v * MASK_SCALE).round() as u32).max(1);
-        stretched(spec, w, h).render(&Image::new(size(w), size(h)), MASK_SCALE)
-    });
-    let back = view.invert();
-    let mut amount = Mask::new(w, h);
-    for y in 0..h {
-        for x in 0..w {
-            let covered = cover.data()[row_of(y).start + x as usize * 4 + 3];
-            let mut value = u32::from(covered);
-            if let (Some(painted), Some(back)) = (&painted, back)
-                && value > 0
-            {
-                let mut point =
-                    tiny_skia::Point::from_xy((left + x) as f32 + 0.5, (top + y) as f32 + 0.5);
-                back.map_point(&mut point);
-                let along =
-                    |at: f32, size: u32| ((at.clamp(0.0, 1.0) * size as f32) as u32).min(size - 1);
-                let through = painted.get(
-                    along((point.x - rect.x) / rect.w.max(1.0), painted.width),
-                    along((point.y - rect.y) / rect.h.max(1.0), painted.height),
-                );
-                value = (value * u32::from(through) + 127) / 255;
-            }
-            amount.set(x, y, value as u8);
-        }
-    }
 
     let mixed = raster_tools::blend::mix(
         &below,
@@ -169,6 +120,78 @@ pub(crate) fn apply(
             to[3] = from[3];
         }
     }
+}
+
+/// How much of each pixel an adjustment changes, 0 to 255, over the part of a
+/// picture its box lands on.
+pub(crate) struct Reach {
+    pub(crate) amount: Mask,
+    pub(crate) left: u32,
+    pub(crate) top: u32,
+}
+
+/// Where the box `shape` (the path of `rect`) and the painted mask let an
+/// adjustment through, on a picture of `width` by `height`.
+pub(crate) fn reach(
+    props: &Props,
+    rect: Rect,
+    shape: &Path,
+    view: Transform,
+    width: u32,
+    height: u32,
+) -> Option<Reach> {
+    let mut cover = Pixmap::new(width, height)?;
+    let mut white = Paint::default();
+    white.set_color_rgba8(255, 255, 255, 255);
+    cover.fill_path(shape, &white, FillRule::Winding, view, None);
+
+    // Where the box lands, kept inside the picture.
+    let bounds = shape.clone().transform(view)?.bounds();
+    let edge = |v: f32, max: u32| (v.max(0.0) as u32).min(max);
+    let (left, right) = (
+        edge(bounds.left().floor(), width),
+        edge(bounds.right().ceil(), width),
+    );
+    let (top, bottom) = (
+        edge(bounds.top().floor(), height),
+        edge(bounds.bottom().ceil(), height),
+    );
+    let (w, h) = (right - left, bottom - top);
+    if w == 0 || h == 0 {
+        return None;
+    }
+
+    let painted = props.mask.as_ref().map(|spec| {
+        // At the box's own shape, so that brush dabs stay round.
+        let (w, h) = (rect.w.clamp(1.0, MAX_SIDE), rect.h.clamp(1.0, MAX_SIDE));
+        let size = |v: f32| ((v * MASK_SCALE).round() as u32).max(1);
+        stretched(spec, w, h).render(&Image::new(size(w), size(h)), MASK_SCALE)
+    });
+    let back = view.invert();
+    let mut amount = Mask::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let covered = cover.data()[((top + y) * width + left + x) as usize * 4 + 3];
+            let mut value = u32::from(covered);
+            if let (Some(painted), Some(back)) = (&painted, back)
+                && value > 0
+            {
+                let mut point =
+                    tiny_skia::Point::from_xy((left + x) as f32 + 0.5, (top + y) as f32 + 0.5);
+                back.map_point(&mut point);
+                let along =
+                    |at: f32, size: u32| ((at.clamp(0.0, 1.0) * size as f32) as u32).min(size - 1);
+                let through = painted.get(
+                    along((point.x - rect.x) / rect.w.max(1.0), painted.width),
+                    along((point.y - rect.y) / rect.h.max(1.0), painted.height),
+                );
+                value = (value * u32::from(through) + 127) / 255;
+            }
+            amount.set(x, y, value as u8);
+        }
+    }
+
+    Some(Reach { amount, left, top })
 }
 
 #[cfg(test)]

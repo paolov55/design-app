@@ -42,7 +42,7 @@ fn u32_be(out: &mut Vec<u8>, v: u32) {
 }
 
 /// A string of a descriptor: its length, UTF-16 and a closing zero.
-fn unicode(out: &mut Vec<u8>, text: &str) {
+pub(crate) fn unicode(out: &mut Vec<u8>, text: &str) {
     let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
     u32_be(out, units.len() as u32);
     for unit in units {
@@ -56,16 +56,23 @@ fn id(out: &mut Vec<u8>, key: &str) {
     out.extend_from_slice(key.as_bytes());
 }
 
-enum Item<'a> {
+pub(crate) enum Item<'a> {
     Text(&'a str),
     Enum(&'a str, &'a str),
     Long(i32),
     Double(f64),
+    Bool(bool),
+    Object(&'a str, &'a [(&'a str, Item<'a>)]),
     Data(&'a [u8]),
 }
 
-fn descriptor(out: &mut Vec<u8>, class: &str, items: &[(&str, Item<'_>)]) {
+/// A descriptor with its version in front.
+pub(crate) fn descriptor(out: &mut Vec<u8>, class: &str, items: &[(&str, Item<'_>)]) {
     u32_be(out, 16); // descriptor version
+    object(out, class, items);
+}
+
+fn object(out: &mut Vec<u8>, class: &str, items: &[(&str, Item<'_>)]) {
     unicode(out, "");
     id(out, class);
     u32_be(out, items.len() as u32);
@@ -88,6 +95,14 @@ fn descriptor(out: &mut Vec<u8>, class: &str, items: &[(&str, Item<'_>)]) {
             Item::Double(v) => {
                 out.extend_from_slice(b"doub");
                 out.extend_from_slice(&v.to_be_bytes());
+            }
+            Item::Bool(v) => {
+                out.extend_from_slice(b"bool");
+                out.push(u8::from(*v));
+            }
+            Item::Object(class, items) => {
+                out.extend_from_slice(b"Objc");
+                object(out, class, items);
             }
             Item::Data(data) => {
                 out.extend_from_slice(b"tdta");
