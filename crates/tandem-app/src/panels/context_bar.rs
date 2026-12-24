@@ -97,7 +97,8 @@ pub fn context_bar(
                 Tool::Star => "Drag to draw a star. Shift keeps it even.",
                 Tool::Crop => "Drag over a picture to keep only that part.",
                 Tool::Area => "Drag on a picture to select part of it.",
-                Tool::Brush | Tool::Eraser => "Drag on a picture. [ and ] change the size.",
+                Tool::Brush => "Drag on a picture. [ and ] change the size.",
+                Tool::Eraser => "Drag on a picture or across shapes. [ and ] change the size.",
                 Tool::Clone | Tool::Heal => "Drag on a picture. [ and ] change the size.",
                 Tool::Knife => "Drag across a shape to cut it. Shift for a straight cut.",
                 Tool::ShapeBuilder => "Drag across shapes to merge them. Alt erases.",
@@ -188,12 +189,18 @@ fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
             ui.selectable_value(&mut editor.brush.heal, kind, label);
         }
     }
+    // On shapes the eraser cuts clean, so only its size counts.
+    let shapes = tool == Tool::Eraser && !editor.reshapable_selection().is_empty();
     let copies = editor.copies();
     let brush = &mut editor.brush;
     if tool == Tool::Brush {
         ui.color_edit_button_srgb(&mut brush.color);
     }
     number(ui, "Size", &mut brush.size, 1.0..=2000.0, 1.0, "");
+    if shapes {
+        ui.separator();
+        return;
+    }
     let mut hardness = brush.hardness * 100.0;
     if number(ui, "Hardness", &mut hardness, 0.0..=100.0, 1.0, "%") {
         brush.hardness = hardness / 100.0;

@@ -22,6 +22,7 @@ mod export_presets;
 mod export_scene;
 mod export_sizes;
 mod export_window;
+mod export_zip;
 
 pub(crate) use export_window::{ExportOptions, export_for_ai};
 mod files;
@@ -150,7 +151,7 @@ impl eframe::App for TandemApp {
         self.autosave.close(&self.editor, self.quitting);
     }
 
-    fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = root.ctx().clone();
         self.editor.validate();
 
@@ -160,7 +161,8 @@ impl eframe::App for TandemApp {
             self.leaving = Some(Leaving::Quit);
         }
         self.poll_import();
-        self.dropped_files(&ctx);
+        let drag_at = files::file_drag_position(&ctx, frame);
+        self.dropped_files(&ctx, drag_at);
         self.system_opened_files(&ctx);
         // Nothing can be edited while a file is being read or reported on.
         if self.importing.is_none() && self.import_notes.is_none() {
@@ -238,6 +240,11 @@ impl eframe::App for TandemApp {
             .frame(egui::Frame::new().fill(theme::CANVAS))
             .show(root, |ui| {
                 let canvas = self.canvas.show(ui, &mut self.editor);
+                if let Some(at) = drag_at
+                    && files::placeable_hovering(ui.ctx())
+                {
+                    self.canvas.mark_drop_target(ui, &self.editor.doc, at);
+                }
                 canvas.context_menu(|ui| {
                     panels::context_menu(ui, &self.editor, &mut actions);
                 });

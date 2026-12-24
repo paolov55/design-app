@@ -125,6 +125,14 @@ pub fn menu_bar(
                 });
             });
             ui.menu_button("Object", |ui| {
+                act(
+                    ui,
+                    "New paint layer",
+                    "Ctrl+Alt+Shift+N",
+                    true,
+                    Action::NewPaintLayer,
+                );
+                ui.separator();
                 act(ui, "Bring forward", "Ctrl+]", selected, Action::Forward);
                 act(ui, "Send backward", "Ctrl+[", selected, Action::Backward);
                 act(ui, "Bring to front", "]", selected, Action::Front);

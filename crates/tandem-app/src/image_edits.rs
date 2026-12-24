@@ -48,7 +48,7 @@ impl Default for BrushSettings {
             size: 60.0,
             hardness: 0.8,
             opacity: 1.0,
-            color: [255, 255, 255],
+            color: [0, 0, 0],
             heal: HealKind::Spot,
         }
     }

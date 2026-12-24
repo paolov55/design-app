@@ -43,6 +43,12 @@ impl TandemApp {
         for (modifiers, k, action) in [
             (command_shift, Key::S, Action::SaveAs),
             (command, Key::S, Action::Save),
+            // With Alt first, because matching ignores an extra Alt.
+            (
+                command_shift | Modifiers::ALT,
+                Key::N,
+                Action::NewPaintLayer,
+            ),
             (command_shift, Key::N, Action::NewFromTemplate),
             (command, Key::N, Action::New),
             (command, Key::O, Action::Open),
@@ -53,6 +59,22 @@ impl TandemApp {
         ] {
             if key(modifiers, k) {
                 actions.push(action);
+            }
+        }
+
+        // These also work while typing on the canvas, as in Photoshop.
+        if !typing || self.canvas.is_editing_text() {
+            // Text size, with the keys the design tools share.
+            for (k, step) in [(Key::Period, 2.0), (Key::Comma, -2.0)] {
+                if key(command_shift, k) {
+                    self.editor.step_font_size(step);
+                }
+            }
+            if key(command, Key::B) {
+                self.toggle_style(true);
+            }
+            if key(command, Key::I) {
+                self.toggle_style(false);
             }
         }
 
@@ -129,12 +151,6 @@ impl TandemApp {
                 }
             }
             self.clipboard_events(ctx, &mut actions);
-            // Text size, with the keys the design tools share.
-            for (k, step) in [(Key::Period, 2.0), (Key::Comma, -2.0)] {
-                if key(command_shift, k) {
-                    self.editor.step_font_size(step);
-                }
-            }
             // Photoshop's Free Transform: here the handles are always there.
             if key(command, Key::T) {
                 self.editor.tool = Tool::Move;
@@ -142,12 +158,6 @@ impl TandemApp {
                     let how = "Drag a handle to resize, or just outside a corner to rotate.";
                     self.editor.say(how);
                 }
-            }
-            if key(command, Key::B) {
-                self.toggle_style(true);
-            }
-            if key(command, Key::I) {
-                self.toggle_style(false);
             }
             self.single_keys(ctx);
             self.group_keys(ctx);

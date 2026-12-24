@@ -29,6 +29,11 @@ impl TandemApp {
             Action::PlaceImage => self.pick_and_place(ctx),
             Action::ReplaceImage => self.replace_image(),
             Action::Image(op) => self.editor.image_op(op),
+            Action::NewPaintLayer => {
+                if self.editor.add_paint_layer().is_some() {
+                    self.editor.tool = crate::editor::Tool::Brush;
+                }
+            }
             Action::Filter(filter) => self.editor.add_filter(filter),
             Action::NewAdjustmentLayer(filter) => self.editor.add_adjustment_layer(filter),
             Action::ExportAll => self.open_export(None),

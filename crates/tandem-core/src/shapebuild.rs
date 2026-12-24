@@ -1,11 +1,13 @@
-//! Shape Builder: merges or erases the areas of overlapping shapes that a drag
-//! passes over, like Illustrator's tool.
+//! Shape Builder, which merges or erases the areas of overlapping shapes that
+//! a drag passes over, and the eraser for shapes, both like Illustrator's.
 //!
 //! An area is told apart by the shapes that cover it, so the same drag also
 //! finds its areas in formats where the shapes are laid out differently.
 
 use vector_tools::boolean::{self, BooleanOp};
-use vector_tools::{Path, Point};
+use vector_tools::kurbo::Shape as _;
+use vector_tools::stroke::{Cap, Join, StrokeStyle, outline};
+use vector_tools::{Affine, Path, Point, Subpath};
 
 use crate::model::{Document, FormatId, LayerId, LayerKind, Scope};
 use crate::outline::split;
@@ -20,9 +22,23 @@ fn failed(error: impl std::fmt::Display) -> String {
     format!("Those shapes could not be worked out: {error}")
 }
 
+/// Contours thinner than this, in pixels, are leftovers of edges that should
+/// have met exactly.
+const SLIVER: f64 = 0.5;
+
+/// Drops the hairline slivers that cutting one curve along another can leave.
+fn solid(mut path: Path) -> Path {
+    path.subpaths.retain(|s| {
+        let bez = Path::new(vec![s.clone()]).to_bez();
+        // Twice the area over the length round it is the average width.
+        2.0 * bez.area().abs() > SLIVER * bez.perimeter(0.01)
+    });
+    path
+}
+
 /// What two areas have to do with each other, with nothing for an empty one.
 fn op(a: &Path, b: &Path, how: BooleanOp) -> Result<Path> {
-    boolean::boolean(a, b, how).map_err(failed)
+    boolean::boolean(a, b, how).map(solid).map_err(failed)
 }
 
 /// The shapes a drag works on, as one format shows them.
@@ -65,6 +81,15 @@ impl Shown {
     }
 }
 
+/// Areas that lie side by side, as one. Joining them all in one go leaves no
+/// seams or slivers, where adding them one at a time can.
+fn joined(areas: &[Path]) -> Result<Path> {
+    if areas.is_empty() {
+        return Ok(Path::default());
+    }
+    boolean::unite(areas).map(solid).map_err(failed)
+}
+
 /// The areas a drag touched in one format.
 struct Touched {
     /// The shapes covering each area, in the order they were reached.
@@ -76,11 +101,11 @@ struct Touched {
 fn touched(shown: &Shown, points: &[(f32, f32)]) -> Result<Touched> {
     let mut covers: Vec<Vec<usize>> = Vec::new();
     let mut areas: Vec<(Vec<usize>, Vec<Path>)> = Vec::new();
-    let mut area = Path::default();
+    let mut picked: Vec<Path> = Vec::new();
     for &(x, y) in points.iter().take(MAX_POINTS) {
         let p = Point::new(f64::from(x), f64::from(y));
         let cover = shown.cover(p);
-        if cover.is_empty() || area.contains(p) {
+        if cover.is_empty() || picked.iter().any(|a| a.contains(p)) {
             continue;
         }
         if !areas.iter().any(|(c, _)| *c == cover) {
@@ -90,16 +115,123 @@ fn touched(shown: &Shown, points: &[(f32, f32)]) -> Result<Touched> {
         let pieces = areas.iter().find(|(c, _)| *c == cover);
         // Only the piece under the pointer, when the same shapes meet twice.
         if let Some(piece) = pieces.and_then(|(_, all)| all.iter().find(|a| a.contains(p))) {
-            area = op(&area, piece, BooleanOp::Unite)?;
+            picked.push(piece.clone());
             if !covers.contains(&cover) {
                 covers.push(cover);
             }
         }
     }
+    let area = joined(&picked)?;
     Ok(Touched { covers, area })
 }
 
+/// The area a round eraser `width` wide covers on its way through `points`.
+fn swath(points: &[(f32, f32)], width: f32) -> Result<Path> {
+    let mut line: Vec<Point> = points
+        .iter()
+        .take(MAX_POINTS)
+        .map(|&(x, y)| Point::new(f64::from(x), f64::from(y)))
+        .collect();
+    let Some(&first) = line.first() else {
+        return Ok(Path::default());
+    };
+    // A click has no length to draw along.
+    if line.iter().all(|p| p.distance(first) < 0.1) {
+        line = vec![first, Point::new(first.x + 0.1, first.y)];
+    }
+    let style = StrokeStyle {
+        cap: Cap::Round,
+        join: Join::Round,
+        ..StrokeStyle::new(f64::from(width))
+    };
+    let line = Path::new(vec![Subpath::polyline(line, false)]);
+    outline(&line, &style).map_err(failed)
+}
+
+/// Moves and stretches what lies on a shape in one format onto the same shape
+/// in another.
+fn carried(from: &Path, to: &Path) -> Affine {
+    let (Some(a), Some(b)) = (from.bounds(), to.bounds()) else {
+        return Affine::IDENTITY;
+    };
+    let ratio = |new: f64, old: f64| if old > 1e-6 { new / old } else { 1.0 };
+    Affine::translate(b.center().to_vec2())
+        * Affine::scale_non_uniform(ratio(b.width(), a.width()), ratio(b.height(), a.height()))
+        * Affine::translate(-a.center().to_vec2())
+}
+
 impl Document {
+    /// The eraser on shapes: rubs a round stroke `width` pixels wide, through
+    /// `points` in the pixels of `format`, out of the filled shapes among
+    /// `ids`. With `scope` All, other formats lose the same part of each shape.
+    pub fn erase(
+        &mut self,
+        ids: &[LayerId],
+        format: FormatId,
+        scope: Scope,
+        points: &[(f32, f32)],
+        width: f32,
+    ) -> Result<()> {
+        if !(width > 0.0 && width <= 5000.0) {
+            return Err("The eraser's size is out of range.".into());
+        }
+        let swath = swath(points, width)?;
+        let formats: Vec<FormatId> = self
+            .formats
+            .iter()
+            .map(|f| f.id)
+            .filter(|&f| scope == Scope::All || f == format)
+            .collect();
+        // Work out every layer before changing anything.
+        let mut work = Vec::new();
+        for layer in &self.layers {
+            let id = layer.id;
+            let shape = !matches!(layer.kind, LayerKind::Text | LayerKind::Image);
+            if !ids.contains(&id) || !shape || layer.locked || !layer.props(format).visible {
+                continue;
+            }
+            // Lines have no area to rub out.
+            let Some(here) = self
+                .shown_outline(id, format)
+                .filter(|p| p.subpaths.iter().all(|s| s.closed))
+            else {
+                continue;
+            };
+            if op(&here, &swath, BooleanOp::Intersect)?.is_empty() {
+                continue;
+            }
+            let mut results = Vec::new();
+            for &f in &formats {
+                let Some(whole) = self.shown_outline(id, f) else {
+                    continue;
+                };
+                let rubbed = swath.transformed(carried(&here, &whole));
+                let left = op(&whole, &rubbed, BooleanOp::Subtract)?;
+                results.push((f, split(&left)));
+            }
+            work.push((id, results));
+        }
+        if work.is_empty() {
+            return Err("Drag across a filled shape to erase part of it.".into());
+        }
+        for (id, results) in work {
+            if scope == Scope::All && results.iter().all(|r| r.1.is_none()) {
+                self.layers.retain(|l| l.id != id);
+                continue;
+            }
+            self.convert_to_path(id)?;
+            let layer = self.layer_mut(id).ok_or("The layer disappeared")?;
+            // The shapes worked from already include the turn.
+            for (f, _) in &results {
+                if let Some(p) = layer.placements.get_mut(f) {
+                    p.rotation = 0.0;
+                }
+            }
+            self.apply_shapes(id, format, scope, results)?;
+        }
+        Ok(())
+    }
+
     /// The layers of `ids` that Shape Builder works on, bottom to top.
     fn buildable(&self, ids: &[LayerId]) -> Result<Vec<LayerId>> {
         let inputs: Vec<LayerId> = self
@@ -176,11 +308,9 @@ impl Document {
             let area = if f == format {
                 dragged.area.clone()
             } else {
-                let mut area = Path::default();
-                for cover in &dragged.covers {
-                    area = op(&area, &shown.area(cover)?, BooleanOp::Unite)?;
-                }
-                area
+                let areas: Result<Vec<Path>> =
+                    dragged.covers.iter().map(|c| shown.area(c)).collect();
+                joined(&areas?)?
             };
             for (i, &id) in inputs.iter().enumerate() {
                 let mut shape = self.shown_outline(id, f);
@@ -297,6 +427,33 @@ mod tests {
     }
 
     #[test]
+    fn areas_side_by_side_become_one_outline_with_nothing_left_over() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let ids: Vec<_> = [(170.0, 420.0), (410.0, 420.0), (290.0, 620.0)]
+            .into_iter()
+            .map(|(x, y)| {
+                let rect = Rect::new(x, y, 500.0, 500.0);
+                doc.add_layer(LayerKind::Ellipse, feed, rect, Props::default())
+            })
+            .collect();
+        // Across the two top circles, above the third.
+        let drag: Vec<(f32, f32)> = (0..40).map(|i| (230.0 + 16.0 * i as f32, 560.0)).collect();
+        let made = doc.shape_build(&ids, feed, &drag, false);
+        let made = made.unwrap().unwrap();
+        let path = doc.shown_outline(made, feed).unwrap();
+        assert_eq!(path.subpaths.len(), 1);
+        for layer in &doc.layers {
+            let path = doc.shown_outline(layer.id, feed).unwrap();
+            for part in path.subpaths {
+                let bounds = Path::new(vec![part]).bounds().unwrap();
+                // What is left of a circle sits under the third one.
+                assert!(layer.id == made || bounds.y0 > 600.0, "{bounds:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_click_on_the_overlap_makes_it_a_shape_of_its_own() {
         let (mut doc, feed, story, red, blue) = squares();
         let made = doc.shape_build(&[red, blue], feed, &[(420.0, 450.0)], false);
@@ -319,6 +476,37 @@ mod tests {
         assert!(!holds(&doc, blue, feed, 600.0, 450.0));
         assert!(holds(&doc, blue, feed, 420.0, 450.0));
         assert!(holds(&doc, red, feed, 420.0, 450.0));
+    }
+
+    #[test]
+    fn the_eraser_rubs_a_stroke_out_of_a_shape_in_every_format() {
+        let (mut doc, feed, story, red, _) = squares();
+        let down = [(260.0, 250.0), (260.0, 650.0)];
+        doc.erase(&[red], feed, Scope::All, &down, 40.0).unwrap();
+        assert!(!holds(&doc, red, feed, 260.0, 450.0));
+        assert!(holds(&doc, red, feed, 220.0, 450.0));
+        assert!(holds(&doc, red, feed, 300.0, 450.0));
+        // The same part of the square is gone in the other format.
+        let path = doc.shown_outline(red, story).unwrap();
+        let box_ = path.bounds().unwrap();
+        let at = |share: f64| Point::new(box_.x0 + box_.width() * share, box_.center().y);
+        assert!(!path.contains(at(0.2)));
+        assert!(path.contains(at(0.5)));
+    }
+
+    #[test]
+    fn erasing_in_one_format_leaves_the_others() {
+        let (mut doc, feed, story, red, blue) = squares();
+        let before = doc.shown_outline(red, story).unwrap().bounds();
+        // Wide enough to take the whole of the red square.
+        doc.erase(&[red], feed, Scope::Format, &[(350.0, 450.0)], 600.0)
+            .unwrap();
+        assert!(!doc.layer(red).unwrap().props(feed).visible);
+        assert!(doc.layer(red).unwrap().props(story).visible);
+        assert_eq!(doc.shown_outline(red, story).unwrap().bounds(), before);
+        doc.erase(&[blue], feed, Scope::All, &[(500.0, 450.0)], 900.0)
+            .unwrap();
+        assert!(doc.layer(blue).is_none());
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! SVG, written to keep what design tools put in the file: groups as layers,
 //! their names, live text and editable shapes.
 
+mod filter;
 pub(crate) mod geometry;
 mod image;
 mod paint;
@@ -676,6 +677,7 @@ impl<'a> Importer<'a> {
             path: &path,
         };
         self.unsupported_effects(&props, at);
+        layer.style = self.filter(&props, &ctx.transform, at);
         if let Some(value) = props.get("clip-path").filter(|v| **v != "none") {
             layer.clip = self.clip(value, node, &ctx, at);
         }
@@ -698,9 +700,20 @@ impl<'a> Importer<'a> {
                     && layer.blend_mode == BlendMode::Normal
                     && layer.clip.is_none()
                     && !layer.locked;
+                let mut children = children;
                 if plain && (children.len() <= 1 || matches!(tag, "use" | "a" | "switch")) {
-                    out.extend(children);
-                    return Ok(());
+                    // A shadow can move to the only thing inside.
+                    match (&layer.style, &mut children[..]) {
+                        (None, _) => {}
+                        (Some(_), [only]) if only.style.is_none() => {
+                            only.style = layer.style.take()
+                        }
+                        (Some(_), _) => {}
+                    }
+                    if layer.style.is_none() {
+                        out.extend(children);
+                        return Ok(());
+                    }
                 }
                 if children.is_empty() && !explicit_name {
                     return Ok(());
@@ -737,15 +750,47 @@ impl<'a> Importer<'a> {
         path
     }
 
-    fn unsupported_effects(&mut self, props: &style::Props<'_>, at: At<'_>) {
-        let set = |name: &str| props.get(name).is_some_and(|v| *v != "none");
-        if set("filter") {
+    /// The shadows of an element's filter, as layer effects.
+    fn filter(
+        &mut self,
+        props: &style::Props<'_>,
+        transform: &Transform,
+        at: At<'_>,
+    ) -> Option<LayerStyle> {
+        let value = props.get("filter").filter(|v| **v != "none")?;
+        let reading = match value
+            .strip_prefix("url(")
+            .and_then(|v| v.strip_suffix(')'))
+            .map(|v| v.trim().trim_matches(['"', '\'']))
+            .and_then(|v| v.strip_prefix('#'))
+        {
+            Some(id) => self
+                .ids
+                .get(id)
+                .filter(|n| n.tag_name().name() == "filter")
+                .map(|n| filter::element(*n, &self.sheet))
+                .unwrap_or_default(),
+            None => filter::css(value),
+        };
+        let style = reading.style(transform);
+        if style.is_none() {
             self.report.approximated(
                 "svg.filter",
                 Some(at),
-                "A filter effect (shadow, blur…) was not imported.",
+                "A filter effect (blur or other) was not imported.",
+            );
+        } else if !reading.complete {
+            self.report.approximated(
+                "svg.filter",
+                Some(at),
+                "Only the shadows of a filter effect were imported.",
             );
         }
+        style
+    }
+
+    fn unsupported_effects(&mut self, props: &style::Props<'_>, at: At<'_>) {
+        let set = |name: &str| props.get(name).is_some_and(|v| *v != "none");
         if set("mask") {
             self.report.approximated(
                 "svg.mask",
