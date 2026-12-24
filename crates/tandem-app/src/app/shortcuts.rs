@@ -132,6 +132,13 @@ const SECTIONS: &[Section] = &[
         ],
     ),
     (
+        "French keyboard",
+        &[
+            ("^ and $", "In place of [ and ]"),
+            ("Ctrl+<, Ctrl+Shift+<", "Smaller, larger text"),
+        ],
+    ),
+    (
         "File",
         &[
             ("Ctrl+N, Ctrl+Shift+N", "New, new from template"),
