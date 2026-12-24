@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use raster_tools::Step;
 use serde::{Deserialize, Serialize};
 
 use crate::asset::Asset;
@@ -128,6 +129,29 @@ pub enum Command {
     ScaleLengths {
         id: LayerId,
         factor: f32,
+    },
+    /// Adds a non-destructive edit to a picture layer and returns the edit's id.
+    /// `step` is an object with `op` ("adjust" or "filter"), `type` and the
+    /// settings of that type, such as
+    /// `{"op": "adjust", "type": "exposure", "exposure": 0.5}`,
+    /// `{"op": "adjust", "type": "hue_saturation", "saturation": -30}`,
+    /// `{"op": "adjust", "type": "black_and_white"}` or
+    /// `{"op": "filter", "type": "gaussian_blur", "radius": 8}`.
+    AddEdit {
+        id: LayerId,
+        #[cfg_attr(feature = "schema", schemars(with = "serde_json::Value"))]
+        step: Box<Step>,
+    },
+    /// Replaces the edit that has the id of `step`; same form as `add_edit`.
+    UpdateEdit {
+        id: LayerId,
+        #[cfg_attr(feature = "schema", schemars(with = "serde_json::Value"))]
+        step: Box<Step>,
+    },
+    /// Removes the edit with id `step` from a picture layer.
+    RemoveEdit {
+        id: LayerId,
+        step: u64,
     },
     Rename {
         id: LayerId,
@@ -288,6 +312,11 @@ impl Command {
                 .map(|_| ())
                 .ok_or(format!("There is no layer {id}."))
         };
+        let image = |doc: &Document, id: LayerId| match doc.layer(id) {
+            Some(l) if l.kind == LayerKind::Image => Ok(()),
+            Some(_) => Err("Only images can be edited this way.".to_string()),
+            None => Err(format!("There is no layer {id}.")),
+        };
         let need_format = |doc: &Document, id: FormatId| {
             doc.format(id)
                 .map(|_| ())
@@ -331,6 +360,7 @@ impl Command {
                     return Err("Only image layers hold a picture.".into());
                 }
                 let asset = doc.add_asset(Asset::clone(asset));
+                doc.reset_framing(*id, format, scope);
                 doc.set_prop(*id, format, scope, Value::Asset(Some(asset)));
                 Vec::new()
             }
@@ -440,6 +470,24 @@ impl Command {
                     return Err("The scale factor must be above zero.".into());
                 }
                 doc.scale_lengths(*id, format, scope, *factor);
+                Vec::new()
+            }
+            Command::AddEdit { id, step } => {
+                image(doc, *id)?;
+                doc.add_edit(*id, format, scope, (**step).clone())
+                    .into_iter()
+                    .collect()
+            }
+            Command::UpdateEdit { id, step } => {
+                image(doc, *id)?;
+                if !doc.update_edit(*id, format, scope, (**step).clone()) {
+                    return Err(format!("There is no edit {}.", step.id));
+                }
+                Vec::new()
+            }
+            Command::RemoveEdit { id, step } => {
+                image(doc, *id)?;
+                doc.remove_edit(*id, format, scope, *step);
                 Vec::new()
             }
             Command::Rename { id, name } => {
@@ -666,6 +714,20 @@ mod tests {
     }
 
     #[test]
+    fn the_edit_examples_given_to_ai_clients_work() {
+        for step in [
+            r#"{"op": "adjust", "type": "exposure", "exposure": 0.5}"#,
+            r#"{"op": "adjust", "type": "hue_saturation", "saturation": -30}"#,
+            r#"{"op": "adjust", "type": "black_and_white"}"#,
+            r#"{"op": "filter", "type": "gaussian_blur", "radius": 8}"#,
+        ] {
+            let command = format!(r#"{{"command": "add_edit", "id": 1, "step": {step}}}"#);
+            let parsed: Result<Command, _> = serde_json::from_str(&command);
+            assert!(parsed.is_ok(), "{step}: {parsed:?}");
+        }
+    }
+
+    #[test]
     fn pictures_are_added_and_swapped_by_commands() {
         let mut doc = Document::new_social();
         let target = Target {
@@ -690,6 +752,15 @@ mod tests {
             doc.asset(asset).unwrap().name.clone()
         };
         assert_eq!(shown(&doc), "a.png");
+        let story = Target {
+            format: doc.formats[1].id,
+            scope: Scope::Format,
+        };
+        let set = |doc: &mut Document, at: Target, value: Value| {
+            Command::Set { id, value }.apply(doc, at).unwrap();
+        };
+        set(&mut doc, target, Value::Focus([0.1, 0.2]));
+        set(&mut doc, story, Value::Focus([0.9, 0.9]));
         Command::ReplaceImage {
             id,
             asset: pixel("b.png"),
@@ -697,6 +768,10 @@ mod tests {
         .apply(&mut doc, target)
         .unwrap();
         assert_eq!(shown(&doc), "b.png");
+        // The position was chosen for the old picture, in every format.
+        let layer = doc.layer(id).unwrap();
+        assert_eq!(layer.props(target.format).focus, [0.5, 0.5]);
+        assert_eq!(layer.props(story.format).focus, [0.5, 0.5]);
     }
 
     #[test]

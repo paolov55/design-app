@@ -1,5 +1,6 @@
 //! Layer properties that are shared by every format unless a format overrides them.
 
+use raster_tools::{EditStack, Framing};
 use serde::{Deserialize, Serialize};
 use vector_tools::Path;
 pub use vector_tools::paint::{Color, Gradient, GradientKind, Stop};
@@ -109,12 +110,12 @@ pub struct OnPath {
 
 /// Declares the shared properties once and derives the matching override set.
 macro_rules! properties {
-    ($( $variant:ident => $field:ident : $ty:ty ),+ $(,)?) => {
+    ($( $(#[$schema:meta])* $variant:ident => $field:ident : $ty:ty ),+ $(,)?) => {
         #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
         #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         #[serde(default)]
         pub struct Props {
-            $( pub $field: $ty, )+
+            $( $(#[$schema])* pub $field: $ty, )+
         }
 
         #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -141,7 +142,7 @@ macro_rules! properties {
         #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         #[serde(rename_all = "snake_case")]
         pub enum Value {
-            $( $variant($ty), )+
+            $( $variant($(#[$schema])* $ty), )+
         }
 
         impl Value {
@@ -204,6 +205,14 @@ properties! {
     Align => align: TextAlign,
     LineHeight => line_height: f32,
     Outline => outline: Option<Path>,
+    // Image layers only. The picture itself is never changed: these say how it is
+    // edited, which part shows and where it sits in a box of another shape.
+    // The photo crate has no schema of its own; AI clients see plain JSON.
+    #[cfg_attr(feature = "schema", schemars(with = "serde_json::Value"))]
+    Edits => edits: EditStack,
+    #[cfg_attr(feature = "schema", schemars(with = "serde_json::Value"))]
+    Framing => framing: Framing,
+    Focus => focus: [f32; 2],
     Line => line: LineStyle,
     FillStyle => fill_style: FillStyle,
     OnPath => on_path: OnPath,
@@ -240,6 +249,9 @@ impl Default for Props {
             align: TextAlign::Left,
             line_height: 1.2,
             outline: None,
+            edits: EditStack::default(),
+            framing: Framing::default(),
+            focus: [0.5, 0.5],
             line: LineStyle::default(),
             fill_style: FillStyle::Solid,
             on_path: OnPath::default(),

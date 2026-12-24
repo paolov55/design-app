@@ -224,6 +224,7 @@ impl TandemApp {
         }
         for (k, tool) in [
             (Key::V, Tool::Move),
+            (Key::C, Tool::Crop),
             (Key::A, Tool::Node),
             (Key::L, Tool::Line),
             (Key::K, Tool::Knife),

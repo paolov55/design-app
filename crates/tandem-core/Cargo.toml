@@ -13,6 +13,7 @@ cosmic-text.workspace = true
 image.workspace = true
 layout-adapt = { path = "../layout-adapt", default-features = false }
 vector-tools = { path = "../vector-tools" }
+raster-tools = { path = "../raster-tools" }
 
 [features]
 # JSON schema of the commands, so AI clients can use any of them.

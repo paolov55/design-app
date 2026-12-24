@@ -6,6 +6,7 @@ mod app;
 mod canvas;
 mod editor;
 mod icons;
+mod image_edits;
 mod panels;
 mod sample;
 mod selection;

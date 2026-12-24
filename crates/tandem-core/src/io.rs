@@ -10,7 +10,8 @@ use crate::render::render_format;
 use crate::text::TextEngine;
 
 pub const EXTENSION: &str = "tandem";
-const VERSION: u32 = 1;
+// 2 added image edits, which older builds would silently drop.
+const VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 struct File<D> {
