@@ -330,6 +330,10 @@ impl eframe::App for TandemApp {
                 canvas.context_menu(|ui| {
                     panels::context_menu(ui, &self.editor, &mut actions);
                 });
+                let busy = self.canvas.is_dragging() || self.canvas.is_editing_text();
+                if self.editor.doc.layers.is_empty() && !busy {
+                    start_buttons(ui.ctx(), canvas.rect, &mut actions);
+                }
             });
 
         for action in actions {
@@ -372,4 +376,29 @@ impl eframe::App for TandemApp {
             self.title = title;
         }
     }
+}
+
+/// Ways to begin, offered under an empty design. They sit on their own
+/// layer so that a press on them never starts a drag on the canvas.
+fn start_buttons(ctx: &egui::Context, canvas: egui::Rect, actions: &mut Vec<panels::Action>) {
+    egui::Area::new(egui::Id::unique("start-buttons"))
+        .order(egui::Order::Background)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .fixed_pos(egui::pos2(canvas.center().x, canvas.bottom() - 54.0))
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                for (label, action) in [
+                    ("Start from a template…", panels::Action::NewFromTemplate),
+                    ("Open a file…", panels::Action::Open),
+                ] {
+                    let button = egui::Button::new(label)
+                        .fill(theme::PANEL)
+                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                        .min_size(egui::vec2(170.0, 26.0));
+                    if ui.add(button).clicked() {
+                        actions.push(action);
+                    }
+                }
+            });
+        });
 }
