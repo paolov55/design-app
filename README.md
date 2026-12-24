@@ -37,6 +37,10 @@ is the same in every format.
 Unsaved work is copied aside every few seconds. If the app stops without closing,
 it offers that copy at the next start. Your own file is only written when you save.
 
+To start from designs made elsewhere, open a Photoshop, Illustrator, PDF or SVG file.
+Pick or drop several at once, such as a feed and a story version of one card, and they become
+one design with a format for each, sharing the layers they have in common.
+
 ## Pictures
 
 Select an image to crop it (**C**), rotate, flip, straighten and adjust its colours, from the

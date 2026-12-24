@@ -49,6 +49,8 @@ pub(super) enum Leaving {
     New,
     Open,
     OpenPath(PathBuf),
+    /// Files to open as the formats of one design.
+    OpenTogether(Vec<PathBuf>),
     Sample,
     /// The template picked on the template screen.
     Template,
@@ -89,7 +91,11 @@ pub struct TandemApp {
 }
 
 impl TandemApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>, show_sample: bool) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        mut open: Vec<PathBuf>,
+        show_sample: bool,
+    ) -> Self {
         theme::apply(&cc.egui_ctx);
         let doc = if show_sample {
             sample::document()
@@ -99,7 +105,10 @@ impl TandemApp {
         let mut editor = Editor::new(doc, TextEngine::new());
         // A file from other software is read once the window exists.
         let mut foreign = None;
-        if let Some(path) = open {
+        let mut together = Vec::new();
+        if open.len() > 1 && open.iter().all(|p| import::can_import(p)) {
+            together = open;
+        } else if let Some(path) = open.pop() {
             if import::can_import(&path) {
                 foreign = Some(path);
             } else if let Err(error) = editor.open(&path) {
@@ -135,6 +144,8 @@ impl TandemApp {
         };
         if let Some(path) = foreign {
             app.import_design(&cc.egui_ctx, path);
+        } else if !together.is_empty() {
+            app.import_together(&cc.egui_ctx, together);
         }
         app
     }
