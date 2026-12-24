@@ -57,8 +57,9 @@ struct MaskInfo {
     /// Density and feather of the painted mask.
     density: Option<u8>,
     feather: f64,
-    /// The vector mask has a density or feather of its own.
-    soft_vector: bool,
+    /// Density and feather of the vector mask.
+    vector_density: Option<u8>,
+    vector_feather: f64,
 }
 
 struct Record<'a> {
@@ -333,15 +334,12 @@ fn read_mask(mut r: Reader<'_>, has_real: bool) -> Option<MaskInfo> {
         if which & 2 != 0 {
             mask.feather = soften::radius(r.f64().ok()?);
         }
-        let mut density = 255;
         if which & 4 != 0 {
-            density = r.u8().ok()?;
+            mask.vector_density = Some(r.u8().ok()?);
         }
-        let mut feather = 0.0;
         if which & 8 != 0 {
-            feather = r.f64().ok()?;
+            mask.vector_feather = soften::radius(r.f64().ok()?);
         }
-        mask.soft_vector = density != 255 || feather > 0.0;
     }
     Some(mask)
 }
@@ -807,29 +805,51 @@ impl Decoder<'_> {
         }))
     }
 
-    /// The hand-painted mask of a layer.
+    /// The mask of a layer. `vector` is the outline of its vector mask, if it
+    /// has one. The flag returned says the mask already holds that outline,
+    /// which then must not cut the layer as well: the only way to give it the
+    /// outline's feather or density. `soften_outline` allows that.
     fn mask(
         &mut self,
         record: &Record<'_>,
-        has_vector_mask: bool,
+        vector: Option<&vector::VectorPath>,
+        soften_outline: bool,
         at: At<'_>,
-    ) -> Result<Option<Mask>> {
+    ) -> Result<(Option<Mask>, bool)> {
         let Some(info) = &record.mask else {
-            return Ok(None);
+            return Ok((None, false));
         };
-        if info.soft_vector {
+        let has = |channel| record.data.iter().any(|(id, _)| *id == channel);
+        let painted = info.real.filter(|_| has(-3));
+        let outline = vector.is_some_and(|v| !v.disabled);
+        let soft =
+            outline && (info.vector_density.is_some_and(|d| d < 255) || info.vector_feather > 0.0);
+        // A painted mask that hides nothing leaves the outline on its own.
+        let hides = painted.is_some_and(|(t, l, b, r, value, flags)| {
+            flags & 2 == 0 && (value != 255 || (b > t && r > l))
+        });
+        // Bit 3: channel -2 renders the vector mask, with the painted one if
+        // there is one, before any density or feather. Two feathers cannot act
+        // on the two together, so the painted one keeps its own then.
+        let holds_outline = soft
+            && soften_outline
+            && info.flags & 8 != 0
+            && has(-2)
+            && !(hides && info.feather > 0.0);
+        if soft && !holds_outline {
             self.report.approximated(
                 "psd.mask-settings",
                 Some(at),
                 "The density and feather of a vector mask were not applied.",
             );
         }
-        // With a vector mask, channel -2 is the two masks combined and -3 the
-        // painted one alone. The vector part is imported as an outline.
-        let (channel, (top, left, bottom, right, default_value, flags)) = match info.real {
-            Some(real) if record.data.iter().any(|(id, _)| *id == -3) => (-3, real),
-            // Bit 3: channel -2 only renders the vector mask.
-            _ if has_vector_mask && info.flags & 8 != 0 => return Ok(None),
+        // Otherwise, with a vector mask, channel -2 is the two masks combined
+        // and -3 the painted one alone, and the vector part is an outline.
+        let (channel, (top, left, bottom, right, default_value, flags)) = match painted {
+            Some(real) if !holds_outline => (-3, real),
+            _ if vector.is_some() && info.flags & 8 != 0 && !holds_outline => {
+                return Ok((None, false));
+            }
             _ => (
                 -2,
                 (
@@ -842,8 +862,25 @@ impl Decoder<'_> {
                 ),
             ),
         };
+        let mut density = info.density;
+        let mut feather = info.feather;
+        if holds_outline && hides {
+            self.report.approximated(
+                "psd.mask-combined",
+                Some(at),
+                "A painted and a vector mask were combined, which may look a little different.",
+            );
+            density = match (density, info.vector_density) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            feather = info.vector_feather;
+        } else if holds_outline {
+            density = info.vector_density;
+            feather = info.vector_feather;
+        }
         let Some(&(_, data)) = record.data.iter().find(|(id, _)| *id == channel) else {
-            return Ok(None);
+            return Ok((None, false));
         };
         // Bit 0: the position is relative to the layer.
         let (top, left, bottom, right) = if flags & 1 != 0 {
@@ -859,7 +896,7 @@ impl Decoder<'_> {
         let (width, height) = self.area(top, left, bottom, right, at)?;
         // An unreadable mask is left off rather than hiding the whole layer.
         if width == 0 && right > left && bottom > top {
-            return Ok(None);
+            return Ok((None, false));
         }
         let values = if width == 0 {
             Vec::new()
@@ -869,7 +906,7 @@ impl Decoder<'_> {
                 Err(_) => {
                     self.report
                         .dropped("psd.mask", Some(at), "The layer mask is damaged.");
-                    return Ok(None);
+                    return Ok((None, false));
                 }
             }
         };
@@ -882,18 +919,18 @@ impl Decoder<'_> {
             default_value,
             enabled: flags & 2 == 0,
         };
-        let pad = soften::reach(info.feather);
+        let pad = soften::reach(feather);
         if pad > 0 && width > 0 {
             let side = |v: u32| i32::try_from(v + 2 * pad).unwrap_or(i32::MAX);
             if self.area(0, 0, side(height), side(width), at)? != (0, 0) {
                 let canvas = (self.header.width, self.header.height);
-                soften::feather(&mut mask, info.feather, canvas);
+                soften::feather(&mut mask, feather, canvas);
             }
         }
-        if let Some(density) = info.density {
+        if let Some(density) = density {
             soften::thin(&mut mask, density);
         }
-        Ok(Some(mask))
+        Ok((Some(mask), holds_outline))
     }
 
     fn vector_path(&mut self, record: &Record<'_>, at: At<'_>) -> Option<vector::VectorPath> {
@@ -1075,14 +1112,17 @@ impl Decoder<'_> {
         let mut layer = self.common(record, id, path, blend);
         let at = At { id, path };
         let vector = self.vector_path(record, at);
-        layer.mask = self.mask(record, vector.is_some(), at)?;
-        layer.clip = vector.filter(|v| !v.disabled).map(|v| Clip {
-            shapes: vec![ClipShape {
-                geometry: Geometry::Path(v.segments),
-                transform: Transform::IDENTITY,
-                fill_rule: v.fill_rule,
-            }],
-        });
+        let (mask, holds_outline) = self.mask(record, vector.as_ref(), true, at)?;
+        layer.mask = mask;
+        layer.clip = vector
+            .filter(|v| !v.disabled && !holds_outline)
+            .map(|v| Clip {
+                shapes: vec![ClipShape {
+                    geometry: Geometry::Path(v.segments),
+                    transform: Transform::IDENTITY,
+                    fill_rule: v.fill_rule,
+                }],
+            });
         let artboard = artboard(record, self.cmyk.as_ref());
         layer.bounds = match &artboard {
             Some(a) => Some(a.rect),
@@ -1112,7 +1152,7 @@ impl Decoder<'_> {
                     );
                 }
                 let mut layer = self.common(record, id, path, record.blend);
-                layer.mask = self.mask(record, false, at)?;
+                layer.mask = self.mask(record, None, false, at)?.0;
                 layer.kind = LayerKind::Adjustment(adjustment);
                 return Ok(Some(layer));
             }
@@ -1125,7 +1165,17 @@ impl Decoder<'_> {
         }
         let mut layer = self.common(record, id, path, record.blend);
         let vector = self.vector_path(record, at);
-        layer.mask = self.mask(record, vector.is_some(), at)?;
+        let is_text = record.block(b"TySh").is_some();
+        let fill_block = record.any(&[b"SoCo", b"GdFl", b"PtFl"]);
+        let is_shape = !is_text && (fill_block.is_some() || record.block(b"vscg").is_some());
+        let stroked = record
+            .block(b"vstk")
+            .and_then(block_descriptor)
+            .is_some_and(|d| d.bool("strokeEnabled") == Some(true));
+        // A soft outline with a line along it cannot be told apart from it.
+        let (mask, holds_outline) =
+            self.mask(record, vector.as_ref(), !(is_shape && stroked), at)?;
+        layer.mask = mask;
         let pixels = self.layer_pixels(record, at)?;
         let pixel_rect = pixels.as_ref().map(|p| {
             Rect::new(
@@ -1135,11 +1185,8 @@ impl Decoder<'_> {
                 f64::from(p.image.height),
             )
         });
-        let vector = vector.filter(|v| !v.disabled);
-
-        let is_text = record.block(b"TySh").is_some();
-        let fill_block = record.any(&[b"SoCo", b"GdFl", b"PtFl"]);
-        let is_shape = !is_text && (fill_block.is_some() || record.block(b"vscg").is_some());
+        let shape_outline = vector.filter(|v| !v.disabled);
+        let vector = shape_outline.clone().filter(|_| !holds_outline);
 
         if is_text {
             if let Some(data) = record.block(b"TySh")
@@ -1162,11 +1209,7 @@ impl Decoder<'_> {
 
         // Subtracted and intersected outlines cannot be expressed as one path,
         // so the pixels Photoshop rendered are kept instead when there are any.
-        let stroked = record
-            .block(b"vstk")
-            .and_then(block_descriptor)
-            .is_some_and(|d| d.bool("strokeEnabled") == Some(true));
-        let combined = vector
+        let combined = shape_outline
             .as_ref()
             .is_some_and(|v| v.boolean_operations || (v.unions && stroked))
             && pixels.is_some();
@@ -1177,7 +1220,21 @@ impl Decoder<'_> {
                 "A shape made of combined outlines was imported as pixels.",
             );
         } else if is_shape {
-            if let Some(shape) = self.shape(record, vector.as_ref(), at) {
+            if let Some(mut shape) = self.shape(record, shape_outline.as_ref(), at) {
+                // A soft outline spreads past itself: the fill covers the whole
+                // mask, which gives it its shape.
+                if holds_outline && let Some(m) = &layer.mask {
+                    shape.geometry = Geometry::Rect {
+                        rect: Rect::new(
+                            f64::from(m.x),
+                            f64::from(m.y),
+                            f64::from(m.width),
+                            f64::from(m.height),
+                        ),
+                        rx: 0.0,
+                        ry: 0.0,
+                    };
+                }
                 layer.bounds = shape.geometry.bounds();
                 layer.preview = pixels;
                 layer.kind = LayerKind::Shape(shape);
