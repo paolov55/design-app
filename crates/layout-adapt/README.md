@@ -51,6 +51,7 @@ overrides.record(&presets::instagram_story(), element, story.placement(&element.
 | Sticker straddling a panel edge | Keeps straddling it, at a readable size, sliding along if it would cover text |
 | Strip across the canvas with a label on it | Stays edge to edge, label and all |
 | Words alone, a headline and plenty after it, on a landscape canvas | Headline in the left column, the rest in the right |
+| Two columns on a landscape canvas, moving to a taller one | The second column goes under the first |
 | Pictures tiled with thin gutters (a collage) | Stay one grid; its frame may be cropped to fit |
 | Accent bar beside a text | The text rewraps and the bar follows its height |
 | Small picture or badge with words beside it (speaker and name, number and list item) | Moves and scales as one, never stacked or pulled apart |

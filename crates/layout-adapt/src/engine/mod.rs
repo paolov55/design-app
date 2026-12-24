@@ -912,7 +912,13 @@ fn pinned(
         .reduce(|a, b| a.union(&b))
         .unwrap_or_default();
     let source = &ctx.design.format;
-    let k = ctx.base.min(tgt.w / b.w).min(tgt.h / b.h);
+    let mut k = ctx.base.min(tgt.w / b.w).min(tgt.h / b.h);
+    // Fine print does not shrink past what can be read.
+    if let [i] = cluster
+        && let ElementKind::Text(t) = &ctx.el(*i).kind
+    {
+        k = k.max(flow::min_font(ctx, t) / t.font_size);
+    }
     let (w, h) = (b.w * k, b.h * k);
     // Text ranged to one side keeps that margin, even in a box wide enough to
     // look centered.
