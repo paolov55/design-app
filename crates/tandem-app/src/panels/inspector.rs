@@ -347,7 +347,9 @@ pub fn inspector(
         .show(ui, |ui| {
             if editor.selection.is_empty() {
                 format_inspector(ui, editor, canvas);
+                recolour_section(ui, editor, state);
             } else {
+                state.recolour = None;
                 layer_inspector(ui, editor, icons, state, actions);
             }
         });
@@ -408,6 +410,56 @@ fn format_inspector(ui: &mut egui::Ui, editor: &mut Editor, canvas: &mut Canvas)
     ui.label(RichText::new(note).small().color(theme::DIM));
 }
 
+/// Every colour of the design; changing one changes it wherever it is used.
+fn recolour_section(ui: &mut egui::Ui, editor: &mut Editor, state: &mut PanelState) {
+    if !egui::Popup::is_any_open(ui.ctx()) {
+        state.recolour = None;
+    }
+    let shown = match &state.recolour {
+        Some(r) => r.shown.clone(),
+        None => editor.design_colors(),
+    };
+    ui.separator();
+    heading(ui, "Recolour");
+    let note = "Change a colour here to change it everywhere it is used.";
+    ui.label(RichText::new(note).small().color(theme::DIM));
+    let mut picked = None;
+    ui.horizontal_wrapped(|ui| {
+        for (index, &[r, g, b, _]) in shown.iter().enumerate() {
+            let mut rgb = [r, g, b];
+            ui.push_id(("recolour", index), |ui| {
+                if ui.color_edit_button_srgb(&mut rgb).changed() {
+                    picked = Some((index, [rgb[0], rgb[1], rgb[2], 255]));
+                }
+            });
+        }
+    });
+    if !ui.input(|i| i.pointer.any_down())
+        && let Some(r) = &mut state.recolour
+    {
+        r.drag = None;
+    }
+    if let Some((index, to)) = picked {
+        // Every step of a drag starts over from where the drag began, so
+        // passing over another colour does not merge the two.
+        let drag = state
+            .recolour
+            .take()
+            .filter(|r| r.index == index)
+            .and_then(|r| r.drag);
+        let (from, base) = drag.unwrap_or_else(|| (shown[index], Box::new(editor.doc.clone())));
+        editor.replace((*base).clone());
+        editor.run(Command::ReplaceColor { from, to });
+        let mut shown = shown;
+        shown[index] = to;
+        state.recolour = Some(Recolour {
+            shown,
+            index,
+            drag: Some((from, base)),
+        });
+    }
+}
+
 fn prop_name(prop: Prop) -> &'static str {
     match prop {
         Prop::Visible => "Visibility",
@@ -431,6 +483,7 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::Line => "Line style",
         Prop::FillStyle => "Gradient",
         Prop::LineHeight => "Line height",
+        Prop::Tracking => "Letter spacing",
     }
 }
 
@@ -659,8 +712,21 @@ fn layer_inspector(
         dot(ui, &label, over(Prop::BlendMode));
         egui::ComboBox::from_id_salt("blend")
             .selected_text(blend.label())
+            // Room for most of the list: there are 27 of them.
+            .height(520.0)
             .show_ui(ui, |ui| {
-                for mode in Blend::ALL {
+                for &mode in Blend::ALL {
+                    // Lines where Photoshop's menu has them.
+                    if matches!(
+                        mode,
+                        Blend::Darken
+                            | Blend::Lighten
+                            | Blend::Overlay
+                            | Blend::Difference
+                            | Blend::Hue
+                    ) {
+                        ui.separator();
+                    }
                     ui.selectable_value(&mut blend, mode, mode.label());
                 }
             });
@@ -875,6 +941,16 @@ fn text_section(
     }
     if set_leading {
         editor.set_selected(Value::LineHeight(leading));
+    }
+    let mut tracking = props.tracking;
+    let mut set_tracking = false;
+    pair(ui, |a, _| {
+        let range = -200.0..=1000.0;
+        let overridden = over(Prop::Tracking);
+        set_tracking = field(a, "Spacing", &mut tracking, range, overridden, "");
+    });
+    if set_tracking {
+        editor.set_selected(Value::Tracking(tracking));
     }
     ui.horizontal(|ui| {
         let bold = icons.button(ui, Icon::Bold, 28.0, props.bold, "Bold (Ctrl+B)");

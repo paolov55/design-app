@@ -5,7 +5,7 @@ use design_import as di;
 use tandem_core::vector_tools::kurbo::{Affine, BezPath, PathEl, Point, Shape as _, Vec2};
 use tandem_core::vector_tools::paint::{Color, Gradient, GradientKind, Spread, Stop};
 use tandem_core::vector_tools::{FillRule, Path};
-use tandem_core::{Cap, FillStyle, Join, LayerKind, LineStyle, Props, Rect, outline};
+use tandem_core::{Cap, FillStyle, Join, LayerKind, LineStyle, Props, Rect, StrokeAlign, outline};
 
 /// Outlines with more points than this are too heavy to edit.
 const MAX_ANCHORS: usize = 20_000;
@@ -274,6 +274,11 @@ fn line(props: &mut Props, stroke: &di::Stroke, frame: &Frame) -> Option<()> {
         },
         dash: (dash * frame.scale) as f32,
         gap: (gap * frame.scale) as f32,
+        align: match stroke.align {
+            di::StrokeAlign::Center => StrokeAlign::Center,
+            di::StrokeAlign::Inside => StrokeAlign::Inside,
+            di::StrokeAlign::Outside => StrokeAlign::Outside,
+        },
         ..LineStyle::default()
     };
     Some(())

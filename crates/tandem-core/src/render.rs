@@ -12,6 +12,7 @@ use crate::model::{Document, FormatId, Layer, LayerKind, Placement};
 use crate::photo;
 use crate::props::{Blend, Cap, FillStyle, Gradient, GradientKind, Join, LineStyle, Props, Rgba};
 use crate::text::TextEngine;
+use raster_tools::blend::blend_at;
 use vector_tools::stroke::{Arrowhead, StrokeStyle, render_outline};
 
 /// The box a layer occupies in a format. Text boxes grow with their content.
@@ -39,17 +40,27 @@ fn solid(c: Rgba, opacity: f32) -> Paint<'static> {
     paint
 }
 
-fn blend_mode(blend: Blend) -> BlendMode {
-    match blend {
+/// The mode tiny-skia draws with, for those it has.
+fn blend_mode(blend: Blend) -> Option<BlendMode> {
+    Some(match blend {
         Blend::Normal => BlendMode::SourceOver,
-        Blend::Multiply => BlendMode::Multiply,
-        Blend::Screen => BlendMode::Screen,
-        Blend::Overlay => BlendMode::Overlay,
         Blend::Darken => BlendMode::Darken,
+        Blend::Multiply => BlendMode::Multiply,
+        Blend::ColorBurn => BlendMode::ColorBurn,
         Blend::Lighten => BlendMode::Lighten,
+        Blend::Screen => BlendMode::Screen,
+        Blend::ColorDodge => BlendMode::ColorDodge,
+        Blend::Overlay => BlendMode::Overlay,
         Blend::SoftLight => BlendMode::SoftLight,
+        Blend::HardLight => BlendMode::HardLight,
         Blend::Difference => BlendMode::Difference,
-    }
+        Blend::Exclusion => BlendMode::Exclusion,
+        Blend::Hue => BlendMode::Hue,
+        Blend::Saturation => BlendMode::Saturation,
+        Blend::Color => BlendMode::Color,
+        Blend::Luminosity => BlendMode::Luminosity,
+        _ => return None,
+    })
 }
 
 fn rounded_rect(r: Rect, radius: f32) -> Option<Path> {
@@ -258,7 +269,7 @@ pub fn render(
             continue;
         };
         let upright = turned(view, text, base, format, placement);
-        draw_layer(
+        paint_layer(
             doc,
             base.kind,
             &props,
@@ -301,7 +312,7 @@ pub fn render(
         inside.data_mut().copy_from_slice(target.data_mut());
         for (layer, props, p) in run {
             let upright = turned(view, text, layer, format, p);
-            draw_layer(
+            paint_layer(
                 doc,
                 layer.kind,
                 &props,
@@ -313,6 +324,69 @@ pub fn render(
             );
         }
         through_mask(target.data_mut(), inside.data(), mask.data());
+    }
+}
+
+/// `draw_layer`, and the blend modes that tiny-skia does not have.
+#[allow(clippy::too_many_arguments)]
+fn paint_layer(
+    doc: &Document,
+    kind: LayerKind,
+    props: &Props,
+    rect: Rect,
+    scale: f32,
+    text: &mut TextEngine,
+    target: &mut PixmapMut<'_>,
+    view: Transform,
+) {
+    let own = blend_mode(props.blend)
+        .is_none()
+        .then(|| Pixmap::new(target.width(), target.height()))
+        .flatten();
+    let Some(mut alone) = own else {
+        draw_layer(doc, kind, props, rect, scale, text, target, view);
+        return;
+    };
+    draw_layer(
+        doc,
+        kind,
+        props,
+        rect,
+        scale,
+        text,
+        &mut alone.as_mut(),
+        view,
+    );
+    blend_over(target.data_mut(), &alone, props.blend);
+}
+
+/// Puts `layer` over `target`, both premultiplied and of one size, mixing as `blend` says.
+fn blend_over(target: &mut [u8], layer: &Pixmap, blend: Blend) {
+    let straight = |p: &[u8]| {
+        let a = u32::from(p[3]);
+        let c = |v: u8| {
+            (u32::from(v) * 255 + a / 2)
+                .checked_div(a)
+                .unwrap_or(0)
+                .min(255) as u8
+        };
+        [c(p[0]), c(p[1]), c(p[2]), p[3]]
+    };
+    let width = layer.width() as usize;
+    let mode = blend.raster();
+    let pixels = target.chunks_exact_mut(4).zip(layer.data().chunks_exact(4));
+    for (i, (under, over)) in pixels.enumerate() {
+        if over[3] == 0 {
+            continue;
+        }
+        let (x, y) = ((i % width) as u32, (i / width) as u32);
+        let mut mixed = straight(under);
+        blend_at(&mut mixed, straight(over), mode, 1.0, x, y);
+        let a = u32::from(mixed[3]);
+        for (to, from) in under.iter_mut().zip(mixed) {
+            *to = ((u32::from(from) * a + 127) / 255) as u8;
+        }
+        under[3] = mixed[3];
     }
 }
 
@@ -374,7 +448,8 @@ fn draw_layer(
         ..Stroke::default()
     };
     let stroked = stroke.width > 0.0 && props.stroke[3] > 0;
-    let mode = blend_mode(props.blend);
+    // Modes tiny-skia lacks are applied by `paint_layer`, after drawing.
+    let mode = blend_mode(props.blend).unwrap_or(BlendMode::SourceOver);
     let painted = |c: Rgba| Paint {
         blend_mode: mode,
         ..solid(c, props.opacity)
@@ -603,5 +678,51 @@ mod tests {
         let json = crate::io::to_json(&doc).unwrap();
         let back = crate::io::from_json(&json).unwrap();
         assert_eq!(back.layers, doc.layers);
+    }
+
+    #[test]
+    fn every_blend_mode_mixes_with_what_is_under() {
+        let mut doc = Document::default();
+        let format = doc.add_format("A", 10, 10);
+        let square = |doc: &mut Document, grey| {
+            doc.add_layer(
+                LayerKind::Rect,
+                format,
+                Rect::new(0.0, 0.0, 10.0, 10.0),
+                Props {
+                    fill: [grey, grey, grey, 255],
+                    ..Props::default()
+                },
+            )
+        };
+        square(&mut doc, 200);
+        let top = square(&mut doc, 128);
+        let mut shows = |blend, opacity| {
+            let set = |doc: &mut Document, value| {
+                Command::Set { id: top, value }
+                    .apply(
+                        doc,
+                        Target {
+                            format,
+                            scope: Scope::All,
+                        },
+                    )
+                    .unwrap();
+            };
+            set(&mut doc, crate::props::Value::BlendMode(blend));
+            set(&mut doc, crate::props::Value::Opacity(opacity));
+            let p = render_format(&doc, format, &mut TextEngine::new(), 1.0).unwrap();
+            p.pixel(5, 5).unwrap().red()
+        };
+        // Some that tiny-skia draws, some that it does not.
+        assert_eq!(shows(Blend::Multiply, 1.0), 100);
+        assert_eq!(shows(Blend::LinearBurn, 1.0), 73);
+        assert_eq!(shows(Blend::Subtract, 1.0), 72);
+        assert_eq!(shows(Blend::LinearDodge, 1.0), 255);
+        assert_eq!(shows(Blend::Dissolve, 1.0), 128);
+        assert!((135..=137).contains(&shows(Blend::LinearBurn, 0.5)));
+        for &blend in Blend::ALL {
+            shows(blend, 0.7);
+        }
     }
 }

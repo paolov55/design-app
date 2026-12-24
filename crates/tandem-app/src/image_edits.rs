@@ -4,8 +4,10 @@
 use std::mem::discriminant;
 use std::sync::Arc;
 
+use serde_json::json;
 use tandem_core::raster_tools::{
-    Adjustment, EditStack, Filter, Framing, Op, Rect, Step, auto_contrast, auto_tone, suggest_focus,
+    Adjustment, EditStack, Filter, Framing, Kind, Op, Param, Rect, Step, auto_contrast, auto_tone,
+    catalog, create_step, suggest_focus,
 };
 use tandem_core::{Asset, Command, LayerId, LayerKind, Props, Value, photo};
 
@@ -24,6 +26,52 @@ pub enum ImageOp {
     Invert,
     ResetCrop,
     ResetAdjustments,
+}
+
+/// What a filter starts with when the catalog's own default would change nothing.
+fn starting_settings(filter: &str) -> serde_json::Value {
+    match filter {
+        "vignette" => json!({ "amount": -40 }),
+        "shadows_highlights" => json!({ "shadows": 30 }),
+        "clarity" => json!({ "amount": 30 }),
+        _ => serde_json::Value::Null,
+    }
+}
+
+/// The catalog tool behind an edit and its settings, for the edits whose settings are
+/// all numbers, switches and colours.
+pub fn settings(op: &Op) -> Option<(&'static str, Vec<(Param, serde_json::Value)>)> {
+    let now = serde_json::to_value(op).ok()?;
+    let kind = now.get("type")?.as_str()?;
+    let tool = catalog().into_iter().find(|t| t.id == kind)?;
+    if tool.params.is_empty() || tool.params.iter().any(|p| p.kind == Kind::Data) {
+        return None;
+    }
+    let settings = tool
+        .params
+        .into_iter()
+        .map(|p| {
+            let value = now.get(p.name).cloned().unwrap_or_default();
+            (p, value)
+        })
+        .collect();
+    Some((tool.id, settings))
+}
+
+/// `step` with one setting changed. `None` if the tool does not take that value.
+pub fn with_setting(step: &Step, name: &str, value: serde_json::Value) -> Option<Step> {
+    let (tool, current) = settings(&step.op)?;
+    let mut params: serde_json::Map<_, _> = current
+        .into_iter()
+        .filter(|(_, v)| !v.is_null())
+        .map(|(p, v)| (p.name.to_string(), v))
+        .collect();
+    params.insert(name.to_string(), value);
+    let changed = create_step(tool, &params.into()).ok()?;
+    Some(Step {
+        op: changed.op,
+        ..step.clone()
+    })
 }
 
 /// The degrees past the nearest quarter turn, -45..=45.
@@ -117,6 +165,22 @@ impl Editor {
                 (None, None) => {}
             }
         }
+    }
+
+    /// Puts a filter from the catalog on top of every selected picture's edits.
+    pub fn add_filter(&mut self, filter: &str) {
+        let Ok(step) = create_step(filter, &starting_settings(filter)) else {
+            return;
+        };
+        let images = self.selected_images();
+        if images.is_empty() {
+            self.say("Select a picture first.");
+            return;
+        }
+        self.run_step(images.into_iter().map(|(id, ..)| Command::AddEdit {
+            id,
+            step: Box::new(step.clone()),
+        }));
     }
 
     pub fn set_framing(&mut self, id: LayerId, framing: Framing) {
@@ -340,5 +404,27 @@ mod tests {
         let other = editor.doc.formats[1].id;
         assert_eq!(props(&editor, id).edits.steps.len(), 1);
         assert!(editor.doc.layer(id).unwrap().props(other).edits.is_empty());
+    }
+
+    #[test]
+    fn filters_are_added_and_their_settings_changed() {
+        let (mut editor, id) = editor_with_photo();
+        for tool in catalog().into_iter().filter(|t| t.op == "filter") {
+            editor.add_filter(tool.id);
+        }
+        let edits = editor.doc.layer(id).unwrap().props(editor.active).edits;
+        let filters = catalog().iter().filter(|t| t.op == "filter").count();
+        assert_eq!(edits.steps.len(), filters);
+        // Every setting of every filter can be written back as it is.
+        for step in &edits.steps {
+            for (param, value) in settings(&step.op).map(|s| s.1).unwrap_or_default() {
+                let same = with_setting(step, param.name, value).expect(param.name);
+                assert_eq!(same.id, step.id);
+            }
+        }
+        let blur = &edits.steps[0];
+        let stronger = with_setting(blur, "radius", json!(20.0)).unwrap();
+        assert_eq!(settings(&stronger.op).unwrap().1[0].1, json!(20.0));
+        assert!(with_setting(blur, "radius", json!(-1.0)).is_none());
     }
 }

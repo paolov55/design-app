@@ -33,7 +33,7 @@ macro_rules! data {
 
 data! {
     #[derive(Copy, Eq)]
-    pub enum SourceFormat { Svg, Psd, Png, Jpeg, Gif, WebP, Tiff, Bmp }
+    pub enum SourceFormat { Svg, Psd, Pdf, Ai, Png, Jpeg, Gif, WebP, Tiff, Bmp }
 }
 
 data! {
@@ -442,6 +442,19 @@ data! {
         pub miter_limit: f64,
         pub dash: Vec<f64>,
         pub dash_offset: f64,
+        /// Where the width sits across the outline.
+        #[cfg_attr(feature = "serde", serde(default))]
+        pub align: StrokeAlign,
+    }
+}
+
+data! {
+    #[derive(Copy, Default, Eq)]
+    pub enum StrokeAlign {
+        #[default]
+        Center,
+        Inside,
+        Outside,
     }
 }
 

@@ -37,6 +37,7 @@ fn adapt(from: &PlacementInfo, a: &FormatInfo, b: &FormatInfo) -> PlacementInfo 
         custom_geometry: false,
         style_overrides: StylePatch::default(),
         text_override: None,
+        problems: Vec::new(),
     }
 }
 
@@ -239,6 +240,7 @@ impl StubDocument {
                     custom_geometry: false,
                     style_overrides: StylePatch::default(),
                     text_override: None,
+                    problems: Vec::new(),
                 };
                 let placements = self
                     .state
@@ -273,6 +275,7 @@ impl StubDocument {
                     locked: false,
                     style: shared,
                     placements,
+                    groups: Vec::new(),
                     picture: None,
                 });
                 report.created_layers.push(id);

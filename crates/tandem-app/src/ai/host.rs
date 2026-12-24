@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use ai_bridge::model::{
-    BlendMode, FormatInfo, LayerInfo, LayerKind as AiKind, Paint, PictureInfo, PictureSource,
-    PlacementInfo, Snapshot, Style, StylePatch, TextAlign as AiAlign,
+    BlendMode, FormatInfo, GroupInfo, LayerInfo, LayerKind as AiKind, Paint, PictureInfo,
+    PictureSource, PlacementInfo, Snapshot, Style, StylePatch, TextAlign as AiAlign,
 };
 use ai_bridge::{
     ApplyReport, Color, DesignHost, EditCommand, Exported, HostError, Rendered, Scope as AiScope,
@@ -23,10 +23,12 @@ use tandem_templates::Library;
 use crate::app::{ExportOptions, export_for_ai};
 use crate::editor::Editor;
 
+use super::checks::{self, Problems};
 use super::guard::{self, Size};
 use super::shares::{Shares, new_folder};
 
 /// Paths with more points than this are summarised instead of listed.
+const MAX_PROBLEM_NOTES: usize = 12;
 const MAX_LISTED_POINTS: usize = 2000;
 
 /// Names of the steps the AI made that are still on top of the undo history.
@@ -79,26 +81,64 @@ fn rgba(paint: Paint) -> Rgba {
 fn blend_out(blend: Blend) -> BlendMode {
     match blend {
         Blend::Normal => BlendMode::Normal,
-        Blend::Multiply => BlendMode::Multiply,
-        Blend::Screen => BlendMode::Screen,
-        Blend::Overlay => BlendMode::Overlay,
+        Blend::Dissolve => BlendMode::Dissolve,
         Blend::Darken => BlendMode::Darken,
+        Blend::Multiply => BlendMode::Multiply,
+        Blend::ColorBurn => BlendMode::ColorBurn,
+        Blend::LinearBurn => BlendMode::LinearBurn,
+        Blend::DarkerColor => BlendMode::DarkerColor,
         Blend::Lighten => BlendMode::Lighten,
+        Blend::Screen => BlendMode::Screen,
+        Blend::ColorDodge => BlendMode::ColorDodge,
+        Blend::LinearDodge => BlendMode::LinearDodge,
+        Blend::LighterColor => BlendMode::LighterColor,
+        Blend::Overlay => BlendMode::Overlay,
         Blend::SoftLight => BlendMode::SoftLight,
+        Blend::HardLight => BlendMode::HardLight,
+        Blend::VividLight => BlendMode::VividLight,
+        Blend::LinearLight => BlendMode::LinearLight,
+        Blend::PinLight => BlendMode::PinLight,
+        Blend::HardMix => BlendMode::HardMix,
         Blend::Difference => BlendMode::Difference,
+        Blend::Exclusion => BlendMode::Exclusion,
+        Blend::Subtract => BlendMode::Subtract,
+        Blend::Divide => BlendMode::Divide,
+        Blend::Hue => BlendMode::Hue,
+        Blend::Saturation => BlendMode::Saturation,
+        Blend::Color => BlendMode::Color,
+        Blend::Luminosity => BlendMode::Luminosity,
     }
 }
 
 fn blend_in(blend: BlendMode) -> Blend {
     match blend {
         BlendMode::Normal => Blend::Normal,
-        BlendMode::Multiply => Blend::Multiply,
-        BlendMode::Screen => Blend::Screen,
-        BlendMode::Overlay => Blend::Overlay,
+        BlendMode::Dissolve => Blend::Dissolve,
         BlendMode::Darken => Blend::Darken,
+        BlendMode::Multiply => Blend::Multiply,
+        BlendMode::ColorBurn => Blend::ColorBurn,
+        BlendMode::LinearBurn => Blend::LinearBurn,
+        BlendMode::DarkerColor => Blend::DarkerColor,
         BlendMode::Lighten => Blend::Lighten,
+        BlendMode::Screen => Blend::Screen,
+        BlendMode::ColorDodge => Blend::ColorDodge,
+        BlendMode::LinearDodge => Blend::LinearDodge,
+        BlendMode::LighterColor => Blend::LighterColor,
+        BlendMode::Overlay => Blend::Overlay,
         BlendMode::SoftLight => Blend::SoftLight,
+        BlendMode::HardLight => Blend::HardLight,
+        BlendMode::VividLight => Blend::VividLight,
+        BlendMode::LinearLight => Blend::LinearLight,
+        BlendMode::PinLight => Blend::PinLight,
+        BlendMode::HardMix => Blend::HardMix,
         BlendMode::Difference => Blend::Difference,
+        BlendMode::Exclusion => Blend::Exclusion,
+        BlendMode::Subtract => Blend::Subtract,
+        BlendMode::Divide => Blend::Divide,
+        BlendMode::Hue => Blend::Hue,
+        BlendMode::Saturation => Blend::Saturation,
+        BlendMode::Color => Blend::Color,
+        BlendMode::Luminosity => Blend::Luminosity,
     }
 }
 
@@ -546,8 +586,14 @@ impl Batch<'_> {
                 {
                     self.note_kept_positions(ids, *format);
                 }
+                let grouping = matches!(command, Command::Group { .. });
                 let created = self.push(*format, to_core(*scope), command)?;
-                if adds_formats {
+                if grouping {
+                    // What comes back is the group, not a new layer.
+                    for id in created {
+                        self.note(format!("Made group {id}."));
+                    }
+                } else if adds_formats {
                     self.report.created_formats.extend(created);
                 } else {
                     self.report.created_layers.extend(created);
@@ -586,6 +632,30 @@ impl Batch<'_> {
     }
 }
 
+/// Tells the AI what its edit broke, so it can put it right.
+fn note_new_problems(report: &mut ApplyReport, doc: &Document, before: &Problems, after: Problems) {
+    let mut new = Vec::new();
+    for ((layer, format), problems) in after {
+        let old = before.get(&(layer, format));
+        let (Some(name), Some(at)) = (doc.layer(layer).map(|l| &l.name), doc.format(format)) else {
+            continue;
+        };
+        for problem in problems {
+            if !old.is_some_and(|old| old.contains(&problem)) {
+                new.push(format!("In {}, \"{name}\" {problem}.", at.name));
+            }
+        }
+    }
+    let more = new.len().saturating_sub(MAX_PROBLEM_NOTES);
+    new.truncate(MAX_PROBLEM_NOTES);
+    report.notes.extend(new);
+    if more > 0 {
+        report
+            .notes
+            .push(format!("{more} more text problems; see get_design."));
+    }
+}
+
 fn encode(pixmap: &tiny_skia::Pixmap) -> Result<Rendered, HostError> {
     let png = pixmap
         .encode_png()
@@ -620,6 +690,7 @@ impl DesignHost for EditorHost<'_> {
                 background: Color(editor.doc.background_of(f.id)),
             })
             .collect();
+        let mut problems = checks::text_problems(&editor.doc, &mut editor.text);
         let mut layers = Vec::with_capacity(editor.doc.layers.len());
         for layer in &editor.doc.layers {
             #[allow(unreachable_patterns)]
@@ -688,6 +759,7 @@ impl DesignHost for EditorHost<'_> {
                             line_height: o.line_height,
                         },
                         text_override: o.text.clone(),
+                        problems: problems.remove(&(layer.id, f.id)).unwrap_or_default(),
                     })
                 })
                 .collect();
@@ -698,6 +770,16 @@ impl DesignHost for EditorHost<'_> {
                 locked: layer.locked,
                 style,
                 placements,
+                groups: editor
+                    .doc
+                    .group_chain(layer.group)
+                    .into_iter()
+                    .filter_map(|id| editor.doc.group(id))
+                    .map(|g| GroupInfo {
+                        id: g.id,
+                        name: g.name.clone(),
+                    })
+                    .collect(),
                 picture: layer
                     .shared
                     .asset
@@ -774,9 +856,12 @@ impl DesignHost for EditorHost<'_> {
         }))
         .unwrap_or_else(|_| Err("Tandem could not carry that out.".into()))
         .map_err(HostError::Rejected)?;
+        let before = checks::text_problems(&self.editor.doc, &mut self.editor.text);
         self.editor
             .apply_batch(&batch.commands)
             .map_err(HostError::Rejected)?;
+        let after = checks::text_problems(&self.editor.doc, &mut self.editor.text);
+        note_new_problems(&mut batch.report, &self.editor.doc, &before, after);
         if !batch.commands.is_empty() {
             self.history.undo.push(label.to_string());
             self.history.redo.clear();
@@ -1251,6 +1336,89 @@ mod tests {
         host.apply(&[app(feed, turn)], "AI: c").unwrap();
         let turned = host.snapshot();
         assert_eq!(turned.layer(path).unwrap().placements[0].rotation, 30.0);
+    }
+
+    #[test]
+    fn the_ai_is_told_when_its_text_does_not_fit() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let feed = editor.doc.formats[0].id;
+        let mut rest = Rest::default();
+        let mut host = rest.host(&mut editor, &mut history);
+        let report = host.apply(&[headline(feed)], "AI: add").unwrap();
+        let id = report.created_layers[0];
+        assert!(report.notes.is_empty(), "{:?}", report.notes);
+
+        let too_low = EditCommand::SetGeometry {
+            layer: id,
+            format: feed,
+            scope: S::One,
+            x: None,
+            y: Some(5000.0),
+            width: Some(120.0),
+            height: None,
+        };
+        let notes = host.apply(&[too_low], "AI: move").unwrap().notes.join("\n");
+        assert!(
+            notes.contains("\"Headline\" runs outside the format"),
+            "{notes}"
+        );
+        assert!(notes.contains("word wider than its box"), "{notes}");
+
+        // Said once: the same problem is not repeated by the next edit.
+        let colour = fill(id, S::All, None, "#336699");
+        assert!(
+            host.apply(&[colour], "AI: colour")
+                .unwrap()
+                .notes
+                .is_empty()
+        );
+        let snapshot = host.snapshot();
+        let placed = &snapshot.layer(id).unwrap().placements;
+        assert!(
+            !placed
+                .iter()
+                .find(|p| p.format == feed)
+                .unwrap()
+                .problems
+                .is_empty()
+        );
+        assert!(
+            placed
+                .iter()
+                .any(|p| p.format != feed && p.problems.is_empty())
+        );
+
+        let second = host
+            .apply(&[headline(feed), headline(feed)], "AI: more")
+            .unwrap();
+        assert!(
+            second
+                .notes
+                .join("\n")
+                .contains("overlaps the text \"Headline\"")
+        );
+    }
+
+    #[test]
+    fn the_ai_can_group_layers_and_sees_the_groups() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let feed = editor.doc.formats[0].id;
+        let mut rest = Rest::default();
+        let mut host = rest.host(&mut editor, &mut history);
+        let ids = host
+            .apply(&[headline(feed), headline(feed)], "AI: add")
+            .unwrap()
+            .created_layers;
+        let group = json!({"command": "group", "ids": ids});
+        let report = host.apply(&[app(feed, group)], "AI: group").unwrap();
+        assert!(report.created_layers.is_empty());
+        assert!(report.notes.iter().any(|n| n.starts_with("Made group")));
+        let snapshot = host.snapshot();
+        let of = |id| snapshot.layer(id).unwrap().groups.clone();
+        assert_eq!(of(ids[0]).len(), 1);
+        assert_eq!(of(ids[0]), of(ids[1]));
     }
 
     #[test]

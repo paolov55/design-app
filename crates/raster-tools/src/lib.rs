@@ -43,7 +43,7 @@ pub use adjust::{
     Adjustment, Histogram, LevelsChannel, auto_contrast, auto_tone, histogram, parse_cube,
 };
 pub use blend::{BlendMode, composite};
-pub use catalog::{catalog, create_step};
+pub use catalog::{Kind, Level, Param, Tool, catalog, create_step};
 pub use edit::{EditStack, FormatView, Op, Renderer, Step, apply_step, render};
 pub use effects::{Effect, LayerStyle, Rendered, apply_effects};
 pub use filter::Filter;

@@ -74,7 +74,8 @@ pub enum Command {
     /// Centres layers or places them against an edge, in every format by that
     /// format's own size (with scope "one", in the target format only). Use it
     /// rather than working out coordinates. It moves layer boxes: to centre the
-    /// words inside a text box, also set the text's own alignment.
+    /// words inside a text box, also set the text's own alignment. Name every
+    /// layer of a group to move the group as one.
     Align {
         ids: Vec<LayerId>,
         #[serde(default)]
@@ -237,6 +238,12 @@ pub enum Command {
     /// Background of all formats, or of the target format only.
     SetBackground {
         color: Rgba,
+    },
+    /// Replaces one colour wherever it is used: fills, lines, gradients and
+    /// backgrounds. Colours are compared without their opacity.
+    ReplaceColor {
+        from: Rgba,
+        to: Rgba,
     },
     /// A ruler guide at `at` pixels of the target format. In `Scope::All`
     /// every format shows it.
@@ -612,6 +619,10 @@ impl Command {
             Command::ResizeFormat { id, width, height } => {
                 need_format(doc, *id)?;
                 doc.resize_format(*id, *width, *height);
+                Vec::new()
+            }
+            Command::ReplaceColor { from, to } => {
+                doc.replace_color(*from, *to, format, scope);
                 Vec::new()
             }
             Command::SetBackground { color } => {
