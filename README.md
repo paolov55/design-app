@@ -64,7 +64,8 @@ The selection tool (**W**) picks part of a picture with a rectangle, ellipse, la
 wand, and **Expand** and **Soft edge** in the panel move or soften its edge. Adjustments and filters then apply only there, or the rest can be masked away. **Ctrl+J** copies what is selected to a new layer,
 with the picture left as it was. **Fade
 bottom** and **Fade top** make a picture fade out behind text. Masks stick to the picture, so
-they cover the same things in every format.
+they cover the same things in every format. With a
+selection, **Delete** clears what is selected and keeps the layer.
 
 Paint on a picture with the **brush** (**B**) or **eraser** (**E**), copy one part over another
 with the **clone stamp** (**S**, Alt+click what to copy), or repair it with the **healing** tools

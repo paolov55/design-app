@@ -157,8 +157,8 @@ impl TandemApp {
                 (command, Key::Semicolon, Action::ToggleGuides),
                 (command, Key::Quote, Action::ToggleGrid),
                 (none, Key::Tab, Action::TogglePanels),
-                (none, Key::Delete, Action::Delete),
-                (none, Key::Backspace, Action::Delete),
+                (none, Key::Delete, Action::Clear),
+                (none, Key::Backspace, Action::Clear),
             ] {
                 // Plain bracket keys must not swallow the Ctrl versions.
                 let plain = modifiers == none;

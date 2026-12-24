@@ -78,6 +78,11 @@ impl TandemApp {
                 }
             }
             Action::Delete => self.editor.delete_selected(),
+            Action::Clear => {
+                if !self.editor.clear_selection() {
+                    self.editor.delete_selected();
+                }
+            }
             Action::SelectAll => self.editor.select_all(),
             Action::SelectSame(what) => self.editor.select_same(what),
             Action::Deselect => {

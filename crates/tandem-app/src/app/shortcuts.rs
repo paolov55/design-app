@@ -45,6 +45,7 @@ const SECTIONS: &[Section] = &[
             ("Ctrl+Shift+V", "Paste in place"),
             ("Ctrl+F, Ctrl+B", "Paste in front of, behind the selection"),
             ("Ctrl+D or Ctrl+J", "Duplicate; repeats a moved copy's step"),
+            ("Delete with a selection", "Clear what is selected"),
             ("Ctrl+J with a selection", "Copy it to a new layer"),
             ("Ctrl+Shift+C", "Copy the format as a picture"),
             ("Alt+drag", "Drag a copy"),

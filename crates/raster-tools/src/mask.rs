@@ -58,6 +58,10 @@ pub enum MaskShape {
         #[serde(default)]
         hardness: f32,
     },
+    /// A whole mask used as one shape, so it keeps its own soft edge and the like.
+    Nested {
+        mask: Box<MaskSpec>,
+    },
     /// Painted with the brush.
     Brush {
         stroke: Stroke,
@@ -152,6 +156,7 @@ impl MaskShape {
                 radius,
                 hardness,
             } => select::radial_gradient(w, h, p(*center), radius * scale, *hardness),
+            MaskShape::Nested { mask } => mask.render(reference, scale),
             MaskShape::Brush { stroke } => stroke.coverage(w, h, scale),
             MaskShape::Bitmap {
                 width,

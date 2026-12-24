@@ -37,7 +37,7 @@ impl Canvas {
                     x: at.x,
                     y: at.y,
                     tolerance: editor.tolerance,
-                    contiguous: true,
+                    contiguous: editor.contiguous,
                 };
                 editor.select_area(id, wand, combine);
             }

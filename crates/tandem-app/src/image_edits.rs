@@ -514,6 +514,46 @@ impl Editor {
         true
     }
 
+    /// Delete with a selection, as in Photoshop: what is selected goes and the
+    /// layer stays. It is masked, not destroyed. False without a selection.
+    pub fn clear_selection(&mut self) -> bool {
+        let Some(area) = &self.area else {
+            return false;
+        };
+        let Some(hole) = self.area_of(area.layer).cloned() else {
+            return false;
+        };
+        let id = area.layer;
+        let Some(layer) = self.doc.layer(id) else {
+            return false;
+        };
+        let nested = |combine, mask| MaskPart {
+            combine,
+            shape: MaskShape::Nested {
+                mask: Box::new(mask),
+            },
+        };
+        let mut mask = match layer.props(self.active).mask.as_deref() {
+            None => MaskSpec::default(),
+            // A soft or inverted mask would do the same to the hole.
+            Some(old)
+                if old.invert || old.grow != 0.0 || old.feather > 0.0 || old.density < 1.0 =>
+            {
+                MaskSpec {
+                    parts: vec![nested(Combine::Replace, old.clone())],
+                    ..MaskSpec::default()
+                }
+            }
+            Some(old) => old.clone(),
+        };
+        mask.parts.push(nested(Combine::Subtract, hole));
+        self.run_step([Command::Set {
+            id,
+            value: Value::Mask(Some(Arc::new(mask))),
+        }]);
+        true
+    }
+
     /// Hides everything outside the selection, without deleting it.
     pub fn mask_to_area(&mut self) {
         let Some(area) = self.area.take() else {
@@ -858,6 +898,23 @@ mod tests {
         }
         editor.undo();
         assert!(editor.doc.layer(copy).is_none());
+    }
+
+    #[test]
+    fn delete_clears_the_selection_and_keeps_the_layer() {
+        let (mut editor, id) = editor_with_photo();
+        assert!(!editor.clear_selection());
+        let rect = MaskShape::Rect {
+            rect: Rect::new(0.0, 0.0, 4.0, 4.0),
+        };
+        editor.select_area(id, rect, Combine::Replace);
+        assert!(editor.clear_selection());
+        let mask = props(&editor, id).mask.unwrap();
+        assert_eq!(mask.parts.len(), 1);
+        assert_eq!(mask.parts[0].combine, Combine::Subtract);
+        assert!(editor.doc.layer(id).is_some());
+        editor.undo();
+        assert_eq!(props(&editor, id).mask, None);
     }
 
     #[test]

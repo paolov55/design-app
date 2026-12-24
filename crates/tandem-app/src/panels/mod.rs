@@ -91,6 +91,8 @@ pub enum Action {
     /// Ctrl+J: the pixel selection on a new layer, or else a duplicate.
     LayerViaCopy,
     Delete,
+    /// The Delete key: clears the pixel selection, or else deletes the layers.
+    Clear,
     SelectAll,
     SelectSame(crate::editor::Same),
     Deselect,
