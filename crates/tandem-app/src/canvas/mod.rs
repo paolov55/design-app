@@ -9,6 +9,7 @@ use crate::editor::{Editor, Tool};
 use crate::theme;
 
 mod geometry;
+mod many;
 mod nodes;
 mod paint;
 mod pen;
@@ -91,6 +92,8 @@ pub(super) enum Drag {
     Vector,
     /// Placing a ruler guide.
     Guide(Box<rulers::GuideDrag>),
+    /// Resizing several layers at once.
+    ResizeMany(Box<many::ManyDrag>),
 }
 
 pub(super) struct TextEditing {
@@ -389,6 +392,7 @@ impl Canvas {
         }
         let icon = match &self.drag {
             Drag::Pan => CursorIcon::Grabbing,
+            Drag::ResizeMany(many) => handle_cursor(many.handle, 0.0),
             Drag::Resize { handle, id, .. } => {
                 handle_cursor(*handle, editor.rotation(*id, editor.active))
             }
@@ -403,6 +407,10 @@ impl Canvas {
                             .first()
                             .map_or(0.0, |id| editor.rotation(*id, editor.active));
                         handle_cursor(handle, degrees)
+                    }
+                    None if hover.is_some_and(|p| self.many_handle_at(editor, p).is_some()) => {
+                        let handle = hover.and_then(|p| self.many_handle_at(editor, p));
+                        handle.map_or(CursorIcon::Default, |h| handle_cursor(h, 0.0))
                     }
                     None if hover.is_some_and(|p| self.rotate_zone(editor, p).is_some()) => {
                         CursorIcon::Grab

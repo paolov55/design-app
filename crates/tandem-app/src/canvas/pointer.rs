@@ -136,6 +136,9 @@ impl Canvas {
                 return;
             }
         }
+        if self.begin_many(editor, pos) {
+            return;
+        }
         if let Some((id, center)) = self.rotate_zone(editor, pos) {
             self.drag = Drag::Rotate {
                 base: Box::new(editor.doc.clone()),
@@ -443,6 +446,7 @@ impl Canvas {
             }
             Drag::Vector => self.update_vector(editor, pos, modifiers),
             Drag::Guide(guide) => self.update_guide(editor, guide, pos, snap),
+            Drag::ResizeMany(many) => self.update_many(editor, many, pos, modifiers),
             Drag::Create { format, start } => {
                 // A square or a shape drawn from its centre keeps its form.
                 if snap && !modifiers.shift && !modifiers.alt && editor.tool != Tool::Text {

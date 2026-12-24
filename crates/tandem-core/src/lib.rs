@@ -15,6 +15,7 @@ pub mod outline;
 pub mod presets;
 pub mod props;
 pub mod render;
+pub mod scale;
 pub mod text;
 pub mod textpath;
 

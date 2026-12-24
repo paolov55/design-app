@@ -92,6 +92,7 @@ impl Canvas {
             if editor.tool != Tool::Move
                 || self.space_held
                 || self.handle_at(editor, pos).is_some()
+                || self.many_handle_at(editor, pos).is_some()
                 || self.rotate_zone(editor, pos).is_some()
             {
                 return false;

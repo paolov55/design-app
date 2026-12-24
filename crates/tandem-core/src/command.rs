@@ -237,6 +237,13 @@ pub enum Command {
         id: GroupId,
         to: usize,
     },
+    /// Resizes several layers as one by the two factors. `anchor` stays put,
+    /// as fractions of the box around them: [0, 0] top left, [0.5, 0.5] centre.
+    Scale {
+        ids: Vec<LayerId>,
+        anchor: (f32, f32),
+        factor: (f32, f32),
+    },
 }
 
 /// The JSON schema of every command an AI client can send.
@@ -600,6 +607,21 @@ impl Command {
                     return Err(format!("There is no group {id}."));
                 }
                 doc.move_group(*id, *to);
+                Vec::new()
+            }
+            Command::Scale {
+                ids,
+                anchor,
+                factor,
+            } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                let numbers = [anchor.0, anchor.1, factor.0, factor.1];
+                if numbers.iter().any(|v| !v.is_finite()) || factor.0 <= 0.0 || factor.1 <= 0.0 {
+                    return Err("The scale factors must be above zero.".into());
+                }
+                doc.scale_layers(ids, format, scope, *anchor, *factor);
                 Vec::new()
             }
         };

@@ -220,6 +220,7 @@ impl Canvas {
             }
         }
 
+        self.paint_many(painter, editor, accent);
         self.paint_vector(painter, editor, accent);
 
         for guide in &self.guides {
