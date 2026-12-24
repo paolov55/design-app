@@ -149,6 +149,14 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                 });
                 let blend = editor.blend_ends().is_some();
                 act(ui, "Blend", "", blend, Action::Blend);
+                ui.menu_button("Image trace", |ui| {
+                    let on = !editor.selected_images().is_empty();
+                    let count = editor.trace_colors;
+                    let colors = Action::Trace(Trace::Colors { count });
+                    act(ui, "Colours", "", on, colors);
+                    let trace = Trace::BlackAndWhite { threshold: 128 };
+                    act(ui, "Black and white", "", on, Action::Trace(trace));
+                });
                 ui.menu_button("Repeat", |ui| {
                     let (columns, rows, gap) = editor.repeat_grid;
                     let grid = Pattern::Grid { columns, rows, gap };

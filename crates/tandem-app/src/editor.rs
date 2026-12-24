@@ -11,8 +11,8 @@ use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::vector_tools::{self, Affine, Point, Rect as PathRect};
 use tandem_core::{
     Asset, Clip, Command, Document, FillStyle, FormatId, GroupId, History, LayerId, LayerKind,
-    PathOp, Pattern, Props, Rect, Rgba, Scope, Target, TextEngine, Value, Warp, WarpStyle, command,
-    io, turn,
+    PathOp, Pattern, Props, Rect, Rgba, Scope, Target, TextEngine, Trace, Value, Warp, WarpStyle,
+    command, io, turn,
 };
 
 use crate::image_edits::{Area, AreaShape};
@@ -98,6 +98,8 @@ pub struct Editor {
     pub offset: f32,
     /// How many shapes "blend" adds.
     pub blend_steps: u32,
+    /// How many colours "image trace" keeps.
+    pub trace_colors: u8,
     /// Radius for "round corners", in design units.
     pub round: f32,
     /// What "warp" does next: the envelope and its bend from -1 to 1.
@@ -143,6 +145,7 @@ impl Editor {
             reveal: None,
             offset: 20.0,
             blend_steps: 5,
+            trace_colors: 6,
             round: 24.0,
             warp: (Warp::Arc, 0.3),
             repeat_grid: (3, 3, 24.0),
@@ -791,6 +794,28 @@ impl Editor {
         let ids = self.selection.clone();
         let made = self.run_step([Command::Repeat { ids, pattern }]);
         self.selection.extend(made);
+    }
+
+    /// Image Trace on the selected pictures, as one undo step. The traced
+    /// shapes become the selection.
+    pub fn trace_selected(&mut self, trace: Trace) {
+        let commands: Vec<Command> = self
+            .selected_images()
+            .into_iter()
+            .map(|id| Command::TraceImage { id, trace })
+            .collect();
+        if commands.is_empty() {
+            self.say("Select a picture first.");
+            return;
+        }
+        let made = self.run_step(commands);
+        if !made.is_empty() {
+            self.say(format!(
+                "Traced into {} shapes. The picture is hidden under them.",
+                made.len()
+            ));
+            self.selection = made;
+        }
     }
 
     /// Cuts the selected shapes along `blade`, or with nothing selected every

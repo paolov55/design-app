@@ -136,6 +136,12 @@ pub enum Command {
         ids: Vec<LayerId>,
         clipped: bool,
     },
+    /// Image Trace: turns a picture layer into grouped path layers, one for
+    /// each colour, above the picture, which is hidden. Returns the new layers.
+    TraceImage {
+        id: LayerId,
+        trace: crate::trace::Trace,
+    },
     /// Makes a text layer run along a shape or path, which it takes over.
     TextOnPath {
         text: LayerId,
@@ -502,6 +508,10 @@ impl Command {
                 }
                 doc.set_clipped(ids, *clipped)?;
                 Vec::new()
+            }
+            Command::TraceImage { id, trace } => {
+                need(doc, *id)?;
+                doc.trace(*id, *trace, format, scope)?
             }
             Command::TextOnPath { text, path } => {
                 need(doc, *text)?;

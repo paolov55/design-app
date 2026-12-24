@@ -942,6 +942,22 @@ fn layer_inspector(
         if button.clicked() {
             actions.push(Action::ReplaceImage);
         }
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::DragValue::new(&mut editor.trace_colors)
+                    .range(2..=tandem_core::trace::MAX_COLORS)
+                    .speed(0.1)
+                    .prefix("Colours  "),
+            );
+            if ui.button("Image trace").clicked() {
+                let count = editor.trace_colors;
+                actions.push(Action::Trace(Trace::Colors { count }));
+            }
+        });
+        if ui.button("Trace black and white").clicked() {
+            let trace = Trace::BlackAndWhite { threshold: 128 };
+            actions.push(Action::Trace(trace));
+        }
         image::image_section(ui, editor, &props, over, actions);
     }
     repeat_section(ui, editor, actions);
