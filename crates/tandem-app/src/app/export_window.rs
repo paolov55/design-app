@@ -57,6 +57,9 @@ pub(crate) struct ExportOptions {
     /// Write layer effects as layer styles Photoshop draws, instead of making
     /// them part of the pixels.
     pub(super) psd_editable_effects: bool,
+    /// Write rectangles, ellipses and paths as shape layers Photoshop can
+    /// reshape, instead of pixels alone.
+    pub(super) psd_editable_shapes: bool,
     /// Also write pictures at half the size (PNG, JPG, WebP, PSD).
     pub(super) half_size: bool,
     pub(super) full_size: bool,
@@ -114,6 +117,7 @@ impl Default for ExportOptions {
             psd_editable_text: false,
             psd_editable_adjustments: false,
             psd_editable_effects: false,
+            psd_editable_shapes: false,
             half_size: false,
             full_size: true,
             double_size: false,
@@ -211,6 +215,7 @@ impl ExportOptions {
                     editable_text: self.psd_editable_text,
                     editable_adjustments: self.psd_editable_adjustments,
                     editable_effects: self.psd_editable_effects,
+                    editable_shapes: self.psd_editable_shapes,
                     ..PsdSettings::default()
                 }),
                 scales: scales.iter().map(|s| Scale::Factor(*s)).collect(),
@@ -590,6 +595,11 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
                 .on_hover_text(
                     "Shadows, glows, strokes and overlays become Photoshop layer styles. It \
                      draws them its own way, so they can look a little different.",
+                );
+            ui.checkbox(&mut o.psd_editable_shapes, "Editable shapes in PSD")
+                .on_hover_text(
+                    "Rectangles, ellipses and paths with a plain color become shape layers. \
+                     Gradients, patterns, arrows and see-through fills stay pixels.",
                 );
         }
         // A size limit is for pictures; a PSD keeps every layer as it is.

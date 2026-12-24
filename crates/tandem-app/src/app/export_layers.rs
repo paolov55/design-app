@@ -1,13 +1,16 @@
 //! A format's layers as separate pictures, for PSD files.
 
+use design_export::scene::{LineCap, LineJoin};
 use design_export::{
-    LayeredImage, PsdAlign, PsdBlend, PsdLayer, PsdMask, PsdSettings, PsdSpan, PsdText, Raster,
-    psd_can_adjust, psd_can_style,
+    LayeredImage, PsdAlign, PsdBlend, PsdLayer, PsdLine, PsdLineAlign, PsdMask, PsdSettings,
+    PsdShape, PsdSpan, PsdSubpath, PsdText, Raster, psd_can_adjust, psd_can_style,
 };
 use tandem_core::raster_tools::{BlendMode, Effect, Op};
 use tandem_core::render::{Part, adjustment_reach, layer_rect, render_format, render_layer};
+use tandem_core::vector_tools::FillRule;
 use tandem_core::{
-    Blend, Document, FillStyle, Format, Layer, LayerKind, Prop, Props, TextAlign, TextEngine,
+    Blend, Cap, Document, FillStyle, Format, Join, Layer, LayerKind, LineProfile, Prop, Props,
+    StrokeAlign, TextAlign, TextEngine,
 };
 
 /// The same mode as Photoshop names it.
@@ -234,6 +237,7 @@ fn applied(name: &str, pixels: Option<(Raster, i32, i32)>) -> PsdLayer {
         adjustment: None,
         mask: None,
         effects: Vec::new(),
+        shape: None,
     }
 }
 
@@ -323,6 +327,7 @@ fn adjustment_layers(
                 adjustment: Some(adjustment.clone()),
                 mask: mask.clone(),
                 effects: Vec::new(),
+                shape: None,
             })
         })
         .collect()
@@ -413,6 +418,88 @@ fn overhang(effects: &[Effect]) -> u32 {
     reach.fold(0.0f32, f32::max).min(1024.0).ceil() as u32 + 2
 }
 
+/// The outline and paint of a rectangle, ellipse or path as Photoshop's shape
+/// layers hold them, if they can. Its effects are not looked at.
+fn shape_layer(doc: &Document, layer: &Layer, format: &Format, scale: f32) -> Option<PsdShape> {
+    let props = layer.props(format.id);
+    if !matches!(
+        layer.kind,
+        LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path
+    ) || props.fill_style != FillStyle::Solid
+        || props.mask.is_some()
+        || !matches!(props.fill[3], 0 | 255)
+    {
+        return None;
+    }
+    let path = doc.shown_outline(layer.id, format.id)?;
+    let fill = (props.fill[3] == 255).then(|| rgb(props.fill));
+    let even_odd = path.fill_rule == FillRule::EvenOdd;
+    // Photoshop fills parts of one shape by leaving out where they overlap.
+    if path.subpaths.len() > 1 && !even_odd && fill.is_some() {
+        return None;
+    }
+    let by = layer.placements.get(&format.id)?.scale * scale;
+    let line = props.line;
+    let stroked = props.stroke_width > 0.0 && props.stroke[3] > 0;
+    if stroked
+        && (line.start_arrow.is_some()
+            || line.end_arrow.is_some()
+            || line.profile != LineProfile::Uniform)
+    {
+        return None;
+    }
+    let closed = path.subpaths.iter().all(|s| s.closed);
+    let line = stroked.then(|| PsdLine {
+        color: rgb(props.stroke),
+        opacity: f32::from(props.stroke[3]) / 255.0,
+        width: props.stroke_width * by,
+        cap: match line.cap {
+            Cap::Butt => LineCap::Butt,
+            Cap::Round => LineCap::Round,
+            Cap::Square => LineCap::Square,
+        },
+        join: match line.join {
+            Join::Miter => LineJoin::Miter,
+            Join::Round => LineJoin::Round,
+            Join::Bevel => LineJoin::Bevel,
+        },
+        // An open line has no inside to keep to.
+        align: match line.align {
+            StrokeAlign::Inside if closed => PsdLineAlign::Inside,
+            StrokeAlign::Outside if closed => PsdLineAlign::Outside,
+            _ => PsdLineAlign::Center,
+        },
+        dash: (line.dash > 0.0).then(|| (line.dash * by, line.gap.max(0.0) * by)),
+    });
+    if fill.is_none() && line.is_none() {
+        return None;
+    }
+    let subpaths = (path.subpaths.iter())
+        .map(|subpath| PsdSubpath {
+            closed: subpath.closed,
+            knots: (subpath.anchors.iter())
+                .map(|a| {
+                    let handles = [a.handle_in, Some(a.pos), a.handle_out];
+                    handles.map(|p| {
+                        let p = p.unwrap_or(a.pos);
+                        (p.x as f32 * scale, p.y as f32 * scale)
+                    })
+                })
+                .collect(),
+        })
+        .collect();
+    Some(PsdShape {
+        subpaths,
+        even_odd,
+        fill,
+        line,
+    })
+}
+
+fn rgb([r, g, b, _]: [u8; 4]) -> [u8; 3] {
+    [r, g, b]
+}
+
 /// `format` at `scale`, with a background layer and one layer for each of the
 /// design's, hidden ones included.
 pub(super) fn layered(
@@ -447,6 +534,7 @@ pub(super) fn layered(
             adjustment: None,
             mask: None,
             effects: Vec::new(),
+            shape: None,
         });
     }
 
@@ -564,6 +652,13 @@ pub(super) fn layered(
                     adjustment: None,
                     mask: None,
                     effects: effects.clone().unwrap_or_default(),
+                    // Pixels with effects in them have no outline of their own.
+                    shape: match part {
+                        Part::Effects => None,
+                        Part::Styled if !props.effects.is_empty() => None,
+                        _ if keep.editable_shapes => shape_layer(doc, layer, format, scale),
+                        _ => None,
+                    },
                 });
             }
         }
@@ -1101,5 +1196,56 @@ mod tests {
         let square = image.layers.last().unwrap();
         // Cut a little past the reach of the stroke, not at the edge.
         assert_eq!((square.left, square.top), (-5, -5));
+    }
+
+    #[test]
+    fn shapes_can_go_along_as_shape_layers() {
+        let mut doc = Document::default();
+        let format = doc.add_format("Square", 100, 100);
+        let rect = Rect::new(10.0, 20.0, 40.0, 30.0);
+        let props = Props {
+            stroke: [0, 0, 0, 128],
+            stroke_width: 3.0,
+            ..Props::default()
+        };
+        doc.add_layer(LayerKind::Rect, format, rect, props);
+        doc.layers[0].placements.get_mut(&format).unwrap().scale = 1.0;
+        // Set here, as a new layer's lengths are scaled to its format.
+        doc.layers[0].shared.stroke_width = 3.0;
+        let mut text = TextEngine::bundled_only();
+        let format = doc.format(format).unwrap().clone();
+        let keep = PsdSettings {
+            editable_shapes: true,
+            ..PsdSettings::default()
+        };
+        let mut square = |doc: &Document, keep: &PsdSettings| {
+            let image = layered(doc, &format, &mut text, 2.0, keep).unwrap();
+            image.layers.last().unwrap().clone()
+        };
+        assert!(square(&doc, &PsdSettings::default()).shape.is_none());
+        let shape = square(&doc, &keep).shape.unwrap();
+        let points: Vec<_> = shape.subpaths[0].knots.iter().map(|k| k[1]).collect();
+        for corner in [(20.0, 40.0), (100.0, 40.0), (100.0, 100.0), (20.0, 100.0)] {
+            assert!(points.contains(&corner), "{points:?}");
+        }
+        let line = shape.line.unwrap();
+        assert_eq!((line.width, line.opacity), (6.0, 128.0 / 255.0));
+
+        // An effect left in the pixels keeps the layer as pixels.
+        doc.layers[0].shared.effects = vec![Effect::DropShadow(Default::default())];
+        assert!(square(&doc, &keep).shape.is_none());
+        let styled = square(
+            &doc,
+            &PsdSettings {
+                editable_effects: true,
+                ..keep.clone()
+            },
+        );
+        assert!(styled.shape.is_some() && styled.effects.len() == 1);
+
+        // A see-through fill has no shape layer to be in.
+        doc.layers[0].shared.effects.clear();
+        doc.layers[0].shared.fill = [10, 20, 30, 100];
+        assert!(square(&doc, &keep).shape.is_none());
     }
 }
