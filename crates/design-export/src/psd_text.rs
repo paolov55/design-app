@@ -131,7 +131,10 @@ pub(crate) enum Item<'a> {
     Long(i32),
     Double(f64),
     Bool(bool),
-    Object(&'a str, &'a [(&'a str, Item<'a>)]),
+    Object(&'a str, Vec<(&'a str, Item<'a>)>),
+    List(Vec<Item<'a>>),
+    /// A number with its unit: `#Pxl`, `#Prc` or `#Ang`.
+    Unit(&'a [u8; 4], f64),
     Data(&'a [u8]),
 }
 
@@ -147,37 +150,54 @@ fn object(out: &mut Vec<u8>, class: &str, items: &[(&str, Item<'_>)]) {
     u32_be(out, items.len() as u32);
     for (key, item) in items {
         id(out, key);
-        match item {
-            Item::Text(text) => {
-                out.extend_from_slice(b"TEXT");
-                unicode(out, text);
+        value(out, item);
+    }
+}
+
+/// One value, with its type in front.
+fn value(out: &mut Vec<u8>, item: &Item<'_>) {
+    match item {
+        Item::Text(text) => {
+            out.extend_from_slice(b"TEXT");
+            unicode(out, text);
+        }
+        Item::Enum(kind, value) => {
+            out.extend_from_slice(b"enum");
+            id(out, kind);
+            id(out, value);
+        }
+        Item::Long(v) => {
+            out.extend_from_slice(b"long");
+            out.extend_from_slice(&v.to_be_bytes());
+        }
+        Item::Double(v) => {
+            out.extend_from_slice(b"doub");
+            out.extend_from_slice(&v.to_be_bytes());
+        }
+        Item::Bool(v) => {
+            out.extend_from_slice(b"bool");
+            out.push(u8::from(*v));
+        }
+        Item::Object(class, items) => {
+            out.extend_from_slice(b"Objc");
+            object(out, class, items);
+        }
+        Item::List(values) => {
+            out.extend_from_slice(b"VlLs");
+            u32_be(out, values.len() as u32);
+            for item in values {
+                value(out, item);
             }
-            Item::Enum(kind, value) => {
-                out.extend_from_slice(b"enum");
-                id(out, kind);
-                id(out, value);
-            }
-            Item::Long(v) => {
-                out.extend_from_slice(b"long");
-                out.extend_from_slice(&v.to_be_bytes());
-            }
-            Item::Double(v) => {
-                out.extend_from_slice(b"doub");
-                out.extend_from_slice(&v.to_be_bytes());
-            }
-            Item::Bool(v) => {
-                out.extend_from_slice(b"bool");
-                out.push(u8::from(*v));
-            }
-            Item::Object(class, items) => {
-                out.extend_from_slice(b"Objc");
-                object(out, class, items);
-            }
-            Item::Data(data) => {
-                out.extend_from_slice(b"tdta");
-                u32_be(out, data.len() as u32);
-                out.extend_from_slice(data);
-            }
+        }
+        Item::Unit(unit, v) => {
+            out.extend_from_slice(b"UntF");
+            out.extend_from_slice(*unit);
+            out.extend_from_slice(&v.to_be_bytes());
+        }
+        Item::Data(data) => {
+            out.extend_from_slice(b"tdta");
+            u32_be(out, data.len() as u32);
+            out.extend_from_slice(data);
         }
     }
 }
