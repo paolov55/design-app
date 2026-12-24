@@ -72,6 +72,11 @@ impl TandemApp {
             Action::PasteFront => self.editor.paste_beside(true),
             Action::PasteBack => self.editor.paste_beside(false),
             Action::Duplicate => self.editor.duplicate(),
+            Action::LayerViaCopy => {
+                if !self.editor.copy_selection_to_layer() {
+                    self.editor.duplicate();
+                }
+            }
             Action::Delete => self.editor.delete_selected(),
             Action::SelectAll => self.editor.select_all(),
             Action::SelectSame(what) => self.editor.select_same(what),

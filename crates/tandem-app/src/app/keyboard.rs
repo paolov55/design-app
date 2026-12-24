@@ -108,7 +108,7 @@ impl TandemApp {
                 (command_shift, Key::A, Action::Deselect),
                 (command, Key::A, Action::SelectAll),
                 (command, Key::D, Action::Duplicate),
-                (command, Key::J, Action::Duplicate),
+                (command, Key::J, Action::LayerViaCopy),
                 // "Copy merged" elsewhere. Plain Ctrl+C arrives as a copy event.
                 (command_shift, Key::C, Action::CopyPicture),
                 // With Alt first, because matching ignores an extra Alt.

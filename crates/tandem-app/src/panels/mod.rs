@@ -88,6 +88,8 @@ pub enum Action {
     PasteFront,
     PasteBack,
     Duplicate,
+    /// Ctrl+J: the pixel selection on a new layer, or else a duplicate.
+    LayerViaCopy,
     Delete,
     SelectAll,
     SelectSame(crate::editor::Same),

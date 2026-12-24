@@ -433,6 +433,13 @@ fn selection_section(
             {
                 editor.mask_to_area();
             }
+            if ui
+                .button("Copy to new layer")
+                .on_hover_text("Ctrl+J")
+                .clicked()
+            {
+                editor.copy_selection_to_layer();
+            }
             if ui.button("Invert selection").clicked() {
                 editor.invert_area();
             }
