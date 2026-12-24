@@ -787,6 +787,19 @@ impl Editor {
         Some((ends.next()?, ends.next()?))
     }
 
+    /// Joins the ends of the selected paths, or closes a single open one.
+    pub fn join_selected(&mut self) {
+        let ids = self.unlocked_selection();
+        if ids.is_empty() {
+            self.say("Select the paths to join.");
+            return;
+        }
+        let made = self.run_step([Command::Join { ids }]);
+        if !made.is_empty() {
+            self.selection = made;
+        }
+    }
+
     pub fn blend_selected(&mut self) {
         let Some((from, to)) = self.blend_ends() else {
             self.say("Select two shapes or paths to blend.");

@@ -78,6 +78,8 @@ pub enum Action {
     Reshape(PathOp),
     Blend,
     Trace(Trace),
+    Join,
+    CutPoints,
     Repeat(Pattern),
     TextOnPath,
     ReleaseTextPath,

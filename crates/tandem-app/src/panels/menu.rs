@@ -169,6 +169,10 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                     act(ui, "Radial", "", selected, Action::Repeat(ring));
                 });
                 ui.menu_button("Path", |ui| {
+                    act(ui, "Join ends", "", selected, Action::Join);
+                    let points = editor.tool == crate::editor::Tool::Node;
+                    act(ui, "Cut at selected points", "", points, Action::CutPoints);
+                    ui.separator();
                     let offset = editor.offset;
                     for (label, op) in [
                         ("Offset outward", PathOp::Offset { distance: offset }),
