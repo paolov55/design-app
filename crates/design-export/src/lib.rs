@@ -20,7 +20,7 @@ pub use batch::{
 };
 pub use color::ColorProfile;
 pub use error::ExportError;
-pub use image_export::{EncodedImage, ImageFormat, ImageSettings, encode_image};
+pub use image_export::{EncodedImage, ImageFormat, ImageSettings, encode_image, human_size};
 pub use pdf::{Pdf, PdfSettings, to_pdf};
 pub use psd::{LayeredImage, Psd, PsdBlend, PsdLayer, PsdSettings, to_psd};
 pub use raster::{MAX_PIXELS, MAX_SIDE, Raster};

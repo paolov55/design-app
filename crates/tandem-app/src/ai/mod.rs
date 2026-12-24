@@ -14,11 +14,12 @@ use review::{Baseline, Review};
 use shares::Shares;
 
 mod brands;
-mod checks;
+pub(crate) mod checks;
 mod guard;
 mod host;
 mod ideas;
 mod photo;
+mod prefs;
 mod review;
 mod shares;
 mod window;
@@ -42,6 +43,9 @@ pub struct Ai {
     prompt: String,
     lines: Vec<Line>,
     settings: PromptSettings,
+    prefs: prefs::Prefs,
+    /// Connections were left on last time, and are still to be opened.
+    restore_connections: bool,
     key_field: String,
     /// Asked once, as reading the credential store is not free.
     has_key: Option<bool>,
@@ -66,19 +70,34 @@ pub struct Ai {
     /// What the last request changed.
     review: Option<Review>,
     undo_review: bool,
+    /// The design before a connected assistant's changes, while connections are
+    /// allowed and no prompt is running.
+    before_connected: Option<Baseline>,
+    /// `review` shows those changes, not a prompt's.
+    review_connected: bool,
 }
 
 impl Ai {
     pub fn new(ctx: &egui::Context) -> Self {
         let ctx = ctx.clone();
+        let prefs = prefs::Prefs::load(prefs::Prefs::default_path());
+        let mut settings = PromptSettings::default();
+        // A model no longer offered gives way to the usual one.
+        if let Some(model) = &prefs.saved.model
+            && MODELS.iter().any(|(id, _)| id == model)
+        {
+            settings.model = model.clone();
+        }
         Ai {
+            restore_connections: prefs.saved.keep_connections,
+            prefs,
             service: AiService::new(move || ctx.request_repaint()).ok(),
             history: AiHistory::default(),
             document: 0,
             open: false,
             prompt: String::new(),
             lines: Vec::new(),
-            settings: PromptSettings::default(),
+            settings,
             key_field: String::new(),
             has_key: None,
             key_problem: None,
@@ -96,6 +115,8 @@ impl Ai {
             baseline: None,
             review: None,
             undo_review: false,
+            before_connected: None,
+            review_connected: false,
         }
     }
 
@@ -103,6 +124,9 @@ impl Ai {
     /// of a drag, which would otherwise overwrite the AI's edit. `fit` is set when
     /// the canvas should show the whole design again.
     pub fn update(&mut self, editor: &mut Editor, fit: &mut bool, busy: bool) {
+        if std::mem::take(&mut self.restore_connections) {
+            self.allow_connections(true);
+        }
         let Some(service) = &mut self.service else {
             return;
         };
@@ -116,6 +140,7 @@ impl Ai {
             self.baseline = None;
             self.review = None;
             self.undo_review = false;
+            self.before_connected = None;
             self.design_brand = editor.doc.brand.clone();
             self.pick_brand = None;
             self.delete_asked = false;
@@ -146,6 +171,16 @@ impl Ai {
             {
                 review.undo(editor, &mut self.history);
             }
+            // A prompt's changes have their own preview, so are not counted here.
+            if !service.connections_allowed() || service.is_busy() {
+                self.before_connected = None;
+            } else if !self
+                .before_connected
+                .as_ref()
+                .is_some_and(|b| b.holds(editor, &mut self.history))
+            {
+                self.before_connected = Some(Baseline::take(editor, &mut self.history));
+            }
             let brand_notes = self.brands.for_ai(editor.doc.brand.as_deref());
             service.pump(&mut EditorHost {
                 editor,
@@ -172,13 +207,24 @@ impl Ai {
                     self.review = self
                         .baseline
                         .take()
-                        .and_then(|from| Review::new(editor, &mut self.history, from));
+                        .and_then(|from| Review::new(editor, &mut self.history, &from));
+                    self.review_connected = false;
+                    self.before_connected = None;
                 }
             }
         }
         // Changed since, by the person or a connected assistant: no longer offered.
         if self.review.as_ref().is_some_and(|r| !r.is_current(editor)) {
             self.review = None;
+        }
+        // Drawn only while there is a window to show it in.
+        if self.open
+            && !busy
+            && self.review.is_none()
+            && let Some(from) = &self.before_connected
+        {
+            self.review = Review::new(editor, &mut self.history, from);
+            self.review_connected = self.review.is_some();
         }
     }
 

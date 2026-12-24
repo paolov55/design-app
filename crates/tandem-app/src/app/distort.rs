@@ -84,6 +84,8 @@ fn title(op: &PathOp) -> &'static str {
         PathOp::Roughen { .. } => "Roughen",
         PathOp::PuckerBloat { .. } => "Pucker and bloat",
         PathOp::Twirl { .. } => "Twirl",
+        PathOp::Skew { .. } => "Skew",
+        PathOp::Perspective { .. } => "Perspective",
         _ => "Effect",
     }
 }
@@ -122,6 +124,30 @@ fn settings(ui: &mut egui::Ui, op: &mut PathOp) {
                     .suffix("°")
                     .text("Angle"),
             );
+        }
+        PathOp::Skew {
+            horizontal,
+            vertical,
+        } => {
+            let angle = -75.0..=75.0;
+            ui.add(
+                egui::Slider::new(horizontal, angle.clone())
+                    .suffix("°")
+                    .text("Across"),
+            );
+            ui.add(
+                egui::Slider::new(vertical, angle)
+                    .suffix("°")
+                    .text("Up and down"),
+            );
+        }
+        PathOp::Perspective {
+            horizontal,
+            vertical,
+        } => {
+            let side = -0.9..=0.9;
+            ui.add(egui::Slider::new(vertical, side.clone()).text("Top or bottom"));
+            ui.add(egui::Slider::new(horizontal, side).text("Left or right"));
         }
         _ => {}
     }

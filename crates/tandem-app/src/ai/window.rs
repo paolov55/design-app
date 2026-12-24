@@ -37,6 +37,9 @@ impl Ai {
         } else {
             self.key_entry(ui);
         }
+        if self.review_connected {
+            self.connected_changes(ui);
+        }
         ui.separator();
         let title = match &self.design_brand {
             Some(name) => format!("Brand: {name}"),
@@ -60,13 +63,35 @@ impl Ai {
                     .width(260.0)
                     .show_ui(ui, |ui| {
                         for (id, name) in MODELS {
-                            ui.selectable_value(&mut self.settings.model, id.to_string(), name);
+                            let choice = &mut self.settings.model;
+                            if ui.selectable_value(choice, id.to_string(), name).changed() {
+                                self.prefs.saved.model = Some(id.to_string());
+                                self.prefs.save();
+                            }
                         }
                     });
                 if ui.button("Remove API key").clicked() {
                     self.set_key("");
                 }
             });
+        }
+    }
+
+    /// Shown with or without a key, as a connected assistant needs none.
+    fn connected_changes(&mut self, ui: &mut egui::Ui) {
+        let Some(review) = &mut self.review else {
+            return;
+        };
+        ui.separator();
+        ui.label(RichText::new("Changed by your connected assistant").font(theme::semibold(12.5)));
+        egui::ScrollArea::vertical()
+            .id_salt("ai-connected-review")
+            .max_height(280.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| review.show(ui));
+        if ui.button("Undo all of these changes").clicked() {
+            self.undo_review = true;
+            ui.ctx().request_repaint();
         }
     }
 
@@ -199,7 +224,11 @@ impl Ai {
         let mut picked = None;
         let busy = self.service.as_ref().is_some_and(|s| s.is_busy());
         egui::ScrollArea::vertical()
-            .max_height(if self.review.is_some() { 360.0 } else { 280.0 })
+            .max_height(if self.review.is_some() && !self.review_connected {
+                360.0
+            } else {
+                280.0
+            })
             .auto_shrink([false, true])
             .stick_to_bottom(true)
             .show(ui, |ui| {
@@ -230,13 +259,18 @@ impl Ai {
                         }
                     }
                 }
-                if let Some(review) = &mut self.review {
+                if let Some(review) = &mut self.review
+                    && !self.review_connected
+                {
                     ui.add_space(6.0);
                     review.show(ui);
                 }
             });
         // Outside the scrolling part, so it stays in sight however many formats changed.
-        if self.review.is_some() && ui.button("Undo all of these changes").clicked() {
+        if self.review.is_some()
+            && !self.review_connected
+            && ui.button("Undo all of these changes").clicked()
+        {
             self.undo_review = true;
             ui.ctx().request_repaint();
         }
@@ -334,6 +368,11 @@ impl Ai {
         let mut allow = self.connection.is_some();
         if ui.checkbox(&mut allow, "Allow AI connections").changed() {
             self.allow_connections(allow);
+            // Turned off means off, next time as well.
+            if !allow {
+                self.prefs.saved.keep_connections = false;
+                self.prefs.save();
+            }
         }
         if let Some(problem) = &self.connection_problem {
             ui.colored_label(theme::LOCAL, problem);
@@ -342,19 +381,26 @@ impl Ai {
             ui.label(
                 RichText::new(
                     "Lets an assistant on this computer, such as Claude, read and edit the open \
-                     design. Off each time Tandem starts.",
+                     design. Off each time Tandem starts, unless you ask to keep it on.",
                 )
                 .small()
                 .color(theme::DIM),
             );
             return;
         };
+        let keep = &mut self.prefs.saved.keep_connections;
+        if ui
+            .checkbox(keep, "Keep this on when Tandem starts")
+            .changed()
+        {
+            self.prefs.save();
+        }
         let add = ui.button("Add to Claude Desktop").clicked();
         match &self.desktop_note {
             Some(Ok(())) => {
                 ui.label(
                     "Added. Quit Claude Desktop completely, open it again and ask it to change \
-                     your design. Each time you open Tandem, turn on Allow AI connections.",
+                     your design. Tandem has to be open with AI connections allowed.",
                 );
             }
             Some(Err(problem)) => {

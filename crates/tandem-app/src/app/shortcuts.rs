@@ -23,6 +23,7 @@ const SECTIONS: &[Section] = &[
             ("T", "Text"),
             ("P, Shift+P, L, K", "Pen, Pencil, Line, Knife"),
             ("R, M or U", "Rectangle"),
+            ("Shift+M", "Shape Builder"),
             ("O", "Ellipse"),
             ("C, W", "Crop a picture, select part of it"),
             ("B, E, S, J", "Brush, Eraser, Clone stamp, Healing"),

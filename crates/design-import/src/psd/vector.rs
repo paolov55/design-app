@@ -238,7 +238,7 @@ fn sample<const N: usize>(stops: &[(f32, [f32; N])], at: f32) -> [f32; N] {
 }
 
 /// Merges the separate color and transparency stops of a gradient.
-fn gradient_stops(gradient: &Descriptor) -> Option<Vec<GradientStop>> {
+pub(super) fn gradient_stops(gradient: &Descriptor) -> Option<Vec<GradientStop>> {
     let objects = |key| {
         gradient.list(key).iter().take(256).filter_map(|v| match v {
             Value::Object(d) => Some(d),

@@ -259,6 +259,9 @@ impl TandemApp {
         if pressed(Key::P) {
             self.editor.tool = if shift { Tool::Pencil } else { Tool::Pen };
         }
+        if shift && pressed(Key::M) {
+            self.editor.tool = Tool::ShapeBuilder;
+        }
         // Illustrator's Artboard tool, before O, which ignores an extra Shift.
         // Matched on the key press itself, so a quick tap of Shift still counts.
         if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::O)) {

@@ -10,6 +10,11 @@ use tandem_core::{Document, FormatId, LayerId, LayerKind, Rect, TextEngine};
 /// Problems with each visible text, by layer and format.
 pub type Problems = BTreeMap<(LayerId, FormatId), Vec<String>>;
 
+/// What is said of text that leaves the format.
+pub const OFF_EDGE: &str = "runs outside the format";
+/// What is said of text where a social app draws its own buttons.
+pub const COVERED: &str = "reaches the part the platform covers";
+
 /// Slack for rounding, in pixels.
 const SLACK: f32 = 1.0;
 
@@ -51,7 +56,7 @@ pub fn text_problems(doc: &Document, engine: &mut TextEngine) -> Problems {
             };
             let mut problems = Vec::new();
             if outside(ink, Rect::new(0.0, 0.0, width, height)) {
-                problems.push("runs outside the format".to_string());
+                problems.push(OFF_EDGE.to_string());
             } else if outside(
                 ink,
                 Rect::new(
@@ -61,7 +66,7 @@ pub fn text_problems(doc: &Document, engine: &mut TextEngine) -> Problems {
                     height - safe.top - safe.bottom,
                 ),
             ) {
-                problems.push("reaches the part the platform covers".to_string());
+                problems.push(COVERED.to_string());
             }
             // Chinese and Japanese wrap between characters as a matter of course.
             let broken = props
