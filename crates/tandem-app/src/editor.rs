@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+use tandem_core::align::{AlignTo, AlignX, AlignY};
 use tandem_core::outline;
 use tandem_core::render::layer_rect;
 use tandem_core::vector_tools::arrange::{Axis, distribute_spacing};
@@ -1123,34 +1124,36 @@ impl Editor {
     }
 
     /// Aligns to the format with one layer or group selected, else to the
-    /// selection. A group moves as one.
+    /// selection, in every format by that format's own size. A group moves as
+    /// one, and locked layers stay where they are.
     pub fn align(&mut self, how: Align) {
-        let format = self.active;
-        let Some((fw, fh)) = self.doc.format(format).map(|f| f.size()) else {
+        let movable = self.unlocked_selection();
+        if movable.is_empty() {
             return;
-        };
-        let units = self.doc.units(&self.selection, self.entered);
-        let target = if units.len() > 1 {
-            match self.selection_bounds(format) {
-                Some(r) => r,
-                None => return,
-            }
-        } else {
-            Rect::new(0.0, 0.0, fw, fh)
-        };
-        let mut commands = Vec::new();
-        for (unit, shown) in self.unit_boxes(units) {
-            let (dx, dy) = match how {
-                Align::Left => (target.x - shown.x, 0.0),
-                Align::HCenter => (target.center().0 - shown.center().0, 0.0),
-                Align::Right => (target.right() - shown.right(), 0.0),
-                Align::Top => (0.0, target.y - shown.y),
-                Align::VCenter => (0.0, target.center().1 - shown.center().1),
-                Align::Bottom => (0.0, target.bottom() - shown.bottom()),
-            };
-            commands.extend(unit.into_iter().map(|id| Command::Translate { id, dx, dy }));
         }
-        self.run_step(commands);
+        let (horizontal, vertical) = match how {
+            Align::Left => (Some(AlignX::Left), None),
+            Align::HCenter => (Some(AlignX::Center), None),
+            Align::Right => (Some(AlignX::Right), None),
+            Align::Top => (None, Some(AlignY::Top)),
+            Align::VCenter => (None, Some(AlignY::Middle)),
+            Align::Bottom => (None, Some(AlignY::Bottom)),
+        };
+        // Locked layers are named only as something to line up with.
+        let (ids, to) = if self.doc.units(&self.selection, self.entered).len() > 1 {
+            (self.selection.clone(), AlignTo::Layers)
+        } else {
+            (movable, AlignTo::Frame)
+        };
+        self.run_step([Command::Align {
+            ids,
+            horizontal,
+            vertical,
+            to,
+            margin: 0.0,
+            together: false,
+            within: self.entered,
+        }]);
     }
 
     // ----- files ----------------------------------------------------------
@@ -1562,6 +1565,25 @@ mod tests {
         e.align(Align::HCenter);
         let story = e.doc.formats[1].id;
         assert_eq!(e.rect(id, story).unwrap().center().0, 540.0);
+    }
+
+    #[test]
+    fn align_right_reaches_the_edge_of_each_format() {
+        let mut e = editor();
+        let id = rect(&mut e);
+        let wide = e.doc.formats[1].id;
+        e.run_step([Command::ResizeFormat {
+            id: wide,
+            width: 1920,
+            height: 1080,
+        }]);
+        e.selection = vec![id];
+        e.align(Align::Right);
+        for format in [e.active, wide] {
+            let width = e.doc.format(format).unwrap().size().0;
+            let right = e.rect(id, format).unwrap().right();
+            assert!((right - width).abs() < 0.01, "{right} {width}");
+        }
     }
 
     #[test]
