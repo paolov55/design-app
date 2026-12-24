@@ -71,6 +71,7 @@ const SECTIONS: &[Section] = &[
             ("Ctrl+Shift+L or Ctrl+2", "Lock or unlock"),
             ("Ctrl+Alt+3, Ctrl+Alt+2", "Show all, unlock all"),
             ("Ctrl+7, Ctrl+Alt+7", "Make or release a clipping mask"),
+            ("Ctrl+8, Ctrl+Alt+8", "Make or release a compound path"),
         ],
     ),
     (
