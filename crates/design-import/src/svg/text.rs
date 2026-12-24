@@ -503,6 +503,8 @@ impl<'a> Importer<'a> {
             Some(Paint::LinearGradient { stops, .. } | Paint::RadialGradient { stops, .. }) => {
                 stops.first().map(|s| s.color)
             }
+            // `resolve_paint` makes no tiles.
+            Some(Paint::Pattern { .. }) => None,
         };
         // Whether a gradient is kept is settled for the text as a whole.
         let color = color.or_else(|| match &style.fill {

@@ -95,7 +95,8 @@ pub(crate) fn path(geometry: &di::Geometry) -> Option<sk::Path> {
     b.finish()
 }
 
-fn shader(paint: &di::Paint) -> Option<sk::Shader<'static>> {
+/// `tile` holds the pixels of a pattern's tile; see [`Painter::tile`].
+fn shader<'a>(paint: &di::Paint, tile: Option<&'a sk::Pixmap>) -> Option<sk::Shader<'a>> {
     let stops = |s: &[di::GradientStop]| {
         s.iter()
             .map(|s| sk::GradientStop::new(s.offset, color(s.color)))
@@ -132,6 +133,24 @@ fn shader(paint: &di::Paint) -> Option<sk::Shader<'static>> {
             spread(m),
             transform(t),
         ),
+        di::Paint::Pattern {
+            width,
+            height,
+            transform: t,
+            ..
+        } => tile.map(|tile| {
+            let pixels = (
+                (*width / f64::from(tile.width())) as f32,
+                (*height / f64::from(tile.height())) as f32,
+            );
+            sk::Pattern::new(
+                tile.as_ref(),
+                sk::SpreadMode::Repeat,
+                sk::FilterQuality::Bilinear,
+                1.0,
+                transform(t).pre_scale(pixels.0, pixels.1),
+            )
+        }),
     }
 }
 
@@ -182,6 +201,37 @@ pub(crate) struct Painter<'a> {
 }
 
 impl Painter<'_> {
+    /// One tile of a pattern, `width` by `height` pixels.
+    pub fn tile(&mut self, paint: &di::Paint, width: u32, height: u32) -> Option<sk::Pixmap> {
+        let di::Paint::Pattern {
+            layers,
+            width: w,
+            height: h,
+            ..
+        } = paint
+        else {
+            return None;
+        };
+        // Painted at one scale, then stretched to the size asked for.
+        let (x, y) = (f64::from(width) / w, f64::from(height) / h);
+        let scale = x.max(y).min(4096.0 / w.max(*h));
+        let side = |length: f64| (length * scale).round().max(1.0) as u32;
+        let mut drawn = sk::Pixmap::new(side(*w), side(*h))?;
+        let view = View {
+            x: 0.0,
+            y: 0.0,
+            scale,
+        };
+        self.layers(layers, &mut drawn, view);
+        let mut tile = sk::Pixmap::new(width, height)?;
+        let fit = sk::Transform::from_scale(
+            width as f32 / drawn.width() as f32,
+            height as f32 / drawn.height() as f32,
+        );
+        tile.draw_pixmap(0, 0, drawn.as_ref(), &bilinear(), fit, None);
+        Some(tile)
+    }
+
     /// Draws a list of sibling layers, bottom to top.
     pub fn layers(&mut self, layers: &[di::Layer], target: &mut sk::Pixmap, view: View) {
         let mut i = 0;
@@ -368,7 +418,25 @@ impl Painter<'_> {
                 let Some(path) = path(&shape.geometry) else {
                     return;
                 };
-                if let Some(shader) = shape.fill.as_ref().and_then(shader) {
+                let tile = shape.fill.as_ref().and_then(|fill| {
+                    let di::Paint::Pattern {
+                        width,
+                        height,
+                        transform: t,
+                        ..
+                    } = fill
+                    else {
+                        return None;
+                    };
+                    // As many pixels as the tile covers on the canvas.
+                    let t = place.pre_concat(transform(t));
+                    let side = |length: f64, x: f32, y: f32| {
+                        (length * f64::from(x.hypot(y))).round().clamp(1.0, 2048.0) as u32
+                    };
+                    self.tile(fill, side(*width, t.sx, t.ky), side(*height, t.kx, t.sy))
+                });
+                let filled = shape.fill.as_ref();
+                if let Some(shader) = filled.and_then(|fill| shader(fill, tile.as_ref())) {
                     let paint = sk::Paint {
                         shader,
                         anti_alias: true,
@@ -377,7 +445,7 @@ impl Painter<'_> {
                     out.fill_path(&path, &paint, rule(shape.fill_rule), place, None);
                 }
                 if let Some(stroke) = &shape.stroke
-                    && let Some(shader) = shader(&stroke.paint)
+                    && let Some(shader) = shader(&stroke.paint, None)
                 {
                     let paint = sk::Paint {
                         shader,
@@ -503,7 +571,7 @@ impl Painter<'_> {
         let gradient = text.gradient.as_ref().and_then(|g| {
             let height = self.text.height(&block.props, block.size, block.width);
             let size = (f64::from(block.width), f64::from(height));
-            shader(&crate::text::gradient_over(g, &block, height, size))
+            shader(&crate::text::gradient_over(g, &block, height, size), None)
         });
         for (colour, outline) in &outlines {
             let mut fill = paint(colour.unwrap_or(block.props.fill));

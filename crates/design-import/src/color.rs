@@ -183,6 +183,8 @@ impl Profile {
                     self.color(&mut stop.color);
                 }
             }
+            // Only SVG files have them, and those carry no profile.
+            Paint::Pattern { .. } => {}
         }
     }
 }
