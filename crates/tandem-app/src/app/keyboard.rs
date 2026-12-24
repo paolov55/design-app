@@ -119,6 +119,8 @@ impl TandemApp {
                 (command, Key::J, Action::LayerViaCopy),
                 // "Copy merged" elsewhere. Plain Ctrl+C arrives as a copy event.
                 (command_shift, Key::C, Action::CopyPicture),
+                // Not while typing: AltGr arrives as Ctrl+Alt.
+                (command | Modifiers::ALT, Key::E, Action::ExportAgain),
                 // With Alt first, because matching ignores an extra Alt.
                 (command | Modifiers::ALT, Key::Num7, Action::ReleaseMask),
                 (command, Key::Num7, Action::ClipMask),

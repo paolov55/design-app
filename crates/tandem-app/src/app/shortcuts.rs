@@ -14,6 +14,7 @@ const SECTIONS: &[Section] = &[
             ("N, Shift+N", "Next, previous format"),
             ("F or Shift+O", "Format tool"),
             ("Ctrl+Shift+E", "Export all formats"),
+            ("Ctrl+Alt+E", "Export again, as last time"),
         ],
     ),
     (

@@ -48,6 +48,7 @@ impl TandemApp {
             Action::NewAdjustmentLayer(filter) => self.editor.add_adjustment_layer(filter),
             Action::ExportAll => self.open_export(None),
             Action::ExportFormat(id) => self.open_export(Some(id)),
+            Action::ExportAgain => self.export_again(ctx),
             Action::ExportPreset(at) => self.export_preset(ctx, at),
             Action::ExportSelection(file) => self.export_selection(ctx, file),
             Action::Undo => self.editor.undo(),
