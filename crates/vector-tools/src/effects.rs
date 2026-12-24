@@ -116,6 +116,48 @@ pub fn warp(path: &Path, kind: Warp, bend: f64) -> Path {
     })
 }
 
+/// Slants a shape about its centre. A positive `horizontal` angle moves the
+/// top to the right, a positive `vertical` one lifts the right side. Angles are
+/// degrees, kept within 80 either way.
+pub fn skew(path: &Path, horizontal: f64, vertical: f64) -> Path {
+    let Some(b) = path.bounds() else {
+        return path.clone();
+    };
+    let c = b.center();
+    let slope = |degrees: f64| degrees.clamp(-80.0, 80.0).to_radians().tan();
+    let lean = Affine::new([1.0, -slope(vertical), -slope(horizontal), 1.0, 0.0, 0.0]);
+    path.transformed(Affine::translate(c.to_vec2()) * lean * Affine::translate(-c.to_vec2()))
+}
+
+/// Tilts a shape away from the viewer. A positive `vertical` narrows the top
+/// and a negative one the bottom; a positive `horizontal` narrows the left side
+/// and a negative one the right. Both run from -0.9 to 0.9, the share of the
+/// side that is lost. Straight sides stay straight.
+pub fn perspective(path: &Path, horizontal: f64, vertical: f64) -> Path {
+    let Some(b) = path.bounds() else {
+        return path.clone();
+    };
+    let c = b.center();
+    let (hw, hh) = (b.width().max(SAME) / 2.0, b.height().max(SAME) / 2.0);
+    // `along` runs from -1 to 1 towards the far end, `across` sideways.
+    let tilt = |across: f64, along: f64, amount: f64| {
+        let amount = amount.clamp(-0.9, 0.9);
+        let first = 1.0 - amount.max(0.0);
+        let last = 1.0 - (-amount).max(0.0);
+        let t = (along + 1.0) / 2.0;
+        // Even steps crowd together towards the shorter side.
+        let placed = t * first / (last * (1.0 - t) + first * t);
+        let width = first + (last - first) * placed;
+        (across * width, placed * 2.0 - 1.0)
+    };
+    distort(path, |p| {
+        let (u, v) = ((p.x - c.x) / hw, (p.y - c.y) / hh);
+        let (u, v) = tilt(u, v, vertical);
+        let (v, u) = tilt(v, u, horizontal);
+        Point::new(c.x + u * hw, c.y + v * hh)
+    })
+}
+
 /// Twirl: rotates points more the closer they are to the centre.
 pub fn twirl(path: &Path, angle_deg: f64) -> Path {
     let Some(b) = path.bounds() else {

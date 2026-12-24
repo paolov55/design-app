@@ -209,6 +209,20 @@ pub fn menu_bar(ui: &mut egui::Ui, editor: &Editor, canvas: &Canvas, actions: &m
                         ("Pucker…", PathOp::PuckerBloat { amount: -0.3 }),
                         ("Bloat…", PathOp::PuckerBloat { amount: 0.3 }),
                         ("Twirl…", PathOp::Twirl { degrees: 45.0 }),
+                        (
+                            "Skew…",
+                            PathOp::Skew {
+                                horizontal: 15.0,
+                                vertical: 0.0,
+                            },
+                        ),
+                        (
+                            "Perspective…",
+                            PathOp::Perspective {
+                                horizontal: 0.0,
+                                vertical: 0.3,
+                            },
+                        ),
                     ] {
                         act(ui, label, "", selected, Action::Distort(op));
                     }

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use vector_tools::boolean::{self, BooleanOp};
 use vector_tools::edit::{AnchorRef, join, round_corners};
 pub use vector_tools::effects::Warp;
-use vector_tools::effects::{pucker_bloat, roughen, twirl, warp, zig_zag};
+use vector_tools::effects::{perspective, pucker_bloat, roughen, skew, twirl, warp, zig_zag};
 use vector_tools::offset::offset;
 use vector_tools::shapes::Shape;
 use vector_tools::simplify::{SimplifyOptions, add_midpoints, simplify, smooth};
@@ -129,6 +129,18 @@ pub enum PathOp {
     Twirl {
         degrees: f32,
     },
+    /// Slants the shape; angles in degrees, up to 75. A positive `horizontal`
+    /// moves the top right, a positive `vertical` lifts the right side.
+    Skew {
+        horizontal: f32,
+        vertical: f32,
+    },
+    /// Narrows one side as if tilted away, from -0.9 to 0.9. A positive
+    /// `vertical` narrows the top, a positive `horizontal` the left side.
+    Perspective {
+        horizontal: f32,
+        vertical: f32,
+    },
     /// Rounds the sharp corners between straight sides.
     RoundCorners {
         radius: f32,
@@ -152,6 +164,14 @@ impl PathOp {
             }
             PathOp::PuckerBloat { amount } => amount.is_finite() && amount.abs() <= 1.0,
             PathOp::Twirl { degrees } => degrees.is_finite(),
+            PathOp::Skew {
+                horizontal,
+                vertical,
+            } => horizontal.abs() <= 75.0 && vertical.abs() <= 75.0,
+            PathOp::Perspective {
+                horizontal,
+                vertical,
+            } => horizontal.abs() <= 0.9 && vertical.abs() <= 0.9,
             PathOp::RoundCorners { radius } => radius.is_finite() && radius > 0.0,
             PathOp::Warp { bend, .. } => bend.is_finite() && bend != 0.0 && bend.abs() <= 1.0,
             PathOp::OutlineStroke | PathOp::Smooth | PathOp::AddPoints => true,
@@ -214,6 +234,14 @@ impl PathOp {
             ),
             PathOp::PuckerBloat { amount } => pucker_bloat(path, f64::from(amount)),
             PathOp::Twirl { degrees } => twirl(path, f64::from(degrees)),
+            PathOp::Skew {
+                horizontal,
+                vertical,
+            } => skew(path, f64::from(horizontal), f64::from(vertical)),
+            PathOp::Perspective {
+                horizontal,
+                vertical,
+            } => perspective(path, f64::from(horizontal), f64::from(vertical)),
             PathOp::RoundCorners { radius } => {
                 let mut rounded = path.clone();
                 round_corners(&mut rounded, length(radius), None);
@@ -1031,6 +1059,60 @@ mod tests {
             ..Props::default()
         };
         doc.add_layer(LayerKind::Path, format, rect, props)
+    }
+
+    #[test]
+    fn skew_and_perspective_reshape_a_square_in_every_format() {
+        let (mut doc, feed, story, _) = setup();
+        let square = [
+            (200.0, 200.0),
+            (400.0, 200.0),
+            (400.0, 400.0),
+            (200.0, 400.0),
+        ];
+        let id = line(&mut doc, feed, &square);
+        let shape = |doc: &Document, f| doc.outline_in(id, f).unwrap().bounds().unwrap();
+        let before = (shape(&doc, feed), shape(&doc, story));
+        let target = Target {
+            format: feed,
+            scope: Scope::All,
+        };
+        let op = PathOp::Skew {
+            horizontal: 45.0,
+            vertical: 0.0,
+        };
+        Command::Reshape { id, op }.apply(&mut doc, target).unwrap();
+        // At 45 degrees the shape gets as much wider as it is tall.
+        for (f, was) in [(feed, before.0), (story, before.1)] {
+            let now = shape(&doc, f);
+            assert!((now.width() - was.width() - was.height()).abs() < 0.5);
+            assert!((now.height() - was.height()).abs() < 0.5);
+        }
+
+        let id = line(&mut doc, feed, &square);
+        let op = PathOp::Perspective {
+            horizontal: 0.0,
+            vertical: 0.5,
+        };
+        Command::Reshape { id, op }.apply(&mut doc, target).unwrap();
+        let path = doc.outline_in(id, feed).unwrap();
+        // The top is half as wide, the bottom as it was. Each side of the
+        // square was cut into eight for the bend.
+        let corners: Vec<Point> = path.subpaths[0]
+            .anchors
+            .iter()
+            .step_by(8)
+            .map(|a| a.pos)
+            .collect();
+        let want = [
+            (250.0, 200.0),
+            (350.0, 200.0),
+            (400.0, 400.0),
+            (200.0, 400.0),
+        ];
+        for (now, (x, y)) in corners.iter().zip(want) {
+            assert!(now.distance(Point::new(x, y)) < 0.5, "{now:?}");
+        }
     }
 
     #[test]
