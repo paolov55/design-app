@@ -18,8 +18,8 @@ use tandem_core::vector_tools::paint::Color;
 use tandem_core::vector_tools::{self, Affine, Point};
 use tandem_core::{
     Asset, Clip, Command, Document, FillStyle, FormatId, Gradient, GradientKind, GroupId, History,
-    LayerId, LayerKind, PathOp, Pattern, PatternFill, Props, Rect, Rgba, Scope, Target, TextEngine,
-    Trace, Value, Warp, WarpStyle, command, io, steps, turn, wrap_degrees,
+    LayerId, LayerKind, LetterCase, PathOp, Pattern, PatternFill, Props, Rect, Rgba, Scope, Target,
+    TextEngine, Trace, Value, Warp, WarpStyle, command, io, steps, turn, wrap_degrees,
 };
 
 use crate::image_edits::{Area, AreaShape, BrushSettings, CloneSource};
@@ -1664,6 +1664,29 @@ impl Editor {
                 id,
                 value: value.clone(),
             });
+        }
+    }
+
+    /// Rewrites the selected texts, or the characters selected while typing,
+    /// in `case`.
+    pub fn change_case(&mut self, case: LetterCase) {
+        let range = self.selected_characters();
+        let commands: Vec<Command> = self
+            .selection
+            .iter()
+            .filter(|id| {
+                self.doc
+                    .layer(**id)
+                    .is_some_and(|l| l.kind == LayerKind::Text)
+            })
+            .map(|&id| Command::ChangeCase {
+                id,
+                case,
+                range: range.as_ref().map(|(_, r)| [r.start, r.end]),
+            })
+            .collect();
+        if !commands.is_empty() {
+            self.run_step(commands);
         }
     }
 
