@@ -180,6 +180,7 @@
   "Change font of {what}": "Изменение шрифта: {what}",
   "Change formats": "Изменение форматов",
   "Change layout grid": "Изменение сетки макета",
+  "Change layout of {name}": "Изменить макет «{name}»",
   "Change opacity of {what}": "Изменение непрозрачности: {what}",
   "Change saved colours": "Изменение сохранённых цветов",
   "Change shortcuts": "Изменить клавиши",

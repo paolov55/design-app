@@ -230,7 +230,7 @@ mod tests {
         draw(&ctx, &mut editor, &mut state);
         assert!(state.made.len() >= 2, "{}", state.made.len());
         for (_, texture) in &state.made {
-            let size = texture.size();
+            let size = texture.resolution();
             assert!(size[0] <= 80 && size[1] <= TALLEST as usize, "{size:?}");
         }
     }

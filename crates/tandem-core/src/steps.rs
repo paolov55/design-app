@@ -34,7 +34,7 @@ pub fn describe(before: &Document, after: &Document) -> String {
             .is_some_and(|was| was.arrangement != f.arrangement)
     });
     if let Some(format) = arranged {
-        return format!("Change layout of {}", format.name);
+        return trf!("Change layout of {name}", name = format.name);
     }
 
     let added: Vec<_> = after
