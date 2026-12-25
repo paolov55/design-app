@@ -37,7 +37,7 @@ pub use context_menu::context_menu;
 pub use inspector::inspector;
 pub use inspector::{EFFECTS, has_effect, toggle_effect};
 pub use menu::menu_bar;
-pub use search::{Found, Outcome, Search, command_search};
+pub use search::{Found, Outcome, Search, command_search, shortcut_list};
 pub use status::status_bar;
 pub use tool_rail::tool_rail;
 
@@ -122,6 +122,10 @@ pub enum Action {
     ShowAll,
     Group,
     Ungroup,
+    /// Keep the selected layers to use in other designs.
+    SaveToLibrary,
+    /// Make the selected layers a symbol of this design.
+    MakeSymbol,
     ConvertToPath,
     Combine(BooleanOp),
     Reshape(PathOp),
@@ -182,6 +186,8 @@ pub enum Action {
     SelectStep {
         up: bool,
     },
+    /// Opens the window for choosing other keys.
+    ChangeShortcuts,
     /// Opens the search for tools and commands.
     SearchCommands,
     CustomFormat,
@@ -206,6 +212,8 @@ pub struct PanelState {
     pub(super) recolour: Option<Recolour>,
     /// The saved colour being changed, and the design its drag started from.
     pub(super) swatch_drag: Option<(u64, Box<Document>)>,
+    /// The saved elements, read the first time they are asked for.
+    pub(super) library: inspector::Shelf,
 }
 
 pub(super) struct Recolour {

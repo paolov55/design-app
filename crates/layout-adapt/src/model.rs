@@ -106,7 +106,17 @@ pub enum ElementKind {
     Image(ImageSpec),
     /// Keeps its aspect ratio and is never cropped.
     Logo,
+    /// Words drawn as outlines (text turned into paths on export): kept whole
+    /// like a logo, and placed as text is.
+    Lettering,
     Shape,
+}
+
+impl ElementKind {
+    /// Whether this is something to read.
+    pub fn is_words(&self) -> bool {
+        matches!(self, ElementKind::Text(_) | ElementKind::Lettering)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

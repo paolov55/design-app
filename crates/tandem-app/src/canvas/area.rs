@@ -55,6 +55,7 @@ impl Canvas {
             }
             return;
         }
+        self.area_before = editor.area.clone();
         self.drag = Drag::Area {
             format,
             id,
@@ -107,6 +108,7 @@ impl Canvas {
     ) {
         points.push(end);
         if matches!(editor.area_shape, AreaShape::Brush | AreaShape::Quick) {
+            editor.area = self.area_before.take();
             self.brush_area(editor, format, id, combine, &points);
             return;
         }
@@ -128,6 +130,19 @@ impl Canvas {
         if let Some(points) = points {
             editor.select_area(id, MaskShape::Polygon { points }, combine);
         }
+    }
+
+    /// Shows what the stroke selects while it is still being painted.
+    pub(super) fn update_brush_area(
+        &self,
+        editor: &mut Editor,
+        format: FormatId,
+        id: LayerId,
+        combine: Combine,
+        points: &[Pos2],
+    ) {
+        editor.area.clone_from(&self.area_before);
+        self.brush_area(editor, format, id, combine, points);
     }
 
     /// Selects what a painted stroke covers. It adds to the selection, or with

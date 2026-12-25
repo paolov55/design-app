@@ -185,11 +185,14 @@ fn guides_in(doc: &di::ImportedDocument, area: di::Rect) -> Vec<(bool, f32)> {
 }
 
 /// A canvas with no color of its own has to stay see-through under adjustment
-/// layers: they would change the app's white, and leave empty pixels alone.
+/// layers and blend modes. Both leave empty pixels alone, but would change the
+/// app's white: a screen layer over it disappears.
 fn see_through(items: &[Item]) -> Option<[u8; 4]> {
     items
         .iter()
-        .any(|item| item.kind == LayerKind::Adjustment && !item.clipped)
+        .any(|item| {
+            item.props.blend != Blend::Normal || item.kind == LayerKind::Adjustment && !item.clipped
+        })
         .then_some([255, 255, 255, 0])
 }
 
@@ -845,6 +848,14 @@ impl Converter<'_> {
                     "The font \"{}\" is not installed, so another one is used",
                     block.props.font_family
                 ),
+                &layer.name,
+            );
+        }
+        // Only point text can be split to lift some of its characters.
+        let wrapped = !matches!(text.frame, di::TextFrame::Point) || text.warp.is_some();
+        if (wrapped || text.path.is_some()) && text.runs.iter().any(|r| r.style.rise != 0.0) {
+            self.notes.add(
+                "Raised or lowered characters were moved to the baseline",
                 &layer.name,
             );
         }

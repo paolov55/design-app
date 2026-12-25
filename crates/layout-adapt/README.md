@@ -68,6 +68,8 @@ overrides.record(&presets::instagram_story(), element, story.placement(&element.
 | Has constraints | Follows them |
 | A picture squeezed to fit a shorter format | Narrows as well once it would be 1.6 times as thin as designed, so it is not left as a strip |
 | Target whose safe area is under 30% of the canvas (a YouTube banner) | Laid out inside that window, with thin margins and type sized to fill it; backgrounds and pictures that ran edge to edge carry on to the canvas edges |
+| Words drawn as outlines (`Lettering`) | Kept whole like a logo and placed as text is; lines of one paragraph stay together |
+| A name at one side and its price at the other | Stay on one line while the two fit, however far apart they were |
 | Everything else | Flows: restacked in one column, or split into picture and copy on landscape canvases; text rewraps and shrinks, picture frames flex |
 
 `cargo run -p layout-adapt --example preview -- out` writes SVG sheets of two sample designs in

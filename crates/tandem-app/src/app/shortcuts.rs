@@ -132,6 +132,13 @@ const SECTIONS: &[Section] = &[
         ],
     ),
     (
+        "French keyboard",
+        &[
+            ("^ and $", "In place of [ and ]"),
+            ("Ctrl+<, Ctrl+Shift+<", "Smaller, larger text"),
+        ],
+    ),
+    (
         "File",
         &[
             ("Ctrl+N, Ctrl+Shift+N", "New, new from template"),
@@ -159,7 +166,7 @@ pub(super) fn window(ctx: &egui::Context) -> bool {
                         .min_col_width(190.0)
                         .show(ui, |ui| {
                             for (key, what) in *keys {
-                                ui.label(*key);
+                                ui.label(crate::keymap::shown(ui.ctx(), key));
                                 ui.label(*what);
                                 ui.end_row();
                             }

@@ -154,7 +154,12 @@ impl MaskShape {
             MaskShape::ColorRange { color, fuzziness } => {
                 select::color_range(reference, *color, *fuzziness)
             }
-            MaskShape::NotBackground { tolerance } => select::not_background(reference, *tolerance),
+            MaskShape::NotBackground { tolerance } => {
+                let mut kept = select::not_background(reference, *tolerance);
+                // Dark stripes and gaps in fur or feathers let the backdrop reach in.
+                select::close(&mut kept, (6.0 * scale).round().max(1.0) as usize, 0);
+                kept
+            }
             MaskShape::Luminosity {
                 low,
                 high,

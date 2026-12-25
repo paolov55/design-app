@@ -941,3 +941,44 @@ fn each_artboard_gets_the_guides_that_cross_it() {
     assert_eq!(doc.guides[0].format, None);
     assert_eq!(doc.guides[0].position((1080.0, 1920.0)), 1000.0);
 }
+
+#[test]
+fn a_blend_mode_over_an_empty_canvas_keeps_showing() {
+    let source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+            <rect width="100" height="100" fill="#f00" style="mix-blend-mode:screen"/>
+        </svg>"##,
+    );
+    let doc = convert_document(&source, "x", &mut TextEngine::bundled_only())
+        .unwrap()
+        .document;
+    assert_eq!(doc.background[3], 0);
+}
+
+#[test]
+fn raised_characters_stay_raised() {
+    let source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">
+            <text x="100" y="500" font-family="Inter" font-size="100">99<tspan font-size="50" dy="-40">,90</tspan></text>
+        </svg>"##,
+    );
+    assert!(source.warnings.is_empty(), "{:?}", source.warnings);
+    let opened = convert_document(&source, "x", &mut TextEngine::bundled_only()).unwrap();
+    let doc = opened.document;
+    let tops: Vec<_> = doc
+        .layers
+        .iter()
+        .map(|l| {
+            let format = doc.formats[0].id;
+            (l.props(format).text, l.placements[&format].rect)
+        })
+        .collect();
+    let [(big, one), (small, two)] = &tops[..] else {
+        panic!("{tops:?}");
+    };
+    assert_eq!((big.as_str(), small.as_str()), ("99", ",90"));
+    // The cents start after the number. Left on the baseline, the half-size
+    // box would start below the number's.
+    assert!(two.x > one.x + 50.0, "{tops:?}");
+    assert!(two.y < one.y - 10.0, "{tops:?}");
+}

@@ -766,3 +766,38 @@ fn quick_selection_leaves_the_backdrop_even_when_the_subject_shares_a_little_of_
     assert_eq!(mask.get(40, 30), 255);
     assert_eq!((mask.get(5, 5), mask.get(80, 30)), (0, 0));
 }
+
+#[test]
+fn thin_dark_gaps_do_not_let_the_backdrop_eat_into_a_subject() {
+    // A subject on black whose left side is striped with thin black gaps.
+    let mut picture = Image::new(90, 60);
+    picture.for_each_pixel(|x, y, p| {
+        let stripe = x < 45 && y % 6 < 2;
+        let inside = (20..70).contains(&x) && (15..45).contains(&y) && !stripe;
+        let v = if inside { [90, 60, 40] } else { [0, 0, 0] };
+        p.copy_from_slice(&[v[0], v[1], v[2], 255]);
+    });
+    let mask = MaskSpec::new(MaskShape::NotBackground { tolerance: 24 }).render(&picture, 1.0);
+    assert_eq!((mask.get(30, 24), mask.get(30, 30)), (255, 255));
+    assert_eq!(
+        (mask.get(5, 5), mask.get(80, 30), mask.get(10, 30)),
+        (0, 0, 0)
+    );
+}
+
+#[test]
+fn colour_range_follows_a_colour_through_shade_but_not_to_another_hue() {
+    // A leaf green, the same green in shadow, and the grey-brown of fur.
+    let mut picture = Image::new(3, 1);
+    picture.set_pixel(0, 0, [133, 150, 76, 255]);
+    picture.set_pixel(1, 0, [112, 127, 64, 255]);
+    picture.set_pixel(2, 0, [137, 118, 112, 255]);
+    let range = MaskShape::ColorRange {
+        color: [133, 150, 76],
+        fuzziness: 40.0,
+    };
+    let mask = range.render(&picture, 1.0);
+    assert_eq!(mask.get(0, 0), 255);
+    assert!(mask.get(1, 0) > 200, "{}", mask.get(1, 0));
+    assert_eq!(mask.get(2, 0), 0);
+}
