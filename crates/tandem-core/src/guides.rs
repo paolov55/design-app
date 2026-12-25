@@ -47,7 +47,7 @@ impl Guide {
     }
 
     /// Anchors the guide to whatever `at` is closest to in a format of `size`.
-    fn place(&mut self, at: f32, size: (f32, f32)) {
+    pub(crate) fn place(&mut self, at: f32, size: (f32, f32)) {
         let length = if self.vertical { size.0 } else { size.1 };
         let (anchor, from) = if at < length / 3.0 {
             (Anchor::Start, 0.0)

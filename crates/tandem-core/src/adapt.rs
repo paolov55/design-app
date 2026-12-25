@@ -14,6 +14,7 @@ use layout_adapt as engine;
 pub use layout_adapt::Variant as LayoutOption;
 
 use crate::asset::Level;
+use crate::carousel::SLIDE_WIDTH;
 use crate::geom::Rect;
 use crate::model::{Document, Format, FormatId, LayerId, LayerKind};
 use crate::photo;
@@ -303,6 +304,87 @@ fn keep_lockups(
 /// Lays the layers shown in format `source` out in format `target`, leaving out
 /// `without`. Layers that are hidden or missing in `source` are not returned.
 pub(crate) fn layout(
+    doc: &Document,
+    source: FormatId,
+    target: &Format,
+    without: &[LayerId],
+) -> BTreeMap<LayerId, Laid> {
+    let slides = doc.format(source).map_or(1, Format::slides);
+    if slides > 1 && target.slides() == slides {
+        return slide_by_slide(doc, source, target, without, slides);
+    }
+    one_canvas(doc, source, target, without)
+}
+
+/// Lays a carousel out in another with as many slides: each slide is its own
+/// design, so nothing wanders onto a neighbour. What runs across slides keeps
+/// its place along them and takes its share of the height.
+fn slide_by_slide(
+    doc: &Document,
+    source: FormatId,
+    target: &Format,
+    without: &[LayerId],
+    slides: u32,
+) -> BTreeMap<LayerId, Laid> {
+    let seats = crate::carousel::seats(doc, source);
+    let wide = SLIDE_WIDTH as f32;
+    let mut narrow = doc.clone();
+    let mut one = target.clone();
+    one.width = SLIDE_WIDTH;
+    if let Some(format) = narrow.format_mut(source) {
+        format.width = SLIDE_WIDTH;
+    }
+    let mut laid = BTreeMap::new();
+    for slide in 0..slides {
+        let start = slide as f32 * wide;
+        let mut left_out = without.to_vec();
+        for layer in &mut narrow.layers {
+            let on = seats.get(&layer.id).is_some_and(|s| s.0 == Some(slide));
+            let original = doc.layer(layer.id).and_then(|l| l.placements.get(&source));
+            match (on, layer.placements.get_mut(&source), original) {
+                (true, Some(p), Some(was)) => p.rect.x = was.rect.x - start,
+                _ => left_out.push(layer.id),
+            }
+        }
+        for (id, mut there) in one_canvas(&narrow, source, &one, &left_out) {
+            there.rect.x += start;
+            laid.insert(id, there);
+        }
+    }
+    let Some(from) = doc.format(source) else {
+        return laid;
+    };
+    let ratio = target.height as f32 / from.height as f32;
+    for layer in &doc.layers {
+        let across = seats.get(&layer.id).is_some_and(|s| s.0.is_none());
+        let Some(p) = layer.placements.get(&source) else {
+            continue;
+        };
+        if !across || without.contains(&layer.id) || !layer.props(source).visible {
+            continue;
+        }
+        // Words and lettering keep their shape; the rest fills as much of the
+        // height as it did.
+        let mut rect = p.rect;
+        if layer.kind == LayerKind::Text {
+            rect.y = (rect.y + rect.h / 2.0) * ratio - rect.h / 2.0;
+        } else {
+            rect.y *= ratio;
+            rect.h *= ratio;
+        }
+        laid.insert(
+            layer.id,
+            Laid {
+                rect,
+                scale: p.scale,
+                rotation: p.rotation,
+            },
+        );
+    }
+    laid
+}
+
+fn one_canvas(
     doc: &Document,
     source: FormatId,
     target: &Format,

@@ -461,7 +461,6 @@ impl Canvas {
 }
 
 /// Width of one slide of a carousel, the usual one for social posts.
-const SLIDE_WIDTH: u32 = 1080;
 
 /// Where a format that holds several carousel slides side by side would be cut
 /// apart, as fractions of its width. Taller ones than a story are left alone,
@@ -477,11 +476,7 @@ fn mark_overflow(painter: &egui::Painter, corner: Pos2) {
 }
 
 fn slide_cuts(width: u32, height: u32) -> impl Iterator<Item = f32> {
-    let slides = if width.is_multiple_of(SLIDE_WIDTH) && height <= 1920 {
-        width / SLIDE_WIDTH
-    } else {
-        0
-    };
+    let slides = tandem_core::carousel::slides_in(width, height);
     (1..slides).map(move |i| i as f32 / slides as f32)
 }
 
