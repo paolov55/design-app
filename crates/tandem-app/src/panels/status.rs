@@ -36,6 +36,8 @@ pub fn status_bar(
             ui.spinner();
             ui.label(RichText::new(tr("Working on the picture")).color(theme::DIM));
         }
+        ui.add_space(8.0);
+        crate::updates::notice(ui);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let zoom = RichText::new(format!("{:.0}%", canvas.zoom * 100.0)).monospace();
             ui.menu_button(zoom, |ui| {

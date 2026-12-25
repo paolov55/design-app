@@ -750,6 +750,15 @@ pub fn menu_bar(
                 let search = Action::SearchCommands;
                 act(ui, "Search commands…", "Ctrl+K", true, search);
                 act(ui, "Keyboard shortcuts", "", true, Action::Shortcuts);
+                separator(ui);
+                let mark = if crate::updates::enabled() { "✔" } else { "" };
+                act(
+                    ui,
+                    "Check for new versions when the app starts",
+                    mark,
+                    true,
+                    Action::ToggleUpdateCheck,
+                );
             });
             end = ui.cursor().left();
         });

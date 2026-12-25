@@ -17,6 +17,7 @@ mod sample;
 mod selection;
 mod sums;
 mod theme;
+mod updates;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -167,6 +168,8 @@ fn window(open: Vec<PathBuf>, sample: bool) -> ExitCode {
             tandem_macos_open::set_waker(move || ctx.request_repaint());
             let ctx = cc.egui_ctx.clone();
             tandem_core::photo::on_ready(move || ctx.request_repaint());
+            let ctx = cc.egui_ctx.clone();
+            updates::start(move || ctx.request_repaint());
             Ok(Box::new(app::TandemApp::new(cc, open, sample)))
         }),
     );
