@@ -172,6 +172,7 @@ impl TandemApp {
             Action::FitIntoShape => self.editor.fit_into_top_shape(),
             Action::Combine(op) => self.editor.combine_selected(op),
             Action::Reshape(op) => self.editor.reshape_selected(op),
+            Action::Warp(shape) => self.editor.warp_selected(shape),
             Action::Blend => self.editor.blend_selected(),
             Action::Trace(trace) => self.editor.trace_selected(trace),
             Action::Join => self.editor.join_selected(),

@@ -434,6 +434,7 @@ fn shape_layer(doc: &Document, layer: &Layer, format: &Format, scale: f32) -> Op
         LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path
     ) || props.fill_style != FillStyle::Solid
         || props.three_d.is_on()
+        || props.is_warped()
         || !props.appearance.is_empty()
         || props.mask.is_some()
         || !matches!(props.fill[3], 0 | 255)
