@@ -145,8 +145,8 @@ The interface speaks English, Chinese, Hindi, Spanish, Arabic, French,
 Bengali, Portuguese (Brazil), Indonesian, Urdu and Russian. It follows the
 computer's language; View > Language chooses another. Import and export notes,
 error messages and the Windows installer are translated too (the installer has
-no Bengali or Urdu). What AI tools are told and answer stays in English, as do
-the names that new layers get.
+no Bengali or Urdu). New layers are named in the language in use; names saved in
+a design never change. What AI tools are told and answer stays in English.
 
 Write interface texts in English and pass them through `tandem-i18n`:
 
@@ -154,6 +154,7 @@ Write interface texts in English and pass them through `tandem-i18n`:
 ui.button(tr("Save as…"));
 ui.label(trf!("Editing {name} only.", name = format.name));
 const SHAPES: [&str; 2] = [noop("Round"), noop("Square")]; // tr() where drawn
+ui.button(tr("Fill##do")); // shown as "Fill"; translated apart from the noun
 ```
 
 Then add the English text as a key, with its translation, to every file in
