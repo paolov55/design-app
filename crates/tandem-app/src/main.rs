@@ -9,6 +9,7 @@ mod icons;
 mod image_edits;
 mod keymap;
 mod language_fonts;
+mod palette;
 mod panels;
 mod sample;
 mod selection;

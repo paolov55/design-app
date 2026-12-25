@@ -6,6 +6,7 @@ use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::{
     Document, FormatId, GroupId, LayerId, PathOp, Pattern, Rgba, Scope, Trace, Warp,
 };
+use tandem_i18n::noop;
 
 use crate::canvas::Canvas;
 use crate::editor::Editor;
@@ -148,6 +149,8 @@ pub enum Action {
     Chart,
     /// Opens the Chart window on the selected chart.
     EditChart,
+    /// Bends the selection into the shape on top of it.
+    FitIntoShape,
     Blend,
     Trace(Trace),
     Join,
@@ -180,6 +183,7 @@ pub enum Action {
     ToggleSnapping,
     ToggleRulers,
     ToggleHistory,
+    FindReplace,
     ToggleGuides,
     LockGuides,
     ClearGuides,
@@ -248,14 +252,14 @@ pub(super) enum Renamed {
 }
 
 pub(super) const WARPS: [(Warp, &str); 8] = [
-    (Warp::Arc, "Arc"),
-    (Warp::ArcLower, "Arc lower"),
-    (Warp::ArcUpper, "Arc upper"),
-    (Warp::Bulge, "Bulge"),
-    (Warp::Flag, "Flag"),
-    (Warp::Wave, "Wave"),
-    (Warp::Rise, "Rise"),
-    (Warp::Squeeze, "Squeeze"),
+    (Warp::Arc, noop("Arc")),
+    (Warp::ArcLower, noop("Arc lower")),
+    (Warp::ArcUpper, noop("Arc upper")),
+    (Warp::Bulge, noop("Bulge")),
+    (Warp::Flag, noop("Flag")),
+    (Warp::Wave, noop("Wave")),
+    (Warp::Rise, noop("Rise")),
+    (Warp::Squeeze, noop("Squeeze")),
 ];
 
 pub(super) fn accent(scope: Scope) -> Color32 {

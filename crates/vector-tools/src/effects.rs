@@ -1,6 +1,8 @@
 //! Distort, warp, blend and repeat.
 
-use kurbo::{Affine, CubicBez, ParamCurve, ParamCurveArclen, PathSeg, Point, Rect, Vec2};
+use kurbo::{
+    Affine, BezPath, CubicBez, ParamCurve, ParamCurveArclen, PathEl, PathSeg, Point, Rect, Vec2,
+};
 
 use crate::path::{ACCURACY, SAME};
 use crate::{Anchor, AnchorKind, Path, Subpath, arrange};
@@ -17,6 +19,10 @@ fn map_points(path: &mut Path, f: impl Fn(Point) -> Point) {
 /// Cuts every segment into `n` cubic pieces (same shape), so that bending the
 /// control points gives a faithful result.
 fn subdivide(path: &Path, n: usize) -> Path {
+    subdivide_by(path, |_| n)
+}
+
+fn subdivide_by(path: &Path, pieces: impl Fn(PathSeg) -> usize) -> Path {
     let subpaths = path
         .subpaths
         .iter()
@@ -26,6 +32,7 @@ fn subdivide(path: &Path, n: usize) -> Path {
             };
             let mut anchors = vec![Anchor::corner(first.pos)];
             for seg in s.segments() {
+                let n = pieces(seg);
                 let c = match seg {
                     PathSeg::Line(l) => CubicBez::new(
                         l.p0,
@@ -64,6 +71,110 @@ pub fn distort(path: &Path, f: impl Fn(Point) -> Point) -> Path {
     let mut out = subdivide(path, 8);
     map_points(&mut out, f);
     out
+}
+
+/// How many columns an envelope's top and bottom are measured in.
+const COLUMNS: usize = 256;
+
+/// A shape that other shapes are bent to fill, as Illustrator's "make envelope
+/// with top object" does.
+pub struct Envelope {
+    bounds: Rect,
+    /// Where the shape starts and ends, down each column from left to right.
+    columns: Vec<(f64, f64)>,
+}
+
+impl Envelope {
+    /// None for a shape with no width or height to fill.
+    pub fn new(shape: &Path) -> Option<Envelope> {
+        let bounds = shape.bounds()?;
+        if bounds.width() < SAME || bounds.height() < SAME {
+            return None;
+        }
+        let mut sides: Vec<(Point, Point)> = Vec::new();
+        let tolerance = bounds.width().max(bounds.height()) / 2000.0;
+        for sub in &shape.subpaths {
+            let mut outline = BezPath::new();
+            for (i, seg) in sub.segments().enumerate() {
+                if i == 0 {
+                    outline.move_to(seg.start());
+                }
+                match seg {
+                    PathSeg::Line(l) => outline.line_to(l.p1),
+                    PathSeg::Quad(q) => outline.quad_to(q.p1, q.p2),
+                    PathSeg::Cubic(c) => outline.curve_to(c.p1, c.p2, c.p3),
+                }
+            }
+            let (mut first, mut last) = (None, None);
+            kurbo::flatten(&outline, tolerance, |el| match el {
+                PathEl::MoveTo(p) => (first, last) = (Some(p), Some(p)),
+                PathEl::LineTo(p) => {
+                    if let Some(from) = last.replace(p) {
+                        sides.push((from, p));
+                    }
+                }
+                _ => {}
+            });
+            // An open path is filled as if closed.
+            if let (Some(a), Some(b)) = (last, first) {
+                sides.push((a, b));
+            }
+        }
+        let found: Vec<Option<(f64, f64)>> = (0..=COLUMNS)
+            .map(|i| {
+                // Just inside, so that the outermost columns of a round shape
+                // are not single points.
+                let u = (i as f64 / COLUMNS as f64).clamp(0.002, 0.998);
+                let x = bounds.x0 + u * bounds.width();
+                let mut ends: Option<(f64, f64)> = None;
+                for &(a, b) in &sides {
+                    if (a.x <= x) == (b.x <= x) {
+                        continue;
+                    }
+                    let y = a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x);
+                    let (top, bottom) = ends.unwrap_or((y, y));
+                    ends = Some((top.min(y), bottom.max(y)));
+                }
+                ends
+            })
+            .collect();
+        // A gap between two pieces of the shape takes its neighbour's height.
+        let mut last = found.iter().flatten().next().copied()?;
+        let columns = found
+            .into_iter()
+            .map(|ends| {
+                last = ends.unwrap_or(last);
+                last
+            })
+            .collect();
+        Some(Envelope { bounds, columns })
+    }
+
+    /// Bends `path` so that the box `from` fills the shape: each point keeps
+    /// how far across it is, and how far it is from the top to the bottom.
+    pub fn fit(&self, path: &Path, from: Rect) -> Path {
+        let (w, h) = (from.width().max(SAME), from.height().max(SAME));
+        let to = |p: Point| {
+            let u = ((p.x - from.x0) / w).clamp(0.0, 1.0);
+            let v = (p.y - from.y0) / h;
+            let at = u * COLUMNS as f64;
+            let i = (at.floor() as usize).min(COLUMNS - 1);
+            let t = at - i as f64;
+            let (a, b) = (self.columns[i], self.columns[i + 1]);
+            let (top, bottom) = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+            Point::new(
+                self.bounds.x0 + u * self.bounds.width(),
+                top + v * (bottom - top),
+            )
+        };
+        // Long sides are cut finer, so that they can follow the curve.
+        let mut out = subdivide_by(path, |seg| {
+            let across = (seg.end().x - seg.start().x).abs();
+            ((across / w * 32.0).ceil() as usize).clamp(2, 32)
+        });
+        map_points(&mut out, to);
+        out
+    }
 }
 
 /// Illustrator's warp presets.

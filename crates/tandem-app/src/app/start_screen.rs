@@ -8,6 +8,7 @@ use tandem_core::Document;
 
 use crate::panels::Action;
 use crate::theme;
+use tandem_i18n::{noop, tr, trf};
 
 use super::*;
 
@@ -30,12 +31,12 @@ const fn choice(card: &'static str, format: &'static str, width: u32, height: u3
 }
 
 const CHOICES: [Choice; 6] = [
-    choice("Feed", "Feed", 1080, 1350),
-    choice("Story & Reels", "Story", 1080, 1920),
-    choice("Square", "Square", 1080, 1080),
-    choice("LinkedIn", "LinkedIn post", 1200, 627),
-    choice("YouTube cover", "YouTube cover", 1280, 720),
-    choice("Pinterest", "Pinterest pin", 1000, 1500),
+    choice(noop("Feed"), noop("Feed"), 1080, 1350),
+    choice(noop("Story & Reels"), noop("Story"), 1080, 1920),
+    choice(noop("Square"), noop("Square"), 1080, 1080),
+    choice(noop("LinkedIn"), noop("LinkedIn post"), 1200, 627),
+    choice(noop("YouTube cover"), noop("YouTube cover"), 1280, 720),
+    choice(noop("Pinterest"), noop("Pinterest pin"), 1000, 1500),
 ];
 
 /// How many recent designs are listed.
@@ -140,10 +141,10 @@ impl TandemApp {
                 ui.horizontal_centered(|ui| {
                     self.icons.wordmark(ui, 22.0);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let close = egui::Button::new("Go to the editor")
+                        let close = egui::Button::new(tr("Go to the editor"))
                             .fill(Color32::TRANSPARENT)
                             .corner_radius(99.0);
-                        if ui.add(close).on_hover_text("Esc").clicked() {
+                        if ui.add(close).clicked() {
                             asked = Some(Asked::Close);
                         }
                     });
@@ -214,8 +215,8 @@ fn choices(
     ui.add_space(gap - 8.0);
     ui.scope(|ui| {
         ui.set_max_width(440.0);
-        let text = "Choose where it will be published. \
-                    What you edit in one shows up in all of them.";
+        let text = tr("Choose where it will be published. \
+             What you edit in one shows up in all of them.");
         ui.label(egui::RichText::new(text).size(17.0).color(theme::SOFT));
     });
     ui.add_space(gap - 8.0);
@@ -238,8 +239,8 @@ fn choices(
         ui.spacing_mut().item_spacing.x = 10.0;
         let count = start.count();
         let label = match count {
-            1 => "Create with 1 format →".to_string(),
-            _ => format!("Create with {count} formats →"),
+            1 => tr("Create with 1 format →").to_string(),
+            _ => trf!("Create with {count} formats →", count),
         };
         let create = egui::Button::new(
             egui::RichText::new(label)
@@ -254,14 +255,15 @@ fn choices(
             asked = Some(Asked::Create);
         }
         for (label, action) in [
-            ("Open photo or vector", Action::Open),
-            ("Start from a template", Action::NewFromTemplate),
+            (noop("Open photo or vector"), Action::Open),
+            (noop("Start from a template"), Action::NewFromTemplate),
         ] {
-            let button = egui::Button::new(egui::RichText::new(label).font(theme::semibold(14.0)))
-                .fill(Color32::TRANSPARENT)
-                .stroke(Stroke::new(1.5, theme::OUTLINE))
-                .corner_radius(99.0)
-                .min_size(vec2(0.0, 52.0));
+            let button =
+                egui::Button::new(egui::RichText::new(tr(label)).font(theme::semibold(14.0)))
+                    .fill(Color32::TRANSPARENT)
+                    .stroke(Stroke::new(1.5, theme::OUTLINE))
+                    .corner_radius(99.0)
+                    .min_size(vec2(0.0, 52.0));
             if ui.add(button).clicked() {
                 asked = Some(Asked::Do(action));
             }
@@ -270,7 +272,7 @@ fn choices(
 
     if !recent.is_empty() {
         ui.add_space(gap - 8.0);
-        ui.label(egui::RichText::new("Recent").color(theme::DIM));
+        ui.label(egui::RichText::new(tr("Recent")).color(theme::DIM));
         ui.horizontal_wrapped(|ui| {
             for (at, path) in recent.iter().take(RECENT).enumerate() {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -287,8 +289,8 @@ fn choices(
 
 /// "One post. All formats.", with the last word in teal.
 fn headline(ui: &mut egui::Ui, size: f32) {
-    let first = "One post.";
-    let second = "All formats.";
+    let first = tr("One post.");
+    let second = tr("All formats.");
     let (lead, last) = match second.rfind(' ') {
         Some(at) => second.split_at(at + 1),
         None => ("", second),
@@ -316,8 +318,9 @@ fn headline(ui: &mut egui::Ui, size: f32) {
 /// One format to pick. Says whether it was clicked.
 fn card(ui: &mut egui::Ui, choice: &Choice, on: bool, width: f32) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(width, CARD), egui::Sense::click());
-    response
-        .widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, choice.card));
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, tr(choice.card))
+    });
     let painter = ui.painter();
     let fill = if on {
         theme::PANEL
@@ -350,7 +353,7 @@ fn card(ui: &mut egui::Ui, choice: &Choice, on: bool, width: f32) -> bool {
     painter.text(
         pos2(text, rect.center().y - 9.0),
         egui::Align2::LEFT_CENTER,
-        choice.card,
+        tr(choice.card),
         theme::semibold(16.0),
         theme::TEXT,
     );
@@ -453,7 +456,7 @@ fn preview(ui: &mut egui::Ui, start: &StartScreen) {
         painter.text(
             pos2(place.left(), place.bottom() + 12.0),
             egui::Align2::LEFT_TOP,
-            choice.card,
+            tr(choice.card),
             theme::semibold(14.0),
             theme::TEXT,
         );

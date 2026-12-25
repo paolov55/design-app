@@ -2,6 +2,7 @@
 //! gives it.
 
 use std::path::PathBuf;
+use tandem_i18n::{noop, tr, trf};
 
 use eframe::egui::{self, Align2, Key, Modifiers, RichText, vec2};
 
@@ -36,93 +37,118 @@ pub enum Outcome {
 
 /// Other names for commands and tools, mostly Adobe's. Keyed by ours.
 const ALSO: &[(&str, &str)] = &[
-    ("Move", "selection tool"),
-    ("Edit points", "direct selection tool anchor"),
-    ("Subject", "select subject object"),
-    ("Format", "artboard"),
+    (noop("Move"), noop("selection tool")),
+    (noop("Edit points"), noop("direct selection tool anchor")),
+    (noop("Subject"), noop("select subject object")),
+    (noop("Format"), "artboard"),
     (
-        "Select part of a picture",
-        "marquee lasso magic wand object selection",
+        noop("Select part of a picture"),
+        noop("marquee lasso magic wand object selection"),
     ),
-    ("Healing", "spot healing remove tool"),
-    ("Clone stamp", "rubber stamp"),
-    ("Measure", "ruler tool"),
-    ("Hand", "pan"),
+    (noop("Healing"), noop("spot healing remove tool")),
+    (noop("Clone stamp"), noop("rubber stamp")),
+    (noop("Measure"), noop("ruler tool")),
+    (noop("Hand"), "pan"),
     (
-        "Save to library",
-        "add to creative cloud libraries logo asset",
+        noop("Save to library"),
+        noop("add to creative cloud libraries logo asset"),
     ),
-    ("Paint bucket", "live paint bucket fill"),
-    ("Scale", "resize transform"),
-    ("Reflect", "mirror flip"),
-    ("Path eraser", "erase path"),
-    ("Width", "variable width stroke profile"),
-    ("Crop image", "crop tool"),
-    ("Text", "type tool"),
-    ("Place image", "import place embedded"),
+    (noop("Paint bucket"), noop("live paint bucket fill")),
+    (noop("Scale"), noop("resize transform")),
+    (noop("Reflect"), noop("mirror flip")),
+    (noop("Path eraser"), noop("erase path")),
+    (noop("Width"), noop("variable width stroke profile")),
+    (noop("Crop image"), noop("crop tool")),
+    (noop("Text"), noop("type tool")),
+    (noop("Place image"), noop("import place embedded")),
     (
-        "Place image or design…",
-        "import open as layer place embedded",
+        noop("Place image or design…"),
+        noop("import open as layer place embedded"),
     ),
     (
-        "Export all formats…",
-        "export as save for web export for screens",
+        noop("Export all formats…"),
+        noop("export as save for web export for screens"),
     ),
-    ("PNG…", "quick export"),
-    ("Copy format as picture", "copy merged"),
-    ("Paste in place", "paste on top"),
-    ("Duplicate", "copy layer layer via copy"),
-    ("Deselect", "select none"),
-    ("Inverse", "invert selection"),
-    ("Increase size", "font size bigger larger text"),
-    ("Decrease size", "font size smaller text"),
-    ("Centre text", "center align paragraph"),
-    ("Align text left", "paragraph"),
-    ("Align text right", "paragraph"),
-    ("Create outlines", "type outlines convert to shape"),
-    ("Convert to path", "expand appearance convert to curves"),
-    ("Unite", "merge shapes combine shapes union boolean"),
-    ("Subtract front", "minus front boolean difference"),
-    ("Intersect", "boolean"),
-    ("Exclude overlap", "boolean xor"),
-    ("Colours", "live trace vectorize"),
-    ("Black and white", "live trace vectorize"),
-    ("Put text on path", "type on a path"),
-    ("Chart…", "graph tool column bar line pie donut infographic"),
-    ("Edit chart…", "graph data numbers"),
-    ("Bring forward", "arrange order"),
-    ("Send backward", "arrange order"),
-    ("Bring to front", "arrange order"),
-    ("Send to back", "arrange order"),
-    ("Group", "group layers"),
-    ("Lock or unlock", "lock layer"),
-    ("Hide or show", "visibility"),
-    ("Black & White", "desaturate grayscale greyscale"),
-    ("Invert", "negative"),
-    ("Auto tone", "auto levels"),
-    ("Remove background", "cut out select subject"),
-    ("Levels", "tonal range"),
-    ("Hue/Saturation", "colorize recolor"),
-    ("Actual size", "100% actual pixels zoom"),
-    ("Fit all formats", "zoom to fit on screen"),
-    ("Fit selection", "zoom to selection"),
-    ("Outline view", "wireframe preview mode"),
-    ("Show or hide panels", "hide interface"),
-    ("Keyboard shortcuts", "hotkeys keys"),
-    ("AI assistant", "generative prompt firefly"),
-    ("Open sample", "example demo"),
+    ("PNG…", noop("quick export")),
+    (noop("Copy format as picture"), noop("copy merged")),
+    (noop("Paste in place"), noop("paste on top")),
+    (noop("Duplicate"), noop("copy layer layer via copy")),
+    (noop("Deselect"), noop("select none")),
+    (noop("Inverse"), noop("invert selection")),
+    (noop("Increase size"), noop("font size bigger larger text")),
+    (noop("Decrease size"), noop("font size smaller text")),
+    (noop("Centre text"), noop("center align paragraph")),
+    (noop("Align text left"), "paragraph"),
+    (noop("Align text right"), "paragraph"),
     (
-        "Change shortcuts…",
-        "customize keyboard shortcuts hotkeys keymap",
+        noop("Create outlines"),
+        noop("type outlines convert to shape"),
     ),
-    ("Drop shadow", "layer style effects stylize"),
-    ("Glow", "layer style effects outer glow"),
-    ("Stroke around", "layer style effects stroke outline"),
-    ("Inner shadow", "layer style effects"),
-    ("Inner glow", "layer style effects"),
-    ("Color overlay", "layer style effects colour"),
-    ("Gradient overlay", "layer style effects"),
-    ("Bevel and emboss", "layer style effects 3d"),
+    (
+        noop("Convert to path"),
+        noop("expand appearance convert to curves"),
+    ),
+    (
+        noop("Unite"),
+        noop("merge shapes combine shapes union boolean"),
+    ),
+    (
+        noop("Subtract front"),
+        noop("minus front boolean difference"),
+    ),
+    (noop("Intersect"), "boolean"),
+    (noop("Exclude overlap"), noop("boolean xor")),
+    (noop("Colours"), noop("live trace vectorize")),
+    (noop("Black and white"), noop("live trace vectorize")),
+    (noop("Put text on path"), noop("type on a path")),
+    (
+        noop("Chart…"),
+        noop("graph tool column bar line pie donut infographic"),
+    ),
+    (noop("Edit chart…"), noop("graph data numbers")),
+    (
+        noop("Fit into top shape"),
+        noop("envelope distort make with top object warp text"),
+    ),
+    (noop("Bring forward"), noop("arrange order")),
+    (noop("Send backward"), noop("arrange order")),
+    (noop("Bring to front"), noop("arrange order")),
+    (noop("Send to back"), noop("arrange order")),
+    (noop("Group"), noop("group layers")),
+    (noop("Lock or unlock"), noop("lock layer")),
+    (noop("Hide or show"), "visibility"),
+    (
+        noop("Black & White"),
+        noop("desaturate grayscale greyscale"),
+    ),
+    (noop("Invert"), "negative"),
+    (noop("Auto tone"), noop("auto levels")),
+    (noop("Remove background"), noop("cut out select subject")),
+    (noop("Levels"), noop("tonal range")),
+    (noop("Hue/Saturation"), noop("colorize recolor")),
+    (noop("Actual size"), noop("100% actual pixels zoom")),
+    (noop("Fit all formats"), noop("zoom to fit on screen")),
+    (noop("Fit selection"), noop("zoom to selection")),
+    (noop("Outline view"), noop("wireframe preview mode")),
+    (noop("Show or hide panels"), noop("hide interface")),
+    (noop("Keyboard shortcuts"), noop("hotkeys keys")),
+    (noop("AI assistant"), noop("generative prompt firefly")),
+    (noop("Open sample"), noop("example demo")),
+    (
+        noop("Change shortcuts…"),
+        noop("customize keyboard shortcuts hotkeys keymap"),
+    ),
+    (noop("Drop shadow"), noop("layer style effects stylize")),
+    (noop("Glow"), noop("layer style effects outer glow")),
+    (
+        noop("Stroke around"),
+        noop("layer style effects stroke outline"),
+    ),
+    (noop("Inner shadow"), noop("layer style effects")),
+    (noop("Inner glow"), noop("layer style effects")),
+    (noop("Color overlay"), noop("layer style effects colour")),
+    (noop("Gradient overlay"), noop("layer style effects")),
+    (noop("Bevel and emboss"), noop("layer style effects 3d")),
 ];
 
 fn also(name: &str) -> &'static str {
@@ -130,12 +156,12 @@ fn also(name: &str) -> &'static str {
 }
 
 const ALIGN: [(&str, Align); 6] = [
-    ("Align left", Align::Left),
-    ("Align horizontal centres", Align::HCenter),
-    ("Align right", Align::Right),
-    ("Align top", Align::Top),
-    ("Align vertical centres", Align::VCenter),
-    ("Align bottom", Align::Bottom),
+    (noop("Align left"), Align::Left),
+    (noop("Align horizontal centres"), Align::HCenter),
+    (noop("Align right"), Align::Right),
+    (noop("Align top"), Align::Top),
+    (noop("Align vertical centres"), Align::VCenter),
+    (noop("Align bottom"), Align::Bottom),
 ];
 
 struct Line {
@@ -167,14 +193,14 @@ fn everything(commands: Vec<Command>, selected: bool) -> Vec<Line> {
         })
         .collect();
     lines.extend(tool_rail::tools().map(|(tool, name, keys)| Line {
-        place: "Tool".into(),
+        place: noop("Tool").into(),
         name: name.into(),
         keys: keys.into(),
         enabled: true,
         found: Found::Tool(tool),
     }));
     lines.extend(ALIGN.map(|(name, how)| Line {
-        place: "Align".into(),
+        place: noop("Align").into(),
         name: name.into(),
         keys: String::new(),
         enabled: selected,
@@ -183,21 +209,33 @@ fn everything(commands: Vec<Command>, selected: bool) -> Vec<Line> {
     lines
 }
 
+/// Where a command is, such as "Object › Pathfinder", in the language in use.
+fn shown_place(place: &str) -> String {
+    let parts: Vec<&str> = place.split(" › ").map(tr).collect();
+    parts.join(" › ")
+}
+
 /// The lines that hold every word typed, the closest first.
 fn matching(lines: Vec<Line>, query: &str) -> Vec<Line> {
     let query = query.trim().to_lowercase();
     let mut ranked: Vec<_> = lines
         .into_iter()
         .filter_map(|line| {
-            let name = line.name.to_lowercase();
-            let other = also(&line.name);
-            let all = format!("{} {name} {other}", line.place.to_lowercase());
+            let name = tr(&line.name).to_lowercase();
+            let english = line.name.to_lowercase();
+            let other = format!("{} {}", also(&line.name), tr(also(&line.name)));
+            // Found by the words of either language.
+            let all = format!(
+                "{} {} {name} {english} {other}",
+                line.place.to_lowercase(),
+                shown_place(&line.place).to_lowercase(),
+            );
             if !query.split_whitespace().all(|word| all.contains(word)) {
                 return None;
             }
-            let rank = if name.starts_with(&query) {
+            let rank = if name.starts_with(&query) || english.starts_with(&query) {
                 0
-            } else if name.contains(&query) {
+            } else if name.contains(&query) || english.contains(&query) {
                 1
             } else if other.contains(&query) {
                 2
@@ -239,7 +277,7 @@ pub fn command_search(
                 )
             });
             let field = egui::TextEdit::singleline(&mut search.query)
-                .hint_text("Search tools and commands")
+                .hint_text(tr("Search tools and commands"))
                 .desired_width(f32::INFINITY);
             let response = ui.add(field);
             response.request_focus();
@@ -270,7 +308,7 @@ pub fn command_search(
                         }
                     }
                     if lines.is_empty() {
-                        ui.label(RichText::new("Nothing has that name.").color(theme::DIM));
+                        ui.label(RichText::new(tr("Nothing has that name.")).color(theme::DIM));
                     }
                 });
             picked
@@ -298,7 +336,7 @@ fn row(ui: &mut egui::Ui, line: &Line, marked: bool) -> egui::Response {
     let name = ui.painter().text(
         rect.left_center() + vec2(8.0, 0.0),
         Align2::LEFT_CENTER,
-        &line.name,
+        tr(&line.name),
         font,
         color,
     );
@@ -306,7 +344,7 @@ fn row(ui: &mut egui::Ui, line: &Line, marked: bool) -> egui::Response {
     ui.painter().text(
         name.right_center() + vec2(10.0, 0.0),
         Align2::LEFT_CENTER,
-        &line.place,
+        shown_place(&line.place),
         small.clone(),
         theme::DIM,
     );
@@ -327,22 +365,25 @@ fn row(ui: &mut egui::Ui, line: &Line, marked: bool) -> egui::Response {
 
 /// Shortcuts with no menu entry of their own, as the app ships them.
 const UNLISTED: &[(&str, &str)] = &[
-    ("Q", "All formats / this format"),
-    ("N", "Next format"),
-    ("Shift+N", "Previous format"),
-    ("D", "Default colours"),
-    ("X", "Swap fill and line colours"),
-    ("U", "Rectangle"),
-    ("Shift+O", "Format"),
-    ("Ctrl+J", "Duplicate, or copy a selection to a new layer"),
-    ("Ctrl+Shift+J", "Cut a selection to a new layer"),
-    ("Ctrl+Y", "Redo"),
-    ("Ctrl+Shift+A", "Deselect"),
-    ("Ctrl+Shift+P", "Place image"),
-    ("Ctrl+Alt+E", "Export again"),
-    ("Ctrl+2", "Lock"),
-    ("Ctrl+3", "Hide"),
-    ("Shift+0", "Actual size"),
+    ("Q", noop("All formats / this format")),
+    ("N", noop("Next format")),
+    ("Shift+N", noop("Previous format")),
+    ("D", noop("Default colours")),
+    ("X", noop("Swap fill and line colours")),
+    ("U", noop("Rectangle")),
+    ("Shift+O", noop("Format")),
+    (
+        "Ctrl+J",
+        noop("Duplicate, or copy a selection to a new layer"),
+    ),
+    ("Ctrl+Shift+J", noop("Cut a selection to a new layer")),
+    ("Ctrl+Y", noop("Redo")),
+    ("Ctrl+Shift+A", noop("Deselect")),
+    ("Ctrl+Shift+P", noop("Place image")),
+    ("Ctrl+Alt+E", noop("Export again")),
+    ("Ctrl+2", noop("Lock")),
+    ("Ctrl+3", noop("Hide")),
+    ("Shift+0", noop("Actual size")),
 ];
 
 /// Whether a command names something of the person's, such as a recent file,
@@ -369,7 +410,7 @@ pub fn shortcut_list(
         match list.iter_mut().find(|row| row.0 == target) {
             // A menu may spell out what a tool's name says in short.
             Some(row) if join && !row.1.split(" / ").any(|n| name.starts_with(n)) => {
-                row.1 = format!("{} / {name}", row.1);
+                row.1 = trf!("{row} / {name}", row = row.1, name);
             }
             Some(_) => {}
             None => list.push((target, name.to_string())),
@@ -404,7 +445,7 @@ pub fn shortcut_list(
             };
             add(
                 Target::Command(id),
-                &format!("{} › {name}", command.menu),
+                &trf!("{menu} › {name}", menu = command.menu, name),
                 false,
             );
         }

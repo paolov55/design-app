@@ -6,6 +6,7 @@ use tandem_core::Scope;
 use crate::editor::Editor;
 use crate::icons::{Icon, Icons};
 use crate::theme;
+use tandem_i18n::{noop, tr, trf};
 
 use super::*;
 
@@ -17,10 +18,10 @@ pub fn header(ui: &mut egui::Ui, editor: &Editor, icons: &mut Icons, actions: &m
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         let (label, action) = match editor.scope {
             Scope::Format if editor.doc.formats.len() > 1 => (
-                format!("Export {}", editor.format_name(editor.active)),
+                trf!("Export {name}", name = editor.format_name(editor.active)),
                 Action::ExportFormat(editor.active),
             ),
-            _ => ("Export all".to_string(), Action::ExportAll),
+            _ => (tr("Export all").to_string(), Action::ExportAll),
         };
         let text = RichText::new(label)
             .color(theme::ON_ACCENT)
@@ -32,7 +33,7 @@ pub fn header(ui: &mut egui::Ui, editor: &Editor, icons: &mut Icons, actions: &m
         if ui.add(export).clicked() {
             actions.push(action);
         }
-        let ask = egui::Button::new(RichText::new("Ask AI").font(theme::semibold(13.0)))
+        let ask = egui::Button::new(RichText::new(tr("Ask AI")).font(theme::semibold(13.0)))
             .fill(Color32::TRANSPARENT)
             .stroke(Stroke::new(1.0, theme::OUTLINE))
             .corner_radius(99.0)
@@ -50,21 +51,28 @@ pub fn header(ui: &mut egui::Ui, editor: &Editor, icons: &mut Icons, actions: &m
         for (icon, tip, keys, on, action) in [
             (
                 Icon::Redo,
-                "Redo",
+                noop("Redo"),
                 "Shift+Z",
                 editor.can_redo(),
                 Action::Redo,
             ),
-            (Icon::Undo, "Undo", "Z", editor.can_undo(), Action::Undo),
+            (
+                Icon::Undo,
+                noop("Undo"),
+                "Z",
+                editor.can_undo(),
+                Action::Undo,
+            ),
             (
                 Icon::Search,
-                "Find any tool or command",
+                noop("Find any tool or command"),
                 "K",
                 true,
                 Action::SearchCommands,
             ),
         ] {
-            let tip = format!("{tip} ({command}+{keys})");
+            let shown = format!("{command}+{keys}");
+            let tip = trf!("{tip} ({shown})", tip = tr(tip), shown);
             if quiet_button(ui, icons, icon, on, &tip) {
                 actions.push(action);
             }

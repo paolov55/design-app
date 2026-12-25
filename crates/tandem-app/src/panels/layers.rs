@@ -1,6 +1,7 @@
 //! The list of layers.
 
 use std::collections::HashMap;
+use tandem_i18n::{noop, tr, trf};
 
 use eframe::egui::{self, Align2, Color32, Rect, RichText, Sense, Stroke, pos2, vec2};
 use tandem_core::{Command, GroupId, LayerId, LayerKind, Scope, Value};
@@ -143,7 +144,7 @@ fn title(ui: &mut egui::Ui, editor: &Editor) {
     ui.painter().text(
         rect.left_center(),
         Align2::LEFT_CENTER,
-        "Layers",
+        tr("Layers"),
         theme::semibold(13.0),
         theme::TEXT,
     );
@@ -176,13 +177,13 @@ fn legend(ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         for (link, name) in [
-            (Link::Shared, "Linked"),
-            (Link::Own, "Own change"),
-            (Link::Hidden, "Hidden"),
+            (Link::Shared, noop("Linked")),
+            (Link::Own, noop("Own change")),
+            (Link::Hidden, noop("Hidden")),
         ] {
             let (at, _) = ui.allocate_exact_size(vec2(10.0, 16.0), Sense::hover());
             mark(ui.painter(), at.center(), link);
-            ui.label(RichText::new(name).small().color(theme::DIM));
+            ui.label(RichText::new(tr(name)).small().color(theme::DIM));
             ui.add_space(6.0);
         }
     });
@@ -276,7 +277,7 @@ pub(super) fn layers(
     title(ui, editor);
     let list = lines(editor, state);
     if list.is_empty() {
-        ui.label(RichText::new("No layers yet").color(theme::DIM));
+        ui.label(RichText::new(tr("No layers yet")).color(theme::DIM));
         return;
     }
     let mut rows: Vec<Rect> = Vec::new();
@@ -365,13 +366,18 @@ pub(super) fn layers(
                                 let area = Rect::from_center_size(center, vec2(CELL, ROW - 8.0));
                                 let of = &editor.doc.formats[at];
                                 let how = match link {
-                                    Link::Shared => "linked",
-                                    Link::Own => "own change",
-                                    Link::Hidden => "hidden",
+                                    Link::Shared => noop("linked"),
+                                    Link::Own => noop("own change"),
+                                    Link::Hidden => noop("hidden"),
                                 };
                                 let cell = ui
                                     .interact(area, response.id.with(of.id), Sense::click())
-                                    .on_hover_text(format!("{name} in {}: {how}", of.name));
+                                    .on_hover_text(trf!(
+                                        "{name} in {format}: {how}",
+                                        name,
+                                        format = of.name,
+                                        how = tr(how)
+                                    ));
                                 if cell.clicked() {
                                     to_format = Some(of.id);
                                 }
@@ -438,7 +444,7 @@ pub(super) fn layers(
                             editor.selection = vec![id];
                         }
                         response.context_menu(|ui| {
-                            if ui.button("Rename").clicked() {
+                            if ui.button(tr("Rename")).clicked() {
                                 state.renaming = Some((Renamed::Layer(id), name.clone(), true));
                                 ui.close();
                             }
@@ -534,7 +540,7 @@ pub(super) fn layers(
                             editor.selection = members.clone();
                         }
                         response.context_menu(|ui| {
-                            if ui.button("Rename").clicked() {
+                            if ui.button(tr("Rename")).clicked() {
                                 state.renaming = Some((Renamed::Group(id), name.clone(), true));
                                 ui.close();
                             }

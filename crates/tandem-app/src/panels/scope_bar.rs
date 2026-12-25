@@ -7,6 +7,7 @@ use crate::canvas::Canvas;
 use crate::editor::Editor;
 use crate::icons::{Icon, Icons};
 use crate::theme;
+use tandem_i18n::{tr, trf};
 
 use super::formats::{add_format_menu, custom_count, format_menu};
 use super::*;
@@ -60,7 +61,7 @@ pub fn scope_bar(
 ) {
     let mut segments = vec![Segment {
         format: None,
-        name: "All formats".into(),
+        name: tr("All formats").into(),
         custom: 0,
         on: editor.scope == Scope::All,
     }];
@@ -127,9 +128,9 @@ pub fn scope_bar(
                     let clicked = response.clicked() && !segment.on;
                     match segment.format {
                         None => {
-                            response.on_hover_text(
+                            response.on_hover_text(tr(
                                 "Edits reach every format. Tap Q to switch, or hold it.",
-                            );
+                            ));
                             if clicked {
                                 actions.push(Action::ToggleScope);
                             }
@@ -141,8 +142,12 @@ pub fn scope_bar(
                                 editor.active = id;
                                 editor.status = None;
                             }
-                            let response = response
-                                .on_hover_text(format!("Edit only {} ({w} × {h})", segment.name));
+                            let response = response.on_hover_text(trf!(
+                                "Edit only {name} ({w} × {h})",
+                                name = segment.name,
+                                w,
+                                h
+                            ));
                             response.context_menu(|ui| {
                                 format_menu(
                                     ui,
@@ -162,15 +167,15 @@ pub fn scope_bar(
                 ui.painter().rect_filled(line, 0.0, theme::OUTLINE);
                 let at =
                     Rect::from_min_size(pos2(left + 9.0, pill.top() + PAD), vec2(HEIGHT, HEIGHT));
-                let plus = ui.interact(at, ui.scope_id().with("add format"), Sense::click());
+                let plus = ui.interact(at, ui.scope_id().with("add-format"), Sense::click());
                 if plus.hovered() {
                     ui.painter().rect_filled(at, 99.0, theme::ROW_ACTIVE);
                 }
                 icons.paint(ui.painter(), at, Icon::Plus, 16.0, theme::TEXT);
                 plus.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::Button, true, "Add a format")
+                    egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Add a format"))
                 });
-                let plus = plus.on_hover_text("Add a format");
+                let plus = plus.on_hover_text(tr("Add a format"));
                 egui::Popup::menu(&plus).show(|ui| add_format_menu(ui, editor, canvas, actions));
             });
         });

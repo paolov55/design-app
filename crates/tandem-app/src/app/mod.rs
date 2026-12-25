@@ -29,6 +29,7 @@ mod export_selection;
 mod export_sizes;
 mod export_window;
 mod export_zip;
+mod find_replace;
 mod transform_each;
 
 pub(crate) use export_cli::export_with_preset;
@@ -103,6 +104,7 @@ pub struct TandemApp {
     keyed: Vec<String>,
     search: Option<panels::Search>,
     grid_open: bool,
+    find_replace: find_replace::FindReplace,
     history: history_window::HistoryWindow,
     export_window: Option<export_window::ExportWindow>,
     export_options: export_window::ExportOptions,
@@ -145,7 +147,9 @@ impl TandemApp {
         if open.len() > 1 && open.iter().all(|p| import::can_import(p)) {
             together = open;
         } else if let Some(path) = open.pop() {
-            if import::extension(&path) == brand_file::EXTENSION {
+            if crate::palette::is_palette(&path) {
+                crate::palette::open(&mut editor, &path);
+            } else if import::extension(&path) == brand_file::EXTENSION {
                 brand = Some(path);
             } else if import::can_import(&path) {
                 foreign = Some(path);
@@ -184,6 +188,7 @@ impl TandemApp {
             keyed: Vec::new(),
             search: None,
             grid_open: false,
+            find_replace: Default::default(),
             history: Default::default(),
             export_window: None,
             export_options,
@@ -440,6 +445,7 @@ impl TandemApp {
         self.change_keys_window(ctx);
         self.dialogs(ctx);
         self.grid_dialog(ctx);
+        self.find_replace_dialog(ctx);
         self.distort_dialog(ctx);
         self.transform_each_dialog(ctx);
         self.chart_dialog(ctx);

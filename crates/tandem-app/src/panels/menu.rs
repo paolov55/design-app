@@ -261,6 +261,8 @@ pub fn menu_bar(
                 act(ui, "Duplicate", "Ctrl+D", selected, Action::Duplicate);
                 act(ui, "Delete", "Del", selected, Action::Delete);
                 ui.separator();
+                let find = Action::FindReplace;
+                act(ui, "Find and replace text…", "", true, find);
                 let change = Action::ChangeShortcuts;
                 act(ui, "Change shortcuts…", "", true, change);
             });
@@ -426,6 +428,9 @@ pub fn menu_bar(
                     ] {
                         act(ui, label, "", selected, Action::Distort(op));
                     }
+                    ui.separator();
+                    let pair = editor.selection.len() > 1;
+                    act(ui, "Fit into top shape", "", pair, Action::FitIntoShape);
                 });
                 submenu(ui, "Warp", |ui| {
                     let bend = editor.warp.1;

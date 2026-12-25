@@ -1,6 +1,7 @@
 //! Small widgets shared by the side panels.
 
 use eframe::egui::{self, Color32, CornerRadius, FontId, Key, Rect, RichText, Sense, vec2};
+use tandem_i18n::tr;
 
 use crate::theme;
 
@@ -8,7 +9,7 @@ use super::*;
 
 pub(super) fn heading(ui: &mut egui::Ui, title: &str) {
     ui.label(
-        RichText::new(title)
+        RichText::new(tr(title))
             .font(theme::semibold(13.0))
             .color(theme::TEXT),
     );

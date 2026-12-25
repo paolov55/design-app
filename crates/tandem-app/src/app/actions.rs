@@ -3,6 +3,7 @@
 use eframe::egui::{self};
 use tandem_core::render::render_format;
 use tandem_core::{Command, Scope, Value};
+use tandem_i18n::{tr, trf};
 
 use crate::editor::Editor;
 use crate::panels::{Action, TextStyle};
@@ -150,6 +151,7 @@ impl TandemApp {
             Action::TransformEach => self.open_transform_each(),
             Action::Chart => self.open_chart(),
             Action::EditChart => self.open_edit_chart(),
+            Action::FitIntoShape => self.editor.fit_into_top_shape(),
             Action::Combine(op) => self.editor.combine_selected(op),
             Action::Reshape(op) => self.editor.reshape_selected(op),
             Action::Blend => self.editor.blend_selected(),
@@ -183,6 +185,10 @@ impl TandemApp {
                 self.canvas.show_safe_zones = !self.canvas.show_safe_zones;
             }
             Action::ToggleSnapping => self.canvas.snapping = !self.canvas.snapping,
+            Action::FindReplace => {
+                self.canvas.finish_text_editing(&mut self.editor);
+                self.find_replace.open = true;
+            }
             Action::ToggleHistory => self.history.open = !self.history.open,
             Action::ToggleRulers => self.canvas.show_rulers = !self.canvas.show_rulers,
             Action::ToggleOutlineView => self.canvas.outline_view = !self.canvas.outline_view,
@@ -203,7 +209,7 @@ impl TandemApp {
             Action::Assistant => self.ai.open = !self.ai.open,
             Action::CustomFormat => {
                 self.custom_format = Some(CustomFormat {
-                    name: "Custom".into(),
+                    name: tr("Custom").into(),
                     width: 1080,
                     height: 1080,
                 });
@@ -220,9 +226,14 @@ impl TandemApp {
             Some((name, picture)) => {
                 let [width, height] = picture.resolution();
                 ctx.copy_image(picture);
-                format!("Copied {name} as a picture, {width} × {height}")
+                trf!(
+                    "Copied {name} as a picture, {width} × {height}",
+                    name,
+                    width,
+                    height
+                )
             }
-            None => "This format is too large to copy.".into(),
+            None => tr("This format is too large to copy.").into(),
         };
         self.editor.say(message);
     }

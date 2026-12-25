@@ -996,6 +996,47 @@ impl Document {
         Ok(made)
     }
 
+    /// Lays the other formats out again around a new chart, as is done for any
+    /// new layer. Where one was arranged by hand the chart stays in its box.
+    /// Not part of [`Document::add_chart`], whose caller holds the text engine
+    /// that layout needs.
+    pub(crate) fn make_room_for_chart(&mut self, made: &[LayerId], home: FormatId) {
+        let Some(group) = made.first().and_then(|&id| self.chart_of(id)) else {
+            return;
+        };
+        for format in self.formats.clone() {
+            if format.id == home || !self.make_room(made, home, &format) {
+                continue;
+            }
+            // The whole chart moved and scaled as one, so it keeps the shape
+            // it has at home.
+            let mut pairs = Vec::new();
+            for &id in made {
+                let Some(layer) = self.layer_mut(id) else {
+                    continue;
+                };
+                let text = layer.kind == LayerKind::Text;
+                let there = layer.placements.get(&home).map(|p| p.rect);
+                let Some(p) = layer.placements.get_mut(&format.id) else {
+                    continue;
+                };
+                p.overrides.clear(Prop::Outline);
+                if let Some(there) = there.filter(|_| !text) {
+                    pairs.push((there, p.rect));
+                }
+            }
+            if let Some(data) = self
+                .groups
+                .iter_mut()
+                .find(|g| g.id == group)
+                .and_then(|g| g.chart.as_mut())
+                && let Some(&was) = data.boxes.get(&home)
+            {
+                data.boxes.insert(format.id, moved(was, &pairs));
+            }
+        }
+    }
+
     /// The chart group that `layer` belongs to, if it is in one.
     pub fn chart_of(&self, layer: LayerId) -> Option<GroupId> {
         self.group_path(layer)

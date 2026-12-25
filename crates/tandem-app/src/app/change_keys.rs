@@ -1,6 +1,7 @@
 //! The window for choosing other keys.
 
 use eframe::egui::{self, Event, Key, RichText};
+use tandem_i18n::{tr, trf};
 
 use crate::keymap::{self, Chord, Keymap, Lost, PRESETS, Target};
 use crate::{panels, theme};
@@ -100,11 +101,11 @@ impl TandemApp {
             window.note.clear();
             match press {
                 Press::Cancel => {}
-                Press::Refused => window.note = "Those keys are used by the app itself.".into(),
+                Press::Refused => window.note = tr("Those keys are used by the app itself.").into(),
                 Press::Keys(chord) => {
                     let lost = self.keymap.give(&target, chord);
                     if let Some(lost) = lost.and_then(|l| name(&window.rows, l)) {
-                        window.note = format!("{chord} was taken from {lost}.");
+                        window.note = trf!("{chord} was taken from {lost}.", chord, lost);
                     }
                     self.keep_keys(ctx);
                 }
@@ -123,12 +124,12 @@ impl TandemApp {
                 );
             }
             ui.set_width(440.0);
-            ui.label(RichText::new("Change shortcuts").font(theme::semibold(14.0)));
+            ui.label(RichText::new(tr("Change shortcuts")).font(theme::semibold(14.0)));
             ui.horizontal(|ui| {
-                ui.label("Ready-made set");
+                ui.label(tr("Ready-made set"));
                 let now = PRESETS.iter().find(|p| self.keymap.is(p));
                 egui::ComboBox::from_id_salt("key-preset")
-                    .selected_text(now.map_or("Your own", |p| p.name))
+                    .selected_text(now.map_or(tr("Your own"), |p| p.name))
                     .show_ui(ui, |ui| {
                         for preset in &PRESETS {
                             let on = self.keymap.is(preset);
@@ -142,7 +143,7 @@ impl TandemApp {
             });
             ui.add(
                 egui::TextEdit::singleline(&mut window.find)
-                    .hint_text("Find a command")
+                    .hint_text(tr("Find a command"))
                     .desired_width(f32::INFINITY),
             );
             let height = (ui.ctx().content_rect().height() - 230.0).max(160.0);
@@ -167,7 +168,7 @@ impl TandemApp {
                                     ui.add(egui::Label::new(what).truncate());
                                 });
                                 let keys = if window.waiting.as_ref() == Some(target) {
-                                    "Press keys (Esc cancels)".to_string()
+                                    tr("Press keys (Esc cancels)").to_string()
                                 } else {
                                     let current = self.keymap.keys_of(target);
                                     let keys: Vec<String> =
@@ -182,7 +183,7 @@ impl TandemApp {
                                 if ui.add_sized([150.0, 20.0], button).clicked() {
                                     window.waiting = Some(target.clone());
                                 }
-                                if self.keymap.differs(target) && ui.button("Reset").clicked() {
+                                if self.keymap.differs(target) && ui.button(tr("Reset")).clicked() {
                                     self.keymap.restore(target);
                                     changed = true;
                                 }
@@ -195,14 +196,14 @@ impl TandemApp {
             ui.horizontal(|ui| {
                 let any = !self.keymap.is_empty();
                 if ui
-                    .add_enabled(any, egui::Button::new("Reset all"))
+                    .add_enabled(any, egui::Button::new(tr("Reset all")))
                     .clicked()
                 {
                     self.keymap = Keymap::default();
                     window.note.clear();
                     changed = true;
                 }
-                done = ui.button("Done").clicked();
+                done = ui.button(tr("Done")).clicked();
             });
             done
         });

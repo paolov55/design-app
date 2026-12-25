@@ -1,6 +1,7 @@
 //! How the designer's groups count when a design is laid out in other formats.
 
-use tandem_core::{Document, FormatId, LayerId, LayerKind, Props, Rect};
+use tandem_core::chart::{self, Chart, ChartKind};
+use tandem_core::{Command, Document, FormatId, LayerId, LayerKind, Props, Rect, Scope, Target};
 
 const WIDE: [(&str, u32, u32); 3] = [
     ("Wide", 1920, 1080),
@@ -83,4 +84,65 @@ fn stacked(group: bool) -> Vec<Rect> {
 #[test]
 fn stacked_texts_rewrap_even_when_grouped() {
     assert_eq!(stacked(true), stacked(false));
+}
+
+/// Adds a chart to a card with a headline, before or after the other formats.
+/// Checks that in each it is still the drawing it is at home, and returns where
+/// its parts went.
+fn chart_in_every_format(formats_first: bool) -> Vec<Rect> {
+    let (mut doc, feed) = feed();
+    text(&mut doc, feed, "Sales are up", [90.0, 110.0, 900.0], 90.0);
+    let add = |doc: &mut Document| {
+        let data = chart::parse("Spring 12\nSummer 18\nAutumn 21").expect("numbers");
+        let chart = Chart {
+            kind: ChartKind::Donut,
+            data,
+            show_values: true,
+            colors: Vec::new(),
+            text_color: None,
+        };
+        let rect = Rect::new(90.0, 470.0, 900.0, 640.0);
+        let target = Target {
+            format: feed,
+            scope: Scope::All,
+        };
+        Command::AddChart { chart, rect }
+            .apply(doc, target)
+            .expect("adds")
+    };
+    let mut formats = Vec::new();
+    let mut made = Vec::new();
+    if !formats_first {
+        made = add(&mut doc);
+    }
+    for (name, w, h) in WIDE {
+        formats.push(doc.add_format(name, w, h));
+    }
+    if formats_first {
+        made = add(&mut doc);
+    }
+    let mut placed = Vec::new();
+    for format in formats {
+        let at = |id: LayerId, f| doc.layer(id).expect("layer").placements[&f].clone();
+        let first = (at(made[0], feed), at(made[0], format));
+        let k = first.1.scale / first.0.scale;
+        for &part in &made[1..] {
+            let (was, now) = (at(part, feed).rect, at(part, format).rect);
+            let dx = now.x - first.1.rect.x - k * (was.x - first.0.rect.x);
+            let dy = now.y - first.1.rect.y - k * (was.y - first.0.rect.y);
+            assert!(dx.abs() < 2.0 && dy.abs() < 2.0, "{dx} {dy}");
+        }
+        placed.extend(made.iter().map(|&id| at(id, format).rect));
+    }
+    placed
+}
+
+#[test]
+fn a_chart_stays_whole_in_formats_added_after_it() {
+    chart_in_every_format(false);
+}
+
+#[test]
+fn a_chart_added_later_gets_the_same_room_in_every_format() {
+    assert_eq!(chart_in_every_format(true), chart_in_every_format(false));
 }
