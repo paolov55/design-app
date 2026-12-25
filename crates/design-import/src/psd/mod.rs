@@ -588,7 +588,7 @@ fn blend_mode(key: &[u8; 4]) -> Option<BlendMode> {
 /// The parts of a layer's effects that a warning names, in the person's language.
 fn listed(names: &[&str]) -> String {
     let names: Vec<&str> = names.iter().map(|name| tr(name)).collect();
-    names.join(", ")
+    tandem_i18n::join(&names)
 }
 
 fn adjustment_name(record: &Record<'_>) -> Option<&'static str> {

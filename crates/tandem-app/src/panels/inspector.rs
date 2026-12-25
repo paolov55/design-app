@@ -64,6 +64,15 @@ fn field(
     response.changed()
 }
 
+/// The text a blend mode is listed under: `Color` the mode is told apart from
+/// a colour.
+fn blend_name(mode: Blend) -> &'static str {
+    match mode {
+        Blend::Color => noop("Color##blend"),
+        mode => mode.label(),
+    }
+}
+
 /// Two number fields side by side.
 fn pair(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui, &mut egui::Ui)) {
     ui.columns(2, |columns| {
@@ -508,8 +517,8 @@ fn format_inspector(
     let mut height = format.height as f32;
     let mut changed = false;
     pair(ui, |a, b| {
-        changed |= field(a, "W", &mut width, 16.0..=8192.0, false, "");
-        changed |= field(b, "H", &mut height, 16.0..=8192.0, false, "");
+        changed |= field(a, "W##width", &mut width, 16.0..=8192.0, false, "");
+        changed |= field(b, "H##height", &mut height, 16.0..=8192.0, false, "");
     });
     if changed {
         editor.run(Command::ResizeFormat {
@@ -730,7 +739,7 @@ fn own_changes(
                     what.push(tr(prop_name(*p)));
                 }
             }
-            Some((f.id, f.name.clone(), what.join(", ")))
+            Some((f.id, f.name.clone(), tandem_i18n::join(&what)))
         })
         .collect();
     if custom.is_empty() {
@@ -917,11 +926,13 @@ fn layer_inspector(
             moved |= field(b, "Y", &mut y, -20000.0..=20000.0, placement.custom, "");
         });
         pair(ui, |a, b| {
-            moved |= field(a, "W", &mut w, 1.0..=20000.0, false, "");
+            moved |= field(a, "W##width", &mut w, 1.0..=20000.0, false, "");
             if layer.kind == LayerKind::Text && !props.is_on_path() && !props.is_in_area() {
-                b.add_enabled_ui(false, |b| field(b, "H", &mut h, 1.0..=20000.0, false, ""));
+                b.add_enabled_ui(false, |b| {
+                    field(b, "H##height", &mut h, 1.0..=20000.0, false, "")
+                });
             } else {
-                moved |= field(b, "H", &mut h, 1.0..=20000.0, false, "");
+                moved |= field(b, "H##height", &mut h, 1.0..=20000.0, false, "");
             }
         });
         let mut degrees = placement.rotation;
@@ -1008,10 +1019,10 @@ fn layer_inspector(
     }
     let mut blend = props.blend;
     ui.horizontal(|ui| {
-        let label = ui.label(tr("Blend"));
+        let label = ui.label(tr("Blend##mode"));
         dot(ui, &label, over(Prop::BlendMode));
         egui::ComboBox::from_id_salt("blend")
-            .selected_text(tr(blend.label()))
+            .selected_text(tr(blend_name(blend)))
             // Room for most of the list: there are 27 of them.
             .height(520.0)
             .show_ui(ui, |ui| {
@@ -1027,7 +1038,7 @@ fn layer_inspector(
                     ) {
                         ui.separator();
                     }
-                    ui.selectable_value(&mut blend, mode, tr(mode.label()));
+                    ui.selectable_value(&mut blend, mode, tr(blend_name(mode)));
                 }
             });
     });
@@ -1506,7 +1517,7 @@ fn effects_section(ui: &mut egui::Ui, editor: &mut Editor, props: &Props, overri
         });
         pair(ui, |a, b| {
             field(a, "Distance", &mut s.distance, 0.0..=1000.0, false, "");
-            field(b, "Blur", &mut s.size, 0.0..=250.0, false, "");
+            field(b, "Blur##size", &mut s.size, 0.0..=250.0, false, "");
         });
     }
 

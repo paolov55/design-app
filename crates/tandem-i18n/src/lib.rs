@@ -186,6 +186,17 @@ pub fn tr(text: &str) -> &str {
     current().translate(text)
 }
 
+/// `items` written one after the other, with the comma of the language in use.
+pub fn join<S: AsRef<str>>(items: &[S]) -> String {
+    let comma = match current() {
+        Lang::Arabic | Lang::Urdu => "، ",
+        Lang::Chinese => "、",
+        _ => ", ",
+    };
+    let items: Vec<&str> = items.iter().map(AsRef::as_ref).collect();
+    items.join(comma)
+}
+
 /// Marks a text that is translated later, where it is shown.
 pub const fn noop(text: &str) -> &str {
     text
