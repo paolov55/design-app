@@ -129,6 +129,8 @@ const SECTIONS: &[Section] = &[
             ("Ctrl+Shift+Y", "Outline view"),
             ("Alt over a layer", "Show distances"),
             ("Tab", "Show or hide panels"),
+            ("Ctrl+Tab, Ctrl+Shift+Tab", "Next, previous design"),
+            ("Ctrl+W", "Close the design"),
         ],
     ),
     (

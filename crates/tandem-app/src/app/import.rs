@@ -132,7 +132,7 @@ impl TandemApp {
         };
         let notes = match outcome {
             Ok(Imported::Design(opened)) => {
-                self.canvas.finish_text_editing(&mut self.editor);
+                self.make_room();
                 self.editor.replace_document(opened.document, None);
                 self.editor.name = Path::new(&file)
                     .file_stem()
@@ -142,7 +142,7 @@ impl TandemApp {
                 without_font_notes(opened.notes)
             }
             Ok(Imported::Together(opened, count)) => {
-                self.canvas.finish_text_editing(&mut self.editor);
+                self.make_room();
                 self.editor.replace_document(opened.document, None);
                 self.canvas.reset();
                 self.check_fonts();

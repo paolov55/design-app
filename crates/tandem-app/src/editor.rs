@@ -241,6 +241,76 @@ struct CopyStep {
 /// Offset of pasted and duplicated layers, in design units.
 const PASTE_OFFSET: f32 = 24.0;
 
+/// What belongs to one document, kept while another one is being worked on.
+/// Tools, brushes and the clipboard are the person's, and stay in the `Editor`.
+pub struct Shelf {
+    doc: Document,
+    active: FormatId,
+    selection: Vec<LayerId>,
+    entered: Option<GroupId>,
+    scope: Scope,
+    area: Option<Area>,
+    last_area: Option<Area>,
+    masking: Option<LayerId>,
+    clone_from: Option<CloneSource>,
+    copied: Option<(Vec<LayerId>, Vec<LayerId>)>,
+    reveal: Option<u64>,
+    path: Option<PathBuf>,
+    name: Option<String>,
+    dirty: bool,
+    history: History,
+    pending: Option<Document>,
+    was_dirty: bool,
+    blank: bool,
+}
+
+impl Shelf {
+    /// A new, untouched design.
+    pub fn blank() -> Self {
+        let doc = Document::new_social();
+        Shelf {
+            active: doc.formats[0].id,
+            doc,
+            selection: Vec::new(),
+            entered: None,
+            scope: Scope::All,
+            area: None,
+            last_area: None,
+            masking: None,
+            clone_from: None,
+            copied: None,
+            reveal: None,
+            path: None,
+            name: None,
+            dirty: false,
+            history: History::default(),
+            pending: None,
+            was_dirty: false,
+            blank: true,
+        }
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    pub fn title(&self) -> String {
+        title(self.path.as_deref(), self.name.as_deref())
+    }
+}
+
+/// What a design is called: its file, or else the name it came in with.
+fn title(path: Option<&Path>, name: Option<&str>) -> String {
+    path.and_then(Path::file_name)
+        .map(|n| n.to_string_lossy().into_owned())
+        .or_else(|| name.map(String::from))
+        .unwrap_or_else(|| "Untitled".into())
+}
+
 pub struct Editor {
     pub doc: Document,
     pub text: TextEngine,
@@ -297,6 +367,8 @@ pub struct Editor {
     /// What an unsaved design is called, such as the file it was imported from.
     pub name: Option<String>,
     pub dirty: bool,
+    /// Started as a new design, which opening another may take the place of.
+    pub blank: bool,
     /// Changes whenever the document does, to know when to draw again.
     pub revision: u64,
     pub status: Option<(String, Instant)>,
@@ -346,6 +418,7 @@ impl Editor {
             path: None,
             name: None,
             dirty: false,
+            blank: false,
             revision: 1,
             status: None,
             generation: 0,
@@ -2266,6 +2339,40 @@ impl Editor {
         self.revision += 1;
         self.generation += 1;
         self.dirty = false;
+        self.blank = false;
+    }
+
+    /// Whether nothing would be lost if another design took this one's place.
+    pub fn untouched(&self) -> bool {
+        self.blank && !self.dirty && !self.can_undo() && !self.can_redo()
+    }
+
+    /// Puts the document away into `shelf` and takes out the one that was there.
+    pub fn swap_shelf(&mut self, shelf: &mut Shelf) {
+        use std::mem::swap;
+        swap(&mut self.doc, &mut shelf.doc);
+        swap(&mut self.active, &mut shelf.active);
+        swap(&mut self.selection, &mut shelf.selection);
+        swap(&mut self.entered, &mut shelf.entered);
+        swap(&mut self.scope, &mut shelf.scope);
+        swap(&mut self.area, &mut shelf.area);
+        swap(&mut self.last_area, &mut shelf.last_area);
+        swap(&mut self.masking, &mut shelf.masking);
+        swap(&mut self.clone_from, &mut shelf.clone_from);
+        swap(&mut self.copied, &mut shelf.copied);
+        swap(&mut self.reveal, &mut shelf.reveal);
+        swap(&mut self.path, &mut shelf.path);
+        swap(&mut self.name, &mut shelf.name);
+        swap(&mut self.dirty, &mut shelf.dirty);
+        swap(&mut self.history, &mut shelf.history);
+        swap(&mut self.pending, &mut shelf.pending);
+        swap(&mut self.was_dirty, &mut shelf.was_dirty);
+        swap(&mut self.blank, &mut shelf.blank);
+        self.text_range = None;
+        // Never the same twice, so nothing drawn or said about the other
+        // design is taken to be about this one.
+        self.revision += 1;
+        self.generation += 1;
     }
 
     pub fn open(&mut self, path: &Path) -> Result<(), String> {
@@ -2283,12 +2390,7 @@ impl Editor {
     }
 
     pub fn title(&self) -> String {
-        self.path
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .map(|n| n.to_string_lossy().into_owned())
-            .or_else(|| self.name.clone())
-            .unwrap_or_else(|| "Untitled".into())
+        title(self.path.as_deref(), self.name.as_deref())
     }
 
     pub fn stem(&self) -> String {
@@ -2554,6 +2656,26 @@ mod tests {
         // Elsewhere than on the shape, a dropped picture stands on its own.
         e.selection = vec![shape];
         assert_eq!(e.frame_for(Some((-500.0, -500.0))), None);
+    }
+
+    #[test]
+    fn each_shelved_design_keeps_its_own_history_and_unsaved_work() {
+        let mut editor = editor();
+        editor.run_step([Command::SetBackground {
+            color: [1, 2, 3, 255],
+        }]);
+        let (doc_revision, generation) = (editor.revision, editor.generation);
+        let mut shelf = Shelf::blank();
+        editor.swap_shelf(&mut shelf);
+        assert!(editor.untouched() && !editor.dirty && !editor.can_undo());
+        assert!(shelf.dirty());
+        // Nothing drawn or said about the first design passes for this one.
+        assert!(editor.revision > doc_revision && editor.generation > generation);
+        editor.undo();
+        editor.swap_shelf(&mut shelf);
+        assert!(editor.dirty && !shelf.dirty());
+        editor.undo();
+        assert_ne!(editor.doc.background, [1, 2, 3, 255]);
     }
 
     fn editor() -> Editor {

@@ -269,6 +269,19 @@ impl Canvas {
         self.fit_requested = true;
     }
 
+    /// How far in and where the canvas is looking.
+    pub fn view(&self) -> (f32, Vec2) {
+        (self.zoom, self.center)
+    }
+
+    /// Looks at another design the way it was left.
+    pub fn show_again(&mut self, (zoom, center): (f32, Vec2)) {
+        self.reset();
+        self.zoom = zoom;
+        self.center = center;
+        self.fit_requested = false;
+    }
+
     // ----- coordinates ---------------------------------------------------
 
     /// Where each format sits, in board coordinates: one row, centred on a

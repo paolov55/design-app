@@ -179,6 +179,9 @@ pub enum Action {
     ToggleRulers,
     ToggleHistory,
     FindReplace,
+    CloseTab,
+    NextTab,
+    PreviousTab,
     ToggleGuides,
     LockGuides,
     ClearGuides,
@@ -229,6 +232,20 @@ pub struct PanelState {
     pub(super) swatch_drag: Option<(u64, Box<Document>)>,
     /// The saved elements, read the first time they are asked for.
     pub(super) library: inspector::Shelf,
+}
+
+impl PanelState {
+    /// Lets go of what was about the design that was being shown.
+    pub(crate) fn forget_design(&mut self) {
+        self.renaming = None;
+        self.dragged_layer = None;
+        self.dragged_group = None;
+        self.anchor = None;
+        self.solo = None;
+        self.collapsed.clear();
+        self.recolour = None;
+        self.swatch_drag = None;
+    }
 }
 
 pub(super) struct Recolour {

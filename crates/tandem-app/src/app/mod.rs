@@ -45,6 +45,7 @@ pub(crate) mod library;
 mod recent;
 mod recovery;
 mod shortcuts;
+mod tabs;
 pub(crate) use recovery::default_folder as recovery_folder;
 mod templates;
 
@@ -67,6 +68,7 @@ pub(super) enum Leaving {
     Sample,
     /// The template picked on the template screen.
     Template,
+    CloseTab,
     Quit,
 }
 
@@ -98,6 +100,7 @@ pub struct TandemApp {
     keyed: Vec<String>,
     search: Option<panels::Search>,
     grid_open: bool,
+    tabs: tabs::Tabs,
     find_replace: find_replace::FindReplace,
     history: history_window::HistoryWindow,
     export_window: Option<export_window::ExportWindow>,
@@ -148,6 +151,8 @@ impl TandemApp {
                 editor.say(error);
             }
         }
+        // The design it starts with gives way to the first one opened.
+        editor.blank = !show_sample;
         let autosave = recovery::Autosave::start(&mut editor);
         let recalled = export_presets::last_path().and_then(|path| export_presets::recall(&path));
         let last_export = recalled
@@ -178,6 +183,7 @@ impl TandemApp {
             keyed: Vec::new(),
             search: None,
             grid_open: false,
+            tabs: Default::default(),
             find_replace: Default::default(),
             history: Default::default(),
             export_window: None,
@@ -255,15 +261,22 @@ impl eframe::App for TandemApp {
     fn on_exit(&mut self) {
         // `quitting` means the user chose to close, saved or not.
         self.autosave.close(&self.editor, self.quitting);
+        self.close_parked(self.quitting);
     }
 
     fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = root.ctx().clone();
         self.editor.validate();
 
-        if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && self.editor.dirty {
+        let unsaved = self.editor.dirty || self.tabs.unsaved().is_some();
+        if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && unsaved {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.canvas.finish_text_editing(&mut self.editor);
+            if let Some(tab) = self.tabs.unsaved()
+                && !self.editor.dirty
+            {
+                self.switch_tab(tab);
+            }
             self.leaving = Some(Leaving::Quit);
         }
         self.poll_import();
@@ -375,6 +388,7 @@ impl eframe::App for TandemApp {
                     );
                 });
         }
+        self.tab_strip(root, &mut actions);
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::CANVAS))
             .show(root, |ui| {
