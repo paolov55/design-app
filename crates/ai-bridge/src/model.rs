@@ -414,6 +414,11 @@ pub struct GroupInfo {
     /// Given on the first layer of the table only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub table: Option<serde_json::Value>,
+    /// How the group stacks its members, if it has auto layout: they then move and
+    /// space themselves, so change the settings with `set_auto_layout` instead of
+    /// placing members. Given on one layer of the group only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_layout: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -435,6 +440,9 @@ pub struct LayerInfo {
     /// The picture shown by an image layer: an id from `pictures`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<u64>,
+    /// What a QR code says; set the `qr` property to change it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qr: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
