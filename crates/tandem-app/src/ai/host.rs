@@ -805,6 +805,7 @@ impl DesignHost for EditorHost<'_> {
         let mut layers = Vec::with_capacity(editor.doc.layers.len());
         // Charts already told about.
         let mut charted = std::collections::HashSet::new();
+        let mut stacked = std::collections::HashSet::new();
         for layer in &editor.doc.layers {
             #[allow(unreachable_patterns)]
             let kind = match layer.kind {
@@ -914,12 +915,18 @@ impl DesignHost for EditorHost<'_> {
                             .filter(|_| charted.insert(g.id))
                             .and_then(|_| editor.doc.table(g.id))
                             .and_then(|t| serde_json::to_value(&t).ok()),
+                        auto_layout: g
+                            .auto
+                            .as_ref()
+                            .filter(|_| stacked.insert(g.id))
+                            .and_then(|a| serde_json::to_value(a).ok()),
                     })
                     .collect(),
                 picture: layer
                     .shared
                     .asset
                     .filter(|_| layer.kind == LayerKind::Image),
+                qr: Some(layer.shared.qr.clone()).filter(|q| !q.is_empty()),
             });
         }
         let picture = |id: u64, asset: &Asset, source| PictureInfo {
@@ -1097,6 +1104,23 @@ impl DesignHost for EditorHost<'_> {
     }
 
     fn app_commands(&mut self) -> Option<serde_json::Value> {
+        let doc = &self.editor.doc;
+        // The format the design was made in has no choices.
+        let choices: Vec<_> = doc
+            .formats
+            .iter()
+            .filter_map(|f| {
+                let options = doc.layout_options(f.id);
+                (!options.is_empty()).then(|| {
+                    json!({
+                        "format": f.id,
+                        "name": f.name,
+                        "now": f.arrangement,
+                        "choices": options,
+                    })
+                })
+            })
+            .collect();
         Some(json!({
             "how": "Send as edit_design's operation {\"op\": \"app\", \"format\": id, \
                     \"scope\": \"all\" or \"one\", \"command\": ...}. Colours are [r, g, b, a]. \
@@ -1105,6 +1129,11 @@ impl DesignHost for EditorHost<'_> {
             "export_settings": schemars::schema_for!(ExportOptions).to_value(),
             "photo_filters": photo::filter_tools(),
             "photo_filter_data": photo::data_settings(),
+            "layout_choices": {
+                "how": "Command {\"command\": \"arrange_format\", \"id\": format, \"option\": \
+                        choice} lays that format out again. Render it to compare.",
+                "formats": choices,
+            },
             "layer_effects": {
                 "how": "Command {\"command\": \"set\", \"id\": layer, \"value\": {\"effects\": \
                         [...]}}. The list replaces the layer's effects, which get_layer shows. \
@@ -1632,6 +1661,75 @@ mod tests {
         }]);
         assert!(!from.holds(&editor, &mut history));
         assert!(Review::new(&mut editor, &mut history, &from).is_none());
+    }
+
+    #[test]
+    fn qr_codes_auto_layout_and_layout_choices_are_told_and_can_be_used() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let mut rest = Rest::default();
+        let feed = editor.doc.formats[0].id;
+        let story = editor.doc.formats[1].id;
+        let mut host = rest.host(&mut editor, &mut history);
+        let app = |command: serde_json::Value| EditCommand::App {
+            format: feed,
+            scope: S::All,
+            command,
+        };
+        let created = host
+            .apply(
+                &[
+                    headline(feed),
+                    app(json!({"command": "add_qr", "text": "https://example.com",
+                               "rect": {"x": 390.0, "y": 800.0, "w": 300.0, "h": 300.0}})),
+                ],
+                "AI: add",
+            )
+            .unwrap()
+            .created_layers;
+        let group = app(json!({"command": "group", "ids": created}));
+        let grouped = host.apply(&[group], "AI: group").unwrap().notes;
+        let group: u64 = grouped
+            .iter()
+            .find_map(|n| {
+                n.strip_prefix("Made group ")?
+                    .strip_suffix('.')?
+                    .parse()
+                    .ok()
+            })
+            .unwrap();
+        let stack = app(json!({"command": "set_auto_layout", "group": group,
+                               "layout": {"direction": "column", "gap": 24.0}}));
+        host.apply(&[stack], "AI: stack").unwrap();
+
+        let snapshot = host.snapshot();
+        let codes: Vec<_> = (snapshot.layers.iter())
+            .filter_map(|l| l.qr.as_deref())
+            .collect();
+        assert_eq!(codes, ["https://example.com"]);
+        let stacks: Vec<_> = (snapshot.layers.iter())
+            .flat_map(|l| &l.groups)
+            .filter_map(|g| g.auto_layout.as_ref())
+            .collect();
+        assert_eq!(stacks.len(), 1, "given once per group");
+        assert_eq!(stacks[0]["stack"]["direction"], "column");
+
+        // Feed is where the layers were made, so only other formats have choices.
+        let choices = host.app_commands().unwrap()["layout_choices"]["formats"].clone();
+        let listed = choices.as_array().unwrap();
+        assert!(listed.iter().all(|c| c["format"] != feed), "{choices}");
+        let other = listed.iter().find(|c| c["format"] == story).unwrap();
+        for choice in other["choices"].as_array().unwrap() {
+            let arrange = app(json!({"command": "arrange_format", "id": story, "option": choice}));
+            host.apply(&[arrange], "AI: arrange").unwrap();
+            let now = host.app_commands().unwrap()["layout_choices"]["formats"].clone();
+            let now = now
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["format"] == story);
+            assert_eq!(&now.unwrap()["now"], choice);
+        }
     }
 
     #[test]
