@@ -3,14 +3,15 @@
 use std::sync::Arc;
 
 use cosmic_text::{
-    Align, Attrs, Buffer, CacheKeyFlags, Command, Family, FeatureTag, FontFeatures, FontSystem,
-    Metrics, Shaping, Style, SwashCache, Weight, fontdb,
+    Align, Attrs, Buffer, CacheKeyFlags, Color, Command, Family, FeatureTag, FontFeatures,
+    FontSystem, LayoutGlyph, Metrics, Shaping, Style, SwashCache, Weight, fontdb,
 };
-use tiny_skia::{Path, PathBuilder};
+use tiny_skia::{Path, PathBuilder, PathSegment, Point};
 
-use vector_tools::effects::warp;
+use vector_tools::effects::warp_within;
 
-use crate::props::{Props, TextAlign, WarpStyle};
+use crate::props::{Props, Rgba, TextAlign, WarpStyle};
+use crate::runs::{self, CharStyle};
 
 mod caret;
 mod pieces;
@@ -63,6 +64,17 @@ impl TextEngine {
         Self::from_font_system(FontSystem::new_with_locale_and_db("en-US".into(), db))
     }
 
+    /// Another engine with the same fonts, to draw with on another thread.
+    pub fn fork(&self) -> Self {
+        let locale = self.fonts.locale().to_string();
+        let fonts = FontSystem::new_with_locale_and_db(locale, self.fonts.db().clone());
+        TextEngine {
+            fonts,
+            swash: SwashCache::new(),
+            families: self.families.clone(),
+        }
+    }
+
     fn from_font_system(fonts: FontSystem) -> Self {
         let mut families: Vec<String> = fonts
             .db()
@@ -87,55 +99,148 @@ impl TextEngine {
         let line = (size * props.line_height.clamp(0.5, 4.0)).max(1.0);
         let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, line));
         buffer.set_size(Some(width.max(1.0)), None);
-        let attrs = Attrs::new()
+        // Hinting would make outlines change shape with the zoom level.
+        let base = Attrs::new()
             .family(Family::Name(&props.font_family))
-            .weight(if props.bold {
-                Weight::BOLD
-            } else {
-                Weight::NORMAL
-            })
-            .style(if props.italic {
-                Style::Italic
-            } else {
-                Style::Normal
-            })
-            // Hinting would make outlines change shape with the zoom level.
             .cache_key_flags(CacheKeyFlags::DISABLE_HINTING);
         let tracking = props.tracking.clamp(-500.0, 2000.0);
-        let attrs = if tracking == 0.0 {
-            attrs
+        let base = if tracking == 0.0 {
+            base
         } else {
             // Spaced letters must not be joined into one shape.
             let mut features = FontFeatures::new();
             features
                 .disable(FeatureTag::STANDARD_LIGATURES)
                 .disable(FeatureTag::CONTEXTUAL_LIGATURES);
-            attrs
-                .letter_spacing(tracking / 1000.0)
+            base.letter_spacing(tracking / 1000.0)
                 .font_features(features)
         };
+        let mut segments = runs::segments(&props.runs, &props.text);
+        if segments.is_empty() {
+            segments.push(("", CharStyle::default()));
+        }
+        // Once one word has its own size, every span says its own, so that each
+        // line is as tall as its largest letters.
+        let sized = segments.iter().any(|(_, style)| style.scale.is_some());
+        let mut spans: Vec<(&str, Attrs)> = segments
+            .iter()
+            .enumerate()
+            .map(|(i, (text, style))| {
+                let bold = style.bold.unwrap_or(props.bold);
+                let italic = style.italic.unwrap_or(props.italic);
+                let attrs = base
+                    .clone()
+                    .weight(if bold { Weight::BOLD } else { Weight::NORMAL })
+                    .style(if italic { Style::Italic } else { Style::Normal })
+                    .metadata(i);
+                let attrs = match &style.font {
+                    Some(font) => attrs.family(Family::Name(font)),
+                    None => attrs,
+                };
+                let attrs = if sized {
+                    let k = style.scale.unwrap_or(1.0).clamp(0.05, 20.0);
+                    attrs.metrics(Metrics::new(size * k, (line * k).max(1.0)))
+                } else {
+                    attrs
+                };
+                let attrs = match style.fill {
+                    Some([r, g, b, a]) => attrs.color(Color::rgba(r, g, b, a)),
+                    None => attrs,
+                };
+                (*text, attrs)
+            })
+            .collect();
         let align = match props.align {
             TextAlign::Left => Align::Left,
             TextAlign::Center => Align::Center,
             TextAlign::Right => Align::Right,
         };
-        buffer.set_text(&props.text, &attrs, Shaping::Advanced, Some(align));
-        buffer.shape_until_scroll(&mut self.fonts, false);
+        self.shape(&mut buffer, &spans, align);
+        let lighter = self.nearest_weights(&buffer, &spans);
+        if !lighter.is_empty() {
+            for (i, weight) in lighter {
+                spans[i].1 = spans[i].1.clone().weight(weight);
+            }
+            self.shape(&mut buffer, &spans, align);
+        }
         buffer
+    }
+
+    fn shape(&mut self, buffer: &mut Buffer, spans: &[(&str, Attrs)], align: Align) {
+        match spans {
+            [(text, attrs)] => buffer.set_text(text, attrs, Shaping::Advanced, Some(align)),
+            _ => buffer.set_rich_text(
+                spans.iter().map(|(text, attrs)| (*text, attrs.clone())),
+                &spans[0].1,
+                Shaping::Advanced,
+                Some(align),
+            ),
+        }
+        buffer.shape_until_scroll(&mut self.fonts, false);
+    }
+
+    /// The weight to ask for instead for each span whose family has no face of
+    /// the weight wanted, which would otherwise set it in another font
+    /// altogether. None for a span `buffer` already sets in the family, or if it
+    /// is not installed. An italic that is missing needs no help: the font is
+    /// slanted instead.
+    fn nearest_weights(&self, buffer: &Buffer, spans: &[(&str, Attrs)]) -> Vec<(usize, Weight)> {
+        let db = self.fonts.db();
+        let of_family = |face: &fontdb::FaceInfo, wanted: &Attrs| {
+            let Family::Name(family) = wanted.family else {
+                return false;
+            };
+            face.families.iter().any(|(name, _)| name == family)
+        };
+        let mut found = vec![false; spans.len()];
+        for glyph in buffer.layout_runs().flat_map(|run| run.glyphs) {
+            if let Some((_, wanted)) = spans.get(glyph.metadata) {
+                let face = db.face(glyph.font_id);
+                found[glyph.metadata] |= face.is_some_and(|face| of_family(face, wanted));
+            }
+        }
+        spans
+            .iter()
+            .zip(found)
+            .enumerate()
+            .filter(|(_, (_, found))| !found)
+            .filter_map(|(i, ((_, wanted), _))| {
+                let nearest = db
+                    .faces()
+                    .filter(|face| of_family(face, wanted))
+                    .min_by_key(|face| {
+                        (
+                            face.style != wanted.style,
+                            face.weight.0.abs_diff(wanted.weight.0),
+                        )
+                    })?;
+                (nearest.weight != wanted.weight).then_some((i, nearest.weight))
+            })
+            .collect()
     }
 
     /// Height of the wrapped text. `size` is the font size in pixels.
     pub fn height(&mut self, props: &Props, size: f32, width: f32) -> f32 {
         let buffer = self.layout(props, size, width);
-        let line = buffer.metrics().line_height;
-        let lines = buffer.layout_runs().count().max(1);
-        lines as f32 * line
+        let total: f32 = buffer.layout_runs().map(|run| run.line_height).sum();
+        total.max(buffer.metrics().line_height)
     }
 
     /// The text as one line of separate glyphs: each one's advance width and
     /// its outline from the left end of its baseline.
     pub fn glyphs(&mut self, props: &Props, size: f32) -> Vec<(f32, Option<Path>)> {
+        let glyphs = self.coloured_glyphs(props, size);
+        glyphs.into_iter().map(|g| (g.0, g.1)).collect()
+    }
+
+    /// Like `glyphs`, with the colour of each one that has its own.
+    pub(crate) fn coloured_glyphs(
+        &mut self,
+        props: &Props,
+        size: f32,
+    ) -> Vec<(f32, Option<Path>, Option<Rgba>)> {
         let mut line = props.clone();
+        // One space for each line break keeps the runs on their characters.
         line.text = props.text.replace(['\r', '\n'], " ");
         line.align = TextAlign::Left;
         let buffer = self.layout(&line, size, 1.0e6);
@@ -149,7 +254,7 @@ impl TextEngine {
                 if let Some(commands) = self.swash.get_outline_commands(&mut self.fonts, key) {
                     add_outline(&mut path, commands, x, y);
                 }
-                glyphs.push((glyph.w, path.finish()));
+                glyphs.push((glyph.w, path.finish(), glyph.color_opt.map(rgba)));
             }
         }
         glyphs
@@ -171,14 +276,257 @@ impl TextEngine {
                 add_outline(&mut path, commands, x, y);
             }
         }
-        let path = path.finish()?;
+        let bars = self.bars(&buffer, props);
+        let path = with_bars(path.finish(), bars.iter().map(|b| &b.1))?;
         if !props.is_warped() {
             return Some(path);
         }
-        let straight = crate::textpath::editable(&path);
-        let WarpStyle { shape, bend } = props.warp;
-        crate::render::skia_path(&warp(&straight, shape, f64::from(bend)))
+        warped(&path, props.warp, path.bounds())
     }
+
+    /// `path` cut by colour: the letters that follow the layer's fill have
+    /// none, the others the colour of their run.
+    pub fn coloured_paths(
+        &mut self,
+        props: &Props,
+        size: f32,
+        width: f32,
+    ) -> Vec<(Option<Rgba>, Path)> {
+        if props.runs.iter().all(|r| r.fill.is_none()) {
+            let whole = self.path(props, size, width);
+            return whole.map(|p| (None, p)).into_iter().collect();
+        }
+        let buffer = self.layout(props, size, width);
+        let mut groups: Vec<(Option<Rgba>, PathBuilder)> = Vec::new();
+        for run in buffer.layout_runs() {
+            for glyph in run.glyphs {
+                let key = glyph.physical((0.0, 0.0), 1.0).cache_key;
+                let x = glyph.x + glyph.font_size * glyph.x_offset;
+                let y = run.line_y + glyph.y - glyph.font_size * glyph.y_offset;
+                let Some(commands) = self.swash.get_outline_commands(&mut self.fonts, key) else {
+                    continue;
+                };
+                let colour = glyph.color_opt.map(rgba);
+                let i = groups
+                    .iter()
+                    .position(|g| g.0 == colour)
+                    .unwrap_or_else(|| {
+                        groups.push((colour, PathBuilder::new()));
+                        groups.len() - 1
+                    });
+                add_outline(&mut groups[i].1, commands, x, y);
+            }
+        }
+        let bars = self.bars(&buffer, props);
+        let groups: Vec<_> = groups
+            .into_iter()
+            .filter_map(|(colour, path)| {
+                let own = bars.iter().filter(|b| b.0 == colour).map(|b| &b.1);
+                Some((colour, with_bars(path.finish(), own)?))
+            })
+            .collect();
+        if !props.is_warped() {
+            return groups;
+        }
+        // Every colour bends as part of the whole text.
+        let bounds = self.path_bounds(&groups);
+        groups
+            .into_iter()
+            .filter_map(|(colour, path)| Some((colour, warped(&path, props.warp, bounds)?)))
+            .collect()
+    }
+
+    /// The underlines and strikethroughs of laid out text, each with the
+    /// colour of the words it belongs to. A line of type is marked from its
+    /// first visible letter to its last, each stretch of one size as its first
+    /// letter's font asks.
+    fn bars(&mut self, buffer: &Buffer, props: &Props) -> Vec<(Option<Rgba>, Bar)> {
+        let marks = marks(props);
+        let mut bars = Vec::new();
+        if marks.iter().all(|m| *m == (false, false)) {
+            return bars;
+        }
+        for run in buffer.layout_runs() {
+            let visible = |g: &LayoutGlyph| {
+                run.text
+                    .get(g.start..g.end)
+                    .is_some_and(|t| !t.trim().is_empty())
+            };
+            let first = run.glyphs.iter().position(visible);
+            let last = run.glyphs.iter().rposition(visible);
+            let (Some(first), Some(last)) = (first, last) else {
+                continue;
+            };
+            let glyphs = &run.glyphs[first..=last];
+            for through in [false, true] {
+                let wanted = |g: &LayoutGlyph| {
+                    let (under, struck) = marks.get(g.metadata).copied().unwrap_or_default();
+                    if through { struck } else { under }
+                };
+                let alike = |a: &LayoutGlyph, b: &LayoutGlyph| {
+                    wanted(a) == wanted(b)
+                        && a.color_opt == b.color_opt
+                        && a.font_size == b.font_size
+                };
+                for words in glyphs.chunk_by(alike).filter(|w| wanted(&w[0])) {
+                    let size = words[0].font_size;
+                    let font = self.fonts.get_font(words[0].font_id, words[0].font_weight);
+                    let metrics = font.as_ref().map(|f| f.metrics());
+                    let scale = metrics.map_or(0.0, |m| size / f32::from(m.units_per_em.max(1)));
+                    let line = if through {
+                        metrics.and_then(|m| m.strikeout)
+                    } else {
+                        metrics.and_then(|m| m.underline)
+                    };
+                    let fallback = if through { 0.3 } else { -0.1 };
+                    // The offset is from the baseline up to the top of the line.
+                    let (offset, height) = line
+                        .map(|d| (d.offset, d.thickness))
+                        .filter(|(_, thickness)| *thickness > 0.0)
+                        .map_or((fallback * size, size / 16.0), |(offset, thickness)| {
+                            (offset * scale, thickness * scale)
+                        });
+                    let left = words.iter().map(|g| g.x).fold(f32::INFINITY, f32::min);
+                    let right = words.iter().map(|g| g.x + g.w);
+                    let width = right.fold(f32::NEG_INFINITY, f32::max) - left;
+                    if width > 0.0 {
+                        let bar = Bar {
+                            x: left,
+                            top: run.line_y - offset,
+                            width,
+                            height: height.max(1.0),
+                        };
+                        bars.push((words[0].color_opt.map(rgba), bar));
+                    }
+                }
+            }
+        }
+        bars
+    }
+
+    fn path_bounds(&self, groups: &[(Option<Rgba>, Path)]) -> tiny_skia::Rect {
+        let mut all = groups.iter().map(|g| g.1.bounds());
+        let first = all.next();
+        all.fold(first, |a, b| {
+            let a = a?;
+            tiny_skia::Rect::from_ltrb(
+                a.left().min(b.left()),
+                a.top().min(b.top()),
+                a.right().max(b.right()),
+                a.bottom().max(b.bottom()),
+            )
+        })
+        .unwrap_or_else(|| tiny_skia::Rect::from_xywh(0.0, 0.0, 1.0, 1.0).expect("a unit box"))
+    }
+}
+
+fn rgba(c: Color) -> Rgba {
+    [c.r(), c.g(), c.b(), c.a()]
+}
+
+/// `path` bent as if it were part of a shape filling `bounds`.
+fn warped(path: &Path, style: WarpStyle, bounds: tiny_skia::Rect) -> Option<Path> {
+    let straight = crate::textpath::editable(path);
+    let (x0, y0) = (f64::from(bounds.left()), f64::from(bounds.top()));
+    let (x1, y1) = (f64::from(bounds.right()), f64::from(bounds.bottom()));
+    let area = vector_tools::kurbo::Rect::new(x0, y0, x1, y1);
+    let WarpStyle { shape, bend } = style;
+    crate::render::skia_path(&warp_within(&straight, shape, f64::from(bend), area))
+}
+
+/// Whether each segment of the text, as `layout` numbers them, is underlined
+/// and struck through.
+fn marks(props: &Props) -> Vec<(bool, bool)> {
+    let mut marks: Vec<_> = runs::segments(&props.runs, &props.text)
+        .into_iter()
+        .map(|(_, style)| {
+            (
+                style.underline.unwrap_or(props.underline),
+                style.strikethrough.unwrap_or(props.strikethrough),
+            )
+        })
+        .collect();
+    if marks.is_empty() {
+        marks.push((props.underline, props.strikethrough));
+    }
+    marks
+}
+
+/// The letters with their lines, which are wound like them so that where the
+/// two cross stays filled.
+fn with_bars<'a>(letters: Option<Path>, bars: impl Iterator<Item = &'a Bar>) -> Option<Path> {
+    let mut bars = bars.peekable();
+    if bars.peek().is_none() {
+        return letters;
+    }
+    let backwards = letters.as_ref().is_some_and(|p| turning(p) < 0.0);
+    let mut path = PathBuilder::new();
+    if let Some(letters) = letters {
+        path.push_path(&letters);
+    }
+    bars.for_each(|bar| bar.add_to(&mut path, backwards));
+    path.finish()
+}
+
+/// An underline or strikethrough.
+struct Bar {
+    x: f32,
+    top: f32,
+    width: f32,
+    height: f32,
+}
+
+impl Bar {
+    /// Points along the long sides, so that warped text bends its lines too.
+    fn add_to(&self, path: &mut PathBuilder, backwards: bool) {
+        let steps = (self.width / (self.height * 4.0).max(4.0))
+            .ceil()
+            .clamp(1.0, 64.0);
+        let at = |i: f32| self.x + self.width * i / steps;
+        let bottom = self.top + self.height;
+        let along = (0..=steps as u32).map(|i| (at(i as f32), self.top));
+        let back = (0..=steps as u32).rev().map(|i| (at(i as f32), bottom));
+        let mut points: Vec<_> = along.chain(back).collect();
+        if backwards {
+            points.reverse();
+        }
+        let mut points = points.into_iter();
+        if let Some((x, y)) = points.next() {
+            path.move_to(x, y);
+            points.for_each(|(x, y)| path.line_to(x, y));
+            path.close();
+        }
+    }
+}
+
+/// Which way a path's contours mostly run: the sign of the area they enclose,
+/// taken through their control points.
+fn turning(path: &Path) -> f32 {
+    let mut area = 0.0;
+    let (mut start, mut at) = (Point::zero(), Point::zero());
+    let cross = |a: Point, b: Point| a.x * b.y - b.x * a.y;
+    for segment in path.segments() {
+        match segment {
+            PathSegment::MoveTo(p) => (start, at) = (p, p),
+            PathSegment::LineTo(p) => {
+                area += cross(at, p);
+                at = p;
+            }
+            PathSegment::QuadTo(c, p) => {
+                area += cross(at, c) + cross(c, p);
+                at = p;
+            }
+            PathSegment::CubicTo(a, b, p) => {
+                area += cross(at, a) + cross(a, b) + cross(b, p);
+                at = p;
+            }
+            PathSegment::Close => {
+                area += cross(at, start);
+                at = start;
+            }
+        }
+    }
+    area
 }
 
 /// Adds a glyph outline with its origin at `x`, `y`.
@@ -200,5 +548,195 @@ fn add_outline(path: &mut PathBuilder, commands: &[Command], x: f32, y: f32) {
 impl Default for TextEngine {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_forked_engine_draws_the_same_letters() {
+        let mut first = TextEngine::bundled_only();
+        let mut second = first.fork();
+        assert_eq!(first.families(), second.families());
+        let props = Props {
+            text: "Winter blend".into(),
+            ..Props::default()
+        };
+        let drawn = |engine: &mut TextEngine| engine.coloured_paths(&props, 40.0, 400.0);
+        let letters = drawn(&mut first);
+        assert!(!letters.is_empty() && letters == drawn(&mut second));
+    }
+
+    #[test]
+    fn lines_run_under_and_through_the_letters_and_fill_where_they_cross() {
+        let mut engine = TextEngine::bundled_only();
+        // Poppins outlines and Anton's wind the same way or not; both must fill.
+        for family in ["Poppins", "Inter", "Anton"] {
+            let props = Props {
+                text: "I   I    ".into(),
+                font_family: family.into(),
+                ..Props::default()
+            };
+            let mut ink = |underline, strikethrough| {
+                let props = Props {
+                    underline,
+                    strikethrough,
+                    ..props.clone()
+                };
+                let path = engine.path(&props, 100.0, 4000.0).expect("outlines");
+                let mut pixels = tiny_skia::Pixmap::new(400, 200).unwrap();
+                let paint = tiny_skia::Paint::default();
+                pixels.fill_path(
+                    &path,
+                    &paint,
+                    tiny_skia::FillRule::Winding,
+                    tiny_skia::Transform::identity(),
+                    None,
+                );
+                let inked = pixels.pixels().iter().filter(|p| p.alpha() > 127).count();
+                (path.bounds(), inked)
+            };
+            let (plain, letters) = ink(false, false);
+            let (under, underlined) = ink(true, false);
+            let (through, struck) = ink(false, true);
+            assert!(under.bottom() > plain.bottom() + 3.0, "{family}");
+            // The line stops with the letters, not with the spaces after them.
+            assert!(under.right() < plain.right() + 10.0, "{family}");
+            assert!(underlined > letters + 200, "{family}");
+            // Across the letters nothing is lost, and the gaps are filled.
+            assert_eq!(through.bottom(), plain.bottom(), "{family}");
+            assert!(struck > letters + 100, "{family}: {struck} {letters}");
+        }
+    }
+
+    #[test]
+    fn lines_can_mark_single_words_in_their_own_colour() {
+        let mut engine = TextEngine::bundled_only();
+        let red = [200, 0, 0, 255];
+        let props = Props {
+            text: "de 99 por 49".into(),
+            runs: vec![crate::StyleRun {
+                start: 0,
+                end: 5,
+                strikethrough: Some(true),
+                fill: Some(red),
+                ..Default::default()
+            }],
+            ..Props::default()
+        };
+        let plain = Props {
+            runs: vec![crate::StyleRun {
+                strikethrough: None,
+                ..props.runs[0].clone()
+            }],
+            ..props.clone()
+        };
+        let mut widths = |props: &Props| {
+            let groups = engine.coloured_paths(props, 100.0, 4000.0);
+            let width = |colour| {
+                let group = groups.iter().find(|g| g.0 == colour).expect("a colour");
+                group.1.bounds()
+            };
+            (width(Some(red)), width(None))
+        };
+        let (old, new) = widths(&props);
+        let (old_plain, new_plain) = widths(&plain);
+        // The line runs across the first two words only.
+        assert_eq!(new, new_plain);
+        assert!(old.width() >= old_plain.width());
+        assert!(old.right() < new.left());
+        let pieces = engine.pieces(&props, 100.0, 4000.0);
+        let struck: Vec<_> = pieces.iter().map(|p| p.strikethrough).collect();
+        assert_eq!(struck, [true, false]);
+    }
+
+    #[test]
+    fn a_font_without_bold_or_italic_stays_itself() {
+        let mut engine = TextEngine::bundled_only();
+        let mut shape = |family: &str, bold: bool, italic: bool| {
+            let props = Props {
+                text: "Winter Blend".into(),
+                font_family: family.into(),
+                bold,
+                italic,
+                ..Props::default()
+            };
+            engine
+                .path(&props, 100.0, 4000.0)
+                .expect("outlines")
+                .bounds()
+        };
+        // Anton has one weight and no italic, so it is only slanted.
+        assert_eq!(shape("Anton", true, false), shape("Anton", false, false));
+        assert_eq!(shape("Anton", true, true), shape("Anton", false, true));
+        assert_ne!(shape("Anton", false, true), shape("Anton", false, false));
+        // An italic but no bold italic.
+        assert_eq!(
+            shape("DM Serif Display", true, true),
+            shape("DM Serif Display", false, true)
+        );
+        assert_ne!(shape("Anton", false, false), shape("Poppins", false, false));
+        // A family that has them keeps using them.
+        assert_ne!(
+            shape("Poppins", true, false),
+            shape("Poppins", false, false)
+        );
+    }
+
+    #[test]
+    fn a_bold_word_changes_only_that_word() {
+        let mut engine = TextEngine::bundled_only();
+        let mut width = |family: &str, start: u32, end: u32| {
+            let props = Props {
+                text: "one two".into(),
+                font_family: family.into(),
+                runs: vec![crate::StyleRun {
+                    start,
+                    end,
+                    bold: Some(true),
+                    ..Default::default()
+                }],
+                ..Props::default()
+            };
+            let glyphs = engine.glyphs(&props, 100.0);
+            glyphs.iter().map(|g| g.0).collect::<Vec<f32>>()
+        };
+        let plain = width("Poppins", 0, 0);
+        let styled = width("Poppins", 4, 7);
+        assert_eq!(styled[..3], plain[..3]);
+        assert_ne!(styled[4..], plain[4..]);
+        // A font with no bold keeps the word in itself.
+        assert_eq!(width("Anton", 4, 7), width("Anton", 0, 0));
+    }
+
+    #[test]
+    fn a_word_takes_its_own_size_and_font() {
+        let mut engine = TextEngine::bundled_only();
+        let run = |font: Option<&str>, scale: Option<f32>| crate::StyleRun {
+            start: 4,
+            end: 7,
+            font: font.map(str::to_string),
+            scale,
+            ..Default::default()
+        };
+        let mut props = Props {
+            text: "one\ntwo".into(),
+            ..Props::default()
+        };
+        let plain = engine.height(&props, 100.0, 4000.0);
+        let plain_ink = engine.path(&props, 100.0, 4000.0).unwrap().bounds();
+        // Only the line with the big word grows.
+        props.runs = vec![run(None, Some(2.0))];
+        let tall = engine.height(&props, 100.0, 4000.0);
+        assert!((tall - plain * 1.5).abs() < 1.0, "{plain} {tall}");
+        let pieces = engine.pieces(&props, 100.0, 4000.0);
+        assert_eq!((pieces[0].size, pieces[1].size), (100.0, 200.0));
+        props.runs = vec![run(Some("Anton"), None)];
+        let other = engine.path(&props, 100.0, 4000.0).unwrap().bounds();
+        assert_ne!(other, plain_ink);
+        let pieces = engine.pieces(&props, 100.0, 4000.0);
+        assert_ne!(pieces[0].font, pieces[1].font);
     }
 }

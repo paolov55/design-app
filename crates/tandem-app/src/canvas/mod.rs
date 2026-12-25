@@ -10,18 +10,30 @@ use crate::theme;
 
 mod area;
 mod brush;
+mod bucket;
+mod corners;
 mod crop;
+mod curvature;
+mod free_distort;
 mod geometry;
+mod line_shapes;
 mod many;
+mod measure;
 mod nodes;
+mod outline_view;
 mod paint;
+mod path_brush;
 mod pen;
+mod pickers;
+mod pivot_tools;
 mod pointer;
 mod rulers;
+mod scissors;
 mod smart;
 mod text_edit;
 mod typing;
 mod vector;
+mod width_tool;
 
 use geometry::*;
 use pointer::handle_cursor;
@@ -61,6 +73,8 @@ pub(super) enum Drag {
         duplicated: bool,
         /// A plain click on one layer of a multiple selection selects it alone.
         click_selects: Option<LayerId>,
+        /// The drag began on the pixel selection, so only that part moves.
+        lift: bool,
     },
     Resize {
         format: FormatId,
@@ -93,12 +107,20 @@ pub(super) enum Drag {
         from: f32,
         initial: f32,
     },
+    /// Turning or resizing the selection with the Rotate or Scale tool.
+    Turn(Box<pivot_tools::Turning>),
     /// Drawing or editing a path; the details are in `VectorState`.
     Vector,
     /// Placing a ruler guide.
     Guide(Box<rulers::GuideDrag>),
     /// Resizing several layers at once.
     ResizeMany(Box<many::ManyDrag>),
+    /// Rounding the corners of a box by one of its dots.
+    Corner(Box<corners::CornerDrag>),
+    /// Moving one corner of a shape on its own.
+    Distort(Box<free_distort::DistortDrag>),
+    /// Stretching the Measure tool's line.
+    Measure,
     Crop {
         format: FormatId,
         id: LayerId,
@@ -151,14 +173,24 @@ pub struct Canvas {
     pub show_guides: bool,
     pub lock_guides: bool,
     pub show_grid: bool,
+    /// Draws the designs as wireframes.
+    pub outline_view: bool,
     pub space_held: bool,
     drag: Drag,
     last_pan: Option<Pos2>,
     editing: Option<TextEditing>,
     textures: HashMap<FormatId, Cached>,
+    /// How long a frame goes on redrawing formats besides the active one. The
+    /// rest wait for the frames that follow, so that a drag does not stutter
+    /// on a design with many formats.
+    spare: std::time::Duration,
     guides: Vec<Guide>,
     /// Gaps shown while dragging.
     measures: Vec<smart::Measure>,
+    /// The Measure tool's line.
+    tape: Option<measure::Tape>,
+    /// The Rotate and Scale tools' centre, once one was clicked or used.
+    pivot: Option<pivot_tools::Pivot>,
     /// Where the shape being drawn starts and ends, once snapped.
     drawing: Option<(Pos2, Pos2)>,
     area: Rect,
@@ -166,6 +198,8 @@ pub struct Canvas {
     /// The selection tint, and the mask it shows.
     shade: Option<area::Shade>,
     shaded: Option<std::sync::Arc<tandem_core::raster_tools::MaskSpec>>,
+    /// The selection as it was before the stroke being painted over it.
+    area_before: Option<crate::image_edits::Area>,
 }
 
 impl Default for Canvas {
@@ -182,18 +216,23 @@ impl Default for Canvas {
             show_guides: true,
             lock_guides: false,
             show_grid: true,
+            outline_view: false,
             space_held: false,
             drag: Drag::None,
             last_pan: None,
             editing: None,
             textures: HashMap::new(),
+            spare: std::time::Duration::from_millis(12),
             guides: Vec::new(),
             measures: Vec::new(),
+            tape: None,
+            pivot: None,
             drawing: None,
             area: Rect::ZERO,
             vector: vector::VectorState::default(),
             shade: None,
             shaded: None,
+            area_before: None,
         }
     }
 }
@@ -209,6 +248,7 @@ impl Canvas {
 
     pub fn finish_text_editing(&mut self, editor: &mut Editor) {
         if self.editing.take().is_some() {
+            editor.text_range = None;
             editor.commit();
         }
     }
@@ -397,6 +437,7 @@ impl Canvas {
         self.set_cursor(ui, &response, editor);
         self.text_cursor(ui, editor);
         self.text_input(ui, editor);
+        self.share_text_range(editor);
 
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 0.0, theme::CANVAS);
@@ -449,9 +490,20 @@ impl Canvas {
             Drag::Resize { handle, id, .. } => {
                 handle_cursor(*handle, editor.rotation(*id, editor.active))
             }
-            Drag::Rotate { .. } => CursorIcon::Grabbing,
+            Drag::Rotate { .. } | Drag::Turn(_) | Drag::Corner(_) => CursorIcon::Grabbing,
             Drag::Move { moved: true, .. } => CursorIcon::Move,
+            _ if self.space_held && ui.input(|i| i.modifiers.command) => {
+                if ui.input(|i| i.modifiers.alt) {
+                    CursorIcon::ZoomOut
+                } else {
+                    CursorIcon::ZoomIn
+                }
+            }
             _ if self.space_held || editor.tool == Tool::Hand => CursorIcon::Grab,
+            _ if hover.is_some_and(|p| self.on_corner_dot(editor, p)) => CursorIcon::Grab,
+            _ if ui.input(|i| i.modifiers.command) && pointer::borrows_move(editor.tool) => {
+                CursorIcon::Move
+            }
             _ => match editor.tool {
                 Tool::Move => match hover.and_then(|p| self.handle_at(editor, p)) {
                     Some(handle) => {

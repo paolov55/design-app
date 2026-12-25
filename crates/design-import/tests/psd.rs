@@ -56,6 +56,18 @@ struct TestLayer {
     hidden: bool,
     clipped: bool,
     blocks: Vec<(&'static [u8; 4], Vec<u8>)>,
+    mask: Option<TestMask>,
+}
+
+/// A painted mask, black around its own rectangle. With settings for a vector
+/// mask it stands for that mask's rendering instead.
+struct TestMask {
+    rect: (i32, i32, i32, i32),
+    values: Vec<u8>,
+    density: Option<u8>,
+    feather: Option<f64>,
+    vector_density: Option<u8>,
+    vector_feather: Option<f64>,
 }
 
 fn layer(name: &'static str) -> TestLayer {
@@ -68,6 +80,7 @@ fn layer(name: &'static str) -> TestLayer {
         hidden: false,
         clipped: false,
         blocks: Vec::new(),
+        mask: None,
     }
 }
 
@@ -93,6 +106,26 @@ fn psd(width: u32, height: u32, layers: &[TestLayer]) -> Vec<u8> {
     psd_with(width, height, layers, None)
 }
 
+/// The file with ruler guides, each a position and whether it lies across.
+fn with_guides(file: Vec<u8>, guides: &[(i32, u8)]) -> Vec<u8> {
+    let mut data = Out::default();
+    data.u32(1).u32(576).u32(576).u32(guides.len() as u32);
+    for &(at, direction) in guides {
+        data.u32((at * 32) as u32).u8(direction);
+    }
+    let mut entry = Out::default();
+    entry.bytes(b"8BIM").u16(1032).u16(0).sized(&data.0);
+    entry.bytes(&[0][..data.0.len() % 2]);
+    // The resources follow the header and the empty colour table.
+    let at = 26 + 4;
+    let len = u32::from_be_bytes(file[at..at + 4].try_into().unwrap());
+    let mut out = file[..at].to_vec();
+    out.extend((len + entry.0.len() as u32).to_be_bytes());
+    out.extend(&entry.0);
+    out.extend(&file[at + 4..]);
+    out
+}
+
 fn psd_with(width: u32, height: u32, layers: &[TestLayer], profile: Option<&[u8]>) -> Vec<u8> {
     let mut records = Out::default();
     let mut channel_data = Out::default();
@@ -102,7 +135,7 @@ fn psd_with(width: u32, height: u32, layers: &[TestLayer], profile: Option<&[u8]
         for v in [top, left, bottom, right] {
             records.u32(v as u32);
         }
-        records.u16(4);
+        records.u16(if l.mask.is_some() { 5 } else { 4 });
         for (i, id) in [-1i16, 0, 1, 2].into_iter().enumerate() {
             let value = l.color.map_or(0, |c| c[[3, 0, 1, 2][i]]);
             // Alternate raw and RLE so that both are exercised.
@@ -123,6 +156,12 @@ fn psd_with(width: u32, height: u32, layers: &[TestLayer], profile: Option<&[u8]
             records.u16(id as u16).u32(data.0.len() as u32);
             channel_data.bytes(&data.0);
         }
+        if let Some(mask) = &l.mask {
+            let mut data = Out::default();
+            data.u16(0).bytes(&mask.values);
+            records.u16(-2i16 as u16).u32(data.0.len() as u32);
+            channel_data.bytes(&data.0);
+        }
         records
             .bytes(b"8BIM")
             .bytes(l.blend)
@@ -131,7 +170,39 @@ fn psd_with(width: u32, height: u32, layers: &[TestLayer], profile: Option<&[u8]
             .u8(if l.hidden { 2 } else { 0 })
             .u8(0);
         let mut extra = Out::default();
-        extra.u32(0).u32(0); // No mask, no blending ranges.
+        let mut mask_block = Out::default();
+        if let Some(mask) = &l.mask {
+            let (top, left, bottom, right) = mask.rect;
+            for v in [top, left, bottom, right] {
+                mask_block.u32(v as u32);
+            }
+            let which = u8::from(mask.density.is_some())
+                | u8::from(mask.feather.is_some()) << 1
+                | u8::from(mask.vector_density.is_some()) << 2
+                | u8::from(mask.vector_feather.is_some()) << 3;
+            let rendered = mask.vector_density.is_some() || mask.vector_feather.is_some();
+            let flags = u8::from(rendered) << 3 | u8::from(which != 0) << 4;
+            mask_block.u8(0).u8(flags);
+            if which != 0 {
+                mask_block.u8(which);
+                if let Some(density) = mask.density {
+                    mask_block.u8(density);
+                }
+                if let Some(feather) = mask.feather {
+                    mask_block.f64(feather);
+                }
+                if let Some(density) = mask.vector_density {
+                    mask_block.u8(density);
+                }
+                if let Some(feather) = mask.vector_feather {
+                    mask_block.f64(feather);
+                }
+            }
+            while mask_block.0.len() < 20 {
+                mask_block.u8(0);
+            }
+        }
+        extra.sized(&mask_block.0).u32(0); // No blending ranges.
         extra.u8(l.name.len() as u8).bytes(l.name.as_bytes());
         while (extra.0.len() - 8) % 4 != 0 {
             extra.u8(0);
@@ -228,6 +299,19 @@ fn layers_groups_and_their_settings() {
 }
 
 #[test]
+fn ruler_guides_are_read() {
+    let file = psd(60, 40, &[pixels("a", 0, 0, 60, 40, [1, 2, 3, 255])]);
+    let doc = import(&with_guides(file, &[(12, 0), (30, 1)]));
+    let guides: Vec<_> = doc
+        .guides
+        .iter()
+        .map(|g| (g.vertical, g.position))
+        .collect();
+    assert_eq!(guides, [(true, 12.0), (false, 30.0)]);
+    assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+}
+
+#[test]
 fn artboards_become_separate_frames() {
     let mut board = Out::default();
     board
@@ -257,6 +341,11 @@ fn artboards_become_separate_frames() {
 }
 
 fn type_block(text: &str, engine: &str) -> Vec<u8> {
+    warped_type_block(text, engine, None)
+}
+
+/// `warp` is a warp style, its bend in percent and its direction.
+fn warped_type_block(text: &str, engine: &str, warp: Option<(&str, f64, &str)>) -> Vec<u8> {
     let mut b = Out::default();
     b.u16(1);
     for v in [2.0, 0.0, 0.0, 2.0, 15.0, 40.0] {
@@ -265,7 +354,19 @@ fn type_block(text: &str, engine: &str) -> Vec<u8> {
     b.u16(50).u32(16).descriptor(2);
     b.id("Txt ").bytes(b"TEXT").unicode(text);
     b.id("EngineData").bytes(b"tdta").sized(engine.as_bytes());
-    b.u16(1).u32(16).descriptor(0).bytes(&[0; 16]);
+    b.u16(1).u32(16);
+    match warp {
+        Some((style, bend, direction)) => {
+            b.descriptor(3);
+            b.id("warpStyle").bytes(b"enum").id("warpStyle").id(style);
+            b.id("warpValue").bytes(b"doub").f64(bend);
+            b.id("warpRotate").bytes(b"enum").id("Ornt").id(direction);
+        }
+        None => {
+            b.descriptor(0);
+        }
+    }
+    b.bytes(&[0; 16]);
     b.0
 }
 
@@ -302,7 +403,84 @@ fn text_stays_editable() {
 }
 
 #[test]
-fn shape_layers_stay_editable() {
+fn warped_text_keeps_the_bends_the_app_has() {
+    let warped = |style, direction| {
+        let mut t = layer("Headline");
+        let engine = "<< /EngineDict << >> >>";
+        let block = warped_type_block("Sale", engine, Some((style, -50.0, direction)));
+        t.blocks.push((b"TySh", block));
+        let doc = import(&psd(100, 100, &[t]));
+        let LayerKind::Text(text) = &doc.layers[0].kind else {
+            panic!("{:?}", doc.warnings)
+        };
+        let noted = doc.warnings.iter().any(|w| w.code == "psd.text-warp");
+        (text.warp.clone(), noted)
+    };
+    let flag = Warp {
+        shape: WarpShape::Flag,
+        bend: -0.5,
+    };
+    assert_eq!(warped("warpFlag", "Hrzn"), (Some(flag), false));
+    // Neither a fish nor a warp that runs down the text can be shown.
+    assert_eq!(warped("warpFish", "Hrzn"), (None, true));
+    assert_eq!(warped("warpFlag", "Vrtc"), (None, true));
+    assert_eq!(warped("warpNone", "Hrzn"), (None, false));
+}
+
+#[test]
+fn mask_density_and_feather_are_applied() {
+    let masked = |density, feather| {
+        let mut l = pixels("Photo", 0, 0, 40, 40, [255; 4]);
+        l.mask = Some(TestMask {
+            rect: (10, 10, 30, 30),
+            values: vec![255; 400],
+            density,
+            feather,
+            vector_density: None,
+            vector_feather: None,
+        });
+        let doc = import(&psd(100, 100, &[l]));
+        assert!(doc.warnings.iter().all(|w| w.code != "psd.mask-settings"));
+        doc.layers[0].mask.clone().unwrap()
+    };
+    let value = |m: &Mask, x: i32, y: i32| {
+        let inside =
+            (0..m.width as i32).contains(&(x - m.x)) && (0..m.height as i32).contains(&(y - m.y));
+        if inside {
+            m.data[((y - m.y) * m.width as i32 + x - m.x) as usize]
+        } else {
+            m.default_value
+        }
+    };
+    // Half density lets half of what was hidden show.
+    let thinned = masked(Some(128), None);
+    assert_eq!((thinned.default_value, value(&thinned, 20, 20)), (127, 255));
+    // A feathered edge is half way where the paint ended, and fades out past it.
+    let soft = masked(None, Some(3.0));
+    assert!(soft.x < 10 && soft.width > 20, "{} {}", soft.x, soft.width);
+    assert!((100..156).contains(&value(&soft, 10, 20)));
+    assert!(value(&soft, 8, 20) > 0 && value(&soft, 8, 20) < value(&soft, 11, 20));
+    assert_eq!((value(&soft, 20, 20), value(&soft, 0, 20)), (255, 0));
+}
+
+#[test]
+fn paint_that_reaches_the_canvas_edge_is_not_faded_there() {
+    let mut l = pixels("Photo", 0, 0, 40, 40, [255; 4]);
+    l.mask = Some(TestMask {
+        rect: (0, 0, 40, 40),
+        values: vec![255; 1600],
+        density: None,
+        feather: Some(5.0),
+        vector_density: None,
+        vector_feather: None,
+    });
+    let doc = import(&psd(40, 40, &[l]));
+    let mask = doc.layers[0].mask.as_ref().unwrap();
+    assert!(mask.data.iter().all(|v| *v == 255));
+}
+
+/// The blocks of a triangle filled with orange.
+fn triangle() -> (Vec<u8>, Vec<u8>) {
     let mut mask = Out::default();
     mask.u32(3).u32(0);
     let mut record = |kind: u16, count: u16| {
@@ -326,8 +504,45 @@ fn shape_layers_stay_editable() {
     for (key, value) in [("Rd  ", 255.0), ("Grn ", 128.0), ("Bl  ", 0.0)] {
         fill.id(key).bytes(b"doub").f64(value);
     }
+    (mask.0, fill.0)
+}
+
+#[test]
+fn a_feathered_shape_becomes_a_fill_with_a_soft_mask() {
+    let (outline, fill) = triangle();
+    let mut shape = layer("Glow");
+    shape.blocks = vec![(b"vmsk", outline), (b"SoCo", fill)];
+    shape.mask = Some(TestMask {
+        rect: (10, 10, 90, 90),
+        values: vec![255; 6400],
+        density: None,
+        feather: None,
+        vector_density: Some(128),
+        vector_feather: Some(4.0),
+    });
+    let doc = import(&psd(100, 100, &[shape]));
+    assert!(doc.warnings.iter().all(|w| w.code != "psd.mask-settings"));
+    let layer = &doc.layers[0];
+    assert!(layer.clip.is_none());
+    let mask = layer.mask.as_ref().unwrap();
+    // Outside the outline half shows, and the fill covers all the mask does.
+    assert_eq!(mask.default_value, 127);
+    assert!(mask.x < 10 && mask.width > 80);
+    let LayerKind::Shape(shape) = &layer.kind else {
+        panic!("{:?}", doc.warnings)
+    };
+    let covered = shape.geometry.bounds().unwrap();
+    assert_eq!(
+        (covered.x, covered.width),
+        (f64::from(mask.x), f64::from(mask.width))
+    );
+}
+
+#[test]
+fn shape_layers_stay_editable() {
+    let (outline, fill) = triangle();
     let mut shape = layer("Triangle");
-    shape.blocks = vec![(b"vmsk", mask.0), (b"SoCo", fill.0)];
+    shape.blocks = vec![(b"vmsk", outline), (b"SoCo", fill)];
     let doc = import(&psd(100, 100, &[shape]));
     let LayerKind::Shape(shape) = &doc.layers[0].kind else {
         panic!("{:?}", doc.warnings)

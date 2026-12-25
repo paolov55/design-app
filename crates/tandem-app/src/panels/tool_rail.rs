@@ -27,16 +27,35 @@ const fn entry(tool: Tool, icon: Icon, name: &'static str, keys: &'static str) -
 
 /// One button each. An empty slot is a dividing line.
 const SLOTS: &[&[Entry]] = &[
-    &[entry(Tool::Move, Icon::Move, "Move", "V")],
-    &[entry(Tool::Node, Icon::DirectSelect, "Edit points", "A")],
+    &[
+        entry(Tool::Move, Icon::Move, "Move", "V"),
+        entry(Tool::Rotate, Icon::Rotate, "Rotate", "Shift+R"),
+        entry(Tool::Scale, Icon::Scale, "Scale", "Shift+S"),
+        entry(Tool::Reflect, Icon::Reflect, "Reflect", ""),
+    ],
+    &[
+        entry(Tool::Node, Icon::DirectSelect, "Edit points", "A"),
+        entry(Tool::Lasso, Icon::Lasso, "Lasso", ""),
+        entry(Tool::MagicWand, Icon::MagicWand, "Magic wand", "Y"),
+    ],
     &[entry(Tool::Format, Icon::Format, "Format", "F")],
     &[],
     &[entry(Tool::Text, Icon::Text, "Text", "T")],
     &[
         entry(Tool::Pen, Icon::Pen, "Pen", "P"),
         entry(Tool::Pencil, Icon::Pencil, "Pencil", "Shift+P"),
+        entry(Tool::Curvature, Icon::Curvature, "Curvature", "Shift+`"),
+        entry(Tool::Smooth, Icon::Smooth, "Smooth", ""),
+        entry(Tool::PathEraser, Icon::PathEraser, "Path eraser", ""),
+        entry(Tool::Width, Icon::Width, "Width", "Shift+W"),
     ],
-    &[entry(Tool::Line, Icon::Line, "Line", "L")],
+    &[
+        entry(Tool::Line, Icon::Line, "Line", "L"),
+        entry(Tool::Arc, Icon::Arc, "Arc", ""),
+        entry(Tool::Spiral, Icon::Spiral, "Spiral", ""),
+        entry(Tool::Grid, Icon::Grid, "Rectangular grid", ""),
+        entry(Tool::PolarGrid, Icon::PolarGrid, "Polar grid", ""),
+    ],
     &[
         entry(Tool::Rect, Icon::Rectangle, "Rectangle", "R or M"),
         entry(Tool::Ellipse, Icon::Ellipse, "Ellipse", "O"),
@@ -45,6 +64,7 @@ const SLOTS: &[&[Entry]] = &[
     ],
     &[
         entry(Tool::Knife, Icon::Knife, "Knife", "K"),
+        entry(Tool::Scissors, Icon::Cut, "Scissors", "Shift+K"),
         entry(
             Tool::ShapeBuilder,
             Icon::ShapeBuilder,
@@ -77,8 +97,19 @@ const SLOTS: &[&[Entry]] = &[
         entry(Tool::Heal, Icon::Heal, "Healing", "J"),
     ],
     &[],
-    &[entry(Tool::Gradient, Icon::Gradient, "Gradient", "G")],
-    &[entry(Tool::Eyedropper, Icon::Eyedropper, "Eyedropper", "I")],
+    &[
+        entry(Tool::Gradient, Icon::Gradient, "Gradient", "G"),
+        entry(
+            Tool::PaintBucket,
+            Icon::PaintBucket,
+            "Paint bucket",
+            "Shift+G",
+        ),
+    ],
+    &[
+        entry(Tool::Eyedropper, Icon::Eyedropper, "Eyedropper", "I"),
+        entry(Tool::Measure, Icon::Measure, "Measure", "Shift+I"),
+    ],
     &[entry(Tool::Hand, Icon::Hand, "Hand", "H, or hold Space")],
     &[entry(Tool::Zoom, Icon::Zoom, "Zoom", "Z")],
 ];
@@ -86,11 +117,18 @@ const SLOTS: &[&[Entry]] = &[
 /// How long a press takes to open the other tools of a button, in seconds.
 const HOLD: f64 = 0.3;
 
-fn keys(entry: &Entry) -> String {
+/// Every tool with its name and keys, for the command search.
+pub(super) fn tools() -> impl Iterator<Item = (Tool, &'static str, &'static str)> {
+    let entries = SLOTS.iter().flat_map(|slot| slot.iter());
+    entries.map(|e| (e.tool, e.name, e.keys))
+}
+
+fn keys(ctx: &egui::Context, entry: &Entry) -> String {
+    let keys = crate::keymap::shown(ctx, entry.keys);
     if cfg!(target_os = "macos") {
-        entry.keys.replace("Ctrl", "Cmd")
+        keys.replace("Ctrl", "Cmd")
     } else {
-        entry.keys.into()
+        keys
     }
 }
 
@@ -116,6 +154,46 @@ fn pick(editor: &mut Editor, actions: &mut Vec<Action>, tool: Tool) {
     }
 }
 
+/// What Photoshop or Illustrator call a tool that has another name here.
+fn elsewhere(tool: Tool) -> Option<&'static str> {
+    match tool {
+        Tool::Node => Some("Direct Selection"),
+        Tool::Format => Some("Artboard"),
+        Tool::Area => Some("Marquee, Lasso and Magic Wand"),
+        _ => None,
+    }
+}
+
+/// What hovering a button says: the tool, its keys and what else is under it.
+fn tip(ctx: &egui::Context, slot: &[Entry], entry: &Entry) -> String {
+    let mut tip = entry.name.to_string();
+    if !entry.keys.is_empty() {
+        tip = format!("{tip} ({})", keys(ctx, entry));
+    }
+    if let Some(name) = elsewhere(entry.tool) {
+        tip = format!("{tip}\nAdobe's {name}");
+    }
+    let others: Vec<&str> = slot
+        .iter()
+        .filter(|e| e.tool != entry.tool)
+        .map(|e| e.name)
+        .collect();
+    if !others.is_empty() {
+        let others = others.join(", ");
+        tip = format!("{tip}\nHold or right-click for {others}");
+    }
+    tip
+}
+
+/// What Photoshop does on a double click of this tool's button.
+fn double_click(tool: Tool) -> Option<(&'static str, Action)> {
+    match tool {
+        Tool::Hand => Some(("fit all", Action::FitAll)),
+        Tool::Zoom => Some(("actual size", Action::Zoom100)),
+        _ => None,
+    }
+}
+
 /// A line of the list that opens beside a button with several tools.
 fn choice(ui: &mut egui::Ui, icons: &mut Icons, entry: &Entry, on: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(210.0, 28.0), egui::Sense::click());
@@ -135,7 +213,7 @@ fn choice(ui: &mut egui::Ui, icons: &mut Icons, entry: &Entry, on: bool) -> bool
     ui.painter().text(
         rect.right_center() - vec2(8.0, 0.0),
         Align2::RIGHT_CENTER,
-        keys(entry),
+        keys(ui.ctx(), entry),
         FontId::proportional(11.0),
         theme::DIM,
     );
@@ -170,15 +248,18 @@ pub fn tool_rail(
                     let entry = shown(ui, slot, at, editor.tool);
                     let selected = editor.tool == entry.tool;
                     let more = slot.len() > 1;
-                    let mut tip = entry.name.to_string();
-                    if !entry.keys.is_empty() {
-                        tip = format!("{tip} ({})", keys(entry));
-                    }
-                    if more {
-                        tip.push_str("\nHold or right-click for more");
+                    let mut tip = tip(ui.ctx(), slot, entry);
+                    let view = double_click(entry.tool);
+                    if let Some((what, _)) = &view {
+                        tip = format!("{tip}\nDouble-click: {what}");
                     }
                     let response = icons.button(ui, entry.icon, size, selected, &tip);
                     if !more {
+                        if let Some((_, action)) = view
+                            && response.double_clicked()
+                        {
+                            actions.push(action);
+                        }
                         if response.clicked() {
                             pick(editor, actions, entry.tool);
                         }
@@ -267,6 +348,25 @@ mod tests {
         for (at, tool) in listed.iter().enumerate() {
             assert!(!listed[at + 1..].contains(tool), "{tool:?}");
         }
-        assert_eq!(listed.len(), 25);
+        assert_eq!(listed.len(), 41);
+    }
+
+    #[test]
+    fn a_tooltip_names_what_else_is_under_the_button() {
+        let slot = SLOTS
+            .iter()
+            .find(|s| s.first().is_some_and(|e| e.tool == Tool::Rect))
+            .unwrap();
+        let ctx = egui::Context::default();
+        let said = tip(&ctx, slot, &slot[0]);
+        assert!(
+            said.ends_with("Hold or right-click for Ellipse, Polygon, Star"),
+            "{said}"
+        );
+        let slot = SLOTS
+            .iter()
+            .find(|s| s.first().is_some_and(|e| e.tool == Tool::Node))
+            .unwrap();
+        assert!(tip(&ctx, slot, &slot[0]).contains("Adobe's Direct Selection"));
     }
 }

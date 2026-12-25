@@ -15,6 +15,7 @@ use eframe::egui::{self, Color32, RichText, vec2};
 use tandem_core::render::render_format;
 use tandem_core::{Blend, Document, FormatId, TextEngine};
 
+use super::export_again::LastExport;
 use super::export_checks;
 use super::export_layers;
 use super::export_presets::{self, Presets};
@@ -50,6 +51,15 @@ pub(crate) struct ExportOptions {
     pub(super) psd: bool,
     /// Keep plain text editable in PSD files; Photoshop needs the same fonts.
     pub(super) psd_editable_text: bool,
+    /// Write adjustment layers Photoshop can edit, where it has the same ones,
+    /// instead of pictures of the result. Colors can differ a little.
+    pub(super) psd_editable_adjustments: bool,
+    /// Write layer effects as layer styles Photoshop draws, instead of making
+    /// them part of the pixels.
+    pub(super) psd_editable_effects: bool,
+    /// Write rectangles, ellipses and paths as shape layers Photoshop can
+    /// reshape, instead of pixels alone.
+    pub(super) psd_editable_shapes: bool,
     /// Also write pictures at half the size (PNG, JPG, WebP, PSD).
     pub(super) half_size: bool,
     pub(super) full_size: bool,
@@ -105,6 +115,9 @@ impl Default for ExportOptions {
             svg: false,
             psd: false,
             psd_editable_text: false,
+            psd_editable_adjustments: false,
+            psd_editable_effects: false,
+            psd_editable_shapes: false,
             half_size: false,
             full_size: true,
             double_size: false,
@@ -200,6 +213,9 @@ impl ExportOptions {
                 output: Output::Psd(PsdSettings {
                     color: self.color.clone(),
                     editable_text: self.psd_editable_text,
+                    editable_adjustments: self.psd_editable_adjustments,
+                    editable_effects: self.psd_editable_effects,
+                    editable_shapes: self.psd_editable_shapes,
                     ..PsdSettings::default()
                 }),
                 scales: scales.iter().map(|s| Scale::Factor(*s)).collect(),
@@ -320,6 +336,38 @@ fn outlines_of(doc: &Document) -> Vec<Artboard<'static>> {
         .collect()
 }
 
+/// A text engine for each file being drawn at the same time, so that formats
+/// don't wait for one another.
+struct Engines {
+    first: Mutex<TextEngine>,
+    spare: Mutex<Vec<TextEngine>>,
+}
+
+impl Engines {
+    fn new(first: TextEngine) -> Self {
+        Engines {
+            first: Mutex::new(first),
+            spare: Mutex::default(),
+        }
+    }
+
+    fn with<R>(&self, draw: impl FnOnce(&mut TextEngine) -> R) -> R {
+        let spare = self
+            .spare
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop();
+        let mut engine = spare.unwrap_or_else(|| {
+            let first = self.first.lock().unwrap_or_else(PoisonError::into_inner);
+            first.fork()
+        });
+        let drawn = draw(&mut engine);
+        let mut spare = self.spare.lock().unwrap_or_else(PoisonError::into_inner);
+        spare.push(engine);
+        drawn
+    }
+}
+
 /// Draws and writes everything. Runs off the interface thread.
 pub(super) fn run_export(
     doc: Document,
@@ -339,8 +387,13 @@ pub(super) fn run_export(
         .iter()
         .map(|f| vector.then(|| builder.scene(&doc, f, &mut text)))
         .collect();
-    let text = Mutex::new(text);
-    let (doc, text) = (&doc, &text);
+    let layers = request.outputs.iter().find_map(|o| match &o.output {
+        Output::Psd(psd) => Some(psd.clone()),
+        _ => None,
+    });
+    let layers = &layers.unwrap_or_default();
+    let text = &Engines::new(text);
+    let doc = &doc;
     let boards: Vec<Artboard<'_>> = doc
         .formats
         .iter()
@@ -348,15 +401,14 @@ pub(super) fn run_export(
         .map(|(format, scene)| {
             let board = Artboard::new(format.name.clone(), format.width, format.height)
                 .with_renderer(move |size| {
-                    let mut text = text.lock().unwrap_or_else(PoisonError::into_inner);
-                    let pixels = render_format(doc, format.id, &mut text, size.scale)
+                    let pixels = text
+                        .with(|text| render_format(doc, format.id, text, size.scale))
                         .ok_or("too large to draw")?;
                     let (w, h) = (pixels.width(), pixels.height());
                     Raster::from_premultiplied_rgba8(w, h, pixels.take()).map_err(|e| e.to_string())
                 });
             let board = board.with_layers(move |size| {
-                let mut text = text.lock().unwrap_or_else(PoisonError::into_inner);
-                export_layers::layered(doc, format, &mut text, size.scale)
+                text.with(|text| export_layers::layered(doc, format, text, size.scale, layers))
             });
             match scene {
                 Some(scene) => board.with_scene(scene),
@@ -452,33 +504,37 @@ fn preset_row(
     o: &mut ExportOptions,
 ) {
     section(ui, "PRESET");
-    let names: Vec<String> = presets.names().map(String::from).collect();
-    if !names.is_empty() {
-        ui.horizontal(|ui| {
-            let shown = row.picked.as_deref().unwrap_or("Choose…");
-            egui::ComboBox::from_id_salt("export-preset")
-                .width(220.0)
-                .selected_text(shown)
-                .show_ui(ui, |ui| {
-                    for name in &names {
-                        let on = row.picked.as_deref() == Some(name.as_str());
-                        if ui.selectable_label(on, name).clicked()
-                            && let Some(saved) = presets.options(name)
-                        {
-                            *o = saved;
-                            row.picked = Some(name.clone());
-                            row.name = name.clone();
-                        }
+    let names: Vec<String> = presets.offered().map(String::from).collect();
+    ui.horizontal(|ui| {
+        let shown = row.picked.as_deref().unwrap_or("Choose…");
+        egui::ComboBox::from_id_salt("export-preset")
+            .width(220.0)
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                for name in &names {
+                    let on = row.picked.as_deref() == Some(name.as_str());
+                    if ui.selectable_label(on, name).clicked()
+                        && let Some(saved) = presets.options(name, o)
+                    {
+                        *o = saved;
+                        row.picked = Some(name.clone());
+                        // Only one's own presets are there to be replaced.
+                        row.name = if presets.has(name) {
+                            name.clone()
+                        } else {
+                            String::new()
+                        };
                     }
-                });
-            if let Some(picked) = row.picked.clone()
-                && ui.button("Delete").clicked()
-            {
-                presets.remove(&picked);
-                row.picked = None;
-            }
-        });
-    }
+                }
+            });
+        if let Some(picked) = row.picked.clone()
+            && presets.has(&picked)
+            && ui.button("Delete").clicked()
+        {
+            presets.remove(&picked);
+            row.picked = None;
+        }
+    });
     ui.horizontal(|ui| {
         ui.add(
             egui::TextEdit::singleline(&mut row.name)
@@ -550,7 +606,7 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
             ui.horizontal(|ui| {
                 ui.label("TIFF print resolution");
                 ui.add(
-                    egui::DragValue::new(&mut o.tiff_dpi)
+                    crate::sums::drag(&mut o.tiff_dpi)
                         .range(36.0..=1200.0)
                         .suffix(" DPI"),
                 );
@@ -558,6 +614,24 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
         }
         if o.psd {
             ui.checkbox(&mut o.psd_editable_text, "Editable text in PSD");
+            ui.checkbox(
+                &mut o.psd_editable_adjustments,
+                "Editable adjustment layers in PSD",
+            )
+            .on_hover_text(
+                "Photoshop computes some adjustments its own way, so colors can differ a little. \
+                 Ones it doesn't have become pictures.",
+            );
+            ui.checkbox(&mut o.psd_editable_effects, "Editable layer effects in PSD")
+                .on_hover_text(
+                    "Shadows, glows, strokes and overlays become Photoshop layer styles. It \
+                     draws them its own way, so they can look a little different.",
+                );
+            ui.checkbox(&mut o.psd_editable_shapes, "Editable shapes in PSD")
+                .on_hover_text(
+                    "Rectangles, ellipses and paths with a plain color become shape layers. \
+                     Gradients, patterns, arrows and see-through fills stay pixels.",
+                );
         }
         // A size limit is for pictures; a PSD keeps every layer as it is.
         if o.images() {
@@ -565,7 +639,7 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
                 ui.checkbox(&mut o.limit_size, "Keep each file under");
                 ui.add_enabled(
                     o.limit_size,
-                    egui::DragValue::new(&mut o.limit_kb)
+                    crate::sums::drag(&mut o.limit_kb)
                         .range(10..=100_000)
                         .suffix(" KB"),
                 );
@@ -628,7 +702,7 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
         ui.horizontal(|ui| {
             ui.label("Resolution");
             ui.add(
-                egui::DragValue::new(&mut o.pdf_dpi)
+                crate::sums::drag(&mut o.pdf_dpi)
                     .range(36.0..=1200.0)
                     .suffix(" DPI"),
             );
@@ -636,7 +710,7 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
         ui.horizontal(|ui| {
             ui.label("Bleed");
             ui.add(
-                egui::DragValue::new(&mut o.pdf_bleed_mm)
+                crate::sums::drag(&mut o.pdf_bleed_mm)
                     .range(0.0..=25.0)
                     .speed(0.1)
                     .suffix(" mm"),
@@ -758,7 +832,7 @@ fn carousel(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &
         ui.checkbox(&mut o.slides, "Cut into carousel slides");
         ui.add_enabled(
             o.slides,
-            egui::DragValue::new(&mut o.slide_width)
+            crate::sums::drag(&mut o.slide_width)
                 .range(16..=10_000)
                 .suffix(" px wide"),
         );
@@ -940,10 +1014,10 @@ impl TandemApp {
     pub(super) fn export_preset(&mut self, ctx: &egui::Context, at: usize) {
         self.canvas.finish_text_editing(&mut self.editor);
         self.editor.commit();
-        let Some(name) = self.export_presets.names().nth(at).map(String::from) else {
+        let Some(name) = self.export_presets.offered().nth(at).map(String::from) else {
             return;
         };
-        let Some(mut options) = self.export_presets.options(&name) else {
+        let Some(mut options) = self.export_presets.options(&name, &self.export_options) else {
             return;
         };
         if !options.folder.as_ref().is_some_and(|f| f.is_dir()) {
@@ -959,11 +1033,58 @@ impl TandemApp {
         window.preset.picked = Some(name);
         self.export_options = options;
         self.export_window = Some(window);
-        self.remember_export();
+        self.remember_export(&[]);
     }
 
-    /// Keeps the choices just exported with for the next run.
-    fn remember_export(&self) {
+    /// Runs the last export once more with what the design holds now: the same
+    /// choices and formats, into the same folder. Opens the window instead if
+    /// nothing was exported yet, or nothing is left to export.
+    pub(super) fn export_again(&mut self, ctx: &egui::Context) {
+        self.canvas.finish_text_editing(&mut self.editor);
+        self.editor.commit();
+        let Some(last) = &self.last_export else {
+            self.open_export(None);
+            return;
+        };
+        let mut options = last.options.clone();
+        let skipped = last.skipped_in(&self.editor.doc, self.editor.path.as_deref());
+        let mut doc = self.editor.doc.clone();
+        doc.formats.retain(|f| !skipped.contains(&f.id));
+        let request = options.request(&self.editor.stem());
+        if doc.formats.is_empty() || request.outputs.is_empty() {
+            self.open_export(None);
+            return;
+        }
+        // After a restart the folder is chosen as the window chooses it.
+        if options.folder.is_none() {
+            let beside = self.editor.path.as_ref().and_then(|p| p.parent());
+            options.folder = beside
+                .map(Path::to_path_buf)
+                .or_else(|| self.export_folder_before.clone());
+        }
+        if !options.folder.as_ref().is_some_and(|f| f.is_dir()) {
+            options.folder = pick_folder(None);
+        }
+        let Some(folder) = options.folder.clone() else {
+            return;
+        };
+        let mut window = ExportWindow::new(&self.editor.doc, None);
+        window.skipped.clone_from(&skipped);
+        window.stage = start_export(ctx, doc, request, folder);
+        self.export_options = options;
+        self.export_window = Some(window);
+        self.remember_export(&skipped);
+    }
+
+    /// Keeps the choices just exported with, to export again and for the next
+    /// run.
+    fn remember_export(&mut self, skipped: &[FormatId]) {
+        self.last_export = Some(LastExport::new(
+            &self.export_options,
+            &self.editor.doc,
+            self.editor.path.as_deref(),
+            skipped,
+        ));
         if let Some(path) = export_presets::last_path() {
             export_presets::remember(&path, &self.export_options);
         }
@@ -1196,7 +1317,7 @@ impl TandemApp {
                 let mut doc = self.editor.doc.clone();
                 doc.formats.retain(|f| !window.skipped.contains(&f.id));
                 window.stage = start_export(ctx, doc, self.export_options.request(&stem), folder);
-                self.remember_export();
+                self.remember_export(&window.skipped);
             }
         }
         if !close {
@@ -1277,6 +1398,57 @@ mod tests {
         assert_eq!(finished.report.written(), formats * 15 + 1);
         assert!(!finished.report.lost_anything());
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_psd_keeps_adjustment_layers_editable_when_asked() {
+        use tandem_core::command::{Command, Target};
+        use tandem_core::raster_tools::{Adjustment, Op, Step};
+        use tandem_core::{LayerKind, Props, Rect, Scope};
+
+        let mut doc = sample::document();
+        let format = doc.formats[0].id;
+        doc.formats.truncate(1);
+        let id = doc.add_layer(
+            LayerKind::Adjustment,
+            format,
+            Rect::new(0.0, 0.0, 1080.0, 1350.0),
+            Props::default(),
+        );
+        let step = Box::new(Step::new(Op::Adjust(Adjustment::Invert)));
+        let target = Target {
+            format,
+            scope: Scope::All,
+        };
+        Command::AddEdit { id, step }
+            .apply(&mut doc, target)
+            .unwrap();
+
+        for editable in [false, true] {
+            let folder = std::env::temp_dir().join(format!(
+                "tandem-export-adjustments-{editable}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&folder);
+            let options = ExportOptions {
+                png: false,
+                psd: true,
+                psd_editable_adjustments: editable,
+                ..ExportOptions::default()
+            };
+            run_export(
+                doc.clone(),
+                options.request("Sample"),
+                folder.clone(),
+                Control::default(),
+            )
+            .unwrap();
+            let file = std::fs::read_dir(&folder).unwrap().next().unwrap();
+            let bytes = std::fs::read(file.unwrap().path()).unwrap();
+            let invert = bytes.windows(8).any(|w| w == b"8BIMnvrt");
+            assert_eq!(invert, editable);
+            std::fs::remove_dir_all(folder).unwrap();
+        }
     }
 
     #[test]

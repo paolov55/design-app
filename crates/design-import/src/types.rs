@@ -37,6 +37,15 @@ data! {
 }
 
 data! {
+    /// A ruler guide across the whole canvas.
+    pub struct Guide {
+        /// A vertical guide has a position along x.
+        pub vertical: bool,
+        pub position: f64,
+    }
+}
+
+data! {
     /// Everything read from one file.
     pub struct ImportedDocument {
         pub format: SourceFormat,
@@ -50,6 +59,8 @@ data! {
         /// Flattened rendering saved by the source application (PSD only).
         /// Useful as a thumbnail or to compare against.
         pub composite: Option<Raster>,
+        /// Ruler guides, in canvas pixels (PSD only).
+        pub guides: Vec<Guide>,
         /// Everything that could not be carried over exactly.
         pub warnings: Vec<Warning>,
     }
@@ -74,6 +85,8 @@ data! {
         /// known without laying out text.
         pub bounds: Option<Rect>,
         pub mask: Option<Mask>,
+        /// A mask that has to be painted before it can be used.
+        pub soft_mask: Option<Box<SoftMask>>,
         /// Vector clip: the layer (a group with all its children) only shows
         /// inside these outlines.
         pub clip: Option<Clip>,
@@ -84,7 +97,21 @@ data! {
         /// Shadows, glows and the other layer styles. `opacity` fades them
         /// along with the layer. Without them it is `None`.
         pub style: Option<LayerStyle>,
+        /// A blur of the layer itself, as a standard deviation in document
+        /// pixels; 0 for none.
+        pub blur: f64,
         pub kind: LayerKind,
+    }
+}
+
+data! {
+    /// A mask drawn by layers of its own, such as a gradient fade in SVG.
+    pub struct SoftMask {
+        pub layers: Vec<Layer>,
+        /// Only how opaque they are counts; otherwise their brightness too.
+        pub alpha: bool,
+        /// Where the mask reaches, in document coordinates. Hidden outside.
+        pub region: Rect,
     }
 }
 
@@ -607,6 +634,58 @@ data! {
         pub frame: TextFrame,
         /// Distance between baselines in local units. `None` means automatic.
         pub line_height: Option<f64>,
+        /// Letters bent as a whole, such as along an arch.
+        pub warp: Option<Warp>,
+        /// A gradient that fills all the letters. The runs' colour is then
+        /// its first stop, for when the gradient cannot be drawn.
+        pub gradient: Option<TextGradient>,
+        /// A line the text runs along, in one line of its own.
+        pub path: Option<TextOnPath>,
+    }
+}
+
+data! {
+    pub struct TextOnPath {
+        /// The line under the letters, which `transform` puts in local units.
+        pub geometry: Geometry,
+        pub transform: Transform,
+        /// Where along the line the text is anchored, as `Text::align` says.
+        pub offset: f64,
+        /// `offset` is a fraction of the line's length, not local units.
+        pub relative: bool,
+        /// The letters stand on the other side and run the other way.
+        pub flip: bool,
+    }
+}
+
+data! {
+    pub struct TextGradient {
+        pub paint: Paint,
+        /// Its coordinates are fractions of the box around the letters,
+        /// rather than the text's local units.
+        pub boxed: bool,
+    }
+}
+
+data! {
+    pub struct Warp {
+        pub shape: WarpShape,
+        /// From -1 to 1.
+        pub bend: f64,
+    }
+}
+
+data! {
+    #[derive(Copy, Eq)]
+    pub enum WarpShape {
+        Arc,
+        ArcLower,
+        ArcUpper,
+        Bulge,
+        Flag,
+        Wave,
+        Rise,
+        Squeeze,
     }
 }
 
@@ -637,6 +716,9 @@ data! {
         pub letter_spacing: f64,
         pub underline: bool,
         pub strikethrough: bool,
+        /// How far above the line's baseline the characters sit, in local
+        /// units; negative is below it.
+        pub rise: f64,
     }
 }
 
@@ -653,6 +735,7 @@ impl Default for TextStyle {
             letter_spacing: 0.0,
             underline: false,
             strikethrough: false,
+            rise: 0.0,
         }
     }
 }

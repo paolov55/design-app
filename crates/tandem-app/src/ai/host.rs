@@ -6,7 +6,7 @@ use std::sync::Arc;
 use ai_bridge::model::{
     BlendMode, FormatInfo, GridInfo, GroupInfo, GuideInfo, GuidePosition, LayerInfo,
     LayerKind as AiKind, Paint, PhotoPatch, PictureInfo, PictureSource, PlacementInfo, Snapshot,
-    Style, StylePatch, TextAlign as AiAlign,
+    Style, StylePatch, SwatchInfo, SymbolInfo, TextAlign as AiAlign, TextStyleInfo,
 };
 use ai_bridge::{
     ApplyReport, Color, DesignHost, EditCommand, Exported, HostError, Rendered, Scope as AiScope,
@@ -215,6 +215,8 @@ fn values(patch: &StylePatch) -> Vec<Value> {
         p.font_size.map(Value::FontSize),
         p.bold.map(Value::Bold),
         p.italic.map(Value::Italic),
+        p.underline.map(Value::Underline),
+        p.strikethrough.map(Value::Strikethrough),
         p.align.map(|v| Value::Align(align_in(v))),
         p.line_height.map(Value::LineHeight),
     ]
@@ -828,6 +830,8 @@ impl DesignHost for EditorHost<'_> {
                 font_size: s.font_size,
                 bold: s.bold,
                 italic: s.italic,
+                underline: s.underline,
+                strikethrough: s.strikethrough,
                 align: align_out(s.align),
                 line_height: s.line_height,
             };
@@ -861,6 +865,8 @@ impl DesignHost for EditorHost<'_> {
                             font_size: o.font_size,
                             bold: o.bold,
                             italic: o.italic,
+                            underline: o.underline,
+                            strikethrough: o.strikethrough,
                             align: o.align.map(align_out),
                             line_height: o.line_height,
                         },
@@ -957,6 +963,38 @@ impl DesignHost for EditorHost<'_> {
             pictures,
             guides,
             grid,
+            swatches: (editor.doc.swatches.iter())
+                .map(|s| SwatchInfo {
+                    id: s.id,
+                    name: s.name.clone(),
+                    color: Color(s.color),
+                })
+                .collect(),
+            text_styles: (editor.doc.text_styles.iter())
+                .map(|s| TextStyleInfo {
+                    id: s.id,
+                    name: s.name.clone(),
+                    font_family: s.font_family.clone(),
+                    font_size: s.font_size,
+                    bold: s.bold,
+                    color: Color(s.color),
+                })
+                .collect(),
+            symbols: (editor.doc.symbols.iter())
+                .map(|s| {
+                    let mut instances = std::collections::BTreeMap::<u64, Vec<_>>::new();
+                    for layer in &editor.doc.layers {
+                        if let Some(link) = layer.link.filter(|k| k.symbol == s.id) {
+                            instances.entry(link.instance).or_default().push(layer.id);
+                        }
+                    }
+                    SymbolInfo {
+                        id: s.id,
+                        name: s.name.clone(),
+                        instances: instances.into_values().collect(),
+                    }
+                })
+                .collect(),
             brand_notes: self.brand_notes.map(str::to_owned),
         }
     }

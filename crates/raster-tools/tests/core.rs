@@ -333,7 +333,8 @@ fn sample_params(id: &str) -> serde_json::Value {
         "gradient_map" => serde_json::json!({"stops": [[0.0, [0, 0, 0]], [1.0, [255, 255, 255]]]}),
         "color_lookup" => serde_json::json!({"size": 2, "table": vec![[0.0; 3]; 8]}),
         "red_eye" => serde_json::json!({"center": {"x": 4, "y": 4}}),
-        "spot_healing" | "smudge" | "erase" | "dodge" | "burn" | "sponge" => {
+        "spot_healing" | "smudge" | "erase" | "dodge" | "burn" | "sponge" | "blur_brush"
+        | "sharpen_brush" | "liquify" => {
             serde_json::json!({"stroke": {}})
         }
         "clone_stamp" | "healing" => serde_json::json!({"stroke": {}, "offset": {"x": 1, "y": 0}}),
@@ -694,4 +695,109 @@ fn filter_spreading_into_transparency_does_not_blend_with_hidden_black() {
     let out = apply_step(&img, &img, &step, 1.0);
     let edge = out.pixel(8, 15);
     assert!(edge[3] > 0 && edge[0] > 150, "{edge:?}");
+}
+
+#[test]
+fn a_plain_background_goes_and_the_subject_stays() {
+    // Grey all round, with a red block that runs off the bottom edge.
+    let mut image = Image::filled(20, 20, [200, 200, 200, 255]);
+    for y in 8..20 {
+        for x in 6..14 {
+            let i = (y * 20 + x) * 4;
+            image.data[i..i + 4].copy_from_slice(&[200, 20, 20, 255]);
+        }
+    }
+    let mask = MaskSpec::new(MaskShape::NotBackground { tolerance: 30 }).render(&image, 1.0);
+    assert_eq!(mask.get(0, 0), 0);
+    assert_eq!(mask.get(2, 19), 0);
+    assert_eq!(mask.get(10, 10), 255);
+    assert_eq!(mask.get(10, 19), 255);
+}
+
+#[test]
+fn quick_selection_takes_the_painted_colours_and_no_others() {
+    // A subject of two colours, side by side, on a light backdrop.
+    let mut picture = Image::new(90, 60);
+    picture.for_each_pixel(|x, y, p| {
+        let inside = (20..60).contains(&x) && (15..45).contains(&y);
+        let [r, g, b] = match (inside, x < 40) {
+            (true, true) => [30, 60, 160],
+            (true, false) => [230, 170, 30],
+            _ => [225, 222, 218],
+        };
+        p.copy_from_slice(&[r, g, b, 255]);
+    });
+    let select = |points: &[(f32, f32)]| {
+        let mut stroke = Stroke::new(Brush::default(), points.iter().copied());
+        stroke.brush.size = 8.0;
+        let quick = MaskShape::Quick {
+            stroke,
+            tolerance: 24,
+        };
+        quick.render(&picture, 1.0)
+    };
+    // A dab on one colour takes all of that colour, and only it.
+    let blue = select(&[(30.0, 30.0)]);
+    assert_eq!((blue.get(21, 16), blue.get(39, 44)), (255, 255));
+    assert_eq!((blue.get(45, 30), blue.get(5, 5)), (0, 0));
+    // A stroke over both takes both, stopping at the backdrop.
+    let both = select(&[(30.0, 30.0), (50.0, 30.0)]);
+    assert_eq!((both.get(21, 16), both.get(59, 44)), (255, 255));
+    assert_eq!((both.get(5, 5), both.get(70, 30)), (0, 0));
+}
+
+#[test]
+fn quick_selection_leaves_the_backdrop_even_when_the_subject_shares_a_little_of_it() {
+    // A brown subject on black, with a one-pixel black shadow down it.
+    let mut picture = Image::new(90, 60);
+    picture.for_each_pixel(|x, y, p| {
+        let inside = (20..70).contains(&x) && (15..45).contains(&y) && x != 40;
+        let v = if inside { [90, 60, 40] } else { [0, 0, 0] };
+        p.copy_from_slice(&[v[0], v[1], v[2], 255]);
+    });
+    let mut stroke = Stroke::new(Brush::default(), [(28.0, 30.0), (62.0, 30.0)]);
+    stroke.brush.size = 8.0;
+    let quick = MaskShape::Quick {
+        stroke,
+        tolerance: 16,
+    };
+    let mask = quick.render(&picture, 1.0);
+    assert_eq!((mask.get(21, 16), mask.get(68, 43)), (255, 255));
+    assert_eq!(mask.get(40, 30), 255);
+    assert_eq!((mask.get(5, 5), mask.get(80, 30)), (0, 0));
+}
+
+#[test]
+fn thin_dark_gaps_do_not_let_the_backdrop_eat_into_a_subject() {
+    // A subject on black whose left side is striped with thin black gaps.
+    let mut picture = Image::new(90, 60);
+    picture.for_each_pixel(|x, y, p| {
+        let stripe = x < 45 && y % 6 < 2;
+        let inside = (20..70).contains(&x) && (15..45).contains(&y) && !stripe;
+        let v = if inside { [90, 60, 40] } else { [0, 0, 0] };
+        p.copy_from_slice(&[v[0], v[1], v[2], 255]);
+    });
+    let mask = MaskSpec::new(MaskShape::NotBackground { tolerance: 24 }).render(&picture, 1.0);
+    assert_eq!((mask.get(30, 24), mask.get(30, 30)), (255, 255));
+    assert_eq!(
+        (mask.get(5, 5), mask.get(80, 30), mask.get(10, 30)),
+        (0, 0, 0)
+    );
+}
+
+#[test]
+fn colour_range_follows_a_colour_through_shade_but_not_to_another_hue() {
+    // A leaf green, the same green in shadow, and the grey-brown of fur.
+    let mut picture = Image::new(3, 1);
+    picture.set_pixel(0, 0, [133, 150, 76, 255]);
+    picture.set_pixel(1, 0, [112, 127, 64, 255]);
+    picture.set_pixel(2, 0, [137, 118, 112, 255]);
+    let range = MaskShape::ColorRange {
+        color: [133, 150, 76],
+        fuzziness: 40.0,
+    };
+    let mask = range.render(&picture, 1.0);
+    assert_eq!(mask.get(0, 0), 255);
+    assert!(mask.get(1, 0) > 200, "{}", mask.get(1, 0));
+    assert_eq!(mask.get(2, 0), 0);
 }

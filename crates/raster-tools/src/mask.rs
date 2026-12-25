@@ -42,6 +42,10 @@ pub enum MaskShape {
         color: [u8; 3],
         fuzziness: f32,
     },
+    /// All but a plain background; see [`select::not_background`].
+    NotBackground {
+        tolerance: u8,
+    },
     Luminosity {
         low: f32,
         high: f32,
@@ -58,9 +62,20 @@ pub enum MaskShape {
         #[serde(default)]
         hardness: f32,
     },
+    /// A whole mask used as one shape, so it keeps its own soft edge and the like.
+    Nested {
+        mask: Box<MaskSpec>,
+    },
     /// Painted with the brush.
     Brush {
         stroke: Stroke,
+    },
+    /// Quick Selection: the colours under the middle of the stroke, as far as they
+    /// stay joined to it; see [`select::quick`].
+    Quick {
+        stroke: Stroke,
+        #[serde(default)]
+        tolerance: u8,
     },
     /// Any mask, run-length encoded; see [`MaskShape::bitmap`].
     Bitmap {
@@ -139,6 +154,12 @@ impl MaskShape {
             MaskShape::ColorRange { color, fuzziness } => {
                 select::color_range(reference, *color, *fuzziness)
             }
+            MaskShape::NotBackground { tolerance } => {
+                let mut kept = select::not_background(reference, *tolerance);
+                // Dark stripes and gaps in fur or feathers let the backdrop reach in.
+                select::close(&mut kept, (6.0 * scale).round().max(1.0) as usize, 0);
+                kept
+            }
             MaskShape::Luminosity {
                 low,
                 high,
@@ -152,7 +173,22 @@ impl MaskShape {
                 radius,
                 hardness,
             } => select::radial_gradient(w, h, p(*center), radius * scale, *hardness),
+            MaskShape::Nested { mask } => mask.render(reference, scale),
             MaskShape::Brush { stroke } => stroke.coverage(w, h, scale),
+            MaskShape::Quick { stroke, tolerance } => {
+                // Half the brush's width, so a rim that strays over the edge of
+                // the subject does not take the background's colour with it.
+                let mut middle = stroke.clone();
+                middle.brush.size *= 0.5;
+                middle.brush.hardness = 1.0;
+                let mut picked =
+                    select::quick(reference, &middle.coverage(w, h, scale), *tolerance);
+                // Close the hairlines that blended pixels leave where two colours of
+                // the subject meet, and take in the blended pixel round its edge.
+                let gap = (3.0 * scale).round().max(1.0) as usize;
+                select::close(&mut picked, gap, 1);
+                picked
+            }
             MaskShape::Bitmap {
                 width,
                 height,

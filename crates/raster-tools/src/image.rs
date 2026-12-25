@@ -1,14 +1,89 @@
 //! The two pixel buffers every tool works on: [`Image`] (RGBA8, straight alpha) and [`Mask`]
 //! (8-bit coverage, used for selections and layer masks alike).
 
+use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
+
 use rayon::prelude::*;
+
+/// Bytes owned by someone else that an [`Image`] can read without copying them.
+pub type SharedBytes = Arc<dyn AsRef<[u8]> + Send + Sync>;
+
+/// The bytes of an [`Image`]. They read and write like a `[u8]`; borrowed ones
+/// are copied the first time they are written to.
+#[derive(Clone)]
+pub enum Pixels {
+    Own(Vec<u8>),
+    Shared(SharedBytes),
+}
+
+impl Deref for Pixels {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Pixels::Own(data) => data,
+            Pixels::Shared(data) => data.as_ref().as_ref(),
+        }
+    }
+}
+
+impl DerefMut for Pixels {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        if let Pixels::Shared(data) = self {
+            *self = Pixels::Own(data.as_ref().as_ref().to_vec());
+        }
+        match self {
+            Pixels::Own(data) => data,
+            Pixels::Shared(_) => unreachable!("just made our own"),
+        }
+    }
+}
+
+impl From<Vec<u8>> for Pixels {
+    fn from(data: Vec<u8>) -> Self {
+        Pixels::Own(data)
+    }
+}
+
+impl From<Pixels> for Vec<u8> {
+    fn from(data: Pixels) -> Self {
+        match data {
+            Pixels::Own(data) => data,
+            Pixels::Shared(data) => data.as_ref().as_ref().to_vec(),
+        }
+    }
+}
+
+impl FromIterator<u8> for Pixels {
+    fn from_iter<I: IntoIterator<Item = u8>>(bytes: I) -> Self {
+        Pixels::Own(bytes.into_iter().collect())
+    }
+}
+
+impl<'a> IntoIterator for &'a Pixels {
+    type Item = &'a u8;
+    type IntoIter = std::slice::Iter<'a, u8>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl PartialEq for Pixels {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+impl Eq for Pixels {}
 
 /// RGBA8 pixels in sRGB with **straight** (not premultiplied) alpha, row by row from the top.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Image {
     pub width: u32,
     pub height: u32,
-    pub data: Vec<u8>,
+    pub data: Pixels,
 }
 
 impl std::fmt::Debug for Image {
@@ -23,7 +98,7 @@ impl Image {
         Self {
             width,
             height,
-            data: vec![0; width as usize * height as usize * 4],
+            data: vec![0; width as usize * height as usize * 4].into(),
         }
     }
 
@@ -32,7 +107,7 @@ impl Image {
         Self {
             width,
             height,
-            data,
+            data: data.into(),
         }
     }
 
@@ -44,7 +119,20 @@ impl Image {
         (data.len() == expected).then_some(Self {
             width,
             height,
-            data,
+            data: data.into(),
+        })
+    }
+
+    /// Reads straight-alpha RGBA8 bytes where they are. `None` if the length
+    /// does not match.
+    pub fn shared(width: u32, height: u32, data: SharedBytes) -> Option<Self> {
+        let expected = (width as usize)
+            .checked_mul(height as usize)?
+            .checked_mul(4)?;
+        (data.as_ref().as_ref().len() == expected).then_some(Self {
+            width,
+            height,
+            data: Pixels::Shared(data),
         })
     }
 
@@ -63,7 +151,7 @@ impl Image {
 
     /// Premultiplied-alpha copy of the bytes, ready to hand to `tiny-skia`.
     pub fn to_premultiplied(&self) -> Vec<u8> {
-        let mut data = self.data.clone();
+        let mut data = self.data.to_vec();
         for p in data.chunks_exact_mut(4) {
             let a = p[3] as u32;
             if a != 255 {
@@ -275,5 +363,20 @@ impl Mask {
 
     pub fn byte_size(&self) -> usize {
         self.data.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn borrowed_pixels_are_copied_only_when_written_to() {
+        let owner: Arc<Vec<u8>> = Arc::new(vec![1, 2, 3, 255]);
+        let mut image = Image::shared(1, 1, owner.clone()).unwrap();
+        assert_eq!(image.data.as_ptr(), owner.as_ptr());
+        image.set_pixel(0, 0, [9, 9, 9, 255]);
+        assert_eq!(image.pixel(0, 0), [9, 9, 9, 255]);
+        assert_eq!(*owner, [1, 2, 3, 255]);
     }
 }

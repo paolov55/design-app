@@ -64,6 +64,12 @@ pub(super) fn adjustment_layer_section(
     ui.separator();
     heading(ui, "Adjustment");
     ui.label(RichText::new("Changes everything below this layer, inside its box.").small());
+    ui.label(
+        RichText::new(
+            "The eraser (E) keeps it off what you brush over, the brush (B) brings it back.",
+        )
+        .small(),
+    );
     let mut clipped = editor.doc.layer(id).is_some_and(|l| l.clipped);
     if ui.checkbox(&mut clipped, "Only the layer below").changed() {
         actions.push(if clipped {
@@ -249,6 +255,13 @@ pub(super) fn image_section(
     {
         editor.focus_on_subject();
     }
+    if ui
+        .button("Remove background")
+        .on_hover_text("For a picture on a plain background. The mask below fine-tunes it.")
+        .clicked()
+    {
+        actions.push(Action::Image(ImageOp::RemoveBackground));
+    }
 
     ui.separator();
     subheading(ui, "Adjust", overridden(Prop::Edits));
@@ -427,11 +440,38 @@ fn selection_section(
             {
                 editor.mask_to_area();
             }
-            if ui.button("Invert selection").clicked() {
+            if ui
+                .button("Copy to new layer")
+                .on_hover_text("Ctrl+J")
+                .clicked()
+            {
+                editor.copy_selection_to_layer();
+            }
+            if ui
+                .button("Cut to new layer")
+                .on_hover_text("Ctrl+Shift+J")
+                .clicked()
+            {
+                editor.cut_selection_to_layer();
+            }
+            ui.color_edit_button_srgb(&mut editor.brush.color)
+                .on_hover_text("The brush's colour");
+            if ui.button("Fill").on_hover_text("Alt+Delete").clicked() {
+                editor.fill_selection();
+            }
+            if ui
+                .button("Invert selection")
+                .on_hover_text("Ctrl+Shift+I")
+                .clicked()
+            {
                 editor.invert_area();
             }
-            if ui.button("Deselect").on_hover_text("Esc").clicked() {
-                editor.area = None;
+            if ui
+                .button("Deselect")
+                .on_hover_text("Ctrl+D or Esc")
+                .clicked()
+            {
+                editor.deselect_area();
             }
         });
         if let Some(area) = editor.area.as_mut().filter(|a| a.layer == id) {
@@ -462,6 +502,23 @@ fn selection_section(
     let Some(mask) = props.mask.as_deref() else {
         return;
     };
+    let mut brushing = editor.masking == Some(id);
+    if ui
+        .toggle_value(&mut brushing, "Brush the mask")
+        .on_hover_text("Fix by hand what the mask hides")
+        .changed()
+    {
+        editor.masking = brushing.then_some(id);
+        if brushing && !matches!(editor.tool, Tool::Brush | Tool::Eraser) {
+            editor.tool = Tool::Brush;
+        }
+    }
+    if brushing {
+        ui.label(
+            RichText::new("The brush (B) shows what you paint over, the eraser (E) hides it.")
+                .small(),
+        );
+    }
     let mut changed = None;
     let mut feather = mask.feather;
     let slider = egui::Slider::new(&mut feather, 0.0..=300.0)
@@ -491,6 +548,21 @@ fn selection_section(
             density: density / 100.0,
             ..mask.clone()
         });
+    }
+    let background = mask
+        .parts
+        .iter()
+        .position(|p| matches!(p.shape, MaskShape::NotBackground { .. }));
+    if let Some(index) = background
+        && let MaskShape::NotBackground { mut tolerance } = mask.parts[index].shape
+        && ui
+            .add(egui::Slider::new(&mut tolerance, 0..=128).text("Background range"))
+            .on_hover_text("Higher takes away more of what is close to the background's colour")
+            .changed()
+    {
+        let mut with = mask.clone();
+        with.parts[index].shape = MaskShape::NotBackground { tolerance };
+        changed = Some(with);
     }
     let mut invert = mask.invert;
     if ui.checkbox(&mut invert, "Invert mask").changed() {

@@ -234,6 +234,8 @@ pub(crate) fn import(
         transform: Transform::IDENTITY,
         bounds: Some(Rect::new(0.0, 0.0, width, height)),
         mask: None,
+        soft_mask: None,
+        blur: 0.0,
         clip: None,
         preview: None,
         style: None,
@@ -246,6 +248,7 @@ pub(crate) fn import(
         dpi: dpi(data, format),
         layers: vec![layer],
         composite: None,
+        guides: Vec::new(),
         warnings: report.finish(),
     })
 }

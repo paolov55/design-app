@@ -11,7 +11,7 @@ serde = ["dep:serde"]
 
 [dependencies]
 png = "0.18"
-jpeg-encoder = "0.7"
+jpeg-encoder = { version = "0.7", features = ["simd"] }
 libwebp-sys = "0.14"
 moxcms = "0.9"
 krilla = { version = "0.8", default-features = false, features = ["simple-text", "raster-images"] }
@@ -25,6 +25,7 @@ ravif = { version = "0.13", default-features = false, features = ["threading"] }
 rgb = "0.8"
 tiff = { version = "0.11", default-features = false, features = ["deflate"] }
 base64.workspace = true
+raster-tools = { path = "../raster-tools" }
 serde = { workspace = true, optional = true }
 
 [dev-dependencies]

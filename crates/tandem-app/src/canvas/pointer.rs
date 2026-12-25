@@ -9,6 +9,21 @@ use crate::image_edits::AreaShape;
 
 use super::*;
 
+/// Tools that Ctrl (Cmd on macOS) turns into the Move tool while it is held.
+/// The others give the key a meaning of their own or already move things.
+pub(super) fn borrows_move(tool: Tool) -> bool {
+    !matches!(
+        tool,
+        Tool::Move
+            | Tool::Image
+            | Tool::Hand
+            | Tool::Node
+            | Tool::Pen
+            | Tool::Curvature
+            | Tool::Format
+    )
+}
+
 impl Canvas {
     pub(super) fn pointer(
         &mut self,
@@ -108,15 +123,30 @@ impl Canvas {
         middle: bool,
         modifiers: Modifiers,
     ) {
+        // Ctrl+Space (Cmd on macOS) borrows the Zoom tool, Alt zooms out.
+        if !middle && self.space_held && modifiers.command {
+            self.drag = Drag::ZoomBox { start: pos };
+            return;
+        }
         if middle || self.space_held || editor.tool == Tool::Hand {
             self.drag = Drag::Pan;
             return;
         }
         let under = self.format_at(&editor.doc, pos);
+        // Ctrl (Cmd on macOS) borrows the Move tool, as in Photoshop.
+        if modifiers.command && borrows_move(editor.tool) {
+            self.drag_layers(editor, pos, under, modifiers, false);
+            return;
+        }
         match editor.tool {
             Tool::Zoom => self.drag = Drag::ZoomBox { start: pos },
             Tool::Crop => self.begin_crop(editor, pos),
             Tool::Area => self.begin_area(editor, pos, modifiers),
+            // Alt+click with the Brush picks up a colour, as in Photoshop.
+            Tool::Brush if modifiers.alt => match under {
+                Some((format, x, y)) => editor.pick_paint(format, x, y),
+                None => editor.say("Alt+click a colour inside a format."),
+            },
             Tool::Brush | Tool::Eraser | Tool::Clone | Tool::Heal => {
                 // On shapes the eraser takes away parts of them, not pixels.
                 if editor.tool == Tool::Eraser && self.erases_shapes(editor, pos) {
@@ -133,20 +163,37 @@ impl Canvas {
                 }
             }
             Tool::Rect | Tool::Ellipse => self.begin_create(editor, pos, under),
+            Tool::MagicWand => self.magic_wand(editor, under, modifiers),
+            Tool::PaintBucket => self.paint_bucket(editor, under, modifiers),
             Tool::Node
+            | Tool::Lasso
             | Tool::Pen
+            | Tool::Curvature
             | Tool::Line
             | Tool::Pencil
+            | Tool::Smooth
+            | Tool::PathEraser
             | Tool::Polygon
             | Tool::Star
+            | Tool::Arc
+            | Tool::Spiral
+            | Tool::Grid
+            | Tool::PolarGrid
             | Tool::Knife
             | Tool::ShapeBuilder
+            | Tool::Width
             | Tool::BlobBrush
             | Tool::Gradient => self.begin_vector(editor, pos, modifiers),
             Tool::Eyedropper => match under {
                 Some((format, x, y)) => editor.eyedrop(format, x, y, modifiers.alt),
                 None => editor.say("Click a colour inside a format."),
             },
+            Tool::Measure => self.begin_measure(editor, pos, under),
+            Tool::Rotate | Tool::Scale | Tool::Reflect => self.begin_turn(editor, pos, under),
+            Tool::Scissors => {
+                let format = under.map_or(editor.active, |u| u.0);
+                self.scissors(editor, format, pos);
+            }
             Tool::Move | Tool::Image | Tool::Hand => self.begin_move(editor, pos, under, modifiers),
         }
     }
@@ -194,6 +241,9 @@ impl Canvas {
         under: Option<(FormatId, f32, f32)>,
         modifiers: Modifiers,
     ) {
+        if modifiers.command && self.begin_distort(editor, pos) {
+            return;
+        }
         if let Some(handle) = self.handle_at(editor, pos)
             && let Some((id, _, shown)) = self.resizable(editor)
         {
@@ -216,7 +266,7 @@ impl Canvas {
                 return;
             }
         }
-        if self.begin_many(editor, pos) {
+        if self.begin_corner(editor, pos) || self.begin_many(editor, pos) {
             return;
         }
         if let Some((id, center)) = self.rotate_zone(editor, pos) {
@@ -229,6 +279,21 @@ impl Canvas {
             };
             return;
         }
+        // Ctrl (Cmd on macOS) reaches the layer inside its groups.
+        let deep = modifiers.command && !modifiers.shift;
+        self.drag_layers(editor, pos, under, modifiers, deep);
+    }
+
+    /// Selects what is under the pointer and starts moving it, or starts a
+    /// selection box on bare canvas.
+    fn drag_layers(
+        &mut self,
+        editor: &mut Editor,
+        pos: Pos2,
+        under: Option<(FormatId, f32, f32)>,
+        modifiers: Modifiers,
+        deep: bool,
+    ) {
         let additive = modifiers.shift;
         let Some((format, x, y)) = under else {
             if let Some(format) = self.label_at(&editor.doc, pos) {
@@ -256,8 +321,9 @@ impl Canvas {
             self.drag = Drag::Marquee { start: pos, keep };
             return;
         };
-        // Ctrl (Cmd on macOS) reaches the layer inside its groups.
-        let deep = modifiers.command && !additive;
+        // As in Photoshop, dragging what is selected of a picture moves just that.
+        let lift =
+            !additive && editor.selection == [id] && self.on_selection(editor, format, id, (x, y));
         let picked = editor.pick(id, deep);
         let held = picked.iter().all(|p| editor.selection.contains(p));
         let mut click_selects = None;
@@ -282,6 +348,7 @@ impl Canvas {
             moved: false,
             duplicated: false,
             click_selects,
+            lift,
         };
     }
 
@@ -314,6 +381,7 @@ impl Canvas {
         self.measures.clear();
         self.drawing = None;
         let mut drag = std::mem::replace(&mut self.drag, Drag::None);
+        self.hold_origin(editor, &mut drag, pos);
         match &mut drag {
             Drag::Pan => {
                 // Uses the movement since the last frame.
@@ -328,6 +396,7 @@ impl Canvas {
                 originals,
                 moved,
                 duplicated,
+                lift,
                 ..
             } => {
                 let mut delta = (pos - *start) / zoom;
@@ -336,6 +405,12 @@ impl Canvas {
                     return;
                 }
                 *moved = true;
+                // Alt takes a copy of the selection and leaves the picture whole.
+                if std::mem::take(lift) && editor.lift_selection(!modifiers.alt) {
+                    **base = editor.doc.clone();
+                    *originals = self.originals(editor, *format);
+                    *duplicated = true;
+                }
                 editor.replace((**base).clone());
                 // Alt drags a copy and leaves the original in place.
                 if modifiers.alt && !*duplicated {
@@ -493,6 +568,10 @@ impl Canvas {
                 }
                 editor.run(Command::SetRotation { id: *id, degrees });
             }
+            Drag::Corner(corner) => self.update_corner(editor, corner, pos),
+            Drag::Distort(distort) => self.update_distort(editor, distort, pos),
+            Drag::Measure => self.update_measure(&editor.doc, pos, modifiers),
+            Drag::Turn(turning) => self.update_turn(editor, turning, pos, modifiers),
             Drag::Marquee { start, keep } => {
                 let format = self
                     .format_at(&editor.doc, *start)
@@ -540,12 +619,23 @@ impl Canvas {
                     self.drawing = Some((from, to));
                 }
             }
-            Drag::Area { points, .. } => {
-                // The lasso keeps the whole path; the other shapes only where it began.
-                if editor.area_shape == AreaShape::Lasso
-                    && points.last().is_none_or(|p| p.distance(pos) >= 3.0)
+            Drag::Area {
+                format,
+                id,
+                combine,
+                points,
+            } => {
+                // The lasso and the brush keep the whole path; the other shapes only
+                // where it began.
+                if matches!(
+                    editor.area_shape,
+                    AreaShape::Lasso | AreaShape::Brush | AreaShape::Quick
+                ) && points.last().is_none_or(|p| p.distance(pos) >= 3.0)
                 {
                     points.push(pos);
+                    if editor.area_shape != AreaShape::Lasso {
+                        self.update_brush_area(editor, *format, *id, *combine, points);
+                    }
                 }
             }
             Drag::Paint {
@@ -557,6 +647,24 @@ impl Canvas {
             Drag::NewFormat { .. } | Drag::ZoomBox { .. } | Drag::Crop { .. } | Drag::None => {}
         }
         self.drag = drag;
+    }
+
+    /// As in Photoshop and Illustrator, holding Space while drawing moves where
+    /// the box began along with the pointer.
+    fn hold_origin(&mut self, editor: &Editor, drag: &mut Drag, pos: Pos2) {
+        let boxed = matches!(editor.area_shape, AreaShape::Rectangle | AreaShape::Ellipse);
+        let origin = match drag {
+            Drag::Create { start, .. } | Drag::NewFormat { start } => start,
+            Drag::Area { points, .. } if boxed => match points.first_mut() {
+                Some(start) => start,
+                None => return,
+            },
+            _ => return,
+        };
+        if self.space_held {
+            *origin += pos - self.last_pan.unwrap_or(pos);
+        }
+        self.last_pan = Some(pos);
     }
 
     pub(super) fn end(&mut self, editor: &mut Editor, pos: Pos2, modifiers: Modifiers) {
@@ -601,6 +709,7 @@ impl Canvas {
                     self.fit_screen(&editor.doc, area);
                 }
             }
+            Drag::Turn(turning) => self.end_turn(editor, *turning),
             Drag::Vector => self.end_vector(editor, pos, modifiers),
             Drag::Guide(guide) => self.end_guide(editor, &guide),
             Drag::Crop { format, id, start } => self.end_crop(editor, format, id, start, pos),

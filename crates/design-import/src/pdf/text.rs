@@ -13,7 +13,8 @@ use super::device::Builder;
 use super::paint::transform;
 use crate::fonts;
 use crate::types::{
-    BlendMode, Color, LayerKind, Rect, Text, TextAlign, TextFrame, TextRun, TextStroke, TextStyle,
+    BlendMode, Color, LayerKind, Paint, Rect, Text, TextAlign, TextFrame, TextGradient, TextRun,
+    TextStroke, TextStyle,
 };
 
 #[derive(PartialEq)]
@@ -136,6 +137,8 @@ pub(super) struct Placed {
     pub letters: String,
     pub face: Rc<Face>,
     pub fill: Option<Color>,
+    /// The gradient behind `fill`, in document coordinates.
+    pub gradient: Option<Rc<Paint>>,
     pub stroke: Option<(Color, f64)>,
     pub blend: BlendMode,
     pub path: Vec<usize>,
@@ -145,6 +148,7 @@ impl Placed {
     fn looks_like(&self, other: &Placed) -> bool {
         self.face == other.face
             && self.fill == other.fill
+            && self.gradient == other.gradient
             && self.stroke == other.stroke
             && (self.size - other.size).abs() < 0.02 * self.size
     }
@@ -365,6 +369,7 @@ fn emit(builder: &mut Builder<'_, '_>, block: Block) {
         letter_spacing: spacing,
         underline: false,
         strikethrough: false,
+        rise: 0.0,
     };
     let (mut left, mut right) = (f64::MAX, f64::MIN);
     for (number, line) in block.lines.iter().enumerate() {
@@ -442,12 +447,46 @@ fn emit(builder: &mut Builder<'_, '_>, block: Block) {
     }
     let place =
         hayro_interpret::kurbo::Affine::new([along.x, along.y, down.x, down.y, anchor.x, anchor.y]);
+    // One gradient for every letter fills the block as it filled them.
+    let mut letters = block.lines.iter().flat_map(|l| &l.glyphs);
+    let gradient = first
+        .gradient
+        .as_ref()
+        .filter(|g| letters.all(|l| l.gradient.as_ref() == Some(*g)));
+    let gradient = gradient.map(|paint| {
+        let back = transform(place.inverse());
+        let mut paint = Paint::clone(paint);
+        if let Paint::LinearGradient { transform, .. } | Paint::RadialGradient { transform, .. } =
+            &mut paint
+        {
+            *transform = back.then_inner(transform);
+        }
+        TextGradient {
+            paint,
+            boxed: false,
+        }
+    });
+    if gradient.is_none()
+        && block
+            .lines
+            .iter()
+            .any(|l| l.glyphs.iter().any(|g| g.gradient.is_some()))
+    {
+        builder.report.approximated(
+            "pdf.gradient-text",
+            None,
+            "Gradient filled text uses one color.",
+        );
+    }
     let text = Text {
         content,
         runs,
         align,
         frame: TextFrame::Point,
         line_height: block.step,
+        warp: None,
+        gradient,
+        path: None,
     };
     let (path, mode) = (first.path.clone(), first.blend);
     if let Some(mut layer) = builder.layer(name, LayerKind::Text(text), transform(place), bounds) {

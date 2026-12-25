@@ -1,6 +1,9 @@
 use design_import::{ImportOptions, import_bytes};
+use tandem_core::raster_tools::{Filter, Step};
 use tandem_core::render::render_format;
-use tandem_core::{Command, LayerKind, Scope, Target, TextEngine, Value};
+use tandem_core::vector_tools::effects::Warp as AppWarp;
+use tandem_core::vector_tools::paint::{Gradient, GradientKind};
+use tandem_core::{Command, FillStyle, LayerKind, Scope, Target, TextEngine, Value};
 use tandem_import::{Opened, convert_document, convert_documents, flatten_document};
 
 fn import(svg: &str) -> design_import::ImportedDocument {
@@ -551,4 +554,431 @@ fn letter_spacing_is_kept() {
     );
     let doc = &opened.document;
     assert_eq!(doc.layers[0].props(doc.formats[0].id).tracking, 100.0);
+}
+
+#[test]
+fn a_gradient_mask_fades_what_it_covers() {
+    let opened = open(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">
+  <linearGradient id="g"><stop stop-color="white"/><stop offset="1" stop-color="black"/></linearGradient>
+  <mask id="fade" maskUnits="userSpaceOnUse" x="0" y="0" width="200" height="100">
+    <rect width="200" height="100" fill="url(#g)"/>
+  </mask>
+  <rect width="200" height="100" fill="#ff0000" mask="url(#fade)"/>
+</svg>"##,
+    );
+    assert!(
+        !opened
+            .notes
+            .iter()
+            .any(|n| n.message.contains("mask was not")),
+        "{:?}",
+        opened.notes
+    );
+    let doc = opened.document;
+    let mut text = TextEngine::bundled_only();
+    let drawn = render_format(&doc, doc.formats[0].id, &mut text, 1.0).unwrap();
+    // Over the white canvas, red turns paler as the mask darkens.
+    let green = |x| drawn.pixel(x, 50).unwrap().green();
+    assert!(green(5) < 20, "{}", green(5));
+    assert!((100..160).contains(&green(100)), "{}", green(100));
+    assert!(green(195) > 235, "{}", green(195));
+}
+
+#[test]
+fn text_of_mixed_sizes_becomes_a_layer_for_each() {
+    use design_import::{LayerKind as Kind, TextAlign, TextFrame, TextRun, TextStyle};
+    let mut source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">
+            <text x="500" y="200" font-size="50">x</text>
+        </svg>"##,
+    );
+    let style = |size: f64, color| TextStyle {
+        size,
+        color: Some(color),
+        ..TextStyle::default()
+    };
+    let white = design_import::Color::WHITE;
+    let black = design_import::Color::BLACK;
+    let Kind::Text(text) = &mut source.layers[0].kind else {
+        panic!("not text");
+    };
+    // A big line, then two small ones with a word in another color, which
+    // their layer keeps as a word style.
+    text.content = "SALE\nends friday\nfree delivery".into();
+    text.frame = TextFrame::Point;
+    text.align = TextAlign::Center;
+    text.line_height = None;
+    text.runs = [
+        (0, 5, 200.0, black),
+        (5, 10, 50.0, black),
+        (10, 16, 50.0, white),
+        (16, 30, 50.0, black),
+    ]
+    .map(|(start, end, size, color)| TextRun {
+        start,
+        end,
+        style: style(size, color),
+    })
+    .into();
+
+    let mut engine = TextEngine::bundled_only();
+    let doc = convert_document(&source, "x", &mut engine)
+        .unwrap()
+        .document;
+    let format = doc.formats[0].id;
+    let got: Vec<_> = doc
+        .layers
+        .iter()
+        .map(|l| {
+            let p = l.props(format);
+            // Layers keep sizes in design units; the placement scales them.
+            let size = (p.font_size * l.placements[&format].scale).round();
+            (p.text.clone(), size, p.fill[0])
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("SALE".to_string(), 200.0, 0),
+            ("ends friday\nfree delivery".to_string(), 50.0, 0),
+        ]
+    );
+    let runs = doc.layers[1].props(format).runs;
+    assert_eq!(runs.len(), 1);
+    assert_eq!((runs[0].start, runs[0].end), (5, 11));
+    assert_eq!(runs[0].fill, Some([255, 255, 255, 255]));
+    let rect = |i: usize| doc.layers[i].placements[&format].rect;
+    // Lines keep their own spacing: the small ones start below the big one.
+    assert!(
+        (rect(1).y - rect(0).y - 240.0).abs() < 100.0,
+        "{:?} {:?}",
+        rect(0),
+        rect(1)
+    );
+}
+
+#[test]
+fn warped_text_is_bent_as_one_piece() {
+    use design_import::{LayerKind as Kind, TextRun, TextStyle, Warp, WarpShape};
+    let mut source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">
+            <text x="100" y="500" font-size="100">x</text>
+        </svg>"##,
+    );
+    let Kind::Text(text) = &mut source.layers[0].kind else {
+        panic!("not text");
+    };
+    // Two sizes would otherwise become two layers, each bent on its own.
+    text.content = "BIG sale".into();
+    text.runs = [(0, 4, 200.0), (4, 8, 100.0)]
+        .map(|(start, end, size)| TextRun {
+            start,
+            end,
+            style: TextStyle {
+                size,
+                ..TextStyle::default()
+            },
+        })
+        .into();
+    text.warp = Some(Warp {
+        shape: WarpShape::ArcUpper,
+        bend: 0.25,
+    });
+
+    let mut engine = TextEngine::bundled_only();
+    let doc = convert_document(&source, "x", &mut engine)
+        .unwrap()
+        .document;
+    assert_eq!(doc.layers.len(), 1);
+    let warp = doc.layers[0].props(doc.formats[0].id).warp;
+    assert_eq!((warp.shape, warp.bend), (AppWarp::ArcUpper, 0.25));
+}
+
+#[test]
+fn unnamed_shapes_that_look_alike_are_one_layer() {
+    // A feed and a story as most programs export them: nothing has a name.
+    let file = |height: u32, y: u32, extra: &str| {
+        import(&format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="{height}">
+                <rect x="100" y="{y}" width="300" height="200" rx="40" fill="#ff0000"/>
+                <circle cx="700" cy="{y}" r="90" fill="#0000ff"/>
+                {extra}
+            </svg>"##
+        ))
+    };
+    let feed = file(
+        1350,
+        400,
+        r##"<rect width="50" height="50" fill="#00ff00"/>"##,
+    );
+    let story = file(
+        1920,
+        900,
+        r##"<rect width="60" height="60" fill="#00ff00"/>"##,
+    );
+    let mut engine = TextEngine::bundled_only();
+    let files = [(&feed, "feed"), (&story, "story")];
+    let doc = convert_documents(&files, &mut engine).unwrap().document;
+    let formats: Vec<_> = doc.formats.iter().map(|f| f.id).collect();
+    let on: Vec<usize> = doc
+        .layers
+        .iter()
+        .map(|l| formats.iter().filter(|f| l.props(**f).visible).count())
+        .collect();
+    // The rectangle and circle are shared; squares of two sizes are not.
+    assert_eq!(on.iter().filter(|n| **n == 2).count(), 2, "{on:?}");
+    assert_eq!(on.len(), 4, "{on:?}");
+}
+
+#[test]
+fn underline_and_strikethrough_are_kept() {
+    let source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">
+            <text x="100" y="200" font-family="Inter" font-size="80" text-decoration="line-through">R$ 99</text>
+            <text x="100" y="400" font-family="Inter" font-size="80" text-decoration="underline">Today</text>
+        </svg>"##,
+    );
+    let opened = convert_document(&source, "x", &mut TextEngine::bundled_only()).unwrap();
+    let doc = opened.document;
+    let got: Vec<_> = doc
+        .layers
+        .iter()
+        .map(|l| {
+            let p = l.props(doc.formats[0].id);
+            (p.underline, p.strikethrough)
+        })
+        .collect();
+    assert_eq!(got, [(false, true), (true, false)]);
+    let notes: Vec<_> = opened.notes.iter().map(|n| &n.message).collect();
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
+fn words_of_another_weight_or_colour_stay_in_one_layer() {
+    use design_import::{LayerKind as Kind, TextRun, TextStyle};
+    let mut source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">
+            <text x="100" y="500" font-family="Inter" font-size="80">x</text>
+        </svg>"##,
+    );
+    let Kind::Text(text) = &mut source.layers[0].kind else {
+        panic!("not text");
+    };
+    let style = |weight, strikethrough, color| TextStyle {
+        font_family: "Inter".into(),
+        size: 80.0,
+        weight,
+        strikethrough,
+        color: Some(color),
+        ..TextStyle::default()
+    };
+    let black = design_import::Color::BLACK;
+    let white = design_import::Color::WHITE;
+    // Windows line ends count as one character in the app.
+    text.content = "Só de 99\r\npor apenas 49".into();
+    let at = |word: &str| text.content.find(word).expect("there");
+    let (old, new) = (at("de 99"), at("49"));
+    text.runs = [
+        (0, old, style(400, false, black)),
+        (old, old + 5, style(400, true, black)),
+        (old + 5, new, style(400, false, black)),
+        (new, new + 2, style(700, false, white)),
+    ]
+    .map(|(start, end, style)| TextRun { start, end, style })
+    .into();
+
+    let mut engine = TextEngine::bundled_only();
+    let opened = convert_document(&source, "x", &mut engine).unwrap();
+    assert!(opened.notes.is_empty());
+    let doc = opened.document;
+    assert_eq!(doc.layers.len(), 1);
+    let props = doc.layers[0].props(doc.formats[0].id);
+    assert_eq!(props.text, "Só de 99\npor apenas 49");
+    assert!(!props.bold && !props.strikethrough);
+    let got: Vec<_> = props
+        .runs
+        .iter()
+        .map(|r| (r.start, r.end, r.bold, r.strikethrough, r.fill.is_some()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (3, 8, None, Some(true), false),
+            (20, 22, Some(true), None, true),
+        ]
+    );
+}
+
+#[test]
+fn gradients_on_text_are_kept() {
+    let source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">
+            <linearGradient id="across">
+                <stop offset="0" stop-color="#f00"/><stop offset="1" stop-color="#00f"/>
+            </linearGradient>
+            <linearGradient id="down" gradientUnits="userSpaceOnUse" x1="0" y1="340" x2="0" y2="400">
+                <stop offset="0" stop-color="#0f0"/><stop offset="1" stop-color="#000"/>
+            </linearGradient>
+            <text x="100" y="200" font-family="Inter" font-size="80" fill="url(#across)">Sale</text>
+            <text x="100" y="400" font-family="Inter" font-size="80" fill="url(#down)">Today</text>
+        </svg>"##,
+    );
+    let opened = convert_document(&source, "x", &mut TextEngine::bundled_only()).unwrap();
+    let doc = opened.document;
+    let lines: Vec<_> = doc
+        .layers
+        .iter()
+        .map(|l| match l.props(doc.formats[0].id).fill_style {
+            FillStyle::Gradient(Gradient {
+                kind: GradientKind::Linear { from, to },
+                ..
+            }) => (from, to),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    // Across the letters' own box, and down to the baseline of the second.
+    let (from, to) = lines[0];
+    assert!(
+        from.x.abs() < 0.01 && (to.x - 1.0).abs() < 0.01,
+        "{from:?} {to:?}"
+    );
+    let (from, to) = lines[1];
+    assert!((from.x - to.x).abs() < 0.01 && from.y > 0.0 && to.y > 0.6 && to.y < 1.0);
+    let notes: Vec<_> = opened.notes.iter().map(|n| &n.message).collect();
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
+fn text_on_a_line_stays_on_its_line() {
+    let source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">
+            <defs><path id="ring" d="M 700 500 A 200 200 0 1 1 300 500 A 200 200 0 1 1 700 500 Z"/></defs>
+            <text font-family="Inter" font-size="50" text-anchor="middle">
+                <textPath href="#ring" startOffset="75%">Round the top</textPath>
+            </text>
+            <text font-family="Inter" font-size="50">
+                <textPath path="M 100 900 L 500 900" startOffset="100">Along</textPath>
+            </text>
+        </svg>"##,
+    );
+    let opened = convert_document(&source, "x", &mut TextEngine::bundled_only()).unwrap();
+    let doc = opened.document;
+    let format = doc.formats[0].id;
+    let got: Vec<_> = doc
+        .layers
+        .iter()
+        .map(|l| {
+            let props = l.props(format);
+            let rect = l.placements[&format].rect;
+            (props.text, props.on_path.offset, rect.x, rect.w)
+        })
+        .collect();
+    // Anchored at the top of the ring, where the app starts from; a quarter of
+    // the way along the straight line.
+    assert_eq!(got[0].0, "Round the top");
+    assert!(got[0].1.abs() < 0.01, "{got:?}");
+    assert!((got[0].2 - 300.0).abs() < 1.0 && (got[0].3 - 400.0).abs() < 1.0);
+    assert!((got[1].1 - 0.25).abs() < 0.001, "{got:?}");
+    let notes: Vec<_> = opened.notes.iter().map(|n| &n.message).collect();
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
+fn a_blurred_shape_keeps_its_blur() {
+    let source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">
+            <g filter="url(#soft)"><circle cx="500" cy="500" r="100" fill="#f00"/></g>
+            <filter id="soft"><feFlood flood-opacity="0" result="bg"/>
+                <feBlend in="SourceGraphic" in2="bg" result="shape"/>
+                <feGaussianBlur stdDeviation="20"/></filter>
+        </svg>"##,
+    );
+    assert!(source.warnings.is_empty(), "{:?}", source.warnings);
+    let opened = convert_document(&source, "x", &mut TextEngine::bundled_only()).unwrap();
+    let doc = opened.document;
+    let layer = &doc.layers[0];
+    assert_eq!(layer.kind, LayerKind::Image);
+    // The picture has room for the blur around the circle, which is a filter.
+    let rect = layer.placements[&doc.formats[0].id].rect;
+    assert!(rect.x < 350.0 && rect.w > 300.0, "{rect:?}");
+    let props = layer.props(doc.formats[0].id);
+    assert_eq!(
+        props.edits.steps[0].op,
+        Step::from(Filter::GaussianBlur { radius: 20.0 }).op
+    );
+}
+
+#[test]
+fn two_sizes_on_one_line_become_two_layers() {
+    let source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">
+            <text x="100" y="500" font-family="Inter" font-size="40">R$<tspan font-size="90">99</tspan></text>
+        </svg>"##,
+    );
+    let opened = convert_document(&source, "x", &mut TextEngine::bundled_only()).unwrap();
+    let doc = opened.document;
+    let words: Vec<_> = doc
+        .layers
+        .iter()
+        .map(|l| l.props(doc.formats[0].id).text)
+        .collect();
+    assert_eq!(words, ["R$", "99"]);
+}
+
+#[test]
+fn each_artboard_gets_the_guides_that_cross_it() {
+    let guide = |vertical, position| design_import::Guide { vertical, position };
+    let mut one =
+        import(r##"<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080"/>"##);
+    one.guides = vec![guide(true, 1000.0), guide(false, 2000.0)];
+    let doc = convert_document(&one, "x", &mut TextEngine::bundled_only())
+        .unwrap()
+        .document;
+    // The one below the canvas is left out; the other keeps to the right edge
+    // in every format.
+    assert_eq!(doc.guides.len(), 1);
+    assert_eq!(doc.guides[0].format, None);
+    assert_eq!(doc.guides[0].position((1080.0, 1920.0)), 1000.0);
+}
+
+#[test]
+fn a_blend_mode_over_an_empty_canvas_keeps_showing() {
+    let source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+            <rect width="100" height="100" fill="#f00" style="mix-blend-mode:screen"/>
+        </svg>"##,
+    );
+    let doc = convert_document(&source, "x", &mut TextEngine::bundled_only())
+        .unwrap()
+        .document;
+    assert_eq!(doc.background[3], 0);
+}
+
+#[test]
+fn raised_characters_stay_raised() {
+    let source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">
+            <text x="100" y="500" font-family="Inter" font-size="100">99<tspan font-size="50" dy="-40">,90</tspan></text>
+        </svg>"##,
+    );
+    assert!(source.warnings.is_empty(), "{:?}", source.warnings);
+    let opened = convert_document(&source, "x", &mut TextEngine::bundled_only()).unwrap();
+    let doc = opened.document;
+    let tops: Vec<_> = doc
+        .layers
+        .iter()
+        .map(|l| {
+            let format = doc.formats[0].id;
+            (l.props(format).text, l.placements[&format].rect)
+        })
+        .collect();
+    let [(big, one), (small, two)] = &tops[..] else {
+        panic!("{tops:?}");
+    };
+    assert_eq!((big.as_str(), small.as_str()), ("99", ",90"));
+    // The cents start after the number. Left on the baseline, the half-size
+    // box would start below the number's.
+    assert!(two.x > one.x + 50.0, "{tops:?}");
+    assert!(two.y < one.y - 10.0, "{tops:?}");
 }

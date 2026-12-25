@@ -8,7 +8,7 @@ use tandem_core::{Document, TextEngine};
 
 use crate::ai::Ai;
 use crate::canvas::Canvas;
-use crate::editor::Editor;
+use crate::editor::{Editor, Tool};
 use crate::icons::Icons;
 use crate::panels::{self, PanelState};
 use crate::{sample, theme};
@@ -16,7 +16,9 @@ use crate::{sample, theme};
 mod actions;
 mod dialogs;
 mod distort;
+mod export_again;
 mod export_checks;
+mod export_cli;
 mod export_layers;
 mod export_presets;
 mod export_scene;
@@ -24,13 +26,17 @@ mod export_selection;
 mod export_sizes;
 mod export_window;
 mod export_zip;
+mod transform_each;
 
+pub(crate) use export_cli::export_with_preset;
 pub(crate) use export_window::{ExportOptions, export_for_ai};
+mod change_keys;
 mod files;
 mod fonts;
 mod grid;
 mod import;
 mod keyboard;
+pub(crate) mod library;
 mod recent;
 mod recovery;
 mod shortcuts;
@@ -73,12 +79,19 @@ pub struct TandemApp {
     quitting: bool,
     custom_format: Option<CustomFormat>,
     distort: Option<distort::DistortDialog>,
+    transform_each: Option<transform_each::TransformEachDialog>,
     templates: Option<templates::Picker>,
     chosen_template: Option<Document>,
     shortcuts_open: bool,
+    keymap: crate::keymap::Keymap,
+    keys_path: Option<PathBuf>,
+    change_keys: Option<change_keys::ChangeKeys>,
+    search: Option<panels::Search>,
     grid_open: bool,
     export_window: Option<export_window::ExportWindow>,
     export_options: export_window::ExportOptions,
+    /// What "Export again" repeats.
+    last_export: Option<export_again::LastExport>,
     /// Where the last export went, in an earlier run of Tandem.
     export_folder_before: Option<PathBuf>,
     export_presets: export_presets::Presets,
@@ -118,9 +131,14 @@ impl TandemApp {
             }
         }
         let autosave = recovery::Autosave::start(&mut editor);
-        let (export_options, export_folder_before) = export_presets::last_path()
-            .and_then(|path| export_presets::recall(&path))
-            .unwrap_or_default();
+        let recalled = export_presets::last_path().and_then(|path| export_presets::recall(&path));
+        let last_export = recalled
+            .as_ref()
+            .map(|(options, _)| export_again::LastExport::remembered(options.clone()));
+        let (export_options, export_folder_before) = recalled.unwrap_or_default();
+        let keys_path = crate::keymap::Keymap::default_path();
+        let keymap = crate::keymap::Keymap::load(keys_path.as_ref());
+        crate::keymap::publish(&cc.egui_ctx, &keymap);
         let mut app = TandemApp {
             editor,
             canvas: Canvas::default(),
@@ -131,12 +149,18 @@ impl TandemApp {
             quitting: false,
             custom_format: None,
             distort: None,
+            transform_each: None,
             templates: None,
             chosen_template: None,
             shortcuts_open: false,
+            keymap,
+            keys_path,
+            change_keys: None,
+            search: None,
             grid_open: false,
             export_window: None,
             export_options,
+            last_export,
             export_folder_before,
             export_presets: export_presets::Presets::load(export_presets::Presets::default_path()),
             recent: recent::Recent::load(recent::Recent::default_store()),
@@ -157,16 +181,47 @@ impl TandemApp {
     }
 }
 
+impl TandemApp {
+    fn command_search(&mut self, ctx: &egui::Context) {
+        let Some(search) = &mut self.search else {
+            return;
+        };
+        let presets: Vec<&str> = self.export_presets.offered().collect();
+        let outcome = panels::command_search(
+            ctx,
+            search,
+            &self.editor,
+            &self.canvas,
+            &presets,
+            self.recent.files(),
+        );
+        if matches!(outcome, panels::Outcome::Stay) {
+            return;
+        }
+        self.search = None;
+        match outcome {
+            panels::Outcome::Pick(panels::Found::Run(action)) => self.run(ctx, action),
+            // Its button places a picture straight away.
+            panels::Outcome::Pick(panels::Found::Tool(Tool::Image)) => {
+                self.run(ctx, panels::Action::PlaceImage)
+            }
+            panels::Outcome::Pick(panels::Found::Tool(tool)) => self.editor.tool = tool,
+            _ => {}
+        }
+    }
+}
+
 impl eframe::App for TandemApp {
     // Also runs while the window is hidden, so assistants are served then too.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let dragging = ctx.input(|i| i.pointer.any_down()) || self.canvas.is_dragging();
         // Edits also wait while a file is being opened, which would replace them.
-        let busy = dragging || self.importing.is_some() || self.distort.is_some();
+        let previewing = self.distort.is_some() || self.transform_each.is_some();
+        let busy = dragging || self.importing.is_some() || previewing;
         self.ai
             .update(&mut self.editor, &mut self.canvas.fit_requested, busy);
         // Nothing is saved while an effect is only being previewed.
-        let unfinished = dragging || self.distort.is_some();
+        let unfinished = dragging || previewing;
         self.autosave.update(ctx, &mut self.editor, unfinished);
     }
 
@@ -205,7 +260,7 @@ impl eframe::App for TandemApp {
             .exact_size(40.0)
             .frame(bar(theme::PANEL))
             .show(root, |ui| {
-                let presets: Vec<&str> = self.export_presets.names().collect();
+                let presets: Vec<&str> = self.export_presets.offered().collect();
                 let recent = self.recent.files();
                 panels::menu_bar(
                     ui,
@@ -220,7 +275,13 @@ impl eframe::App for TandemApp {
             .exact_size(40.0)
             .frame(bar(theme::PANEL))
             .show(root, |ui| {
-                panels::context_bar(ui, &mut self.editor, &mut self.icons, &mut actions);
+                panels::context_bar(
+                    ui,
+                    &mut self.editor,
+                    &mut self.icons,
+                    &mut self.panels,
+                    &mut actions,
+                );
             });
         egui::Panel::bottom("status")
             .exact_size(28.0)
@@ -280,15 +341,22 @@ impl eframe::App for TandemApp {
                 canvas.context_menu(|ui| {
                     panels::context_menu(ui, &self.editor, &mut actions);
                 });
+                let busy = self.canvas.is_dragging() || self.canvas.is_editing_text();
+                if self.editor.doc.layers.is_empty() && !busy {
+                    start_buttons(ui.ctx(), canvas.rect, &mut actions);
+                }
             });
 
         for action in actions {
             self.run(&ctx, action);
         }
+        self.command_search(&ctx);
         self.template_picker(&ctx);
+        self.change_keys_window(&ctx);
         self.dialogs(&ctx);
         self.grid_dialog(&ctx);
         self.distort_dialog(&ctx);
+        self.transform_each_dialog(&ctx);
         self.export_dialog(&ctx);
         // Recovering waits for an import, which would replace what came back.
         if self.importing.is_none() && self.import_notes.is_none() && self.missing_fonts.is_none() {
@@ -305,7 +373,8 @@ impl eframe::App for TandemApp {
             || self.canvas.is_dragging()
             || self.canvas.is_editing_text()
             // An effect being previewed is only kept on OK.
-            || self.distort.is_some();
+            || self.distort.is_some()
+            || self.transform_each.is_some();
         if !busy {
             self.editor.commit();
         }
@@ -319,4 +388,29 @@ impl eframe::App for TandemApp {
             self.title = title;
         }
     }
+}
+
+/// Ways to begin, offered under an empty design. They sit on their own
+/// layer so that a press on them never starts a drag on the canvas.
+fn start_buttons(ctx: &egui::Context, canvas: egui::Rect, actions: &mut Vec<panels::Action>) {
+    egui::Area::new(egui::Id::unique("start-buttons"))
+        .order(egui::Order::Background)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .fixed_pos(egui::pos2(canvas.center().x, canvas.bottom() - 54.0))
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                for (label, action) in [
+                    ("Start from a template…", panels::Action::NewFromTemplate),
+                    ("Open a file…", panels::Action::Open),
+                ] {
+                    let button = egui::Button::new(label)
+                        .fill(theme::PANEL)
+                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                        .min_size(egui::vec2(170.0, 26.0));
+                    if ui.add(button).clicked() {
+                        actions.push(action);
+                    }
+                }
+            });
+        });
 }

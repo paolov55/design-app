@@ -2,10 +2,10 @@
 
 use eframe::egui::{self};
 use tandem_core::render::render_format;
-use tandem_core::{Command, Scope};
+use tandem_core::{Command, Scope, Value};
 
 use crate::editor::Editor;
-use crate::panels::Action;
+use crate::panels::{Action, TextStyle};
 
 use super::*;
 
@@ -48,6 +48,7 @@ impl TandemApp {
             Action::NewAdjustmentLayer(filter) => self.editor.add_adjustment_layer(filter),
             Action::ExportAll => self.open_export(None),
             Action::ExportFormat(id) => self.open_export(Some(id)),
+            Action::ExportAgain => self.export_again(ctx),
             Action::ExportPreset(at) => self.export_preset(ctx, at),
             Action::ExportSelection(file) => self.export_selection(ctx, file),
             Action::Undo => self.editor.undo(),
@@ -69,13 +70,56 @@ impl TandemApp {
             // as pasted text or a picture.
             Action::PasteClipboard => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
             Action::PasteInPlace => self.editor.paste(true),
+            Action::PasteFront => self.editor.paste_beside(true),
+            Action::PasteBack => self.editor.paste_beside(false),
             Action::Duplicate => self.editor.duplicate(),
+            Action::LayerViaCut => {
+                if !self.editor.cut_selection_to_layer() {
+                    self.editor.say("Select part of a picture first (W).");
+                }
+            }
+            Action::LayerViaCopy => {
+                if !self.editor.copy_selection_to_layer() {
+                    self.editor.duplicate();
+                }
+            }
             Action::Delete => self.editor.delete_selected(),
+            Action::FillSelection => {
+                if !self.editor.fill_selection() {
+                    self.editor.say("Select part of a picture first (W).");
+                }
+            }
+            Action::Clear => {
+                if !self.editor.clear_selection() {
+                    self.editor.delete_selected();
+                }
+            }
             Action::SelectAll => self.editor.select_all(),
             Action::SelectSame(what) => self.editor.select_same(what),
+            // A part of a picture is let go of first, as with Esc.
             Action::Deselect => {
-                self.editor.selection.clear();
-                self.editor.entered = None;
+                let part = self.editor.area.as_ref();
+                if part.is_some_and(|a| self.editor.selection.contains(&a.layer)) {
+                    self.editor.deselect_area();
+                } else {
+                    self.editor.selection.clear();
+                    self.editor.entered = None;
+                }
+            }
+            Action::Effect(which) => panels::toggle_effect(&mut self.editor, which),
+            Action::Reselect => self.editor.reselect_area(),
+            Action::SelectInverse => self.editor.invert_area(),
+            Action::SelectStep { up } => self.editor.step_selection(up),
+            Action::TextStyle(style) => self.toggle_style(match style {
+                TextStyle::Bold => Value::Bold,
+                TextStyle::Italic => Value::Italic,
+                TextStyle::Underline => Value::Underline,
+                TextStyle::Strikethrough => Value::Strikethrough,
+            }),
+            Action::TextSize(step) => self.editor.step_font_size(step),
+            Action::TextAlign(align) => {
+                self.editor.set_selected(Value::Align(align));
+                self.editor.commit();
             }
             Action::Forward => self.editor.reorder(true, false),
             Action::Backward => self.editor.reorder(false, false),
@@ -86,9 +130,12 @@ impl TandemApp {
             Action::UnlockAll => self.editor.unlock_all(),
             Action::ShowAll => self.editor.show_all(),
             Action::Group => self.editor.group_selected(),
+            Action::SaveToLibrary => self.panels.library.save_selection(&mut self.editor),
+            Action::MakeSymbol => self.editor.make_symbol(),
             Action::Ungroup => self.editor.ungroup_selected(),
             Action::ConvertToPath => self.editor.convert_selected_to_path(),
             Action::Distort(op) => self.open_distort(op),
+            Action::TransformEach => self.open_transform_each(),
             Action::Combine(op) => self.editor.combine_selected(op),
             Action::Reshape(op) => self.editor.reshape_selected(op),
             Action::Blend => self.editor.blend_selected(),
@@ -123,6 +170,7 @@ impl TandemApp {
             }
             Action::ToggleSnapping => self.canvas.snapping = !self.canvas.snapping,
             Action::ToggleRulers => self.canvas.show_rulers = !self.canvas.show_rulers,
+            Action::ToggleOutlineView => self.canvas.outline_view = !self.canvas.outline_view,
             Action::ToggleGuides => self.canvas.show_guides = !self.canvas.show_guides,
             Action::LockGuides => self.canvas.lock_guides = !self.canvas.lock_guides,
             Action::ClearGuides => {
@@ -135,6 +183,8 @@ impl TandemApp {
             }
             Action::TogglePanels => self.show_panels = !self.show_panels,
             Action::Shortcuts => self.shortcuts_open = true,
+            Action::ChangeShortcuts => self.change_keys = Some(Default::default()),
+            Action::SearchCommands => self.search = Some(panels::Search::default()),
             Action::Assistant => self.ai.open = !self.ai.open,
             Action::CustomFormat => {
                 self.custom_format = Some(CustomFormat {

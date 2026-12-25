@@ -25,12 +25,81 @@ pub struct PsdText {
     pub leading: f32,
     /// Extra space between letters, in thousandths of the font size.
     pub tracking: f32,
+    pub underline: bool,
+    pub strikethrough: bool,
     /// sRGB.
     pub color: [u8; 3],
     pub align: PsdAlign,
     /// `[a, b, c, d, tx, ty]`: places the first line's anchor (its left, middle
     /// or right end, on the baseline) at `tx, ty` of the image.
     pub transform: [f32; 6],
+    /// Stretches with a font or color of their own, such as one word of a
+    /// headline, one after the other from the start of `content`. Empty when
+    /// all of it has `font` and `color`; what they leave at the end has them too.
+    pub spans: Vec<PsdSpan>,
+}
+
+/// Part of a text that looks its own way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PsdSpan {
+    /// How many characters of the content, line breaks included.
+    pub chars: usize,
+    /// PostScript name.
+    pub font: String,
+    /// sRGB.
+    pub color: [u8; 3],
+}
+
+/// A stretch of the text as the file says it.
+struct Run {
+    /// In UTF-16 units.
+    length: usize,
+    /// Place in the font set.
+    font: usize,
+    color: [u8; 3],
+}
+
+/// The fonts of `text`, and its runs over `lines`, which ends in one `\r` more
+/// than the content.
+fn runs<'a>(text: &'a PsdText, lines: &str) -> (Vec<&'a str>, Vec<Run>) {
+    let mut fonts = vec![text.font.as_str()];
+    let mut runs: Vec<Run> = Vec::new();
+    let mut units = lines.chars().map(char::len_utf16);
+    let rest = PsdSpan {
+        chars: usize::MAX,
+        font: text.font.clone(),
+        color: text.color,
+    };
+    for span in &text.spans {
+        let length: usize = units.by_ref().take(span.chars).sum();
+        if length == 0 {
+            continue;
+        }
+        let font = match fonts.iter().position(|f| *f == span.font) {
+            Some(at) => at,
+            None => {
+                fonts.push(&span.font);
+                fonts.len() - 1
+            }
+        };
+        runs.push(Run {
+            length,
+            font,
+            color: span.color,
+        });
+    }
+    let left: usize = units.take(rest.chars).sum();
+    // What is left is the closing return and, without spans, all the text.
+    match runs.last_mut() {
+        Some(last) if left <= 1 => last.length += left,
+        _ if left > 0 => runs.push(Run {
+            length: left,
+            font: 0,
+            color: rest.color,
+        }),
+        _ => {}
+    }
+    (fonts, runs)
 }
 
 fn u16_be(out: &mut Vec<u8>, v: u16) {
@@ -42,7 +111,7 @@ fn u32_be(out: &mut Vec<u8>, v: u32) {
 }
 
 /// A string of a descriptor: its length, UTF-16 and a closing zero.
-fn unicode(out: &mut Vec<u8>, text: &str) {
+pub(crate) fn unicode(out: &mut Vec<u8>, text: &str) {
     let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
     u32_be(out, units.len() as u32);
     for unit in units {
@@ -56,44 +125,79 @@ fn id(out: &mut Vec<u8>, key: &str) {
     out.extend_from_slice(key.as_bytes());
 }
 
-enum Item<'a> {
+pub(crate) enum Item<'a> {
     Text(&'a str),
     Enum(&'a str, &'a str),
     Long(i32),
     Double(f64),
+    Bool(bool),
+    Object(&'a str, Vec<(&'a str, Item<'a>)>),
+    List(Vec<Item<'a>>),
+    /// A number with its unit: `#Pxl`, `#Prc` or `#Ang`.
+    Unit(&'a [u8; 4], f64),
     Data(&'a [u8]),
 }
 
-fn descriptor(out: &mut Vec<u8>, class: &str, items: &[(&str, Item<'_>)]) {
+/// A descriptor with its version in front.
+pub(crate) fn descriptor(out: &mut Vec<u8>, class: &str, items: &[(&str, Item<'_>)]) {
     u32_be(out, 16); // descriptor version
+    object(out, class, items);
+}
+
+fn object(out: &mut Vec<u8>, class: &str, items: &[(&str, Item<'_>)]) {
     unicode(out, "");
     id(out, class);
     u32_be(out, items.len() as u32);
     for (key, item) in items {
         id(out, key);
-        match item {
-            Item::Text(text) => {
-                out.extend_from_slice(b"TEXT");
-                unicode(out, text);
+        value(out, item);
+    }
+}
+
+/// One value, with its type in front.
+fn value(out: &mut Vec<u8>, item: &Item<'_>) {
+    match item {
+        Item::Text(text) => {
+            out.extend_from_slice(b"TEXT");
+            unicode(out, text);
+        }
+        Item::Enum(kind, value) => {
+            out.extend_from_slice(b"enum");
+            id(out, kind);
+            id(out, value);
+        }
+        Item::Long(v) => {
+            out.extend_from_slice(b"long");
+            out.extend_from_slice(&v.to_be_bytes());
+        }
+        Item::Double(v) => {
+            out.extend_from_slice(b"doub");
+            out.extend_from_slice(&v.to_be_bytes());
+        }
+        Item::Bool(v) => {
+            out.extend_from_slice(b"bool");
+            out.push(u8::from(*v));
+        }
+        Item::Object(class, items) => {
+            out.extend_from_slice(b"Objc");
+            object(out, class, items);
+        }
+        Item::List(values) => {
+            out.extend_from_slice(b"VlLs");
+            u32_be(out, values.len() as u32);
+            for item in values {
+                value(out, item);
             }
-            Item::Enum(kind, value) => {
-                out.extend_from_slice(b"enum");
-                id(out, kind);
-                id(out, value);
-            }
-            Item::Long(v) => {
-                out.extend_from_slice(b"long");
-                out.extend_from_slice(&v.to_be_bytes());
-            }
-            Item::Double(v) => {
-                out.extend_from_slice(b"doub");
-                out.extend_from_slice(&v.to_be_bytes());
-            }
-            Item::Data(data) => {
-                out.extend_from_slice(b"tdta");
-                u32_be(out, data.len() as u32);
-                out.extend_from_slice(data);
-            }
+        }
+        Item::Unit(unit, v) => {
+            out.extend_from_slice(b"UntF");
+            out.extend_from_slice(*unit);
+            out.extend_from_slice(&v.to_be_bytes());
+        }
+        Item::Data(data) => {
+            out.extend_from_slice(b"tdta");
+            u32_be(out, data.len() as u32);
+            out.extend_from_slice(data);
         }
     }
 }
@@ -214,7 +318,7 @@ fn color(e: &mut Engine, key: &str, rgb: [u8; 3]) {
 }
 
 /// Fonts and default styles, which the engine wants to find twice.
-fn resources(e: &mut Engine, font: &str, justification: &str) {
+fn resources(e: &mut Engine, fonts: &[&str], justification: &str) {
     // Line breaking rules for Japanese text, which Photoshop expects.
     const HARD_NO_START: &str = "、。，．・：；？！ー―’”）〕］｝〉》」』】ヽヾゝゞ々ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ゛゜?!)]},.:;℃℉¢％‰";
     const SOFT_NO_START: &str = "、。，．・：；？！’”）〕］｝〉》」』】ヽヾゝゞ々";
@@ -298,8 +402,8 @@ fn resources(e: &mut Engine, font: &str, justification: &str) {
         });
     });
     e.array("FontSet", |e| {
-        // Photoshop's own placeholder comes first; runs use the second.
-        for name in ["AdobeInvisFont", font] {
+        // Photoshop's own placeholder comes first; runs use the ones after it.
+        for name in ["AdobeInvisFont"].into_iter().chain(fonts.iter().copied()) {
             e.dict("", |e| {
                 e.string("Name", name);
                 e.values(&[("Script", "0"), ("FontType", "0"), ("Synthetic", "0")]);
@@ -316,7 +420,8 @@ fn resources(e: &mut Engine, font: &str, justification: &str) {
 }
 
 /// `lines` is the text with `\r` after every line, as Photoshop keeps it.
-fn engine_data(text: &PsdText, color_in_file: [u8; 3], lines: &str) -> Vec<u8> {
+fn engine_data(text: &PsdText, lines: &str) -> Vec<u8> {
+    let (fonts, style_runs) = runs(text, lines);
     let justification = match text.align {
         PsdAlign::Left => "0",
         PsdAlign::Right => "1",
@@ -326,7 +431,6 @@ fn engine_data(text: &PsdText, color_in_file: [u8; 3], lines: &str) -> Vec<u8> {
         .split_inclusive('\r')
         .map(|line| line.encode_utf16().count().to_string())
         .collect();
-    let length = lines.encode_utf16().count().to_string();
 
     let mut e = Engine::default();
     e.line("");
@@ -361,25 +465,37 @@ fn engine_data(text: &PsdText, color_in_file: [u8; 3], lines: &str) -> Vec<u8> {
                     e.dict("StyleSheet", |e| e.dict("StyleSheetData", |_| {}));
                 });
                 e.array("RunArray", |e| {
-                    e.dict("", |e| {
-                        e.dict("StyleSheet", |e| {
-                            e.dict("StyleSheetData", |e| {
-                                e.values(&[
-                                    ("Font", "1"),
-                                    ("FontSize", &number(text.size)),
-                                    ("AutoLeading", "false"),
-                                    ("Leading", &number(text.leading)),
-                                    ("Tracking", &format!("{}", text.tracking.round() as i32)),
-                                    ("AutoKerning", "true"),
-                                    ("Kerning", "0"),
-                                ]);
-                                color(e, "FillColor", color_in_file);
+                    for run in &style_runs {
+                        e.dict("", |e| {
+                            e.dict("StyleSheet", |e| {
+                                e.dict("StyleSheetData", |e| {
+                                    e.values(&[
+                                        ("Font", &(run.font + 1).to_string()),
+                                        ("FontSize", &number(text.size)),
+                                        ("AutoLeading", "false"),
+                                        ("Leading", &number(text.leading)),
+                                        ("Tracking", &format!("{}", text.tracking.round() as i32)),
+                                        ("AutoKerning", "true"),
+                                        ("Kerning", "0"),
+                                    ]);
+                                    for (key, on) in [
+                                        ("Underline", text.underline),
+                                        ("Strikethrough", text.strikethrough),
+                                    ] {
+                                        if on {
+                                            e.values(&[(key, "true")]);
+                                        }
+                                    }
+                                    color(e, "FillColor", run.color);
+                                });
                             });
                         });
-                    });
+                    }
                 });
-                let runs = format!("[ {length} ]");
-                e.values(&[("RunLengthArray", &runs), ("IsJoinable", "2")]);
+                let lengths: Vec<String> =
+                    style_runs.iter().map(|r| r.length.to_string()).collect();
+                let lengths = format!("[ {} ]", lengths.join(" "));
+                e.values(&[("RunLengthArray", &lengths), ("IsJoinable", "2")]);
             });
             e.dict("GridInfo", |e| {
                 e.values(&[
@@ -422,17 +538,15 @@ fn engine_data(text: &PsdText, color_in_file: [u8; 3], lines: &str) -> Vec<u8> {
                 });
             });
         });
-        e.dict("ResourceDict", |e| resources(e, &text.font, justification));
-        e.dict("DocumentResources", |e| {
-            resources(e, &text.font, justification)
-        });
+        e.dict("ResourceDict", |e| resources(e, &fonts, justification));
+        e.dict("DocumentResources", |e| resources(e, &fonts, justification));
     });
     e.out
 }
 
-/// The body of the layer's `TySh` block. `color_in_file` is the text color in
-/// the file's color profile.
-pub(crate) fn type_tool(text: &PsdText, color_in_file: [u8; 3]) -> Vec<u8> {
+/// The body of the layer's `TySh` block. The colors of `text` are those of the
+/// file's color profile.
+pub(crate) fn type_tool(text: &PsdText) -> Vec<u8> {
     let mut lines = text.content.replace("\r\n", "\r").replace('\n', "\r");
     let typed = lines.clone();
     lines.push('\r');
@@ -443,7 +557,7 @@ pub(crate) fn type_tool(text: &PsdText, color_in_file: [u8; 3]) -> Vec<u8> {
         out.extend_from_slice(&f64::from(v).to_be_bytes());
     }
     u16_be(&mut out, 50); // text version
-    let engine = engine_data(text, color_in_file, &lines);
+    let engine = engine_data(text, &lines);
     descriptor(
         &mut out,
         "TxLr",

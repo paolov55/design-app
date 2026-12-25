@@ -3,7 +3,6 @@
 use eframe::egui::{self, Align, Layout, RichText, vec2};
 use tandem_core::presets::PRESETS;
 use tandem_core::raster_tools::Effect;
-use tandem_core::raster_tools::effects::{Glow, Shadow};
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::{
@@ -23,7 +22,12 @@ use super::*;
 
 use super::image;
 
+mod appearance;
 mod layer_styles;
+pub use layer_styles::{EFFECTS, has_effect, toggle_effect};
+mod library;
+pub use library::Shelf;
+mod saved;
 
 /// Marks a field whose value differs in this format.
 pub(super) fn dot(ui: &egui::Ui, response: &egui::Response, on: bool) {
@@ -46,7 +50,7 @@ fn field(
 ) -> bool {
     let response = ui.add_sized(
         vec2((ui.available_width()).min(120.0), 26.0),
-        egui::DragValue::new(value)
+        crate::sums::drag(value)
             .range(range)
             .speed(1.0)
             .max_decimals(1)
@@ -236,18 +240,18 @@ fn line_section(ui: &mut egui::Ui, line: &mut LineStyle, scale: f32, open: bool,
             }
         });
     });
-    choice(
-        ui,
-        "profile",
-        &mut line.profile,
-        &[
-            (LineProfile::Uniform, "Even width"),
-            (LineProfile::TaperStart, "Taper start"),
-            (LineProfile::TaperEnd, "Taper end"),
-            (LineProfile::TaperBoth, "Taper both ends"),
-            (LineProfile::Pinch, "Thin middle"),
-        ],
-    );
+    let mut profiles = vec![
+        (LineProfile::Uniform, "Even width"),
+        (LineProfile::TaperStart, "Taper start"),
+        (LineProfile::TaperEnd, "Taper end"),
+        (LineProfile::TaperBoth, "Taper both ends"),
+        (LineProfile::Pinch, "Thin middle"),
+    ];
+    // Made with the Width tool; listed only so that it has a name.
+    if matches!(line.profile, LineProfile::Custom(_)) {
+        profiles.push((line.profile, "Custom widths"));
+    }
+    choice(ui, "profile", &mut line.profile, &profiles);
     if open {
         let arrows = [
             (None, "No arrow"),
@@ -316,10 +320,20 @@ pub(super) fn shown_again(before: Rgba, mut picked: Rgba) -> Rgba {
     picked
 }
 
-/// Small squares of the colours in the design. Returns the one clicked.
-fn swatches(ui: &mut egui::Ui, colors: &[Rgba], hint: &str) -> Option<Rgba> {
-    let mut out = None;
-    ui.label(RichText::new("In this design").small().color(theme::DIM));
+/// Small squares of colours under a title. Returns the one clicked.
+fn swatches(ui: &mut egui::Ui, title: &str, colors: &[Rgba], hint: &str) -> Option<Rgba> {
+    pick_swatches(ui, title, colors, hint).0
+}
+
+/// The same squares, telling which was clicked and which right-clicked.
+fn pick_swatches(
+    ui: &mut egui::Ui,
+    title: &str,
+    colors: &[Rgba],
+    hint: &str,
+) -> (Option<Rgba>, Option<Rgba>) {
+    let (mut clicked, mut other) = (None, None);
+    ui.label(RichText::new(title).small().color(theme::DIM));
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
         for &[r, g, b, a] in colors {
@@ -337,15 +351,16 @@ fn swatches(ui: &mut egui::Ui, colors: &[Rgba], hint: &str) -> Option<Rgba> {
                 egui::Stroke::new(1.0, edge),
                 egui::StrokeKind::Inside,
             );
-            if response
-                .on_hover_text(format!("{}\n{hint}", hex([r, g, b, a])))
-                .clicked()
-            {
-                out = Some([r, g, b, a]);
+            let response = response.on_hover_text(format!("{}\n{hint}", hex([r, g, b, a])));
+            if response.clicked() {
+                clicked = Some([r, g, b, a]);
+            }
+            if response.secondary_clicked() {
+                other = Some([r, g, b, a]);
             }
         }
     });
-    out
+    (clicked, other)
 }
 
 /// Swatch and hex code for one color.
@@ -414,7 +429,10 @@ pub fn inspector(
         .show(ui, |ui| {
             if editor.selection.is_empty() {
                 format_inspector(ui, editor, canvas);
+                saved::section(ui, editor, state);
+                library::kit(ui, editor, &mut state.library);
                 recolour_section(ui, editor, state);
+                library::section(ui, editor, &mut state.library);
             } else {
                 state.recolour = None;
                 layer_inspector(ui, editor, icons, state, actions);
@@ -466,7 +484,10 @@ fn format_inspector(ui: &mut egui::Ui, editor: &mut Editor, canvas: &mut Canvas)
         editor.run(Command::SetBackground { color });
     }
     let used = editor.design_colors();
-    if let Some(color) = swatches(ui, &used, "Use as background") {
+    if let Some(color) = swatches(ui, "In this design", &used, "Use as background") {
+        editor.run(Command::SetBackground { color });
+    }
+    if let Some(color) = saved::picker(ui, editor, "Use as background") {
         editor.run(Command::SetBackground { color });
     }
     ui.add_space(12.0);
@@ -538,7 +559,9 @@ fn recolour_section(ui: &mut egui::Ui, editor: &mut Editor, state: &mut PanelSta
 fn prop_name(prop: Prop) -> &'static str {
     match prop {
         Prop::Visible => "Visibility",
+        Prop::TextStyle => "Text style",
         Prop::Text => "Text",
+        Prop::Runs => "Word styles",
         Prop::Asset => "Image",
         Prop::Fill => "Fill",
         Prop::Stroke | Prop::StrokeWidth => "Stroke",
@@ -549,8 +572,11 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::FontSize => "Font size",
         Prop::Bold => "Bold",
         Prop::Italic => "Italic",
+        Prop::Underline => "Underline",
+        Prop::Strikethrough => "Strikethrough",
         Prop::Align => "Alignment",
         Prop::Outline => "Shape",
+        Prop::Appearance => "Extra fills and lines",
         Prop::Edits => "Adjustments",
         Prop::Framing => "Crop",
         Prop::Focus => "Picture position",
@@ -581,7 +607,7 @@ fn layer_inspector(
     let Some(placement) = layer.placements.get(&format).cloned() else {
         return;
     };
-    let props = layer.props(format);
+    let props = editor.shown_style(layer.props(format));
     let over = |p: Prop| placement.overrides.has(p);
     let scale = placement.scale.max(0.001);
 
@@ -591,6 +617,7 @@ fn layer_inspector(
         layer.name.clone()
     };
     ui.label(RichText::new(title).font(theme::semibold(13.0)));
+    saved::symbol_row(ui, editor, id);
 
     if count == 1 && layer.is_custom(format) {
         let mut what: Vec<&str> = Vec::new();
@@ -684,7 +711,7 @@ fn layer_inspector(
     if editor.blend_ends().is_some() {
         ui.horizontal(|ui| {
             ui.add(
-                egui::DragValue::new(&mut editor.blend_steps)
+                crate::sums::drag(&mut editor.blend_steps)
                     .range(1..=tandem_core::cut::MAX_BLEND_STEPS)
                     .speed(0.2)
                     .prefix("Steps  "),
@@ -836,7 +863,9 @@ fn layer_inspector(
         }
     }
     let used = editor.design_colors();
-    if let Some(c) = swatches(ui, &used, "Click for the fill, Shift+click for the line") {
+    let hint = "Click for the fill, Shift+click for the line";
+    let clicked = swatches(ui, "In this design", &used, hint);
+    if let Some(c) = saved::picker(ui, editor, hint).or(clicked) {
         if ui.input(|i| i.modifiers.shift) || layer.kind == LayerKind::Image {
             editor.set_line_color(c);
         } else {
@@ -874,7 +903,7 @@ fn layer_inspector(
         heading(ui, "Path");
         ui.horizontal(|ui| {
             ui.add(
-                egui::DragValue::new(&mut editor.offset)
+                crate::sums::drag(&mut editor.offset)
                     .range(1.0..=500.0)
                     .prefix("Offset  "),
             );
@@ -898,7 +927,7 @@ fn layer_inspector(
         });
         ui.horizontal(|ui| {
             ui.add(
-                egui::DragValue::new(&mut editor.round)
+                crate::sums::drag(&mut editor.round)
                     .range(1.0..=500.0)
                     .prefix("Radius  "),
             );
@@ -908,6 +937,8 @@ fn layer_inspector(
             }
         });
     }
+
+    appearance::section(ui, editor, &props, scale, over(Prop::Appearance));
 
     effects_section(ui, editor, &props, over(Prop::Effects));
 
@@ -953,7 +984,7 @@ fn layer_inspector(
         ui.horizontal(|ui| {
             choice(ui, "warp", &mut shape, &WARPS);
             ui.add(
-                egui::DragValue::new(&mut percent)
+                crate::sums::drag(&mut percent)
                     .range(-100.0..=100.0)
                     .prefix("Bend  ")
                     .suffix("%"),
@@ -991,6 +1022,7 @@ fn layer_inspector(
     }
 
     if layer.kind == LayerKind::Text {
+        saved::style_row(ui, editor, id, &props);
         text_section(
             ui,
             editor,
@@ -1019,7 +1051,7 @@ fn layer_inspector(
         }
         ui.horizontal(|ui| {
             ui.add(
-                egui::DragValue::new(&mut editor.trace_colors)
+                crate::sums::drag(&mut editor.trace_colors)
                     .range(2..=tandem_core::trace::MAX_COLORS)
                     .speed(0.1)
                     .prefix("Colours  "),
@@ -1043,7 +1075,7 @@ fn repeat_section(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Acti
     ui.separator();
     heading(ui, "Repeat");
     let number = |value, prefix| {
-        egui::DragValue::new(value)
+        crate::sums::drag(value)
             .range(1..=20)
             .speed(0.1)
             .prefix(prefix)
@@ -1055,7 +1087,7 @@ fn repeat_section(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Acti
     });
     ui.horizontal(|ui| {
         ui.add(
-            egui::DragValue::new(gap)
+            crate::sums::drag(gap)
                 .range(-200.0..=1000.0)
                 .prefix("Gap  "),
         );
@@ -1070,13 +1102,13 @@ fn repeat_section(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Acti
     let (count, radius) = &mut editor.repeat_radial;
     ui.horizontal(|ui| {
         ui.add(
-            egui::DragValue::new(count)
+            crate::sums::drag(count)
                 .range(2..=72)
                 .speed(0.1)
                 .prefix("Copies  "),
         );
         ui.add(
-            egui::DragValue::new(radius)
+            crate::sums::drag(radius)
                 .range(1.0..=4000.0)
                 .prefix("Radius  "),
         );
@@ -1112,32 +1144,15 @@ fn text_section(
         editor.set_selected(Value::Text(text));
     }
 
-    let combo = egui::ComboBox::from_id_salt("font")
-        .selected_text(&props.font_family)
-        .width(ui.available_width() - 8.0)
-        .height(360.0)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .show_ui(ui, |ui| {
-            ui.add(egui::TextEdit::singleline(&mut state.font_filter).hint_text("Search fonts"));
-            let wanted = state.font_filter.to_lowercase();
-            let matches: Vec<String> = editor
-                .text
-                .families()
-                .iter()
-                .filter(|f| f.to_lowercase().contains(&wanted))
-                .cloned()
-                .collect();
-            for family in matches {
-                if ui
-                    .selectable_label(family == props.font_family, &family)
-                    .clicked()
-                {
-                    editor.set_selected(Value::FontFamily(family));
-                    ui.close();
-                }
-            }
-        });
-    dot(ui, &combo.response, over(Prop::FontFamily));
+    let width = ui.available_width() - 8.0;
+    let (combo, family) =
+        state
+            .fonts
+            .picker(ui, "font", width, &props.font_family, &mut editor.text);
+    dot(ui, &combo, over(Prop::FontFamily));
+    if let Some(family) = family {
+        editor.set_selected(Value::FontFamily(family));
+    }
 
     let mut size = props.font_size * scale;
     let mut leading = props.line_height;
@@ -1146,7 +1161,7 @@ fn text_section(
         set_size = field(a, "Size", &mut size, 1.0..=2000.0, over(Prop::FontSize), "");
         let response = b.add_sized(
             vec2(b.available_width().min(120.0), 26.0),
-            egui::DragValue::new(&mut leading)
+            crate::sums::drag(&mut leading)
                 .range(0.5..=4.0)
                 .speed(0.01)
                 .max_decimals(2)
@@ -1182,7 +1197,30 @@ fn text_section(
         if italic.clicked() {
             editor.set_selected(Value::Italic(!props.italic));
         }
-        ui.separator();
+        let under = icons.button(
+            ui,
+            Icon::Underline,
+            28.0,
+            props.underline,
+            "Underline (Ctrl+Shift+U)",
+        );
+        dot(ui, &under, over(Prop::Underline));
+        if under.clicked() {
+            editor.set_selected(Value::Underline(!props.underline));
+        }
+        let struck = icons.button(
+            ui,
+            Icon::Strikethrough,
+            28.0,
+            props.strikethrough,
+            "Strikethrough (Ctrl+Shift+/)",
+        );
+        dot(ui, &struck, over(Prop::Strikethrough));
+        if struck.clicked() {
+            editor.set_selected(Value::Strikethrough(!props.strikethrough));
+        }
+    });
+    ui.horizontal(|ui| {
         for (align, icon, tip) in [
             (TextAlign::Left, Icon::TextAlignLeft, "Align text left"),
             (TextAlign::Center, Icon::TextAlignCenter, "Centre text"),
@@ -1215,12 +1253,7 @@ fn effects_section(ui: &mut egui::Ui, editor: &mut Editor, props: &Props, overri
             Some(i) => {
                 effects.remove(i);
             }
-            None => effects.push(Effect::DropShadow(Shadow {
-                opacity: 0.35,
-                distance: 12.0,
-                size: 24.0,
-                ..Shadow::default()
-            })),
+            None => effects.push(layer_styles::new_effect(0)),
         }
     } else if let Some(Effect::DropShadow(s)) = shadow.and_then(|i| effects.get_mut(i)) {
         effect_color(ui, "shadow", &mut s.color);
@@ -1246,10 +1279,7 @@ fn effects_section(ui: &mut egui::Ui, editor: &mut Editor, props: &Props, overri
             Some(i) => {
                 effects.remove(i);
             }
-            None => effects.push(Effect::OuterGlow(Glow {
-                size: 30.0,
-                ..Glow::default()
-            })),
+            None => effects.push(layer_styles::new_effect(1)),
         }
     } else if let Some(Effect::OuterGlow(g)) = glow.and_then(|i| effects.get_mut(i)) {
         effect_color(ui, "glow", &mut g.color);

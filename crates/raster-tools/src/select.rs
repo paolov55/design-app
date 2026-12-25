@@ -168,6 +168,267 @@ pub fn magic_wand(image: &Image, x: u32, y: u32, tolerance: u8, contiguous: bool
     m
 }
 
+/// Quick Selection: the colours under `seeds`, followed as far as they stay joined to
+/// them. A colour is taken when it is within `tolerance` (0..255, per channel) of one of
+/// the colours that make up most of the seeds, so a few stray pixels of another colour
+/// under the brush do not let it in. A colour that fills much of the picture's rim and
+/// little of the seeds is taken for the backdrop's and left out.
+pub fn quick(image: &Image, seeds: &Mask, tolerance: u8) -> Mask {
+    // Colours are sorted into cubes four levels wide.
+    const SIDE: usize = 64;
+    let bin = |p: &[u8]| {
+        (p[0] as usize / 4) * SIDE * SIDE + (p[1] as usize / 4) * SIDE + p[2] as usize / 4
+    };
+    let (w, h) = (image.width as usize, image.height as usize);
+    let mut m = Mask::new(image.width, image.height);
+    let mut counts = vec![[0u64; 4]; SIDE * SIDE * SIDE];
+    let mut stack = Vec::new();
+    for (i, (p, &seed)) in image.data.chunks_exact(4).zip(&seeds.data).enumerate() {
+        if seed >= 128 && p[3] > 0 {
+            let [n, sum @ ..] = &mut counts[bin(p)];
+            *n += 1;
+            for (sum, &v) in sum.iter_mut().zip(p) {
+                *sum += u64::from(v);
+            }
+            stack.push(i);
+        }
+    }
+    let backdrop = backdrop(image, seeds);
+    // The commonest colours, up to nearly all of what was painted.
+    let mut colours: Vec<[u64; 4]> = counts.into_iter().filter(|c| c[0] > 0).collect();
+    colours.sort_unstable_by(|a, b| b.cmp(a));
+    let mut left = stack.len() as u64 * 19 / 20;
+    let mut taken = vec![false; SIDE * SIDE * SIDE];
+    for [n, sum @ ..] in colours {
+        // Every cube within reach of this colour.
+        let [r, g, b] = sum.map(|s| {
+            let mean = (s / n) as u8;
+            let [low, high] = [
+                mean.saturating_sub(tolerance),
+                mean.saturating_add(tolerance),
+            ];
+            usize::from(low / 4)..=usize::from(high / 4)
+        });
+        for r in r {
+            for g in g.clone() {
+                for b in b.clone() {
+                    taken[r * SIDE * SIDE + g * SIDE + b] = true;
+                }
+            }
+        }
+        left = left.saturating_sub(n);
+        if left == 0 {
+            break;
+        }
+    }
+    let matches = |i: usize| {
+        let p = &image.data[i * 4..i * 4 + 4];
+        p[3] > 0 && taken[bin(p)] && !backdrop[coarse(p)]
+    };
+    stack.retain(|&i| matches(i));
+    for &i in &stack {
+        m.data[i] = 255;
+    }
+    while let Some(i) = stack.pop() {
+        let (px, py) = (i % w, i / w);
+        let mut visit = |j: usize| {
+            if m.data[j] == 0 && matches(j) {
+                m.data[j] = 255;
+                stack.push(j);
+            }
+        };
+        if px > 0 {
+            visit(i - 1);
+        }
+        if px + 1 < w {
+            visit(i + 1);
+        }
+        if py > 0 {
+            visit(i - w);
+        }
+        if py + 1 < h {
+            visit(i + w);
+        }
+    }
+    m
+}
+
+/// One of 4096 broad colours.
+fn coarse(p: &[u8]) -> usize {
+    (p[0] as usize / 16) * 256 + (p[1] as usize / 16) * 16 + p[2] as usize / 16
+}
+
+/// The broad colours that belong to what lies behind a subject: common round the edge of
+/// the picture, much more so than under `seeds`.
+fn backdrop(image: &Image, seeds: &Mask) -> Vec<bool> {
+    let (w, h) = (image.width as usize, image.height as usize);
+    let rim = (w.min(h) / 100).max(1);
+    let (mut around, mut painted) = (vec![0u32; 4096], vec![0u32; 4096]);
+    let (mut round, mut under) = (0u32, 0u32);
+    for (i, (p, &seed)) in image.data.chunks_exact(4).zip(&seeds.data).enumerate() {
+        let (x, y) = (i % w, i / w);
+        if x < rim || y < rim || x + rim >= w || y + rim >= h {
+            around[coarse(p)] += 1;
+            round += 1;
+        }
+        if seed >= 128 && p[3] > 0 {
+            painted[coarse(p)] += 1;
+            under += 1;
+        }
+    }
+    around
+        .into_iter()
+        .zip(painted)
+        .map(|(a, p)| {
+            let a = a as f32 / round.max(1) as f32;
+            let p = p as f32 / under.max(1) as f32;
+            // A colour that is much of what was painted was meant.
+            a > 0.05 && p < 0.1 && a > 3.0 * p
+        })
+        .collect()
+}
+
+/// Fills gaps up to twice `gap` pixels wide in a hard-edged selection, then widens it
+/// by `spread` pixels. Square corners, and quick enough for a whole photo.
+pub fn close(mask: &mut Mask, gap: usize, spread: usize) {
+    let (w, h) = (mask.width as usize, mask.height as usize);
+    if w == 0 || h == 0 {
+        return;
+    }
+    // Worked on with the rim repeated outwards, so the picture's edge does not
+    // count as one side of a gap.
+    let pad = 2 * gap + spread + 1;
+    let (wide, high) = (w + 2 * pad, h + 2 * pad);
+    let mut grown = vec![0; wide * high];
+    for (y, row) in grown.chunks_exact_mut(wide).enumerate() {
+        let from = &mask.data[y.saturating_sub(pad).min(h - 1) * w..][..w];
+        row[..pad].fill(from[0]);
+        row[pad..pad + w].copy_from_slice(from);
+        row[pad + w..].fill(from[w - 1]);
+    }
+    reach(&mut grown, wide, high, 255, gap + spread);
+    reach(&mut grown, wide, high, 0, gap);
+    for (row, from) in mask
+        .data
+        .chunks_exact_mut(w)
+        .zip(grown.chunks_exact(wide).skip(pad))
+    {
+        row.copy_from_slice(&from[pad..pad + w]);
+    }
+}
+
+/// Gives `value` to every pixel within `radius` across and down of one that has it.
+fn reach(data: &mut [u8], w: usize, h: usize, value: u8, radius: usize) {
+    let before = data.to_vec();
+    for (row, from) in data.chunks_exact_mut(w).zip(before.chunks_exact(w)) {
+        let mut since = usize::MAX;
+        for x in 0..w {
+            since = if from[x] == value {
+                0
+            } else {
+                since.saturating_add(1)
+            };
+            if since <= radius {
+                row[x] = value;
+            }
+        }
+        since = usize::MAX;
+        for x in (0..w).rev() {
+            since = if from[x] == value {
+                0
+            } else {
+                since.saturating_add(1)
+            };
+            if since <= radius {
+                row[x] = value;
+            }
+        }
+    }
+    let across = data.to_vec();
+    let mut since = vec![usize::MAX; w];
+    let mut pass = |y: usize| {
+        let from = &across[y * w..][..w];
+        for ((out, &v), since) in data[y * w..][..w].iter_mut().zip(from).zip(&mut since) {
+            *since = if v == value {
+                0
+            } else {
+                since.saturating_add(1)
+            };
+            if *since <= radius {
+                *out = value;
+            }
+        }
+    };
+    (0..h).for_each(&mut pass);
+    since.fill(usize::MAX);
+    let mut pass = |y: usize| {
+        let from = &across[y * w..][..w];
+        for ((out, &v), since) in data[y * w..][..w].iter_mut().zip(from).zip(&mut since) {
+            *since = if v == value {
+                0
+            } else {
+                since.saturating_add(1)
+            };
+            if *since <= radius {
+                *out = value;
+            }
+        }
+    };
+    (0..h).rev().for_each(&mut pass);
+}
+
+/// Everything but a plain background: what is not joined to the edge of the picture by
+/// colours within `tolerance` of the edge's own. The edge's colour is the middle one of
+/// all the pixels round it, so a subject that runs off one side is kept.
+pub fn not_background(image: &Image, tolerance: u8) -> Mask {
+    let (w, h) = (image.width as usize, image.height as usize);
+    let mut m = Mask::filled(image.width, image.height, 255);
+    if w == 0 || h == 0 {
+        return m;
+    }
+    let pixel = |i: usize| {
+        let p = &image.data[i * 4..i * 4 + 4];
+        [p[0], p[1], p[2], p[3]]
+    };
+    let border: Vec<usize> = (0..w)
+        .chain((0..w).map(|x| (h - 1) * w + x))
+        .chain((1..h.saturating_sub(1)).flat_map(|y| [y * w, y * w + w - 1]))
+        .collect();
+    let target = std::array::from_fn(|channel| {
+        let mut values: Vec<u8> = border.iter().map(|&i| pixel(i)[channel]).collect();
+        let middle = values.len() / 2;
+        *values.select_nth_unstable(middle).1
+    });
+    // Holes that are already see-through count as background too.
+    let matches = |i: usize| pixel(i)[3] == 0 || distance_to(pixel(i), target) <= tolerance;
+    let mut stack = Vec::new();
+    let visit = |m: &mut Mask, stack: &mut Vec<usize>, j: usize| {
+        if m.data[j] != 0 && matches(j) {
+            m.data[j] = 0;
+            stack.push(j);
+        }
+    };
+    for &i in &border {
+        visit(&mut m, &mut stack, i);
+    }
+    while let Some(i) = stack.pop() {
+        let (x, y) = (i % w, i / w);
+        if x > 0 {
+            visit(&mut m, &mut stack, i - 1);
+        }
+        if x + 1 < w {
+            visit(&mut m, &mut stack, i + 1);
+        }
+        if y > 0 {
+            visit(&mut m, &mut stack, i - w);
+        }
+        if y + 1 < h {
+            visit(&mut m, &mut stack, i + w);
+        }
+    }
+    m
+}
+
 /// Select > Color Range: soft selection of everything near `target`. `fuzziness` 1..200.
 pub fn color_range(image: &Image, target: [u8; 3], fuzziness: f32) -> Mask {
     let t = color::from_u8(target);
@@ -176,7 +437,12 @@ pub fn color_range(image: &Image, target: [u8; 3], fuzziness: f32) -> Mask {
     m.for_each(|x, y, v| {
         let p = image.pixel(x, y);
         let c = color::from_u8([p[0], p[1], p[2]]);
-        let d = (0..3).map(|i| (c[i] - t[i]).powi(2)).sum::<f32>().sqrt();
+        // A change of hue counts for more than one of light, so a colour is followed
+        // through its shadows and highlights without taking in other colours.
+        let apart = [c[0] - t[0], c[1] - t[1], c[2] - t[2]];
+        let light = 0.2126 * apart[0] + 0.7152 * apart[1] + 0.0722 * apart[2];
+        let hue: f32 = apart.iter().map(|a| (a - light).powi(2)).sum();
+        let d = (3.0 * (light * light + hue)).sqrt();
         *v = to_u8((1.0 - d / range).clamp(0.0, 1.0) * 2.0 * p[3] as f32);
     });
     m

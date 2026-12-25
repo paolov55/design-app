@@ -177,6 +177,8 @@ fn read(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument> {
                 transform: Transform::IDENTITY,
                 bounds: Some(rect),
                 mask: None,
+                soft_mask: None,
+                blur: 0.0,
                 clip: None,
                 preview: None,
                 style: None,
@@ -199,6 +201,7 @@ fn read(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument> {
         dpi: Some(72.0),
         layers,
         composite: None,
+        guides: Vec::new(),
         warnings: report.finish(),
     })
 }

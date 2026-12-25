@@ -1,6 +1,7 @@
 //! Receives a page's drawing operations and builds layers from them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use hayro_interpret::font::GlyphRun;
 use hayro_interpret::hayro_syntax::object::Dict;
@@ -8,8 +9,8 @@ use hayro_interpret::kurbo::{
     Affine, BezPath, Cap, Join, Point as KPoint, Rect as KRect, Shape as _,
 };
 use hayro_interpret::{
-    ClipPath, Device, DrawMode, DrawProps, FillRule as PdfFillRule, Image, ImageData,
-    ImageDrawProps, Paint as PdfPaint, SoftMask, StrokeProps,
+    CacheKey as _, ClipPath, Device, DrawMode, DrawProps, FillRule as PdfFillRule, Image,
+    ImageData, ImageDrawProps, MaskType, Paint as PdfPaint, SoftMask, StrokeProps,
 };
 
 use super::layers;
@@ -19,7 +20,7 @@ use crate::ImportOptions;
 use crate::report::Report;
 use crate::types::{
     BlendMode, Clip, ClipShape, Color, FillRule, Geometry, Group, Layer, LayerKind, LineCap,
-    LineJoin, Paint, Raster, Rect, Shape, Stroke, StrokeAlign, Transform,
+    LineJoin, Paint, Raster, Rect, Shape, SoftMask as DrawnMask, Stroke, StrokeAlign, Transform,
 };
 
 /// State that runs across pages.
@@ -58,6 +59,7 @@ enum Container {
     Named { name: String, hidden: bool },
     Clip(ClipShape),
     Group { opacity: f32, blend: BlendMode },
+    Mask(Box<DrawnMask>),
 }
 
 impl Container {
@@ -82,7 +84,10 @@ pub(super) struct Builder<'b, 'o> {
     /// closes what its start opened.
     marks: Vec<Option<usize>>,
     clips: Vec<Option<usize>>,
-    groups: Vec<Option<usize>>,
+    /// Per group, its own container and the one of its mask.
+    groups: Vec<(Option<usize>, Option<usize>)>,
+    /// The container made for each soft mask, `None` if it cannot be kept.
+    masks: HashMap<u128, Option<usize>>,
     leaves: Vec<(Vec<usize>, Layer)>,
     /// Glyphs waiting to be joined into lines.
     glyphs: Vec<text::Placed>,
@@ -110,6 +115,7 @@ impl<'b, 'o> Builder<'b, 'o> {
             marks: Vec::new(),
             clips: Vec::new(),
             groups: Vec::new(),
+            masks: HashMap::new(),
             leaves: Vec::new(),
             glyphs: Vec::new(),
         }
@@ -161,6 +167,8 @@ impl<'b, 'o> Builder<'b, 'o> {
             transform: place,
             bounds: Some(bounds),
             mask: None,
+            soft_mask: None,
+            blur: 0.0,
             clip: None,
             preview: None,
             style: None,
@@ -172,14 +180,61 @@ impl<'b, 'o> Builder<'b, 'o> {
         self.leaves.push((path, layer));
     }
 
-    fn soft_mask(&mut self, mask: &Option<SoftMask<'_>>) {
-        if mask.is_some() {
+    /// Opens the container of a soft mask around what is drawn next, to be
+    /// closed with `close`. The same mask in a row makes one masked group.
+    fn open_mask(&mut self, mask: &Option<SoftMask<'_>>) -> Option<usize> {
+        let mask = mask.as_ref()?;
+        let key = mask.cache_key();
+        let id = match self.masks.get(&key) {
+            Some(&id) => id,
+            None => {
+                let id = self.read_mask(mask).map(|drawn| {
+                    self.containers.push(Container::Mask(Box::new(drawn)));
+                    self.containers.len() - 1
+                });
+                self.masks.insert(key, id);
+                id
+            }
+        };
+        if id.is_none() {
             self.report.dropped(
                 "pdf.soft-mask",
                 None,
                 "An opacity mask or soft fade was not applied.",
             );
         }
+        // A group's mask is not applied again to what is inside it.
+        let id = id.filter(|id| !self.active.contains(id))?;
+        self.active.push(id);
+        Some(id)
+    }
+
+    /// The layers that draw a mask, if they say all of it.
+    fn read_mask(&mut self, mask: &SoftMask<'_>) -> Option<DrawnMask> {
+        let alpha = mask.mask_type() == MaskType::Alpha;
+        // Behind a brightness mask lies black, unless the file says otherwise.
+        let backdrop = mask.background_color().to_rgba().to_rgba8();
+        if mask.transfer_function().is_some() || (!alpha && backdrop[..3] != [0; 3]) {
+            return None;
+        }
+        let mut report = Report::default();
+        let mut inside = Builder::new(&mut *self.shared, &mut report, self.page);
+        mask.interpret(&mut inside);
+        let layers = inside.finish();
+        if report.losses() > 0 {
+            return None;
+        }
+        // Outside what the mask draws, it hides.
+        let region = layers
+            .iter()
+            .filter_map(|l| l.bounds)
+            .reduce(Rect::union)
+            .unwrap_or_default();
+        Some(DrawnMask {
+            layers,
+            alpha,
+            region,
+        })
     }
 
     fn flush_text(&mut self) {
@@ -262,6 +317,21 @@ impl<'b, 'o> Builder<'b, 'o> {
                     out.push(layer);
                 }
             }
+            Container::Mask(mask) => {
+                let mask = mask.clone();
+                if let [only] = &mut children[..]
+                    && only.mask.is_none()
+                    && only.soft_mask.is_none()
+                {
+                    only.soft_mask = Some(mask);
+                    out.extend(children);
+                } else if let Some(mut layer) =
+                    self.layer("Group", group(children, false), Transform::IDENTITY, bounds)
+                {
+                    layer.soft_mask = Some(mask);
+                    out.push(layer);
+                }
+            }
             Container::Clip(shape) => {
                 let shape = shape.clone();
                 clip(self, shape, children, out);
@@ -276,7 +346,6 @@ impl<'b, 'o> Builder<'b, 'o> {
         fill: Option<PdfFillRule>,
         stroke: Option<&StrokeProps>,
     ) {
-        self.soft_mask(&props.soft_mask);
         // Put coordinates straight into document space when that loses nothing.
         let [a, b, c, d, ..] = props.transform.as_coeffs();
         let even = b == 0.0 && c == 0.0 && (a.abs() - d.abs()).abs() <= 1e-6 * a.abs();
@@ -370,6 +439,18 @@ impl<'b, 'o> Builder<'b, 'o> {
             layer.blend_mode = mode;
             self.push(path, layer);
         }
+    }
+
+    fn masked_shape(
+        &mut self,
+        path: &BezPath,
+        props: &DrawProps<'_>,
+        fill: Option<PdfFillRule>,
+        stroke: Option<&StrokeProps>,
+    ) {
+        let mask = self.open_mask(&props.soft_mask);
+        self.shape(path, props, fill, stroke);
+        self.close(mask);
     }
 
     fn image(&mut self, raster: Raster, place: Affine, mode: BlendMode) {
@@ -524,10 +605,10 @@ impl<'a> Device<'a> for Builder<'_, '_> {
     fn draw_path(&mut self, path: &BezPath, props: DrawProps<'a>, mode: &DrawMode) {
         self.flush_text();
         match mode {
-            DrawMode::Fill(fill) => self.shape(path, &props, Some(*fill), None),
-            DrawMode::Stroke(stroke) => self.shape(path, &props, None, Some(stroke)),
+            DrawMode::Fill(fill) => self.masked_shape(path, &props, Some(*fill), None),
+            DrawMode::Stroke(stroke) => self.masked_shape(path, &props, None, Some(stroke)),
             DrawMode::FillAndStroke(fill, stroke) => {
-                self.shape(path, &props, Some(*fill), Some(stroke))
+                self.masked_shape(path, &props, Some(*fill), Some(stroke))
             }
             DrawMode::Invisible => {}
         }
@@ -569,7 +650,7 @@ impl<'a> Device<'a> for Builder<'_, '_> {
         _knockout: bool,
     ) {
         self.flush_text();
-        self.soft_mask(&mask);
+        let mask = self.open_mask(&mask);
         let mode = blend(mode);
         let id = if opacity >= 1.0 && mode == BlendMode::Normal {
             None
@@ -579,13 +660,14 @@ impl<'a> Device<'a> for Builder<'_, '_> {
                 blend: mode,
             })
         };
-        self.groups.push(id);
+        self.groups.push((id, mask));
     }
 
     fn pop_transparency_group(&mut self) {
         self.flush_text();
-        let id = self.groups.pop().flatten();
+        let (id, mask) = self.groups.pop().unwrap_or_default();
         self.close(id);
+        self.close(mask);
     }
 
     fn begin_marked_content(&mut self, tag: &[u8], properties: Option<&Dict<'_>>) {
@@ -623,17 +705,18 @@ impl<'a> Device<'a> for Builder<'_, '_> {
             DrawMode::Stroke(s) => (false, Some(s)),
             DrawMode::FillAndStroke(_, s) => (true, Some(s)),
         };
-        self.soft_mask(&props.soft_mask);
+        let mask = self.open_mask(&props.soft_mask);
         let converted = paint::convert(&props.paint, Affine::IDENTITY);
-        let color = match converted.paint {
-            Paint::Solid(color) => color,
-            Paint::LinearGradient { stops, .. } | Paint::RadialGradient { stops, .. } => {
-                self.report.approximated(
-                    "pdf.gradient-text",
-                    None,
-                    "Gradient filled text uses one color.",
-                );
-                stops.first().map_or(Color::BLACK, |s| s.color)
+        let (color, gradient) = match converted.paint {
+            Paint::Solid(color) => (color, None),
+            paint => {
+                let first = match &paint {
+                    Paint::LinearGradient { stops, .. } | Paint::RadialGradient { stops, .. } => {
+                        stops.first().map(|s| s.color)
+                    }
+                    Paint::Solid(c) => Some(*c),
+                };
+                (first.unwrap_or(Color::BLACK), Some(Rc::new(paint)))
             }
         };
         // Glyphs without a known character can only be kept as outlines.
@@ -689,6 +772,7 @@ impl<'a> Device<'a> for Builder<'_, '_> {
                 letters,
                 face,
                 fill: fill.then_some(color),
+                gradient: gradient.clone().filter(|_| fill),
                 stroke: line.map(|w| (color, w)),
                 blend: blend(props.blend_mode),
                 path: self.active.clone(),
@@ -707,11 +791,11 @@ impl<'a> Device<'a> for Builder<'_, '_> {
             self.flush_text();
             self.shape(&outlines, &props, Some(PdfFillRule::NonZero), None);
         }
+        self.close(mask);
     }
 
     fn draw_image(&mut self, image: Image<'a, '_>, props: ImageDrawProps<'a>) {
         self.flush_text();
-        self.soft_mask(&props.soft_mask);
         let mode = blend(props.blend_mode);
         let mut decoded = None;
         match &image {
@@ -793,7 +877,9 @@ impl<'a> Device<'a> for Builder<'_, '_> {
             Some((raster, (sx, sy))) => {
                 let place =
                     props.transform * Affine::scale_non_uniform(f64::from(sx), f64::from(sy));
+                let mask = self.open_mask(&props.soft_mask);
                 self.image(raster, place, mode);
+                self.close(mask);
             }
             None => self
                 .report

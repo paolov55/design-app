@@ -1,11 +1,103 @@
 //! Turns imported text into the app's text box.
 
 use design_import as di;
-use tandem_core::props::TextAlign;
-use tandem_core::{Props, TextEngine};
+use tandem_core::outline;
+use tandem_core::props::{OnPath, TextAlign, WarpStyle};
+use tandem_core::vector_tools::effects::Warp;
+use tandem_core::vector_tools::kurbo::Affine;
+use tandem_core::vector_tools::text_path::distance_at;
+use tandem_core::vector_tools::{Path, Point};
+use tandem_core::{Props, Rect, StyleRun, TextEngine};
+
+use crate::shapes::{affine, outline_of};
 
 /// The text box that shows one piece of imported text, in the layer's local
 /// coordinates.
+/// The text's gradient, with coordinates that run over `block`'s box from
+/// (0, 0) at one corner to `size` at the other.
+pub(crate) fn gradient_over(
+    gradient: &di::TextGradient,
+    block: &Block,
+    height: f32,
+    size: (f64, f64),
+) -> di::Paint {
+    let (w, h) = (f64::from(block.width), f64::from(height));
+    let (sx, sy) = (size.0 / w.max(1e-6), size.1 / h.max(1e-6));
+    let to_box = if gradient.boxed {
+        di::Transform {
+            a: size.0,
+            d: size.1,
+            ..di::Transform::IDENTITY
+        }
+    } else {
+        di::Transform {
+            a: sx,
+            d: sy,
+            e: -f64::from(block.x) * sx,
+            f: -f64::from(block.y) * sy,
+            ..di::Transform::IDENTITY
+        }
+    };
+    let mut paint = gradient.paint.clone();
+    if let di::Paint::LinearGradient { transform, .. }
+    | di::Paint::RadialGradient { transform, .. } = &mut paint
+    {
+        *transform = to_box.then_inner(transform);
+    }
+    paint
+}
+
+/// The box of the line that `path` describes and how the app lays text on it.
+/// `to` takes the text's local units into the space the box is wanted in,
+/// stretching lengths by `scale`.
+pub(crate) fn along(
+    path: &di::TextOnPath,
+    to: Affine,
+    scale: f64,
+    align: TextAlign,
+) -> Option<(Rect, OnPath)> {
+    let line = Path::from_bez(&(to * affine(&path.transform) * outline_of(&path.geometry)));
+    // The app follows one stretch of line.
+    let first = line.subpaths.first()?.clone();
+    let line = Path::new(vec![first.clone()]);
+    let length = line.length();
+    if !(length.is_finite() && length > 0.0) {
+        return None;
+    }
+    let start = if path.relative {
+        path.offset * length
+    } else {
+        path.offset * scale
+    };
+    let offset = if first.closed {
+        // The app measures from the top of a closed line, or from its bottom
+        // when flipped.
+        let mut run = first;
+        if path.flip {
+            run.reverse();
+        }
+        let bounds = Path::new(vec![run.clone()]).bounds()?;
+        let y = if path.flip { bounds.y1 } else { bounds.y0 };
+        (start - distance_at(&run, Point::new(bounds.center().x, y))) / length
+    } else {
+        // It also shares out what the words leave of the line by their
+        // alignment, which moves the anchor by the whole length times that.
+        start / length
+            - match align {
+                TextAlign::Left => 0.0,
+                TextAlign::Center => 0.5,
+                TextAlign::Right => 1.0,
+            }
+    };
+    let (unit, rect) = outline::split(&line)?;
+    let on_path = OnPath {
+        path: unit,
+        offset: offset as f32,
+        flip: path.flip,
+    };
+    Some((rect, on_path))
+}
+
 pub(crate) struct Block {
     /// Lengths in `props` are local units.
     pub props: Props,
@@ -17,12 +109,16 @@ pub(crate) struct Block {
 
 impl Block {
     pub fn new(engine: &mut TextEngine, text: &di::Text) -> Option<Block> {
-        // The app has one style per text layer: take the most used one.
-        let run = text
-            .runs
-            .iter()
-            .max_by_key(|r| r.end.saturating_sub(r.start))?;
-        let style = &run.style;
+        // The layer takes the style of most of the letters; other words get
+        // runs of their own.
+        let letters = |style: &di::TextStyle| -> usize {
+            text.runs
+                .iter()
+                .filter(|r| looks_like(&r.style, style))
+                .map(|r| r.end.saturating_sub(r.start))
+                .sum()
+        };
+        let style = &text.runs.iter().max_by_key(|r| letters(&r.style))?.style;
         let size = style.size as f32;
         if size <= 0.0 || !size.is_finite() || text.content.trim().is_empty() {
             return None;
@@ -39,9 +135,10 @@ impl Block {
             font_size: size,
             bold: style.weight >= 600,
             italic: style.italic,
+            underline: style.underline,
+            strikethrough: style.strikethrough,
             align,
-            // Thousandths of the font size, so it follows the text when resized.
-            tracking: (style.letter_spacing / style.size * 1000.0).clamp(-500.0, 2000.0) as f32,
+            tracking: tracking(style),
             line_height: text
                 .line_height
                 .map_or(1.2, |h| (h as f32 / size).clamp(0.5, 4.0)),
@@ -53,7 +150,8 @@ impl Block {
             // The app draws outlines outside the letters only.
             props.stroke_width = stroke.width as f32 / 2.0;
         }
-        let block = match text.frame {
+        props.runs = word_styles(text, style);
+        let mut block = match text.frame {
             di::TextFrame::Area { width, height: _ } => Block {
                 props,
                 size,
@@ -79,8 +177,260 @@ impl Block {
                 }
             }
         };
+        // Set last, so that bending does not move where the box is put.
+        if let Some(warp) = &text.warp {
+            block.props.warp = WarpStyle {
+                shape: warp_shape(warp.shape),
+                bend: warp.bend as f32,
+            };
+        }
         Some(block)
     }
+}
+
+fn warp_shape(shape: di::WarpShape) -> Warp {
+    match shape {
+        di::WarpShape::Arc => Warp::Arc,
+        di::WarpShape::ArcLower => Warp::ArcLower,
+        di::WarpShape::ArcUpper => Warp::ArcUpper,
+        di::WarpShape::Bulge => Warp::Bulge,
+        di::WarpShape::Flag => Warp::Flag,
+        di::WarpShape::Wave => Warp::Wave,
+        di::WarpShape::Rise => Warp::Rise,
+        di::WarpShape::Squeeze => Warp::Squeeze,
+    }
+}
+
+/// Splits point text that mixes sizes, fonts, outlines or spacing, which one
+/// layer cannot hold, into pieces placed as they were. Each piece comes with its
+/// offset from the text's origin. `None` when there is nothing to split.
+pub(crate) fn split_styles(
+    engine: &mut TextEngine,
+    text: &di::Text,
+) -> Option<Vec<(di::Text, f64, f64)>> {
+    // Wrapped text would need the source program's line breaks, and pieces of
+    // warped text would each bend on their own.
+    if !matches!(text.frame, di::TextFrame::Point) || text.warp.is_some() || text.path.is_some() {
+        return None;
+    }
+    let first = &text.runs.first()?.style;
+    if first.rise == 0.0 && text.runs.iter().all(|r| shares_layer(&r.style, first)) {
+        return None;
+    }
+    // The stretch of the text from `from` to `to`, with its styles.
+    let piece = |from: usize, to: usize, align, line_height| di::Text {
+        content: text.content[from..to].to_string(),
+        runs: text
+            .runs
+            .iter()
+            .filter(|r| r.start.max(from) < r.end.min(to))
+            .map(|r| di::TextRun {
+                start: r.start.max(from) - from,
+                end: r.end.min(to) - from,
+                // A piece is placed at its height, so it is not raised again.
+                style: di::TextStyle {
+                    rise: 0.0,
+                    ..r.style.clone()
+                },
+            })
+            .collect(),
+        align,
+        frame: di::TextFrame::Point,
+        line_height,
+        warp: None,
+        // Laid over the whole text, so a part of it cannot take it along.
+        gradient: None,
+        path: None,
+    };
+
+    let mut pieces: Vec<(di::Text, f64, f64)> = Vec::new();
+    // Where the last piece can still take another line of its style.
+    let mut open = false;
+    let (mut start, mut baseline, mut size) = (0, 0.0, first.size);
+    for (number, line) in text.content.split('\n').enumerate() {
+        let end = start + line.len();
+        // The line's stretches that one layer each can hold.
+        let mut parts: Vec<(usize, usize, &di::TextStyle)> = Vec::new();
+        for run in &text.runs {
+            let (from, to) = (run.start.max(start), run.end.min(end));
+            if from >= to {
+                continue;
+            }
+            match parts.last_mut() {
+                Some(last) if shares_layer(last.2, &run.style) => last.1 = to,
+                _ => parts.push((from, to, &run.style)),
+            }
+        }
+        start = end + 1;
+        size = parts
+            .iter()
+            .map(|p| p.2.size)
+            .reduce(f64::max)
+            .unwrap_or(size);
+        let leading = text.line_height.unwrap_or(size * 1.2);
+        if number > 0 {
+            baseline += leading;
+        }
+        match parts[..] {
+            [] => open = false,
+            [(from, to, style)] => {
+                let words = &text.content[from..to];
+                match pieces.last_mut() {
+                    Some((last, _, _))
+                        if open
+                            && style.rise == 0.0
+                            && shares_layer(&last.runs[0].style, style)
+                            && last.line_height == Some(leading) =>
+                    {
+                        last.content.push('\n');
+                        let at = last.content.len();
+                        let line = piece(from, to, text.align, None);
+                        last.content.push_str(&line.content);
+                        last.runs.extend(line.runs.into_iter().map(|mut r| {
+                            (r.start, r.end) = (r.start + at, r.end + at);
+                            r
+                        }));
+                    }
+                    _ if !words.trim().is_empty() => {
+                        let own = piece(from, to, text.align, Some(leading));
+                        pieces.push((own, 0.0, baseline - style.rise));
+                        open = style.rise == 0.0;
+                    }
+                    _ => open = false,
+                }
+            }
+            _ => {
+                open = false;
+                let widths: Vec<f64> = parts
+                    .iter()
+                    .map(|&(from, to, _)| advance(engine, &piece(from, to, text.align, None)))
+                    .collect();
+                let total: f64 = widths.iter().sum();
+                let mut x = match text.align {
+                    di::TextAlign::Center => -total / 2.0,
+                    di::TextAlign::Right => -total,
+                    _ => 0.0,
+                };
+                for (&(from, to, style), width) in parts.iter().zip(widths) {
+                    let words = &text.content[from..to];
+                    let trimmed = words.trim_start();
+                    if !trimmed.is_empty() {
+                        let spaces = &words[..words.len() - trimmed.len()];
+                        let at = from + spaces.len();
+                        let lead = advance(engine, &piece(from, at, text.align, None));
+                        let end = at + trimmed.trim_end().len();
+                        let own = piece(at, end, di::TextAlign::Left, Some(leading));
+                        pieces.push((own, x + lead, baseline - style.rise));
+                    }
+                    x += width;
+                }
+            }
+        }
+    }
+    Some(pieces)
+}
+
+/// Whether one layer shows every style the text has.
+pub(crate) fn holds_all_styles(text: &di::Text) -> bool {
+    let first = text.runs.first();
+    first.is_none_or(|first| {
+        text.runs
+            .iter()
+            .all(|r| shares_layer(&r.style, &first.style))
+    })
+}
+
+/// What the runs of `text` have that the layer's own `style` does not, as the
+/// app's word styles.
+fn word_styles(text: &di::Text, style: &di::TextStyle) -> Vec<StyleRun> {
+    let mut runs: Vec<StyleRun> = Vec::new();
+    // Positions count characters of the text as the layer holds it.
+    let count = |upto: usize| {
+        text.content.get(..upto).map(|before| {
+            let before = before.replace("\r\n", "\n");
+            before.chars().count() as u32
+        })
+    };
+    let rgba = |c: Option<di::Color>| c.map_or([0, 0, 0, 0], |c| [c.r, c.g, c.b, c.a]);
+    for run in &text.runs {
+        let own = &run.style;
+        let bold = own.weight >= 600;
+        let changed = StyleRun {
+            bold: (bold != (style.weight >= 600)).then_some(bold),
+            italic: (own.italic != style.italic).then_some(own.italic),
+            underline: (own.underline != style.underline).then_some(own.underline),
+            strikethrough: (own.strikethrough != style.strikethrough).then_some(own.strikethrough),
+            fill: (own.color != style.color).then_some(rgba(own.color)),
+            ..StyleRun::default()
+        };
+        if changed == StyleRun::default() {
+            continue;
+        }
+        let (Some(start), Some(end)) = (count(run.start), count(run.end)) else {
+            continue;
+        };
+        if start < end {
+            runs.push(StyleRun {
+                start,
+                end,
+                ..changed
+            });
+        }
+    }
+    runs
+}
+
+/// Whether one layer can hold both styles, its words differing only in what the
+/// app's word styles say.
+fn shares_layer(a: &di::TextStyle, b: &di::TextStyle) -> bool {
+    a.size == b.size
+        && a.font_family == b.font_family
+        && a.stroke == b.stroke
+        && a.letter_spacing == b.letter_spacing
+        && a.rise == b.rise
+}
+
+/// Whether two styles look the same in the app.
+fn looks_like(a: &di::TextStyle, b: &di::TextStyle) -> bool {
+    a.size == b.size
+        && a.font_family == b.font_family
+        && (a.weight >= 600) == (b.weight >= 600)
+        && a.italic == b.italic
+        && a.underline == b.underline
+        && a.strikethrough == b.strikethrough
+        && a.color == b.color
+        && a.stroke == b.stroke
+        && a.letter_spacing == b.letter_spacing
+        && a.rise == b.rise
+}
+
+/// How far a line of one style moves the pen.
+fn advance(engine: &mut TextEngine, text: &di::Text) -> f64 {
+    // A stretch of no characters has no style, and moves nothing.
+    let Some(style) = text.runs.first().map(|r| &r.style) else {
+        return 0.0;
+    };
+    let size = style.size as f32;
+    let props = Props {
+        text: text.content.clone(),
+        font_family: family(engine, &style.font_family),
+        bold: style.weight >= 600,
+        italic: style.italic,
+        underline: style.underline,
+        strikethrough: style.strikethrough,
+        tracking: tracking(style),
+        ..Props::default()
+    };
+    engine
+        .glyphs(&props, size)
+        .iter()
+        .map(|(width, _)| f64::from(*width))
+        .sum()
+}
+
+/// Thousandths of the font size, so it follows the text when resized.
+fn tracking(style: &di::TextStyle) -> f32 {
+    (style.letter_spacing / style.size * 1000.0).clamp(-500.0, 2000.0) as f32
 }
 
 /// The installed family with this name, so that spelling differences such as

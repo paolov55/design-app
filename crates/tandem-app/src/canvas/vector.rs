@@ -12,17 +12,24 @@ use tandem_core::{Document, FormatId, LayerId, Props};
 
 use crate::editor::{Editor, Tool};
 
+use super::curvature::Curve;
+use super::line_shapes::{is_line_shape, line_shape, step_counts};
 use super::nodes::NodeDrag;
 use super::pen::Drawing;
+use super::width_tool::Widening;
 use super::*;
 
 #[derive(Default)]
 pub(super) struct VectorState {
     /// The pen path in progress.
     pub(super) drawing: Option<Drawing>,
+    /// The Curvature tool's path in progress.
+    pub(super) curve: Option<Curve>,
     /// Anchors picked with the node tool, in the layer `picked_in`.
     pub(super) anchors: Vec<AnchorRef>,
     pub(super) picked_in: Option<LayerId>,
+    /// The width last taken hold of, for Delete: its layer and place.
+    pub(super) width_pick: Option<(LayerId, f64)>,
     /// What the pressed pointer is doing.
     pub(super) gesture: Gesture,
 }
@@ -32,7 +39,22 @@ pub(super) enum Gesture {
     #[default]
     Idle,
     Pen,
+    /// Placing a point of a curve.
+    Curve,
+    /// The Lasso's loop, in format pixels.
+    Lasso {
+        format: FormatId,
+        points: Vec<Point>,
+    },
+    /// A stroke of the Smooth or Path eraser tool, in format pixels.
+    PathBrush {
+        format: FormatId,
+        erase: bool,
+        points: Vec<Point>,
+    },
     Node(Box<NodeDrag>),
+    /// A width of a line being dragged.
+    Width(Box<Widening>),
     /// A marquee around anchors.
     Anchors {
         start: Pos2,
@@ -118,10 +140,21 @@ impl Canvas {
                 editor.commit();
             }
         }
+        if let Some(curve) = &self.vector.curve {
+            if editor.doc.format(curve.format).is_none() {
+                self.vector.curve = None;
+            } else if editor.tool != Tool::Curvature && !self.is_dragging() {
+                self.finish_curve(editor, false);
+                editor.commit();
+            }
+        }
         let selected = match editor.selection[..] {
             [id] => Some(id),
             _ => None,
         };
+        if editor.tool != Tool::Width {
+            self.vector.width_pick = None;
+        }
         if editor.tool != Tool::Node || self.vector.picked_in != selected {
             self.vector.anchors.clear();
             self.vector.picked_in = selected;
@@ -131,8 +164,10 @@ impl Canvas {
     pub(super) fn begin_vector(&mut self, editor: &mut Editor, pos: Pos2, modifiers: Modifiers) {
         match editor.tool {
             Tool::Pen => self.pen_press(editor, pos, modifiers),
+            Tool::Curvature => self.curve_press(editor, pos, modifiers),
             Tool::Node => self.node_press(editor, pos, modifiers),
             Tool::ShapeBuilder => self.build_press(editor, pos),
+            Tool::Width => self.width_press(editor, pos),
             Tool::Eraser => {
                 // A stroke may start outside the format, to cut in from there.
                 let format = self
@@ -179,6 +214,20 @@ impl Canvas {
                 editor.active = format;
                 self.vector.gesture = Gesture::Gradient { format, start: pos };
                 self.drag = Drag::Vector;
+            }
+            Tool::Lasso => {
+                // The loop may start outside the format, to go round its edge.
+                let format = self
+                    .format_at(&editor.doc, pos)
+                    .map_or(editor.active, |(format, ..)| format);
+                self.begin_lasso(editor, format, pos);
+            }
+            Tool::Smooth | Tool::PathEraser => {
+                // The stroke may start outside the format, next to what it changes.
+                let format = self
+                    .format_at(&editor.doc, pos)
+                    .map_or(editor.active, |(format, ..)| format);
+                self.begin_path_brush(editor, format, pos);
             }
             tool => {
                 // A cut may start outside the format, next to what it cuts.
@@ -315,14 +364,18 @@ impl Canvas {
         let mut gesture = std::mem::take(&mut self.vector.gesture);
         match &mut gesture {
             Gesture::Pen => self.pen_drag(editor, pos, modifiers),
+            Gesture::Curve => self.curve_drag(editor, pos),
             Gesture::Node(drag) => self.node_drag(editor, drag, pos, modifiers),
+            Gesture::Width(drag) => self.width_drag(editor, drag, pos),
             Gesture::Anchors { start, keep } => {
                 self.anchor_marquee(editor, *start, keep, pos);
             }
             Gesture::Pencil { format, points }
             | Gesture::Knife { format, points }
             | Gesture::Erase { format, points }
-            | Gesture::Blob { format, points } => {
+            | Gesture::Blob { format, points }
+            | Gesture::PathBrush { format, points, .. }
+            | Gesture::Lasso { format, points } => {
                 let p = self.point_in(&editor.doc, *format, pos);
                 let step = f64::from(1.0 / self.zoom);
                 if points.last().is_none_or(|last| last.distance(p) >= step) {
@@ -364,9 +417,22 @@ impl Canvas {
             }
             Gesture::Shape { format, start } => {
                 if let Some(path) = self.shape(editor, format, start, pos, modifiers) {
-                    editor.add_path(&path, Props::default());
+                    let size = editor.doc.format(format).map(|f| f.size());
+                    let props = match size {
+                        Some(size) if is_line_shape(editor.tool) => drawn_props(size, false),
+                        _ => Props::default(),
+                    };
+                    editor.add_path(&path, props);
                     editor.tool = Tool::Move;
                 }
+            }
+            Gesture::PathBrush {
+                format,
+                erase,
+                points,
+            } => self.end_path_brush(editor, format, &points, erase),
+            Gesture::Lasso { format, points } => {
+                self.end_lasso(editor, format, &points, modifiers);
             }
             Gesture::Erase { format, points } => {
                 editor.active = format;
@@ -403,7 +469,11 @@ impl Canvas {
                     editor.knife(blade);
                 }
             }
-            Gesture::Node(_) | Gesture::Anchors { .. } | Gesture::Idle => {}
+            Gesture::Width(mut drag) => {
+                self.width_drag(editor, &mut drag, pos);
+                editor.commit();
+            }
+            Gesture::Curve | Gesture::Node(_) | Gesture::Anchors { .. } | Gesture::Idle => {}
         }
     }
 
@@ -442,6 +512,11 @@ impl Canvas {
         let size = editor.doc.format(format)?.size();
         let a = self.point_in(&editor.doc, format, start);
         let b = self.point_in(&editor.doc, format, end);
+        if is_line_shape(editor.tool) {
+            let clicked = (end - start).length() < DRAG_START;
+            let half = f64::from(150.0 * tandem_core::adapt::unit(size));
+            return line_shape(editor.tool, (a, b), clicked, half, modifiers, editor.shape);
+        }
         let target = if (end - start).length() < DRAG_START {
             let half = f64::from(150.0 * tandem_core::adapt::unit(size));
             PathRect::new(a.x - half, a.y - half, a.x + half, a.y + half)
@@ -497,6 +572,47 @@ impl Canvas {
             }
             return;
         }
+        if let Some(curve) = &mut self.vector.curve {
+            let shift = ctx.input(|i| i.modifiers.shift);
+            if key(Modifiers::NONE, Key::Enter) || key(Modifiers::NONE, Key::Escape) {
+                self.finish_curve(editor, false);
+                editor.commit();
+            } else if key(Modifiers::NONE, Key::Delete)
+                || key(Modifiers::NONE, Key::Backspace)
+                || (!shift && key(Modifiers::COMMAND, Key::Z))
+            {
+                curve.points.pop();
+                if curve.points.is_empty() {
+                    self.vector.curve = None;
+                }
+                self.drag = Drag::None;
+                self.vector.gesture = Gesture::Idle;
+            }
+            return;
+        }
+        if self.drawing_shape() {
+            for (arrow, up, right) in [
+                (Key::ArrowUp, 1, 0),
+                (Key::ArrowDown, -1, 0),
+                (Key::ArrowRight, 0, 1),
+                (Key::ArrowLeft, 0, -1),
+            ] {
+                if key(Modifiers::NONE, arrow) {
+                    step_counts(editor.tool, &mut editor.shape, up, right);
+                }
+            }
+            return;
+        }
+        if editor.tool == Tool::Width
+            && !self.is_dragging()
+            && self.vector.width_pick.is_some()
+            && ctx.input(|i| i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace))
+            && self.delete_width(editor)
+        {
+            key(Modifiers::NONE, Key::Delete);
+            key(Modifiers::NONE, Key::Backspace);
+            return;
+        }
         if editor.tool != Tool::Node || self.vector.anchors.is_empty() || self.is_dragging() {
             return;
         }
@@ -528,6 +644,10 @@ impl Canvas {
 
         let pointer = painter.ctx().input(|i| i.pointer.interact_pos());
         let modifiers = painter.ctx().input(|i| i.modifiers);
+        self.paint_curve(painter, editor, pointer, accent);
+        self.paint_path_brush(painter, editor, accent);
+        self.paint_lasso(painter, editor, accent);
+        self.paint_widths(painter, editor, accent);
         if let Some(drawing) = &self.vector.drawing
             && let Some(board) = self.board(&editor.doc, drawing.format)
         {
@@ -633,27 +753,34 @@ impl Canvas {
                 let r = egui::Rect::from_two_pos(*start, pos);
                 painter.rect_stroke(r, 0.0, Stroke::new(1.0, accent), StrokeKind::Middle);
             }
-            Gesture::Pen | Gesture::Node(_) | Gesture::Idle => {}
+            // Its trail is painted by `paint_path_brush`.
+            Gesture::Pen
+            | Gesture::Curve
+            | Gesture::PathBrush { .. }
+            | Gesture::Width(_)
+            | Gesture::Lasso { .. }
+            | Gesture::Node(_)
+            | Gesture::Idle => {}
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use egui::{Event, PointerButton};
     use tandem_core::{LayerKind, TextEngine};
 
     /// The canvas driven by synthetic input, without a window.
-    struct Window {
+    pub(in crate::canvas) struct Window {
         ctx: egui::Context,
-        canvas: Canvas,
-        editor: Editor,
+        pub(in crate::canvas) canvas: Canvas,
+        pub(in crate::canvas) editor: Editor,
         time: f64,
     }
 
     impl Window {
-        fn new(tool: Tool) -> Self {
+        pub(in crate::canvas) fn new(tool: Tool) -> Self {
             let ctx = egui::Context::default();
             crate::theme::apply(&ctx);
             let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
@@ -670,7 +797,7 @@ mod tests {
             window
         }
 
-        fn frame(&mut self, events: Vec<Event>) {
+        pub(in crate::canvas) fn frame(&mut self, events: Vec<Event>) {
             self.time += 0.05;
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0))),
@@ -686,7 +813,7 @@ mod tests {
         }
 
         /// A screen position from pixels of the first format.
-        fn at(&self, x: f32, y: f32) -> Pos2 {
+        pub(in crate::canvas) fn at(&self, x: f32, y: f32) -> Pos2 {
             let feed = self.editor.doc.formats[0].id;
             let board = self.canvas.board(&self.editor.doc, feed).unwrap();
             self.canvas.to_screen(board.min + vec2(x, y))
@@ -701,7 +828,18 @@ mod tests {
             }
         }
 
-        fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+        /// Moves to a screen position and holds the button down there.
+        pub(in crate::canvas) fn press(&mut self, at: Pos2) {
+            self.frame(vec![Event::PointerMoved(at)]);
+            self.frame(vec![Self::button(at, true)]);
+        }
+
+        pub(in crate::canvas) fn release(&mut self, at: Pos2) {
+            self.frame(vec![Event::PointerMoved(at)]);
+            self.frame(vec![Self::button(at, false)]);
+        }
+
+        pub(in crate::canvas) fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
             let (a, b) = (self.at(from.0, from.1), self.at(to.0, to.1));
             self.frame(vec![Event::PointerMoved(a)]);
             self.frame(vec![Self::button(a, true)]);
@@ -720,7 +858,7 @@ mod tests {
             self.drag((x, y), (x, y));
         }
 
-        fn key(&mut self, key: Key) {
+        pub(in crate::canvas) fn key(&mut self, key: Key) {
             let pressed = vec![Event::Key {
                 key,
                 physical_key: None,
@@ -958,5 +1096,84 @@ mod tests {
         assert!(!left.contains(Point::new(400.0, 500.0)));
         assert!(left.contains(Point::new(250.0, 500.0)));
         assert_eq!(w.editor.selection, [id]);
+    }
+
+    #[test]
+    fn ctrl_borrows_the_move_tool_while_drawing() {
+        let mut w = Window::new(Tool::Rect);
+        w.drag((100.0, 100.0), (400.0, 400.0));
+        let id = w.editor.selection[0];
+        let feed = w.editor.doc.formats[0].id;
+        let before = w.editor.rect(id, feed).unwrap();
+        let layers = w.editor.doc.layers.len();
+
+        w.editor.tool = Tool::Rect;
+        w.frame(vec![Event::ModifiersChanged(Modifiers::COMMAND)]);
+        w.drag((200.0, 200.0), (300.0, 250.0));
+        let after = w.editor.rect(id, feed).unwrap();
+        assert_eq!(w.editor.doc.layers.len(), layers, "nothing new is drawn");
+        assert!(after.x > before.x && after.y > before.y);
+        assert_eq!(w.editor.tool, Tool::Rect, "the tool stays in hand");
+    }
+
+    #[test]
+    fn alt_click_with_the_brush_picks_up_a_colour() {
+        let mut w = Window::new(Tool::Rect);
+        w.drag((100.0, 100.0), (400.0, 400.0));
+        let feed = w.editor.doc.formats[0].id;
+        let fill = w
+            .editor
+            .doc
+            .layer(w.editor.selection[0])
+            .unwrap()
+            .props(feed)
+            .fill;
+        let layers = w.editor.doc.layers.len();
+
+        w.editor.tool = Tool::Brush;
+        w.editor.brush.color = [1, 2, 3];
+        w.frame(vec![Event::ModifiersChanged(Modifiers::ALT)]);
+        w.drag((200.0, 200.0), (200.0, 200.0));
+        assert_eq!(w.editor.brush.color, [fill[0], fill[1], fill[2]]);
+        assert_eq!(w.editor.doc.layers.len(), layers, "nothing is painted");
+    }
+
+    #[test]
+    fn ctrl_space_borrows_the_zoom_tool() {
+        let mut w = Window::new(Tool::Rect);
+        let layers = w.editor.doc.layers.len();
+        let zoom = w.canvas.zoom;
+        w.canvas.space_held = true;
+        w.frame(vec![Event::ModifiersChanged(Modifiers::COMMAND)]);
+        w.drag((100.0, 100.0), (100.0, 100.0));
+        assert!(w.canvas.zoom > zoom);
+        assert_eq!(w.editor.doc.layers.len(), layers, "nothing is drawn");
+        assert_eq!(w.editor.tool, Tool::Rect);
+    }
+
+    #[test]
+    fn space_moves_a_shape_while_it_is_drawn() {
+        let mut w = Window::new(Tool::Rect);
+        w.canvas.snapping = false;
+        let at = [
+            (100.0, 100.0),
+            (200.0, 200.0),
+            (250.0, 260.0),
+            (300.0, 300.0),
+        ];
+        let [from, on, moved, to] = at.map(|(x, y)| w.at(x, y));
+        w.press(from);
+        w.frame(vec![Event::PointerMoved(on)]);
+        w.canvas.space_held = true;
+        w.frame(vec![Event::PointerMoved(moved)]);
+        w.canvas.space_held = false;
+        w.frame(vec![Event::PointerMoved(to)]);
+        w.frame(vec![Window::button(to, false)]);
+        let layer = w.editor.doc.layers.last().unwrap();
+        let rect = w.editor.rect(layer.id, w.editor.active).unwrap();
+        assert_eq!(
+            (rect.x, rect.y, rect.w, rect.h),
+            (150.0, 160.0, 150.0, 140.0)
+        );
     }
 }

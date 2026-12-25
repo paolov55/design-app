@@ -32,7 +32,8 @@ struct Cursor {
 struct Line {
     x: f64,
     y: f64,
-    spans: Vec<(String, Style)>,
+    /// Each stretch with its style and how far above the baseline it sits.
+    spans: Vec<(String, Style, f64)>,
 }
 
 impl<'a> Importer<'a> {
@@ -49,6 +50,13 @@ impl<'a> Importer<'a> {
         };
         let mut pieces = Vec::new();
         let mut cursor = Cursor::default();
+        if let Some((child, path)) = self.line_followed(node, ctx, at) {
+            let p = props(child, &self.sheet);
+            let style = ctx.style.inherit(&p, ctx.viewport);
+            self.collect_text(child, ctx, &style, &mut cursor, &mut pieces, 0, at);
+            normalize_whitespace(&mut pieces);
+            return self.text_along(path, pieces, ctx, layer, at);
+        }
         self.collect_text(node, ctx, &ctx.style, &mut cursor, &mut pieces, 0, at);
         normalize_whitespace(&mut pieces);
         let lines = self.split_lines(pieces, at);
@@ -123,6 +131,98 @@ impl<'a> Importer<'a> {
             artboard: None,
             pass_through: false,
         });
+        Some(layer)
+    }
+
+    /// The `textPath` that holds all of a text's words, and its line.
+    fn line_followed(
+        &mut self,
+        node: Node<'a, 'a>,
+        ctx: &Ctx,
+        at: At<'_>,
+    ) -> Option<(Node<'a, 'a>, TextOnPath)> {
+        let mut inside = node.children().filter(|c| {
+            if c.is_element() {
+                !matches!(c.tag_name().name(), "title" | "desc")
+            } else {
+                c.text().is_some_and(|t| !t.trim().is_empty())
+            }
+        });
+        let child = inside.next()?;
+        if child.tag_name().name() != "textPath" || inside.next().is_some() {
+            return None;
+        }
+        // A line of its own wins over one that is referred to.
+        let (geometry, transform) = match child.attribute("path") {
+            Some(d) => {
+                let (segments, _) = super::geometry::path(d);
+                (
+                    (segments.len() > 1).then_some(Geometry::Path(segments))?,
+                    Transform::IDENTITY,
+                )
+            }
+            None => {
+                let id = super::href(child)?.trim().strip_prefix('#')?;
+                let target = self.ids.get(id).copied()?;
+                let geometry = self.geometry(target, &ctx.style, ctx.viewport, at)?;
+                let transform = target
+                    .attribute("transform")
+                    .and_then(super::parse_transform)
+                    .unwrap_or(Transform::IDENTITY);
+                (geometry, transform)
+            }
+        };
+        let start = child.attribute("startOffset").map(str::trim);
+        let (offset, relative) = match start.and_then(|v| v.strip_suffix('%')) {
+            Some(percent) => (percent.trim().parse::<f64>().unwrap_or(0.0) / 100.0, true),
+            None => (
+                start
+                    .and_then(|v| length(v, Axis::Other, ctx.viewport, ctx.style.font_size))
+                    .unwrap_or(0.0),
+                false,
+            ),
+        };
+        let path = TextOnPath {
+            geometry,
+            transform,
+            offset: if offset.is_finite() { offset } else { 0.0 },
+            relative,
+            flip: child.attribute("side") == Some("right"),
+        };
+        Some((child, path))
+    }
+
+    /// One line of words that follows `path`.
+    fn text_along(
+        &mut self,
+        path: TextOnPath,
+        pieces: Vec<Piece>,
+        ctx: &Ctx,
+        mut layer: Layer,
+        at: At<'_>,
+    ) -> Option<Layer> {
+        // Positions inside the text do not move it off its line.
+        let line = Line {
+            x: 0.0,
+            y: 0.0,
+            spans: pieces
+                .into_iter()
+                .filter(|p| !p.text.is_empty())
+                .map(|p| (p.text, p.style, 0.0))
+                .collect(),
+        };
+        let align = line.spans.first()?.1.anchor;
+        if line.spans.iter().all(|s| s.0.trim().is_empty()) {
+            return None;
+        }
+        if layer.name.is_empty() {
+            let words: String = line.spans.iter().map(|s| s.0.as_str()).collect();
+            layer.name = words.trim().chars().take(40).collect();
+        }
+        let mut text = self.build_text(std::slice::from_ref(&line), align, None, ctx, at);
+        text.path = Some(path);
+        layer.transform = ctx.transform;
+        layer.kind = LayerKind::Text(text);
         Some(layer)
     }
 
@@ -253,8 +353,20 @@ impl<'a> Importer<'a> {
                 let new_line = match lines.last() {
                     None => true,
                     Some(line) => {
-                        force_break
-                            || (piece.y.is_finite() && (piece.y - line.y).abs() > size * 0.5)
+                        // Without an x of its own a piece carries on where
+                        // the last one ended, so a smaller shift than a line
+                        // only raises or lowers it, as with the cents of a
+                        // price.
+                        let reach = if piece.x.is_some() {
+                            size * 0.5
+                        } else {
+                            line.spans
+                                .iter()
+                                .map(|s| s.1.font_size)
+                                .fold(size, f64::max)
+                                * 0.9
+                        };
+                        force_break || (piece.y.is_finite() && (piece.y - line.y).abs() > reach)
                     }
                 };
                 if new_line {
@@ -280,30 +392,27 @@ impl<'a> Importer<'a> {
                         spans: Vec::new(),
                     });
                     force_break = false;
-                } else if let Some(line) = lines.last() {
-                    if piece.x.is_some() && i == 0 {
-                        self.report.approximated(
-                            "svg.text-glyph-positions",
-                            Some(at),
-                            "Manual spacing within a line was not kept.",
-                        );
-                    }
-                    if piece.y.is_finite() && (piece.y - line.y).abs() > 0.01 {
-                        self.report.approximated(
-                            "svg.text-baseline",
-                            Some(at),
-                            "Raised or lowered characters were moved to the baseline.",
-                        );
-                    }
+                } else if piece.x.is_some() && i == 0 && !lines.is_empty() {
+                    self.report.approximated(
+                        "svg.text-glyph-positions",
+                        Some(at),
+                        "Manual spacing within a line was not kept.",
+                    );
                 }
                 if let Some(line) = lines.last_mut() {
-                    line.spans.push((part.to_string(), piece.style.clone()));
+                    let rise = if piece.y.is_finite() && (piece.y - line.y).abs() > 0.01 {
+                        line.y - piece.y
+                    } else {
+                        0.0
+                    };
+                    line.spans
+                        .push((part.to_string(), piece.style.clone(), rise));
                 }
             }
         }
         // Indentation between positioned pieces must not leave trailing spaces.
         for line in &mut lines {
-            while let Some((text, style)) = line.spans.last_mut() {
+            while let Some((text, style, _)) = line.spans.last_mut() {
                 if style.preserve_space || !text.ends_with(' ') {
                     break;
                 }
@@ -334,10 +443,11 @@ impl<'a> Importer<'a> {
                     run.end = content.len();
                 }
             }
-            for (text, style) in &line.spans {
+            for (text, style, rise) in &line.spans {
                 let start = content.len();
                 content.push_str(text);
-                let style = self.text_style(style, ctx, at);
+                let mut style = self.text_style(style, ctx, at);
+                style.rise = *rise;
                 match runs.last_mut() {
                     Some(run) if run.style == style => run.end = content.len(),
                     _ => runs.push(TextRun {
@@ -354,7 +464,45 @@ impl<'a> Importer<'a> {
             align,
             frame: TextFrame::Point,
             line_height,
+            warp: None,
+            gradient: self.fill_of_all(lines, ctx, at),
+            path: None,
         }
+    }
+
+    /// The gradient that fills the whole text, moved to its local space,
+    /// whose origin is where the first line is anchored.
+    fn fill_of_all(&mut self, lines: &[Line], ctx: &Ctx, at: At<'_>) -> Option<TextGradient> {
+        let mut spans = lines
+            .iter()
+            .flat_map(|l| &l.spans)
+            .filter(|(text, ..)| !text.trim().is_empty());
+        let first = &spans.next()?.1;
+        let same = spans.all(|(_, s, _)| s.fill == first.fill);
+        let mut found = same
+            .then(|| self.text_gradient(&first.fill, first.fill_opacity, first, ctx))
+            .flatten();
+        let painted = lines
+            .iter()
+            .flat_map(|l| &l.spans)
+            .any(|(_, s, _)| matches!(s.fill, super::style::PaintRef::Url(..)));
+        match &mut found {
+            Some(gradient) if !gradient.boxed => {
+                let back = Transform::translate(-lines[0].x, -lines[0].y);
+                if let Paint::LinearGradient { transform, .. }
+                | Paint::RadialGradient { transform, .. } = &mut gradient.paint
+                {
+                    *transform = back.then_inner(transform);
+                }
+            }
+            None if painted => self.report.approximated(
+                "svg.text-gradient",
+                Some(at),
+                "A gradient or pattern on text became a single color.",
+            ),
+            _ => {}
+        }
+        found
     }
 
     fn text_style(&mut self, style: &Style, ctx: &Ctx, at: At<'_>) -> TextStyle {
@@ -367,14 +515,9 @@ impl<'a> Importer<'a> {
                 stops.first().map(|s| s.color)
             }
         };
-        // A gradient on text needs the text's box, which is unknown here.
+        // Whether a gradient is kept is settled for the text as a whole.
         let color = color.or_else(|| match &style.fill {
             super::style::PaintRef::Url(..) => {
-                self.report.approximated(
-                    "svg.text-gradient",
-                    Some(at),
-                    "A gradient or pattern on text became a single color.",
-                );
                 Some(self.first_stop(&style.fill).unwrap_or(Color::BLACK))
             }
             _ => None,
@@ -402,6 +545,7 @@ impl<'a> Importer<'a> {
             letter_spacing: style.letter_spacing,
             underline: style.underline,
             strikethrough: style.strikethrough,
+            rise: 0.0,
         }
     }
 

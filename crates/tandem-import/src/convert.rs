@@ -4,16 +4,17 @@ use std::sync::Arc;
 
 use design_import as di;
 use tandem_core::props::Blend;
-use tandem_core::{LayerKind, Props, Rect, TextEngine};
+use tandem_core::vector_tools::kurbo::Affine;
+use tandem_core::{FillStyle, LayerKind, Props, Rect, TextEngine};
 use tiny_skia as sk;
 
 use crate::Notes;
 use crate::adjust;
 use crate::paint::{Painter, View};
-use crate::shapes::{self, Frame, affine, local};
+use crate::shapes::{self, Frame, affine, gradient_of, local};
 use crate::styles;
-use crate::text::{Block, has_family};
-use tandem_core::raster_tools::{Adjustment, EditStack, Step};
+use crate::text::{Block, along, gradient_over, has_family, holds_all_styles, split_styles};
+use tandem_core::raster_tools::{Adjustment, EditStack, Filter, Step};
 
 /// Largest side of an image the app accepts.
 const MAX_SIDE: u32 = 12_000;
@@ -44,6 +45,8 @@ pub(crate) struct Board {
     pub height: u32,
     pub background: Option<[u8; 4]>,
     pub items: Vec<Item>,
+    /// Ruler guides: whether vertical, and the position in artboard pixels.
+    pub guides: Vec<(bool, f32)>,
 }
 
 /// What a layer takes over from the groups around it.
@@ -111,6 +114,7 @@ pub(crate) fn boards(
             height: side(doc.height),
             background: see_through(&items),
             items,
+            guides: guides_in(doc, area),
         }];
     }
     let mut boards = Vec::new();
@@ -156,17 +160,39 @@ pub(crate) fn boards(
             height: side(area.height),
             background: background.or_else(|| see_through(&items)),
             items,
+            guides: guides_in(doc, area),
         });
     }
     boards
 }
 
+/// The guides that cross `area`, measured from its top left corner.
+fn guides_in(doc: &di::ImportedDocument, area: di::Rect) -> Vec<(bool, f32)> {
+    doc.guides
+        .iter()
+        .filter_map(|g| {
+            let (from, length) = if g.vertical {
+                (area.x, area.width)
+            } else {
+                (area.y, area.height)
+            };
+            let at = g.position - from;
+            (0.0..=length)
+                .contains(&at)
+                .then_some((g.vertical, at as f32))
+        })
+        .collect()
+}
+
 /// A canvas with no color of its own has to stay see-through under adjustment
-/// layers: they would change the app's white, and leave empty pixels alone.
+/// layers and blend modes. Both leave empty pixels alone, but would change the
+/// app's white: a screen layer over it disappears.
 fn see_through(items: &[Item]) -> Option<[u8; 4]> {
     items
         .iter()
-        .any(|item| item.kind == LayerKind::Adjustment && !item.clipped)
+        .any(|item| {
+            item.props.blend != Blend::Normal || item.kind == LayerKind::Adjustment && !item.clipped
+        })
         .then_some([255, 255, 255, 0])
 }
 
@@ -646,6 +672,9 @@ impl Converter<'_> {
         inherited: &Inherited,
         out: &mut Vec<Item>,
     ) {
+        if layer.blur > 0.0 && !matches!(layer.kind, di::LayerKind::Adjustment(_)) {
+            return self.blurred_picture(layer, area, inherited, out);
+        }
         if layer.style.as_ref().is_some_and(|s| !styles::stays_live(s))
             && !matches!(layer.kind, di::LayerKind::Group(_))
         {
@@ -740,6 +769,26 @@ impl Converter<'_> {
         inherited: &Inherited,
         out: &mut Vec<Item>,
     ) -> bool {
+        if let Some(pieces) = split_styles(self.text, text) {
+            let start = out.len();
+            for (piece, x, y) in &pieces {
+                let mut own = layer.clone();
+                own.transform = own.transform.then_inner(&di::Transform::translate(*x, *y));
+                own.name = piece.content.lines().next().unwrap_or_default().into();
+                if !self.editable_text(&own, piece, area, inherited, out) {
+                    out.truncate(start);
+                    return false;
+                }
+            }
+            if out.len() == start {
+                return false;
+            }
+            self.notes.add(
+                "Text with mixed sizes or fonts became a layer for each",
+                &layer.name,
+            );
+            return true;
+        }
         let t = &layer.transform;
         let Some(frame) = Frame::of(affine(t)) else {
             return false;
@@ -755,8 +804,34 @@ impl Converter<'_> {
         let height = self.text.height(&block.props, block.size, block.width);
         let (x, y) = (f64::from(block.x), f64::from(block.y));
         let (w, h) = (f64::from(block.width), f64::from(height));
-        let (rect, rotation) = turned_box(di::Rect::new(x, y, w, h), t, &frame);
-        let bounds = di::Rect::new(x, y, w, h).transformed(t);
+        // Text on a line takes the line's box, and needs no turn of its own.
+        let followed = text
+            .path
+            .as_ref()
+            .and_then(|p| along(p, affine(t), scale, block.props.align));
+        let ((rect, rotation), bounds) = match &followed {
+            Some((line, _)) => {
+                let line = di::Rect::new(
+                    f64::from(line.x),
+                    f64::from(line.y),
+                    f64::from(line.w),
+                    f64::from(line.h),
+                );
+                // Letters reach past the line by about their size.
+                let reach = f64::from(block.size) * scale;
+                let bounds = di::Rect::new(
+                    line.x - reach,
+                    line.y - reach,
+                    line.width + 2.0 * reach,
+                    line.height + 2.0 * reach,
+                );
+                ((line, 0.0), bounds)
+            }
+            None => (
+                turned_box(di::Rect::new(x, y, w, h), t, &frame),
+                di::Rect::new(x, y, w, h).transformed(t),
+            ),
+        };
         // Masks and clips cannot apply to live text.
         let cut = inherited.cuts.iter().any(|c| {
             c.mask.is_some()
@@ -776,20 +851,29 @@ impl Converter<'_> {
                 &layer.name,
             );
         }
-        if text.runs.len() > 1 {
+        // Only point text can be split to lift some of its characters.
+        let wrapped = !matches!(text.frame, di::TextFrame::Point) || text.warp.is_some();
+        if (wrapped || text.path.is_some()) && text.runs.iter().any(|r| r.style.rise != 0.0) {
             self.notes.add(
-                "Text with mixed styles uses the most common one",
+                "Raised or lowered characters were moved to the baseline",
                 &layer.name,
             );
         }
-        if text
-            .runs
-            .iter()
-            .any(|r| r.style.underline || r.style.strikethrough)
-        {
-            self.notes
-                .add("Underline and strikethrough are not kept", &layer.name);
+        if !holds_all_styles(text) {
+            self.notes.add(
+                "Text with mixed sizes or fonts uses the most common one",
+                &layer.name,
+            );
         }
+        let gradient = text.gradient.as_ref().and_then(|g| {
+            let paint = gradient_over(g, &block, height, (1.0, 1.0));
+            let found = gradient_of(&paint, Affine::IDENTITY);
+            if found.is_none() {
+                self.notes
+                    .add("A gradient on text became a single colour", &layer.name);
+            }
+            found
+        });
         let mut item = self.item(layer, inherited, LayerKind::Text);
         let k = scale as f32;
         item.rect = local(rect, area);
@@ -803,6 +887,12 @@ impl Converter<'_> {
             stroke_width: block.props.stroke_width * k,
             ..block.props
         };
+        if let Some((_, on_path)) = followed {
+            item.props.on_path = on_path;
+        }
+        if let Some(gradient) = gradient {
+            item.props.fill_style = FillStyle::Gradient(gradient);
+        }
         out.push(item);
         true
     }
@@ -990,6 +1080,66 @@ impl Converter<'_> {
         item.props.effects = Vec::new();
         item.rect = local(rect, area);
         item.image = Some(Arc::new(png));
+        out.push(item);
+    }
+
+    /// A blurred layer: a picture of it, with room around for the blur, which
+    /// is a filter on the picture and stays adjustable.
+    fn blurred_picture(
+        &mut self,
+        layer: &di::Layer,
+        area: di::Rect,
+        inherited: &Inherited,
+        out: &mut Vec<Item>,
+    ) {
+        let mut alone = layer.clone();
+        alone.visible = true;
+        alone.opacity = 1.0;
+        alone.blend_mode = di::BlendMode::Normal;
+        alone.clipped = false;
+        alone.style = None;
+        alone.blur = 0.0;
+        for cut in inherited.cuts.iter().rev() {
+            alone = wrap(alone, cut);
+        }
+        // A clip or mask cuts the blurred drawing, so then the blur has to be
+        // part of the picture.
+        let cut = layer.clip.is_some() || layer.mask.is_some() || !inherited.cuts.is_empty();
+        let grown = |r: di::Rect, by: f64| {
+            di::Rect::new(r.x - by, r.y - by, r.width + 2.0 * by, r.height + 2.0 * by)
+        };
+        let pad = (3.0 * layer.blur).ceil() + 2.0;
+        // Not only the artboard: what is past its edge blurs into it.
+        let whole = grown(layer.bounds.unwrap_or(area), pad);
+        let Some((_, tight)) = self
+            .draw(std::slice::from_ref(&alone), whole)
+            .and_then(|(pixmap, origin)| trim(&pixmap, origin))
+        else {
+            return;
+        };
+        if cut {
+            alone.blur = layer.blur;
+        }
+        let room = grown(tight, pad);
+        let picture = self
+            .draw(&[alone], room)
+            .and_then(|(pixmap, origin)| Some((pixmap.encode_png().ok()?, pixmap, origin)));
+        let Some((png, pixmap, (x, y))) = picture else {
+            return;
+        };
+        let rect = di::Rect::new(x, y, pixmap.width().into(), pixmap.height().into());
+        self.notes.add(
+            "Blurred layers became pictures, with a blur you can still change",
+            &layer.name,
+        );
+        let mut item = self.item(layer, inherited, LayerKind::Image);
+        item.rect = local(rect, area);
+        item.image = Some(Arc::new(png));
+        if !cut {
+            item.props.edits.push(Step::from(Filter::GaussianBlur {
+                radius: layer.blur as f32,
+            }));
+        }
         out.push(item);
     }
 
