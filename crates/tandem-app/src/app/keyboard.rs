@@ -66,6 +66,7 @@ impl TandemApp {
             || self.shortcuts_open
             || self.change_keys.is_some()
             || self.find_replace.open
+            || self.rename.open
             || self.grid_open
             || self.look_name.is_some()
             || self.export_window.is_some()

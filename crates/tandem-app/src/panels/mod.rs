@@ -232,6 +232,8 @@ pub enum Action {
     TogglePanels,
     /// Marks the selected layers with a colour, or takes the mark off.
     LabelColor(Option<LayerColor>),
+    /// Opens the window that renames the selected layers.
+    RenameLayers,
     /// Puts one panel away, or back.
     TogglePart(Part),
     /// A saved workspace by its place in the list, or None for the shipped one.

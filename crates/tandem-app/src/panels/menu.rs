@@ -329,6 +329,8 @@ pub fn menu_bar(
                 let (locked, hidden) = (editor.any_locked(), editor.any_hidden());
                 act(ui, "Unlock all", "Ctrl+Alt+2", locked, Action::UnlockAll);
                 act(ui, "Show all", "Ctrl+Alt+3", hidden, Action::ShowAll);
+                let rename = Action::RenameLayers;
+                act(ui, "Rename layers…", "", selected, rename);
                 submenu(ui, "Layer colour", |ui| {
                     let tick = label_tick(editor, None);
                     act(ui, "No colour", tick, selected, Action::LabelColor(None));

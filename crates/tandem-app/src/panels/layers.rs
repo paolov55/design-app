@@ -645,6 +645,12 @@ pub(super) fn layers(
                                 state.renaming = Some((Renamed::Layer(id), name.clone(), true));
                                 ui.close();
                             }
+                            if editor.selection.len() > 1
+                                && ui.button(tr("Rename layers…")).clicked()
+                            {
+                                actions.push(Action::RenameLayers);
+                                ui.close();
+                            }
                             ui.separator();
                             context_menu(ui, editor, &[], actions);
                         });
