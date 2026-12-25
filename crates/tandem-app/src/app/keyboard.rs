@@ -66,6 +66,7 @@ impl TandemApp {
             || self.shortcuts_open
             || self.change_keys.is_some()
             || self.find_replace.open
+            || self.rename.open
             || self.grid_open
             || self.look_name.is_some()
             || self.export_window.is_some()
@@ -528,6 +529,13 @@ impl TandemApp {
         }
         if shift && pressed(Key::M) {
             self.editor.tool = Tool::ShapeBuilder;
+        }
+        // Figma's key, before A, which ignores an extra Shift.
+        if shift
+            && pressed(Key::A)
+            && let Err(error) = self.editor.add_auto_layout()
+        {
+            self.editor.say(error);
         }
         // Illustrator's Artboard tool, before O, which ignores an extra Shift.
         // Matched on the key press itself, so a quick tap of Shift still counts.

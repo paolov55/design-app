@@ -12,9 +12,11 @@ use std::time::Instant;
 use raster_tools::effects::{Shadow, StrokeStyle};
 use raster_tools::{Adjustment, Effect, Op, Step};
 use tandem_core::command::{Command, Target};
-use tandem_core::props::{Color, FillStyle, Freeform};
+use tandem_core::props::{ArtShape, Brush, Color, FillStyle, Freeform, ThreeD, Tip};
 use tandem_core::render::render_format;
+use tandem_core::table::Table;
 use tandem_core::{Asset, Document, FormatId, LayerKind, Props, Rect, Scope, TextEngine, textwrap};
+use vector_tools::Path;
 
 /// A photo-like picture, so that no step gets off lightly on flat colour.
 fn photo(width: u32, height: u32, seed: u32) -> Asset {
@@ -204,6 +206,7 @@ fn main() {
         }
     }
     newest_features(&doc, home, &mut text);
+    drawn_shapes(&doc, &formats[..6], &mut text);
     println!("{}", peak_memory());
 }
 
@@ -259,4 +262,101 @@ fn newest_features(doc: &Document, home: FormatId, text: &mut TextEngine) {
             at.elapsed() / 3
         );
     }
+}
+
+/// What brushes, 3D and a table add to six formats open together.
+fn drawn_shapes(doc: &Document, formats: &[FormatId], text: &mut TextEngine) {
+    let home = formats[0];
+    let timed = |label: &str, doc: &Document, text: &mut TextEngine| {
+        for factor in [0.25, 0.5] {
+            let mut draw = || {
+                for &format in formats {
+                    render_format(doc, format, text, factor).expect("render");
+                }
+            };
+            draw();
+            let at = Instant::now();
+            for _ in 0..3 {
+                draw();
+            }
+            println!("six formats at {factor}, {label}: {:?}", at.elapsed() / 3);
+        }
+    };
+    timed("as above", doc, text);
+
+    let mut brushes = doc.clone();
+    let wave = Path::from_svg("M0 0.5 C0.2 0 0.3 1 0.5 0.5 S0.8 0 1 0.5").expect("path");
+    let tips = [
+        Brush::Calligraphic {
+            angle: 40.0,
+            roundness: 0.2,
+        },
+        Brush::Art {
+            shape: ArtShape::DryBrush,
+        },
+        Brush::Scatter {
+            tip: Tip::Star,
+            spacing: 0.4,
+            jitter: 0.8,
+        },
+        Brush::Scatter {
+            tip: Tip::Leaf,
+            spacing: 0.4,
+            jitter: 0.8,
+        },
+    ];
+    for (i, brush) in tips.into_iter().enumerate() {
+        let mut props = Props {
+            outline: Some(wave.clone()),
+            fill: [0, 0, 0, 0],
+            stroke: [30, 60, 90, 255],
+            stroke_width: 36.0,
+            ..Props::default()
+        };
+        props.line.brush = brush;
+        let rect = Rect::new(60.0, 240.0 + 220.0 * i as f32, 960.0, 160.0);
+        brushes.add_layer(LayerKind::Path, home, rect, props);
+    }
+    timed("with four brush lines", &brushes, text);
+
+    let mut solid = doc.clone();
+    for (kind, y) in [(LayerKind::Rect, 420.0), (LayerKind::Ellipse, 700.0)] {
+        let props = Props {
+            fill: [240, 120, 40, 255],
+            three_d: ThreeD::START,
+            ..Props::default()
+        };
+        solid.add_layer(kind, home, Rect::new(300.0, y, 420.0, 220.0), props);
+    }
+    let props = Props {
+        text: "SALE 50%".into(),
+        font_size: 160.0,
+        three_d: ThreeD::START,
+        ..Props::default()
+    };
+    solid.add_layer(
+        LayerKind::Text,
+        home,
+        Rect::new(100.0, 1000.0, 880.0, 240.0),
+        props,
+    );
+    timed("with three 3D layers", &solid, text);
+
+    let mut tabled = doc.clone();
+    let rows = (0..9)
+        .map(|row| (0..5).map(|c| format!("Item {row}.{c}")).collect())
+        .collect();
+    let table = Table {
+        rows,
+        header: true,
+        style: Default::default(),
+        fit: Default::default(),
+        color: None,
+        text_color: None,
+    };
+    let area = Rect::new(60.0, 500.0, 960.0, 700.0);
+    tabled
+        .add_table(&table, area, home, Scope::All, text)
+        .expect("table");
+    timed("with a 9 by 5 table", &tabled, text);
 }
