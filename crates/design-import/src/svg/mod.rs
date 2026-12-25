@@ -6,6 +6,7 @@ pub(crate) mod geometry;
 mod image;
 mod marker;
 mod paint;
+mod pattern;
 mod style;
 mod text;
 mod units;
@@ -1516,7 +1517,10 @@ impl<'a> Importer<'a> {
             return Ok(());
         }
 
-        let fill = self.resolve_paint(&style.fill, style.fill_opacity, &style, local, ctx, at);
+        let fill = match self.tiled(&style, local, ctx)? {
+            Some(tiled) => Some(tiled),
+            None => self.resolve_paint(&style.fill, style.fill_opacity, &style, local, ctx, at),
+        };
         // SVG gives markers to lines, not to rectangles and ellipses.
         let marks = match node.tag_name().name() {
             "path" | "line" | "polyline" | "polygon" if style.visible => {

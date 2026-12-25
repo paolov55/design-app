@@ -124,7 +124,7 @@ pub(super) fn tools() -> impl Iterator<Item = (Tool, &'static str, &'static str)
 }
 
 fn keys(ctx: &egui::Context, entry: &Entry) -> String {
-    let keys = crate::keymap::shown(ctx, entry.keys);
+    let keys = crate::keymap::shown_for(ctx, entry.keys, &Found::Tool(entry.tool));
     if cfg!(target_os = "macos") {
         keys.replace("Ctrl", "Cmd")
     } else {
@@ -167,8 +167,9 @@ fn elsewhere(tool: Tool) -> Option<&'static str> {
 /// What hovering a button says: the tool, its keys and what else is under it.
 fn tip(ctx: &egui::Context, slot: &[Entry], entry: &Entry) -> String {
     let mut tip = entry.name.to_string();
-    if !entry.keys.is_empty() {
-        tip = format!("{tip} ({})", keys(ctx, entry));
+    let shown = keys(ctx, entry);
+    if !shown.is_empty() {
+        tip = format!("{tip} ({shown})");
     }
     if let Some(name) = elsewhere(entry.tool) {
         tip = format!("{tip}\nAdobe's {name}");

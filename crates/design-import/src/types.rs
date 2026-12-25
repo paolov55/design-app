@@ -554,6 +554,15 @@ data! {
             spread: Spread,
             transform: Transform,
         },
+        /// A tile of layers repeated over the whole plane.
+        Pattern {
+            /// The tile's content, in its own units, from (0, 0) to its size.
+            layers: Vec<Layer>,
+            width: f64,
+            height: f64,
+            /// Maps the tile to the space a gradient's points are in.
+            transform: Transform,
+        },
     }
 }
 

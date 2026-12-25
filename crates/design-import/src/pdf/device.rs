@@ -715,6 +715,7 @@ impl<'a> Device<'a> for Builder<'_, '_> {
                         stops.first().map(|s| s.color)
                     }
                     Paint::Solid(c) => Some(*c),
+                    Paint::Pattern { .. } => None,
                 };
                 (first.unwrap_or(Color::BLACK), Some(Rc::new(paint)))
             }
