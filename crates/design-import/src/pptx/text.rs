@@ -6,6 +6,7 @@ use super::paint::{Fill, Palette};
 use super::xml::{self, Node};
 use crate::report::{At, Report};
 use crate::types::*;
+use tandem_i18n::tr;
 
 /// Longest text kept of one box, in bytes.
 const MAX_TEXT: usize = 100_000;
@@ -74,7 +75,11 @@ pub(super) fn read(
     let paragraphs = xml::elements(body).filter(|n| n.tag_name().name() == "p");
     for (i, paragraph) in paragraphs.enumerate() {
         if content.len() >= MAX_TEXT {
-            report.dropped("pptx.long-text", Some(at), "Very long text was cut short.");
+            report.dropped(
+                "pptx.long-text",
+                Some(at),
+                tr("Very long text was cut short."),
+            );
             break;
         }
         let own = xml::child(paragraph, "pPr");
@@ -211,7 +216,7 @@ pub(super) fn read(
             Some(first) if first != paragraph_align => report.approximated(
                 "pptx.text-alignment",
                 Some(at),
-                "Paragraphs aligned in different ways were aligned like the first.",
+                tr("Paragraphs aligned in different ways were aligned like the first."),
             ),
             _ => {}
         }
@@ -249,14 +254,14 @@ pub(super) fn read(
         report.approximated(
             "pptx.paragraph-spacing",
             Some(at),
-            "Extra space between paragraphs was not kept.",
+            tr("Extra space between paragraphs was not kept."),
         );
     }
     if setting("vert").is_some_and(|v| v != "horz") {
         report.approximated(
             "pptx.vertical-text",
             Some(at),
-            "Text written downwards reads across.",
+            tr("Text written downwards reads across."),
         );
     }
 

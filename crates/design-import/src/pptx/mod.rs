@@ -17,6 +17,7 @@ use crate::report::{At, Report};
 use crate::types::*;
 use geometry::Guides;
 use paint::{ColorMap, Fill, Palette, Theme};
+use tandem_i18n::{tr, trf};
 use xml::Node;
 
 /// English Metric Units, which the format measures in, to a pixel.
@@ -93,7 +94,7 @@ impl Package<'_> {
         self.left = self
             .left
             .checked_sub(out.len() as u64)
-            .ok_or_else(|| ImportError::TooLarge("it unpacks to too much".into()))?;
+            .ok_or_else(|| ImportError::TooLarge(tr("it unpacks to too much").into()))?;
         Ok(Some(out))
     }
 
@@ -102,7 +103,7 @@ impl Package<'_> {
             return Ok(None);
         };
         let text = String::from_utf8(bytes)
-            .map_err(|_| ImportError::Malformed(format!("{name} is not text")))?;
+            .map_err(|_| ImportError::Malformed(trf!("{name} is not text", name)))?;
         Ok(Some(text.trim_start_matches('\u{feff}').to_string()))
     }
 
@@ -128,7 +129,7 @@ impl Package<'_> {
 fn parse(text: &str) -> Result<roxmltree::Document<'_>> {
     if crate::svg::xml_depth(text) > MAX_XML_DEPTH {
         return Err(ImportError::Malformed(
-            "elements are nested too deeply".into(),
+            tr("elements are nested too deeply").into(),
         ));
     }
     let options = roxmltree::ParsingOptions {
@@ -147,7 +148,7 @@ pub(crate) fn import(data: &[u8], options: &ImportOptions) -> Result<ImportedDoc
         left: options.max_file_bytes,
     };
     const PRESENTATION: &str = "ppt/presentation.xml";
-    let missing = || ImportError::Malformed("the presentation has no slides".into());
+    let missing = || ImportError::Malformed(tr("the presentation has no slides").into());
     let text = package.text(PRESENTATION)?.ok_or_else(missing)?;
     let presentation = parse(&text)?;
     let presentation = presentation.root_element();
@@ -160,10 +161,12 @@ pub(crate) fn import(data: &[u8], options: &ImportOptions) -> Result<ImportedDoc
     };
     let (width, height) = size("cx")
         .zip(size("cy"))
-        .ok_or_else(|| ImportError::Malformed("the slides have no size".into()))?;
+        .ok_or_else(|| ImportError::Malformed(tr("the slides have no size").into()))?;
     if width * height > options.max_pixels as f64 {
-        return Err(ImportError::TooLarge(format!(
-            "slides of {width:.0} × {height:.0} pixels"
+        return Err(ImportError::TooLarge(trf!(
+            "slides of {width} × {height} pixels",
+            width = width.round(),
+            height = height.round()
         )));
     }
     let slides: Vec<&str> = xml::child(presentation, "sldIdLst")
@@ -188,7 +191,10 @@ pub(crate) fn import(data: &[u8], options: &ImportOptions) -> Result<ImportedDoc
         reader.report.dropped(
             "pptx.many-slides",
             None,
-            format!("Only the first {MAX_SLIDES} slides were opened."),
+            trf!(
+                "Only the first {count} slides were opened.",
+                count = MAX_SLIDES
+            ),
         );
     }
     let defaults = xml::child(presentation, "defaultTextStyle");
@@ -385,7 +391,7 @@ fn color_map(root: Node<'_>, map: &mut ColorMap) {
 impl Reader<'_, '_> {
     fn layer(&mut self, name: String, transform: Transform, kind: LayerKind) -> Result<Layer> {
         if self.next_id as usize > self.options.max_layers {
-            return Err(ImportError::TooLarge("too many layers".into()));
+            return Err(ImportError::TooLarge(tr("too many layers").into()));
         }
         let id = self.next_id;
         self.next_id += 1;
@@ -416,7 +422,7 @@ impl Reader<'_, '_> {
         (x, width, height): (f64, f64, f64),
         defaults: Option<Node<'_>>,
     ) -> Result<Layer> {
-        let gone = || ImportError::Malformed(format!("slide {number} is missing"));
+        let gone = || ImportError::Malformed(trf!("slide {number} is missing", number));
         let slide_text = self.package.text(part)?.ok_or_else(gone)?;
         let slide_rels = self.package.rels(part)?;
         let mut based: [(Option<String>, Rels); 3] = Default::default();
@@ -578,7 +584,7 @@ impl Reader<'_, '_> {
                 "contentPart" => self.report.dropped(
                     "pptx.ink",
                     None,
-                    "Drawings made with a pen were not opened.",
+                    tr("Drawings made with a pen were not opened."),
                 ),
                 _ => {}
             }
@@ -599,7 +605,7 @@ impl Reader<'_, '_> {
             self.report.dropped(
                 "pptx.nesting",
                 None,
-                "Groups nested very deeply were left out.",
+                tr("Groups nested very deeply were left out."),
             );
             return Ok(());
         }
@@ -698,7 +704,7 @@ impl Reader<'_, '_> {
             self.report.dropped(
                 "pptx.unplaced",
                 None,
-                "A shape without a place on the slide was left out.",
+                tr("A shape without a place on the slide was left out."),
             );
             return Ok(());
         };
@@ -884,7 +890,7 @@ impl Reader<'_, '_> {
                     id: self.next_id,
                     path: name,
                 }),
-                format!("The shape \"{kind}\" became a rectangle."),
+                trf!("The shape \"{kind}\" became a rectangle.", kind),
             );
             Geometry::Rect {
                 rect: Rect::new(0.0, 0.0, w, h),
@@ -995,8 +1001,11 @@ impl Reader<'_, '_> {
         let (w, h) = (placed.width, placed.height);
         let length = w.hypot(h);
         if !matches!(kind, Some("line" | "straightConnector1")) || length <= 0.0 {
-            self.report
-                .approximated("pptx.arrowheads", None, "Some arrowheads were not kept.");
+            self.report.approximated(
+                "pptx.arrowheads",
+                None,
+                tr("Some arrowheads were not kept."),
+            );
             return Ok(());
         }
         let size = (stroke.width * 3.0).max(6.0);
@@ -1061,8 +1070,11 @@ impl Reader<'_, '_> {
         let moving = xml::path(node, &["nvPicPr", "nvPr"])
             .is_some_and(|p| xml::child(p, "videoFile").is_some());
         if moving {
-            self.report
-                .approximated("pptx.video", None, "A video shows as its still picture.");
+            self.report.approximated(
+                "pptx.video",
+                None,
+                tr("A video shows as its still picture."),
+            );
         }
         let outline = properties.iter().find(|p| {
             xml::child(**p, "custGeom").is_some() || xml::child(**p, "prstGeom").is_some()
@@ -1143,8 +1155,7 @@ impl Reader<'_, '_> {
             self.report.dropped(
                 "pptx.picture",
                 Some(at),
-                "A picture in a format that cannot be read, or kept outside the file, \
-                 was left out.",
+                tr("A picture in a format that cannot be read, or kept outside the file, was left out."),
             );
             return Ok(None);
         };
@@ -1152,7 +1163,7 @@ impl Reader<'_, '_> {
             self.report.approximated(
                 "pptx.tiled-picture",
                 Some(at),
-                "A repeated picture was stretched once over its shape.",
+                tr("A repeated picture was stretched once over its shape."),
             );
         }
         let changed = blip.is_some_and(|b| {
@@ -1167,7 +1178,7 @@ impl Reader<'_, '_> {
             self.report.approximated(
                 "pptx.picture-colors",
                 Some(at),
-                "Color changes to a picture were not kept.",
+                tr("Color changes to a picture were not kept."),
             );
         }
 
@@ -1224,7 +1235,9 @@ impl Reader<'_, '_> {
         };
         self.pixels += u64::from(width) * u64::from(height);
         if self.pixels > self.options.max_total_pixels {
-            return Err(ImportError::TooLarge("its pictures are too large".into()));
+            return Err(ImportError::TooLarge(
+                tr("its pictures are too large").into(),
+            ));
         }
         let cut = if (width, height) == (picture.width, picture.height) {
             picture
@@ -1279,7 +1292,7 @@ impl Reader<'_, '_> {
                     id: self.next_id,
                     path: &name,
                 }),
-                "Charts, diagrams and embedded files were not opened.",
+                tr("Charts, diagrams and embedded files were not opened."),
             );
             return Ok(());
         };
@@ -1303,7 +1316,7 @@ impl Reader<'_, '_> {
             self.report.approximated(
                 "pptx.table-style",
                 None,
-                "A table's built-in style was drawn in the usual colors.",
+                tr("A table's built-in style was drawn in the usual colors."),
             );
         }
         let wants = |name| {
