@@ -299,6 +299,11 @@ impl TandemApp {
                 (shift, Key::Num1, Action::FitAll),
                 (shift, Key::Num2, Action::FitSelection),
                 (shift, Key::Num0, Action::Zoom100),
+                (command, Key::W, Action::CloseTab),
+                // Before Next, which ignores an extra Shift. Both before the
+                // plain Tab that hides the panels.
+                (command_shift, Key::Tab, Action::PreviousTab),
+                (command, Key::Tab, Action::NextTab),
                 (command, Key::Backslash, Action::TogglePanels),
                 (command, Key::R, Action::ToggleRulers),
                 (command, Key::Semicolon, Action::ToggleGuides),

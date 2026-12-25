@@ -11,6 +11,7 @@ use crate::theme;
 mod area;
 mod brush;
 mod bucket;
+mod corner_pins;
 mod corners;
 mod crop;
 mod curvature;
@@ -127,6 +128,11 @@ pub(super) enum Drag {
         start: Pos2,
     },
     /// Drawing a selection on a picture; `points` are on screen.
+    /// A corner of a picture being distorted.
+    Pin {
+        id: LayerId,
+        index: usize,
+    },
     /// The selection tool moving the outline of what is selected.
     Outline {
         format: FormatId,
@@ -267,6 +273,19 @@ impl Canvas {
         self.vector = vector::VectorState::default();
         self.textures.clear();
         self.fit_requested = true;
+    }
+
+    /// How far in and where the canvas is looking.
+    pub fn view(&self) -> (f32, Vec2) {
+        (self.zoom, self.center)
+    }
+
+    /// Looks at another design the way it was left.
+    pub fn show_again(&mut self, (zoom, center): (f32, Vec2)) {
+        self.reset();
+        self.zoom = zoom;
+        self.center = center;
+        self.fit_requested = false;
     }
 
     // ----- coordinates ---------------------------------------------------
@@ -447,6 +466,7 @@ impl Canvas {
         self.navigate(ui, &response, &editor.doc);
         editor.reach = HANDLE_REACH / self.zoom;
         self.settle_vector(editor);
+        self.settle_pins(ui, editor);
         self.pointer(ui, &response, editor);
         self.set_cursor(ui, &response, editor);
         self.text_cursor(ui, editor);
@@ -459,6 +479,7 @@ impl Canvas {
         self.paint_overlays(&painter, &response, editor);
         self.paint_crop(&painter, editor);
         self.paint_area(&painter, editor);
+        self.paint_pins(&painter, editor);
         self.paint_brush(&painter, &response, editor);
         self.paint_rulers(&painter, editor);
         self.paint_text_editing(ui, &painter, editor);
@@ -515,6 +536,7 @@ impl Canvas {
             }
             _ if self.space_held || editor.tool == Tool::Hand => CursorIcon::Grab,
             _ if hover.is_some_and(|p| self.on_corner_dot(editor, p)) => CursorIcon::Grab,
+            _ if hover.is_some_and(|p| self.pin_at(editor, p).is_some()) => CursorIcon::Grab,
             _ if ui.input(|i| i.modifiers.command) && pointer::borrows_move(editor.tool) => {
                 CursorIcon::Move
             }
@@ -556,6 +578,10 @@ impl Canvas {
         let [id] = editor.selection[..] else {
             return None;
         };
+        // Its own corners are dragged instead of the box's.
+        if editor.distorting == Some(id) {
+            return None;
+        }
         let format = editor.active;
         let layer = editor.doc.layer(id)?;
         if layer.locked || !layer.props(format).visible {

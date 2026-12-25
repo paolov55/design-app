@@ -188,8 +188,12 @@ impl TandemApp {
             Some(Asked::Create) => {
                 let doc = start.document();
                 self.start = None;
+                // A design with work in it keeps its tab.
+                self.make_room();
                 self.editor.replace_document(doc, None);
+                self.editor.blank = true;
                 self.canvas.reset();
+                self.panels.forget_design();
             }
             Some(Asked::Close) => self.start = None,
             Some(Asked::Do(action)) => actions.push(action),
