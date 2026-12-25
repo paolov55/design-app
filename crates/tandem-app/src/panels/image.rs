@@ -412,7 +412,8 @@ pub(super) fn edit_list(
                     .collect();
                 editor.run_step(commands);
             }
-            if ui.small_button("✖").on_hover_text(tr("Remove")).clicked() {
+            let cross = called(ui.small_button("✖"), tr("Remove"));
+            if cross.on_hover_text(tr("Remove")).clicked() {
                 editor.run_step(row.iter().map(|s| Command::RemoveEdit { id, step: s.id }));
             }
         });

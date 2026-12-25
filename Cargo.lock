@@ -5773,6 +5773,7 @@ dependencies = [
  "tandem-templates",
  "tiny-skia 0.12.0",
  "ttf-parser",
+ "unicode-normalization",
  "unicode-segmentation",
  "winresource",
  "zip",
@@ -5788,6 +5789,7 @@ dependencies = [
  "layout-adapt",
  "qrcodegen",
  "raster-tools",
+ "roxmltree",
  "rqrr",
  "schemars",
  "serde",
@@ -5797,6 +5799,7 @@ dependencies = [
  "unicode-linebreak",
  "unicode-segmentation",
  "vector-tools",
+ "zip",
 ]
 
 [[package]]

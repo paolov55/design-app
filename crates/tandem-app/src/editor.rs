@@ -563,6 +563,22 @@ impl Editor {
         }
     }
 
+    /// Puts selected members of an auto layout back in line after a drag, as
+    /// part of the drag.
+    pub(crate) fn settle_auto_layout(&mut self) {
+        let stacked = |id: &LayerId| {
+            let path = self.doc.group_path(*id);
+            path.iter()
+                .any(|&g| self.doc.group(g).is_some_and(|g| g.auto.is_some()))
+        };
+        if self.selection.iter().any(stacked)
+            && let Some(before) = &self.pending
+        {
+            self.doc.settle_auto_layout(before, &self.selection);
+            self.touched();
+        }
+    }
+
     fn touched(&mut self) {
         // Commands do this themselves; this is for whatever else moves things.
         tandem_core::textwrap::refresh(&mut self.doc);

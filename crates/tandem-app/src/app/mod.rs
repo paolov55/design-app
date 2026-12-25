@@ -17,6 +17,7 @@ use crate::{sample, theme};
 use workspace::Part;
 
 mod actions;
+mod auto_layout;
 mod brand_file;
 mod data_merge;
 pub(crate) use data_merge::export_from_file;
@@ -58,6 +59,7 @@ mod recent;
 mod recovery;
 #[cfg(feature = "ai-remove")]
 pub(crate) mod remove_object;
+mod rename;
 mod shortcuts;
 mod start_screen;
 mod tabs;
@@ -137,6 +139,7 @@ pub struct TandemApp {
     removal: Option<remove_object::Removal>,
     tabs: tabs::Tabs,
     find_replace: find_replace::FindReplace,
+    rename: rename::Rename,
     export_window: Option<export_window::ExportWindow>,
     export_options: export_window::ExportOptions,
     /// What "Export again" repeats.
@@ -166,6 +169,7 @@ impl TandemApp {
         show_sample: bool,
     ) -> Self {
         theme::apply(&cc.egui_ctx);
+        crate::interface_size::start(&cc.egui_ctx);
         let doc = if show_sample {
             sample::document()
         } else {
@@ -240,6 +244,7 @@ impl TandemApp {
             removal: None,
             tabs: Default::default(),
             find_replace: Default::default(),
+            rename: Default::default(),
             export_window: None,
             export_options,
             last_export,
@@ -324,6 +329,7 @@ impl TandemApp {
                 });
         }
         let narrow = root.ctx().content_rect().width() < 1280.0;
+        let by_hand = root.input(|i| i.pointer.any_down() || i.pointer.any_released());
         if layout.layers {
             let usual = if narrow { 208.0 } else { 264.0 };
             let mut panel = egui::Panel::left("layers")
@@ -345,7 +351,8 @@ impl TandemApp {
                 );
             });
             let width = shown.response.rect.width();
-            self.workspaces.saw_width(Part::Layers, width, usual);
+            self.workspaces
+                .saw_width(Part::Layers, width, usual, by_hand);
         }
         if layout.properties {
             let usual = if narrow { 260.0 } else { 280.0 };
@@ -368,7 +375,8 @@ impl TandemApp {
                 );
             });
             let width = shown.response.rect.width();
-            self.workspaces.saw_width(Part::Properties, width, usual);
+            self.workspaces
+                .saw_width(Part::Properties, width, usual, by_hand);
         }
     }
 }
@@ -401,6 +409,9 @@ impl eframe::App for TandemApp {
     fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = root.ctx().clone();
         self.editor.validate();
+        if crate::interface_size::apply(&ctx) {
+            self.canvas.fit_requested = true;
+        }
         self.workspaces.publish(&ctx, self.show_panels);
 
         let unsaved = self.editor.dirty || self.tabs.unsaved().is_some();
@@ -560,6 +571,7 @@ impl TandemApp {
         #[cfg(feature = "ai-remove")]
         self.removal_dialog(ctx);
         self.find_replace_dialog(ctx);
+        self.rename_dialog(ctx);
         self.distort_dialog(ctx);
         self.transform_each_dialog(ctx);
         self.chart_dialog(ctx);

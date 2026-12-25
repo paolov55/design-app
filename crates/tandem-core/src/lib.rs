@@ -5,6 +5,7 @@ pub mod adjustment;
 pub mod align;
 pub mod appearance;
 pub mod asset;
+pub mod autolayout;
 pub mod brush;
 mod case;
 pub mod chart;
@@ -43,6 +44,7 @@ mod textshape;
 pub mod textwrap;
 pub mod threed;
 pub mod trace;
+mod xlsx;
 
 pub use adapt::LayoutOption;
 pub use align::{AlignTo, AlignX, AlignY, Alignment, Spread};

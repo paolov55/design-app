@@ -40,7 +40,8 @@ pub(super) fn formats(
     let only = list.len() == 1;
     egui::ScrollArea::vertical()
         .id_salt("formats")
-        .max_height(190.0)
+        // Fewer at once where there is little height; the rest scroll.
+        .max_height((ui.available_height() - 180.0).clamp(72.0, 190.0))
         .show(ui, |ui| {
             for (id, name, w, h, custom) in list {
                 let active = editor.active == id;
@@ -52,6 +53,7 @@ pub(super) fn formats(
                         Color32::TRANSPARENT
                     },
                 );
+                named(&response, active, &name);
                 if active {
                     let bar = Rect::from_min_size(rect.min, vec2(3.0, rect.height()));
                     ui.painter().rect_filled(bar, 1.0, accent(editor.scope));
