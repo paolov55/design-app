@@ -21,6 +21,10 @@ pub struct TextStyle {
     /// Design units, so each format sizes it as it sizes other text.
     pub font_size: f32,
     pub bold: bool,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub weight: u16,
+    #[serde(default = "unstretched", skip_serializing_if = "is_unstretched")]
+    pub stretch: f32,
     pub italic: bool,
     pub underline: bool,
     pub strikethrough: bool,
@@ -29,11 +33,25 @@ pub struct TextStyle {
     pub color: Rgba,
 }
 
+fn is_zero(weight: &u16) -> bool {
+    *weight == 0
+}
+
+fn unstretched() -> f32 {
+    1.0
+}
+
+fn is_unstretched(stretch: &f32) -> bool {
+    *stretch == 1.0
+}
+
 /// The properties a text style holds.
-pub const STYLE_PROPS: [Prop; 9] = [
+pub const STYLE_PROPS: [Prop; 11] = [
     Prop::FontFamily,
     Prop::FontSize,
     Prop::Bold,
+    Prop::Weight,
+    Prop::Stretch,
     Prop::Italic,
     Prop::Underline,
     Prop::Strikethrough,
@@ -50,6 +68,8 @@ impl TextStyle {
             font_family: props.font_family.clone(),
             font_size: props.font_size,
             bold: props.bold,
+            weight: props.weight,
+            stretch: props.stretch,
             italic: props.italic,
             underline: props.underline,
             strikethrough: props.strikethrough,
@@ -60,11 +80,13 @@ impl TextStyle {
     }
 
     /// The values a layer takes from the style.
-    pub fn values(&self) -> [Value; 9] {
+    pub fn values(&self) -> [Value; 11] {
         [
             Value::FontFamily(self.font_family.clone()),
             Value::FontSize(self.font_size),
             Value::Bold(self.bold),
+            Value::Weight(self.weight),
+            Value::Stretch(self.stretch),
             Value::Italic(self.italic),
             Value::Underline(self.underline),
             Value::Strikethrough(self.strikethrough),
@@ -85,6 +107,8 @@ impl TextStyle {
             Value::FontFamily(v) if !v.trim().is_empty() => self.font_family = v.clone(),
             Value::FontSize(v) if v.is_finite() && *v > 0.0 => self.font_size = v.min(10_000.0),
             Value::Bold(v) => self.bold = *v,
+            Value::Weight(v) => self.weight = (*v).min(1000),
+            Value::Stretch(v) if v.is_finite() => self.stretch = v.clamp(0.5, 2.0),
             Value::Italic(v) => self.italic = *v,
             Value::Underline(v) => self.underline = *v,
             Value::Strikethrough(v) => self.strikethrough = *v,

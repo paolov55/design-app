@@ -20,7 +20,7 @@ pub const EXTENSIONS: [&str; 2] = [EXTENSION, OLD_EXTENSION];
 // widths set by hand, 4 extra fills and lines, 5 text in a shape and 6 lists and type features,
 // which older builds would drop. A design is saved with the lowest version that holds what is in it, so
 // that older builds can still open the rest.
-const VERSION: u32 = 10;
+const VERSION: u32 = 11;
 
 fn version_of(doc: &Document) -> u32 {
     let custom = |line: LineStyle| matches!(line.profile, LineProfile::Custom(_));
@@ -58,6 +58,17 @@ fn version_of(doc: &Document) -> u32 {
                     || own.features.is_some_and(|f| f != TypeFeatures::default())
             })
     });
+    let weighted = |w: u16, s: f32| w != 0 || s != 1.0;
+    let needs_11 = doc.layers.iter().any(|layer| {
+        weighted(layer.shared.weight, layer.shared.stretch)
+            || layer.placements.values().any(|p| {
+                let own = &p.overrides;
+                weighted(own.weight.unwrap_or(0), own.stretch.unwrap_or(1.0))
+            })
+    }) || (doc.text_styles.iter()).any(|s| weighted(s.weight, s.stretch));
+    if needs_11 {
+        return 11;
+    }
     let brushed = |line: LineStyle| line.brush != Brush::None;
     let needs_10 = doc.layers.iter().any(|layer| {
         brushed(layer.shared.line)
@@ -147,6 +158,20 @@ pub fn from_json(json: &str) -> Result<Document, String> {
     for format in &mut doc.formats {
         format.width = format.width.clamp(1, MAX_SIDE);
         format.height = format.height.clamp(1, MAX_SIDE);
+    }
+    // Widths and weights outside what letters can be drawn at are pulled in.
+    let width = |v: f32| v.clamp(0.5, 2.0);
+    for layer in &mut doc.layers {
+        layer.shared.stretch = width(layer.shared.stretch);
+        layer.shared.weight = layer.shared.weight.min(1000);
+        for p in layer.placements.values_mut() {
+            p.overrides.stretch = p.overrides.stretch.map(width);
+            p.overrides.weight = p.overrides.weight.map(|w| w.min(1000));
+        }
+    }
+    for style in &mut doc.text_styles {
+        style.stretch = width(style.stretch);
+        style.weight = style.weight.min(1000);
     }
     crate::textwrap::refresh(&mut doc);
     Ok(doc)
@@ -272,5 +297,15 @@ mod tests {
         let json = to_json(&doc).unwrap();
         assert!(json.starts_with("{\"version\":4,"));
         assert_eq!(from_json(&json).unwrap().layers, doc.layers);
+        // Letter weight and width.
+        let layer = doc.layers.iter_mut().find(|l| l.id == id).unwrap();
+        layer.placements.get_mut(&story).unwrap().overrides.stretch = Some(1.4);
+        let json = to_json(&doc).unwrap();
+        assert!(json.starts_with("{\"version\":11,"));
+        assert_eq!(from_json(&json).unwrap().layers, doc.layers);
+        // A width out of range is pulled back in as the file is read.
+        let open = from_json(&json.replace("1.4", "40.0")).unwrap();
+        let layer = open.layers.iter().find(|l| l.id == id).unwrap();
+        assert_eq!(layer.placements[&story].overrides.stretch, Some(2.0));
     }
 }
