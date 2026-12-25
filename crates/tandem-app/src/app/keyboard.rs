@@ -63,6 +63,7 @@ impl TandemApp {
             || self.templates.is_some()
             || self.shortcuts_open
             || self.change_keys.is_some()
+            || self.find_replace.open
             || self.grid_open
             || self.export_window.is_some();
         self.canvas.space_held = !typing && !dialog && ctx.input(|i| i.key_down(Key::Space));

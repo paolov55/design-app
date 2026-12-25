@@ -146,6 +146,8 @@ pub enum Action {
     Chart,
     /// Opens the Chart window on the selected chart.
     EditChart,
+    /// Bends the selection into the shape on top of it.
+    FitIntoShape,
     Blend,
     Trace(Trace),
     Join,
@@ -178,6 +180,7 @@ pub enum Action {
     ToggleSnapping,
     ToggleRulers,
     ToggleHistory,
+    FindReplace,
     ToggleGuides,
     LockGuides,
     ClearGuides,

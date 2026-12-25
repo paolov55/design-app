@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::align::{AlignTo, AlignX, AlignY, Alignment, Spread};
 use crate::asset::Asset;
+use crate::find;
 use crate::geom::Rect;
 use crate::groups::GroupId;
 use crate::guides::{Grid, GuideId};
@@ -61,6 +62,17 @@ pub enum Command {
     ReplaceImage {
         id: LayerId,
         asset: Arc<Asset>,
+    },
+    /// Replaces words in every text layer: in all formats, or only in the
+    /// target format when the scope is one format. Words keep their style.
+    /// Locked layers and chart labels are left as they are.
+    ReplaceText {
+        find: String,
+        replace: String,
+        #[serde(default)]
+        match_case: bool,
+        #[serde(default)]
+        whole_words: bool,
     },
     /// Removes the layers, or hides them in the target format only.
     Delete {
@@ -248,6 +260,13 @@ pub enum Command {
     /// outlines of its letters, in every format.
     ConvertToPath {
         id: LayerId,
+    },
+    /// Bends shapes and texts to fill the outline of `shape`, which is used up
+    /// (hidden, in "This format"). Texts become outlines of their letters
+    /// first. Returns the bent layers.
+    FitIntoShape {
+        ids: Vec<LayerId>,
+        shape: LayerId,
     },
     /// Turns a layer to `degrees` clockwise about the centre of its box.
     SetRotation {
@@ -651,6 +670,22 @@ impl Command {
                 }
                 Vec::new()
             }
+            Command::ReplaceText {
+                find,
+                replace,
+                match_case,
+                whole_words,
+            } => {
+                let search = find::Search {
+                    what: find,
+                    match_case: *match_case,
+                    whole_words: *whole_words,
+                };
+                if find::replace(doc, search, replace, format, scope) == 0 {
+                    return Err(format!("\"{find}\" was not found"));
+                }
+                Vec::new()
+            }
             Command::Set { id, value } => {
                 need(doc, *id)?;
                 doc.set_prop(*id, format, scope, value.clone());
@@ -815,6 +850,14 @@ impl Command {
                 need(doc, *path)?;
                 doc.text_on_path(*text, *path)?;
                 Vec::new()
+            }
+            Command::FitIntoShape { ids, shape } => {
+                for id in ids.iter().chain([shape]) {
+                    need(doc, *id)?;
+                }
+                crate::adapt::with_text(|text| {
+                    doc.fit_into_shape(ids, *shape, format, scope, text)
+                })?
             }
             Command::ReleaseTextPath { id } => {
                 need(doc, *id)?;

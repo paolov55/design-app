@@ -402,3 +402,37 @@ fn bleed_and_crop_marks_make_the_page_larger() {
         .collect();
     assert!((written[2] - width).abs() < 0.1, "{written:?} {width}");
 }
+
+#[test]
+fn a_picture_used_many_times_is_written_into_svg_once() {
+    let logo = || ImageData::Pixels(Arc::new(solid(3, 3, [200, 0, 0, 255])));
+    let other = ImageData::Pixels(Arc::new(solid(3, 3, [0, 0, 200, 255])));
+    let at = |data, x, w| {
+        Node::new(
+            "Logo",
+            Content::Image(ImageBox {
+                data,
+                x,
+                y: 5.0,
+                w,
+                h: w,
+            }),
+        )
+    };
+    let mut s = scene();
+    s.nodes = vec![
+        at(logo(), 0.0, 40.0),
+        Node::new("Group", Content::Group(vec![at(logo(), 50.0, 10.0)])),
+        at(other, 80.0, 10.0),
+    ];
+    let out = to_svg(&s, &SvgSettings::default()).unwrap().text;
+
+    // The repeated logo once, and the picture used once where it stands.
+    assert_eq!(out.matches("base64,").count(), 2, "{out}");
+    assert_eq!(out.matches("<use ").count(), 2, "{out}");
+    let (defs, body) = out.split_once("</defs>").unwrap();
+    assert!(defs.contains(r#"width="40" height="40""#), "{defs}");
+    assert!(body.contains("matrix(1 0 0 1 0 5)"), "{body}");
+    assert!(body.contains("matrix(0.25 0 0 0.25 50 5)"), "{body}");
+    assert!(body.contains(r#"<image x="80""#), "{body}");
+}

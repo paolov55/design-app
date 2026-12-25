@@ -155,6 +155,7 @@ impl TandemApp {
             Action::TransformEach => self.open_transform_each(),
             Action::Chart => self.open_chart(),
             Action::EditChart => self.open_edit_chart(),
+            Action::FitIntoShape => self.editor.fit_into_top_shape(),
             Action::Combine(op) => self.editor.combine_selected(op),
             Action::Reshape(op) => self.editor.reshape_selected(op),
             Action::Blend => self.editor.blend_selected(),
@@ -188,6 +189,10 @@ impl TandemApp {
                 self.canvas.show_safe_zones = !self.canvas.show_safe_zones;
             }
             Action::ToggleSnapping => self.canvas.snapping = !self.canvas.snapping,
+            Action::FindReplace => {
+                self.canvas.finish_text_editing(&mut self.editor);
+                self.find_replace.open = true;
+            }
             Action::ToggleHistory => self.history.open = !self.history.open,
             Action::ToggleRulers => self.canvas.show_rulers = !self.canvas.show_rulers,
             Action::ToggleOutlineView => self.canvas.outline_view = !self.canvas.outline_view,

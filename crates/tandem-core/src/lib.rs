@@ -10,6 +10,7 @@ pub mod clipping;
 pub mod command;
 pub mod cut;
 pub mod effects;
+pub mod find;
 pub mod geom;
 pub mod groups;
 pub mod guides;

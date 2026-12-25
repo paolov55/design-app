@@ -91,6 +91,10 @@ const ALSO: &[(&str, &str)] = &[
     ("Put text on path", "type on a path"),
     ("Chart…", "graph tool column bar line pie donut infographic"),
     ("Edit chart…", "graph data numbers"),
+    (
+        "Fit into top shape",
+        "envelope distort make with top object warp text",
+    ),
     ("Bring forward", "arrange order"),
     ("Send backward", "arrange order"),
     ("Bring to front", "arrange order"),
