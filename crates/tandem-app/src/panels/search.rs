@@ -38,6 +38,7 @@ pub enum Outcome {
 const ALSO: &[(&str, &str)] = &[
     ("Move", "selection tool"),
     ("Edit points", "direct selection tool anchor"),
+    ("Subject", "select subject object"),
     ("Format", "artboard"),
     (
         "Select part of a picture",
