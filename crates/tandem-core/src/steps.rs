@@ -5,7 +5,9 @@
 
 use tandem_i18n::{fill, noop, tr, trf};
 
-use crate::model::{Document, Layer};
+use std::collections::BTreeSet;
+
+use crate::model::{Document, FormatId, Layer};
 use crate::props::Prop;
 
 /// What changed going from `before` to `after`.
@@ -117,6 +119,63 @@ pub fn describe(before: &Document, after: &Document) -> String {
     ];
     let found = other.iter().find(|(changed, _)| *changed);
     tr(found.map_or(noop("Change"), |(_, name)| name)).into()
+}
+
+/// The one format a change stayed in: a layer adjusted for it alone, or its
+/// background. `None` when the change reaches every format, or there is only one.
+pub fn reach(before: &Document, after: &Document) -> Option<FormatId> {
+    if after.formats.len() < 2
+        || before.formats.len() != after.formats.len()
+        || before.layers.len() != after.layers.len()
+        || before.background != after.background
+        || before.groups != after.groups
+        || before.guides != after.guides
+        || before.grid != after.grid
+        || before.swatches != after.swatches
+        || before.text_styles != after.text_styles
+        || before.symbols.len() != after.symbols.len()
+        || before.brand != after.brand
+    {
+        return None;
+    }
+    let mut touched = BTreeSet::new();
+    for (was, now) in before.formats.iter().zip(&after.formats) {
+        let mut same = was.clone();
+        same.background = now.background;
+        if same != *now {
+            return None;
+        }
+        if was.background != now.background {
+            touched.insert(now.id);
+        }
+    }
+    for (was, now) in before.layers.iter().zip(&after.layers) {
+        if was == now {
+            continue;
+        }
+        let shared = was.id == now.id
+            && was.name == now.name
+            && was.locked == now.locked
+            && was.clipped == now.clipped
+            && was.group == now.group
+            && was.link == now.link
+            && was.chart_part == now.chart_part
+            && was.shared == now.shared
+            && was.home == now.home;
+        if !shared {
+            return None;
+        }
+        let formats = now.placements.keys().chain(was.placements.keys());
+        for format in formats {
+            if was.placements.get(format) != now.placements.get(format) {
+                touched.insert(*format);
+            }
+        }
+    }
+    match touched.len() {
+        1 => touched.first().copied(),
+        _ => None,
+    }
 }
 
 fn named(layers: &[&Layer]) -> String {
@@ -251,6 +310,34 @@ mod tests {
             },
         );
         assert_eq!(added, "Add format Pin");
+    }
+
+    #[test]
+    fn a_step_knows_whether_it_stayed_in_one_format() {
+        let mut doc = Document::new_social();
+        let (feed, story) = (doc.formats[0].id, doc.formats[1].id);
+        let add = Command::AddLayer {
+            kind: LayerKind::Rect,
+            rect: Rect::new(10.0, 10.0, 100.0, 100.0),
+            props: Default::default(),
+            name: None,
+        };
+        let target = Target {
+            format: feed,
+            scope: Scope::All,
+        };
+        let empty = doc.clone();
+        let id = add.apply(&mut doc, target).unwrap()[0];
+        assert_eq!(reach(&empty, &doc), None);
+
+        let mut moved = doc.clone();
+        let layer = moved.layer_mut(id).unwrap();
+        layer.placements.get_mut(&story).unwrap().rect.x += 5.0;
+        assert_eq!(reach(&doc, &moved), Some(story));
+
+        let layer = moved.layer_mut(id).unwrap();
+        layer.placements.get_mut(&feed).unwrap().rect.x += 5.0;
+        assert_eq!(reach(&doc, &moved), None);
     }
 
     #[test]
