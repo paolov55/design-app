@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use tandem_i18n::{tr, trf};
+use tandem_i18n::{noop, tr, trf};
 
 use hayro_interpret::font::GlyphRun;
 use hayro_interpret::hayro_syntax::object::Dict;
@@ -338,9 +338,12 @@ impl<'b, 'o> Builder<'b, 'o> {
                         children[0].blend_mode = blend;
                     }
                     out.extend(children);
-                } else if let Some(mut layer) =
-                    self.layer("Group", group(children, false), Transform::IDENTITY, bounds)
-                {
+                } else if let Some(mut layer) = self.layer(
+                    tr("Group##layer"),
+                    group(children, false),
+                    Transform::IDENTITY,
+                    bounds,
+                ) {
                     layer.opacity = opacity;
                     layer.blend_mode = blend;
                     out.push(layer);
@@ -354,9 +357,12 @@ impl<'b, 'o> Builder<'b, 'o> {
                 {
                     only.soft_mask = Some(mask);
                     out.extend(children);
-                } else if let Some(mut layer) =
-                    self.layer("Group", group(children, false), Transform::IDENTITY, bounds)
-                {
+                } else if let Some(mut layer) = self.layer(
+                    tr("Group##layer"),
+                    group(children, false),
+                    Transform::IDENTITY,
+                    bounds,
+                ) {
                     layer.soft_mask = Some(mask);
                     out.push(layer);
                 }
@@ -481,11 +487,11 @@ impl<'b, 'o> Builder<'b, 'o> {
             return;
         }
 
-        let name = match geometry {
-            Geometry::Rect { .. } => "Rectangle",
-            Geometry::Ellipse { .. } => "Ellipse",
-            Geometry::Path(_) => "Path",
-        };
+        let name = tr(match geometry {
+            Geometry::Rect { .. } => noop("Rectangle"),
+            Geometry::Ellipse { .. } => noop("Ellipse"),
+            Geometry::Path(_) => noop("Path"),
+        });
         let kind = LayerKind::Shape(Shape {
             geometry,
             fill: fill.map(|_| value),
@@ -549,7 +555,7 @@ impl<'b, 'o> Builder<'b, 'o> {
         }
         let path = self.active.clone();
         let kind = LayerKind::Image(raster.clone());
-        if let Some(mut layer) = self.layer("Image", kind, place, rect_of(area)) {
+        if let Some(mut layer) = self.layer(tr("Image"), kind, place, rect_of(area)) {
             layer.opacity = picture.opacity;
             layer.blend_mode = mode;
             layer.clip = Some(Clip {
@@ -601,7 +607,7 @@ impl<'b, 'o> Builder<'b, 'o> {
         let area = place.transform_rect_bbox(KRect::new(0.0, 0.0, w, h));
         let path = self.active.clone();
         let kind = LayerKind::Image(raster);
-        if let Some(mut layer) = self.layer("Image", kind, transform(place), rect_of(area)) {
+        if let Some(mut layer) = self.layer(tr("Image"), kind, transform(place), rect_of(area)) {
             layer.blend_mode = mode;
             self.push(path, layer);
         }
@@ -673,11 +679,11 @@ fn clip(
         && rect.y + rect.height >= area.y + area.height - 0.5
     {
         *fill_rule = shape.fill_rule;
-        only.name = match shape.geometry {
-            Geometry::Rect { .. } => "Rectangle",
-            Geometry::Ellipse { .. } => "Ellipse",
-            Geometry::Path(_) => "Path",
-        }
+        only.name = tr(match shape.geometry {
+            Geometry::Rect { .. } => noop("Rectangle"),
+            Geometry::Ellipse { .. } => noop("Ellipse"),
+            Geometry::Path(_) => noop("Path"),
+        })
         .into();
         only.bounds = Some(area);
         if let LayerKind::Shape(s) = &mut only.kind {
@@ -718,7 +724,8 @@ fn clip(
         artboard: None,
         pass_through: true,
     });
-    if let Some(mut layer) = builder.layer("Clipping group", kind, Transform::IDENTITY, bounds) {
+    if let Some(mut layer) = builder.layer(tr("Clipping group"), kind, Transform::IDENTITY, bounds)
+    {
         layer.clip = Some(cut);
         out.push(layer);
     }

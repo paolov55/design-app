@@ -402,7 +402,7 @@ fn shape_settings(ui: &mut egui::Ui, editor: &mut Editor) {
         Tool::Star => {
             ranged(ui, tr("Points"), &mut shape.points, 3);
             let mut inner = shape.inner * 100.0;
-            if number(ui, tr("Inner"), &mut inner, 5.0..=95.0, 1.0, "%") {
+            if number(ui, tr("Inner##radius"), &mut inner, 5.0..=95.0, 1.0, "%") {
                 shape.inner = inner / 100.0;
             }
         }
