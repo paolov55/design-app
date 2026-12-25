@@ -23,6 +23,19 @@ pub enum TextAlign {
     Right,
 }
 
+/// What marks each line of the words of a text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ListStyle {
+    #[default]
+    Off,
+    Bullets,
+    Dashes,
+    Numbers,
+    Letters,
+}
+
 macro_rules! blend_modes {
     ($($mode:ident),+ $(,)?) => {
         /// How a layer mixes with what is under it: Photoshop's modes, in its order.
@@ -540,6 +553,9 @@ properties! {
     FillStyle => fill_style: FillStyle,
     OnPath => on_path: OnPath,
     AreaText => area: AreaText,
+    /// Bullets or numbers before every line of the words that has something in
+    /// it (lines are split with "\n"). The markers are not part of the text.
+    List => list: ListStyle,
     Warp => warp: WarpStyle,
     /// Bold, italic, underline, strikethrough or colour for some characters of a text, such as one word
     /// in a headline: `[{"start": 0, "end": 4, "bold": true}]`. `start` and
@@ -615,6 +631,7 @@ impl Default for Props {
             runs: Vec::new(),
             on_path: OnPath::default(),
             area: AreaText::default(),
+            list: ListStyle::Off,
             warp: WarpStyle::default(),
         }
     }

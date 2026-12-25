@@ -68,7 +68,7 @@ impl TextEngine {
             TextAlign::Right => width,
         };
         let mut lines: Vec<CaretLine> = Vec::new();
-        for run in &runs {
+        for run in runs.iter().filter(|run| !run.marker) {
             let base = run.base;
             let mut stops = BTreeMap::new();
             for glyph in &run.glyphs {
@@ -89,7 +89,12 @@ impl TextEngine {
                 stops.entry(base + glyph.end).or_insert_with(|| x(count));
             }
             if stops.is_empty() {
-                stops.insert(base, empty_x);
+                let x = match props.align {
+                    TextAlign::Left => run.indent,
+                    TextAlign::Center => empty_x + run.indent / 2.0,
+                    TextAlign::Right => empty_x,
+                };
+                stops.insert(base, x);
             }
             lines.push(CaretLine {
                 top: run.line_top,

@@ -9,8 +9,8 @@ use tandem_core::raster_tools::{BlendMode, Effect, Op};
 use tandem_core::render::{Part, adjustment_reach, layer_rect, render_format, render_layer};
 use tandem_core::vector_tools::FillRule;
 use tandem_core::{
-    Blend, Cap, Document, FillStyle, Format, Join, Layer, LayerKind, LineProfile, Prop, Props,
-    StrokeAlign, TextAlign, TextEngine,
+    Blend, Cap, Document, FillStyle, Format, Join, Layer, LayerKind, LineProfile, ListStyle, Prop,
+    Props, StrokeAlign, TextAlign, TextEngine,
 };
 use tandem_i18n::{tr, trf};
 
@@ -63,6 +63,7 @@ fn plain(props: &Props, styled: bool) -> bool {
         && props.mask.is_none()
         && !props.is_on_path()
         && !props.is_in_area()
+        && props.list == ListStyle::Off
         && !props.is_warped()
         && props
             .runs

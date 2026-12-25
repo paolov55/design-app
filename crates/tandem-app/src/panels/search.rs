@@ -116,6 +116,8 @@ const ALSO: &[(&str, &str)] = &[
     (noop("lowercase"), noop("small letters change case")),
     (noop("Title Case"), noop("capitalize words change case")),
     (noop("Sentence case"), noop("change case")),
+    (noop("Bulleted list"), noop("bullets and numbering")),
+    (noop("Numbered list"), noop("bullets and numbering")),
     (
         noop("Flow text inside shape"),
         noop("area type wrap in shape"),

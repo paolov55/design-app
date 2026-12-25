@@ -7,9 +7,10 @@ use cosmic_text::LayoutGlyph;
 use unicode_linebreak::linebreaks;
 use vector_tools::kurbo::{self, BezPath, ParamCurve, PathEl, PathSeg, Point};
 
+use super::list::{Indent, items_before};
 use super::{Run, TextEngine};
 use crate::geom::Rect;
-use crate::props::{AreaText, Props};
+use crate::props::{AreaText, ListStyle, Props};
 use crate::runs;
 
 /// The straight sides of a shape stretched over a box.
@@ -110,6 +111,7 @@ struct Task<'a> {
     line: f32,
     /// The longest line that fits anywhere in the shape.
     widest: f32,
+    indent: Indent,
 }
 
 impl TextEngine {
@@ -131,12 +133,13 @@ impl TextEngine {
             inset: (props.area.inset * size / props.font_size.max(1.0)).max(0.0),
             line: (size * largest * props.line_height.clamp(0.5, 4.0)).max(1.0),
             widest: 0.0,
+            indent: self.indent(props, size),
         };
         let steps = ((height / task.line * 4.0) as usize).clamp(1, 2000);
         task.widest = (0..=steps)
             .map(|i| (height - task.line).max(0.0) * i as f32 / steps as f32)
             .filter_map(|y| task.shape.room(y, task.line, task.inset))
-            .map(|(a, b)| b - a)
+            .map(|(a, b)| b - a - task.indent.width)
             .fold(0.0, f32::max);
         let mut flow = self.pour_words(&task, task.inset);
         if props.area.top {
@@ -205,6 +208,8 @@ impl TextEngine {
                     line_top: y,
                     line_y: y + task.line * 0.8,
                     line_height: task.line,
+                    indent: task.indent.width,
+                    marker: false,
                 });
                 y += task.line;
                 if end == text.len() {
@@ -216,6 +221,7 @@ impl TextEngine {
                 continue;
             }
             let room = task.shape.room(y, task.line, task.inset);
+            let room = room.map(|(a, b)| (a + task.indent.width, b));
             let Some((left, right)) = room.filter(|(a, b)| b - a >= task.size) else {
                 y += task.line * 0.25;
                 continue;
@@ -232,6 +238,7 @@ impl TextEngine {
             let head = &rest[..cut];
             let mut part = task.props.clone();
             part.area = AreaText::default();
+            part.list = ListStyle::Off;
             part.runs = runs::slice(&task.props.runs, chars, head.chars().count());
             part.text = head.to_string();
             let buffer = self.layout(&part, task.size, right - left);
@@ -260,14 +267,22 @@ impl TextEngine {
                     glyph
                 })
                 .collect();
-            runs.push(Run {
+            let run = Run {
                 glyphs,
                 text: Arc::from(head),
                 base: at,
                 line_top: y,
                 line_y: y + (first.line_y - first.line_top),
                 line_height: first.line_height,
-            });
+                indent: task.indent.width,
+                marker: false,
+            };
+            let starts = at == 0 || text[..at].ends_with('\n');
+            if task.props.list != ListStyle::Off && starts {
+                let item = (chars, items_before(text, at) + 1);
+                runs.push(self.marker_beside(task.props, task.size, &task.indent, &run, item));
+            }
+            runs.push(run);
             y += first.line_height;
             match next.filter(|&n| n > 0) {
                 Some(n) => {

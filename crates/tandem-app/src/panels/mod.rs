@@ -4,7 +4,8 @@ use eframe::egui::{self, Color32};
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::{
-    Document, FormatId, GroupId, LayerId, LetterCase, PathOp, Pattern, Rgba, Scope, Trace, Warp,
+    Document, FormatId, GroupId, LayerId, LetterCase, ListStyle, PathOp, Pattern, Rgba, Scope,
+    Trace, Warp,
 };
 use tandem_i18n::noop;
 
@@ -205,6 +206,7 @@ pub enum Action {
     /// Turns bold, italic or a line on the selected text on or off.
     TextStyle(TextStyle),
     ChangeCase(LetterCase),
+    TextList(ListStyle),
     /// Makes the selected text larger or smaller by this many points.
     TextSize(f32),
     TextAlign(tandem_core::TextAlign),

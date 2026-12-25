@@ -16,7 +16,7 @@ use crate::geom::Rect;
 use crate::model::{Document, Format, FormatId, LayerId, LayerKind};
 use crate::photo;
 use crate::presets::safe_insets;
-use crate::props::{Overrides, Props, TextAlign};
+use crate::props::{ListStyle, Overrides, Props, TextAlign};
 use crate::text::TextEngine;
 
 /// Size of one design unit: a 1080 px short side is the reference.
@@ -139,9 +139,23 @@ pub(crate) fn with_text<T>(f: impl FnOnce(&mut TextEngine) -> T) -> T {
 /// The properties that decide how text wraps, packed into the engine's key.
 fn style_key(p: &Props) -> String {
     format!(
-        "{}\n{}\n{}\n{}",
-        p.font_family, p.bold, p.italic, p.tracking
+        "{}\n{}\n{}\n{}\n{}",
+        p.font_family, p.bold, p.italic, p.tracking, p.list as u8
     )
+}
+
+/// The list style that `style_key` wrote as a number.
+fn listed(number: &str) -> ListStyle {
+    [
+        ListStyle::Off,
+        ListStyle::Bullets,
+        ListStyle::Dashes,
+        ListStyle::Numbers,
+        ListStyle::Letters,
+    ]
+    .into_iter()
+    .find(|l| number == (*l as u8).to_string())
+    .unwrap_or_default()
 }
 
 fn measured(spec: &engine::TextSpec, content: &str) -> Props {
@@ -152,6 +166,7 @@ fn measured(spec: &engine::TextSpec, content: &str) -> Props {
         bold: parts.next() == Some("true"),
         italic: parts.next() == Some("true"),
         tracking: parts.next().and_then(|v| v.parse().ok()).unwrap_or(0.0),
+        list: parts.next().map_or(ListStyle::Off, listed),
         line_height: spec.line_height,
         ..Props::default()
     }
