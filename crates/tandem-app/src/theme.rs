@@ -62,6 +62,7 @@ fn fonts() -> FontDefinitions {
         .entry(FontFamily::Monospace)
         .or_default()
         .insert(0, "jetbrains-mono".into());
+    crate::language_fonts::add(&mut fonts);
     fonts
 }
 
