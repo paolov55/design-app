@@ -96,6 +96,7 @@ pub fn lay_out(t: &Template, d: &Design, target: &Format, shaper: &Shaper, manua
         Options {
             measurer: shaper,
             overrides: None,
+            ..Options::default()
         },
     );
     let placed = t

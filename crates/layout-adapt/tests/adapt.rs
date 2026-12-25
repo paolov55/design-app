@@ -598,3 +598,46 @@ fn a_right_to_left_design_is_laid_out_as_a_mirror_image() {
         }
     }
 }
+
+#[test]
+fn alternatives_look_different_and_are_no_worse() {
+    for design in [promo(), panel()] {
+        for format in [
+            presets::instagram_square(),
+            presets::instagram_story(),
+            presets::youtube_thumbnail(),
+        ] {
+            let all = alternatives(&design, &format, Options::default());
+            assert_eq!(all[0].0, Variant::Automatic);
+            assert_eq!(all[0].1, adapt(&design, &format));
+            for (i, (option, result)) in all.iter().enumerate() {
+                assert!(
+                    result.warnings.len() <= all[0].1.warnings.len(),
+                    "{option:?} in {format:?}: {:?}",
+                    result.warnings
+                );
+                for (other, earlier) in &all[..i] {
+                    assert_ne!(
+                        result.placements, earlier.placements,
+                        "{option:?} {other:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_wide_format_can_have_the_picture_on_either_side() {
+    let format = presets::youtube_thumbnail();
+    let side = |variant| {
+        let options = Options {
+            variant,
+            ..Options::default()
+        };
+        let a = adapt_with(&panel(), &format, options);
+        rect(&a, "hero").cx()
+    };
+    let (auto, swapped) = (side(Variant::Automatic), side(Variant::Swapped));
+    assert!((auto < format.width / 2.0) != (swapped < format.width / 2.0));
+}

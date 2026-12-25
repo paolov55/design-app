@@ -1,6 +1,6 @@
 //! Small widgets shared by the side panels.
 
-use eframe::egui::{self, Color32, CornerRadius, FontId, Key, Rect, RichText, Sense, vec2};
+use eframe::egui::{self, Color32, CornerRadius, FontId, Key, Rect, RichText, Sense, pos2, vec2};
 use tandem_i18n::tr;
 
 use crate::theme;
@@ -69,13 +69,16 @@ pub(super) fn name_field(
         }
         return None;
     }
-    ui.painter().with_clip_rect(rect).text(
-        rect.left_center(),
-        egui::Align2::LEFT_CENTER,
-        name,
+    // A name too long for its row ends in an ellipsis.
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        name.to_string(),
         FontId::proportional(12.5),
         color,
     );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width());
+    let galley = ui.painter().layout_job(job);
+    let at = pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
+    ui.painter().with_clip_rect(rect).galley(at, galley, color);
     None
 }
 

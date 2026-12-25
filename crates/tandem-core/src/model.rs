@@ -11,7 +11,7 @@ use std::sync::Arc;
 use raster_tools::{EditStack, Step};
 use serde::{Deserialize, Serialize};
 
-use crate::adapt::{Laid, Part, adapt, adapt_together, layout, unit};
+use crate::adapt::{Laid, LayoutOption, Part, adapt, adapt_together, layout, layout_options, unit};
 use crate::asset::{Asset, AssetRef};
 use crate::geom::{Rect, wrap_degrees};
 use crate::groups::{Group, GroupId};
@@ -42,6 +42,13 @@ pub struct Format {
     /// Overrides the document background when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<Rgba>,
+    /// Which way of arranging the design the format was given.
+    #[serde(default, skip_serializing_if = "is_automatic")]
+    pub arrangement: LayoutOption,
+}
+
+fn is_automatic(option: &LayoutOption) -> bool {
+    *option == LayoutOption::Automatic
 }
 
 impl Format {
@@ -275,6 +282,7 @@ impl Document {
             width: width.clamp(16, 16_000),
             height: height.clamp(16, 16_000),
             background: None,
+            arrangement: LayoutOption::Automatic,
         };
         let to = format.size();
         self.formats.push(format.clone());
@@ -336,6 +344,81 @@ impl Document {
             overrides: Overrides::default(),
             around: Around::default(),
         })
+    }
+
+    /// The format most of the design is adapted to `format` from.
+    fn main_source(&self, format: FormatId) -> Option<FormatId> {
+        let mut count: BTreeMap<FormatId, usize> = BTreeMap::new();
+        for i in 0..self.layers.len() {
+            if let Some(source) = self.source_of(i, Some(format)) {
+                *count.entry(source).or_default() += 1;
+            }
+        }
+        count.into_iter().max_by_key(|c| c.1).map(|c| c.0)
+    }
+
+    /// Whether the design was made in `format`, which then has nothing to be
+    /// arranged from.
+    fn is_home(&self, format: FormatId) -> bool {
+        self.layers.iter().any(|l| l.home == format)
+    }
+
+    /// The ways of arranging the design in `format` that are worth offering,
+    /// the automatic one first. Empty for the format the design was made in.
+    pub fn layout_options(&self, format: FormatId) -> Vec<LayoutOption> {
+        let Some(target) = self.format(format).filter(|_| !self.is_home(format)) else {
+            return Vec::new();
+        };
+        let Some(source) = self.main_source(format) else {
+            return Vec::new();
+        };
+        let mut options = layout_options(self, source, target);
+        // The one in use is always listed.
+        if !options.contains(&target.arrangement) {
+            options.push(target.arrangement);
+        }
+        options
+    }
+
+    /// Arranges `format` again in the way given. Layers go where that way puts
+    /// them, hand-placed ones too; locked ones stay. What was typed or styled
+    /// for this format is kept. Later changes to the design follow the choice.
+    pub fn arrange_format(&mut self, format: FormatId, option: LayoutOption) {
+        if self.is_home(format) {
+            return;
+        }
+        let Some(target) = self.format_mut(format) else {
+            return;
+        };
+        target.arrangement = option;
+        let target = target.clone();
+        let mut runs: BTreeMap<FormatId, BTreeMap<LayerId, Laid>> = BTreeMap::new();
+        for i in 0..self.layers.len() {
+            let Some(source) = self.source_of(i, Some(format)) else {
+                continue;
+            };
+            let Some(laid) = runs
+                .entry(source)
+                .or_insert_with(|| layout(self, source, &target, &[]))
+                .get(&self.layers[i].id)
+                .copied()
+            else {
+                continue;
+            };
+            let layer = &mut self.layers[i];
+            if layer.locked {
+                continue;
+            }
+            let Some(p) = layer.placements.get_mut(&format) else {
+                continue;
+            };
+            (p.rect, p.scale, p.rotation) = (laid.rect, laid.scale, laid.rotation);
+            p.custom = false;
+            // A chart scaled as a whole takes back the shape it has at home.
+            if layer.chart_part.is_some() {
+                p.overrides.clear(Prop::Outline);
+            }
+        }
     }
 
     pub fn remove_format(&mut self, id: FormatId) {

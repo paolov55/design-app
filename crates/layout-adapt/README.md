@@ -73,6 +73,13 @@ overrides.record(&presets::instagram_story(), element, story.placement(&element.
 | A name at one side and its price at the other | Stay on one line while the two fit, however far apart they were |
 | Everything else | Flows: restacked in one column, or split into picture and copy on landscape canvases; text rewraps and shrinks, picture frames flex |
 
+## Other arrangements
+
+`alternatives` returns the automatic result and, beside it, those made with one choice
+taken differently (`Options.variant`): the two sides swapped, one column on a wide canvas,
+pictures first or last, larger type or more space. Only those are listed that look
+different, add no warning and keep type at 80% of the automatic size or more.
+
 `cargo run -p layout-adapt --example preview -- out` writes SVG sheets of two sample designs in
 seven formats. `cargo test -p layout-adapt` covers the behaviour above.
 
