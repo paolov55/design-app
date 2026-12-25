@@ -25,6 +25,7 @@ use moxcms::DataColorSpace;
 use pixels::ColorMode;
 use reader::Reader;
 use std::collections::HashMap;
+use tandem_i18n::{noop, tr, trf};
 
 /// Deepest group nesting that is kept.
 const MAX_DEPTH: usize = 100;
@@ -32,7 +33,7 @@ const MAX_DEPTH: usize = 100;
 const MAX_SIDE: u32 = 300_000;
 
 fn bad(what: &str) -> ImportError {
-    ImportError::Malformed(what.into())
+    ImportError::Malformed(tr(what).into())
 }
 
 struct Header {
@@ -136,7 +137,7 @@ fn read_header(r: &mut Reader<'_>) -> Result<Header> {
     r.skip(4)?;
     let version = r.u16()?;
     if version != 1 && version != 2 {
-        return Err(bad("unknown PSD version"));
+        return Err(bad(noop("unknown PSD version")));
     }
     r.skip(6)?;
     let channels = usize::from(r.u16()?);
@@ -144,15 +145,16 @@ fn read_header(r: &mut Reader<'_>) -> Result<Header> {
     let width = r.u32()?;
     let depth = r.u16()?;
     let code = r.u16()?;
-    let mode = ColorMode::from_code(code)
-        .ok_or_else(|| ImportError::Unsupported(format!("color mode {code} is not supported")))?;
+    let mode = ColorMode::from_code(code).ok_or_else(|| {
+        ImportError::Unsupported(trf!("color mode {code} is not supported", code))
+    })?;
     if !(1..=56).contains(&channels)
         || !(1..=MAX_SIDE).contains(&width)
         || !(1..=MAX_SIDE).contains(&height)
         || !matches!(depth, 1 | 8 | 16 | 32)
         || (depth == 1) != (mode == ColorMode::Bitmap)
     {
-        return Err(bad("invalid PSD header"));
+        return Err(bad(noop("invalid PSD header")));
     }
     Ok(Header {
         wide: version == 2,
@@ -254,21 +256,21 @@ fn read_layer_info<'a>(
     let transparency = count < 0;
     let count = usize::from(count.unsigned_abs());
     if count > options.max_layers {
-        return Err(ImportError::TooLarge(format!("{count} layers")));
+        return Err(ImportError::TooLarge(trf!("{count} layers", count)));
     }
     let mut records = Vec::new();
     for _ in 0..count {
         let (top, left, bottom, right) = (r.i32()?, r.i32()?, r.i32()?, r.i32()?);
         let n = usize::from(r.u16()?);
         if n > 60 {
-            return Err(bad("too many channels in a layer"));
+            return Err(bad(noop("too many channels in a layer")));
         }
         let mut channels = Vec::with_capacity(n);
         for _ in 0..n {
             channels.push((r.i16()?, r.length(header.wide)?));
         }
         if r.array::<4>()? != *b"8BIM" {
-            return Err(bad("damaged layer record"));
+            return Err(bad(noop("damaged layer record")));
         }
         let blend = r.array()?;
         let opacity = r.u8()?;
@@ -368,25 +370,31 @@ pub(crate) fn import(data: &[u8], options: &ImportOptions) -> Result<ImportedDoc
     let header = read_header(&mut r)?;
     let canvas_pixels = u64::from(header.width) * u64::from(header.height);
     if canvas_pixels > options.max_pixels {
-        return Err(ImportError::TooLarge(format!(
-            "{} × {} pixels",
-            header.width, header.height
+        return Err(ImportError::TooLarge(trf!(
+            "{width} × {height} pixels",
+            width = header.width,
+            height = header.height
         )));
     }
     if header.depth > 8 {
         report.approximated(
             "psd.bit-depth",
             None,
-            format!("{}-bit color was reduced to 8-bit.", header.depth),
+            trf!(
+                "{bits}-bit color was reduced to 8-bit.",
+                bits = header.depth
+            ),
         );
     }
     let mode_note = match header.mode {
-        ColorMode::Cmyk => Some("CMYK colors were converted to RGB without a color profile."),
-        ColorMode::Lab => Some("Lab colors were converted to RGB."),
-        ColorMode::Duotone => Some("Duotone colors were imported as grayscale."),
-        ColorMode::Multichannel => {
-            Some("Only the first channel of a multichannel image was imported.")
-        }
+        ColorMode::Cmyk => Some(tr(
+            "CMYK colors were converted to RGB without a color profile.",
+        )),
+        ColorMode::Lab => Some(tr("Lab colors were converted to RGB.")),
+        ColorMode::Duotone => Some(tr("Duotone colors were imported as grayscale.")),
+        ColorMode::Multichannel => Some(tr(
+            "Only the first channel of a multichannel image was imported.",
+        )),
         _ => None,
     };
     let len = r.u32()? as usize;
@@ -415,7 +423,7 @@ pub(crate) fn import(data: &[u8], options: &ImportOptions) -> Result<ImportedDoc
         report.approximated(
             "psd.color-profile",
             None,
-            "The document's color profile was not applied, so colors may shift slightly.",
+            tr("The document's color profile was not applied, so colors may shift slightly."),
         );
     }
     let (cmyk, profile) = match profile {
@@ -475,9 +483,11 @@ pub(crate) fn import(data: &[u8], options: &ImportOptions) -> Result<ImportedDoc
         Ok(composite) => Some(composite),
         Err(e @ ImportError::TooLarge(_)) => return Err(e),
         Err(_) if !records.is_empty() => {
-            decoder
-                .report
-                .dropped("psd.composite", None, "The flattened preview is damaged.");
+            decoder.report.dropped(
+                "psd.composite",
+                None,
+                tr("The flattened preview is damaged."),
+            );
             None
         }
         Err(e) => return Err(e),
@@ -575,25 +585,31 @@ fn blend_mode(key: &[u8; 4]) -> Option<BlendMode> {
     })
 }
 
+/// The parts of a layer's effects that a warning names, in the person's language.
+fn listed(names: &[&str]) -> String {
+    let names: Vec<&str> = names.iter().map(|name| tr(name)).collect();
+    names.join(", ")
+}
+
 fn adjustment_name(record: &Record<'_>) -> Option<&'static str> {
     const ADJUSTMENTS: &[(&[u8; 4], &str)] = &[
-        (b"brit", "Brightness/Contrast"),
-        (b"levl", "Levels"),
-        (b"curv", "Curves"),
-        (b"expA", "Exposure"),
-        (b"vibA", "Vibrance"),
-        (b"hue2", "Hue/Saturation"),
-        (b"hue ", "Hue/Saturation"),
-        (b"blnc", "Color Balance"),
-        (b"blwh", "Black & White"),
-        (b"phfl", "Photo Filter"),
-        (b"mixr", "Channel Mixer"),
-        (b"clrL", "Color Lookup"),
-        (b"nvrt", "Invert"),
-        (b"post", "Posterize"),
-        (b"thrs", "Threshold"),
-        (b"grdm", "Gradient Map"),
-        (b"selc", "Selective Color"),
+        (b"brit", noop("Brightness/Contrast")),
+        (b"levl", noop("Levels")),
+        (b"curv", noop("Curves")),
+        (b"expA", noop("Exposure")),
+        (b"vibA", noop("Vibrance")),
+        (b"hue2", noop("Hue/Saturation")),
+        (b"hue ", noop("Hue/Saturation")),
+        (b"blnc", noop("Color Balance")),
+        (b"blwh", noop("Black & White")),
+        (b"phfl", noop("Photo Filter")),
+        (b"mixr", noop("Channel Mixer")),
+        (b"clrL", noop("Color Lookup")),
+        (b"nvrt", noop("Invert")),
+        (b"post", noop("Posterize")),
+        (b"thrs", noop("Threshold")),
+        (b"grdm", noop("Gradient Map")),
+        (b"selc", noop("Selective Color")),
     ];
     ADJUSTMENTS
         .iter()
@@ -699,14 +715,18 @@ impl Decoder<'_> {
             self.report.dropped(
                 "psd.layer-too-large",
                 Some(at),
-                format!("Pixels of {w} × {h} are too large to import."),
+                trf!(
+                    "Pixels of {width} × {height} are too large to import.",
+                    width = w,
+                    height = h
+                ),
             );
             return Ok((0, 0));
         }
         self.pixels += (w * h) as u64;
         if self.pixels > self.options.max_total_pixels {
             return Err(ImportError::TooLarge(
-                "too many pixels in all layers together".into(),
+                tr("too many pixels in all layers together").into(),
             ));
         }
         Ok((w as u32, h as u32))
@@ -739,7 +759,7 @@ impl Decoder<'_> {
         // all of them come first, so they are decoded together.
         let needed = pixels::row_bytes(width, h.depth) as u64 * height as u64 * h.channels as u64;
         if needed > self.options.max_total_pixels.saturating_mul(4) {
-            return Err(ImportError::TooLarge("the flattened preview".into()));
+            return Err(ImportError::TooLarge(tr("the flattened preview").into()));
         }
         let raw = pixels::decompress(
             &mut r,
@@ -809,7 +829,7 @@ impl Decoder<'_> {
                     self.report.dropped(
                         "psd.layer-pixels",
                         Some(at),
-                        "The layer's pixels are damaged.",
+                        tr("The layer's pixels are damaged."),
                     );
                     return Ok(None);
                 }
@@ -873,7 +893,7 @@ impl Decoder<'_> {
             self.report.approximated(
                 "psd.mask-settings",
                 Some(at),
-                "The density and feather of a vector mask were not applied.",
+                tr("The density and feather of a vector mask were not applied."),
             );
         }
         // Otherwise, with a vector mask, channel -2 is the two masks combined
@@ -901,7 +921,7 @@ impl Decoder<'_> {
             self.report.approximated(
                 "psd.mask-combined",
                 Some(at),
-                "A painted and a vector mask were combined, which may look a little different.",
+                tr("A painted and a vector mask were combined, which may look a little different."),
             );
             density = match (density, info.vector_density) {
                 (Some(a), Some(b)) => Some(a.min(b)),
@@ -938,7 +958,7 @@ impl Decoder<'_> {
                 Ok(values) => values,
                 Err(_) => {
                     self.report
-                        .dropped("psd.mask", Some(at), "The layer mask is damaged.");
+                        .dropped("psd.mask", Some(at), tr("The layer mask is damaged."));
                     return Ok((None, false));
                 }
             }
@@ -976,7 +996,7 @@ impl Decoder<'_> {
             self.report.approximated(
                 "psd.shape-inverted",
                 Some(at),
-                "An inverted vector mask was not inverted.",
+                tr("An inverted vector mask was not inverted."),
             );
         }
         path
@@ -988,11 +1008,11 @@ impl Decoder<'_> {
             Some(Some(d)) => effects::read(&self.colors(d), self.light),
             // Unreadable, or the old format, which needs more decoding.
             Some(None) => effects::Effects {
-                dropped: vec!["layer effects"],
+                dropped: vec![noop("layer effects")],
                 ..Default::default()
             },
             None if record.block(b"lrFX").is_some() => effects::Effects {
-                dropped: vec!["layer effects"],
+                dropped: vec![noop("layer effects")],
                 ..Default::default()
             },
             None => Default::default(),
@@ -1001,9 +1021,9 @@ impl Decoder<'_> {
             self.report.dropped(
                 "psd.layer-effects",
                 Some(at),
-                format!(
-                    "Layer effects were not imported: {}.",
-                    found.dropped.join(", ")
+                trf!(
+                    "Layer effects were not imported: {effects}.",
+                    effects = listed(&found.dropped)
                 ),
             );
         }
@@ -1011,9 +1031,9 @@ impl Decoder<'_> {
             self.report.approximated(
                 "psd.layer-effects-detail",
                 Some(at),
-                format!(
-                    "Layer effects lost some detail: {}.",
-                    found.approximated.join(", ")
+                trf!(
+                    "Layer effects lost some detail: {effects}.",
+                    effects = listed(&found.approximated)
                 ),
             );
         }
@@ -1064,7 +1084,7 @@ impl Decoder<'_> {
                 self.report.dropped(
                     "psd.layer-effects",
                     Some(at),
-                    "Layer effects were not imported: pattern overlay.",
+                    tr("Layer effects were not imported: pattern overlay."),
                 );
                 continue;
             };
@@ -1140,7 +1160,7 @@ impl Decoder<'_> {
             None => self.report.approximated(
                 "psd.blend-mode",
                 Some(at),
-                "An unknown blend mode became Normal.",
+                tr("An unknown blend mode became Normal."),
             ),
         }
         let found = self.effects(record, at);
@@ -1164,7 +1184,7 @@ impl Decoder<'_> {
             self.report.dropped(
                 "psd.blend-if",
                 Some(at),
-                "\"Blend If\" settings were not imported.",
+                tr("\"Blend If\" settings were not imported."),
             );
         }
         layer
@@ -1213,7 +1233,7 @@ impl Decoder<'_> {
                         self.report.dropped(
                             "psd.nesting",
                             None,
-                            "Very deeply nested groups were merged.",
+                            tr("Very deeply nested groups were merged."),
                         );
                         continue;
                     }
@@ -1227,7 +1247,7 @@ impl Decoder<'_> {
                         self.report.dropped(
                             "psd.layer-effects",
                             Some(At { id, path }),
-                            "Layer effects were not imported: pattern overlay.",
+                            tr("Layer effects were not imported: pattern overlay."),
                         );
                     }
                     if let Some(top) = stack.last_mut() {
@@ -1299,7 +1319,10 @@ impl Decoder<'_> {
                     self.report.approximated(
                         "psd.adjustment-detail",
                         Some(at),
-                        format!("The {name} adjustment lost some of its finer settings."),
+                        trf!(
+                            "The {name} adjustment lost some of its finer settings.",
+                            name = tr(name)
+                        ),
                     );
                 }
                 let mut layer = self.common(record, id, path, record.blend);
@@ -1310,7 +1333,10 @@ impl Decoder<'_> {
             self.report.dropped(
                 "psd.adjustment-layer",
                 Some(at),
-                format!("The {name} adjustment layer was not imported, so colors below it are unadjusted."),
+                trf!(
+                    "The {name} adjustment layer was not imported, so colors below it are unadjusted.",
+                    name = tr(name)
+                ),
             );
             return Ok(None);
         }
@@ -1354,7 +1380,7 @@ impl Decoder<'_> {
             self.report.rasterized(
                 "psd.text",
                 Some(at),
-                "The text could not be read; it was imported as pixels.",
+                tr("The text could not be read; it was imported as pixels."),
             );
         }
 
@@ -1368,7 +1394,7 @@ impl Decoder<'_> {
             self.report.rasterized(
                 "psd.shape-operations",
                 Some(at),
-                "A shape made of combined outlines was imported as pixels.",
+                tr("A shape made of combined outlines was imported as pixels."),
             );
         } else if is_shape {
             if let Some(mut shape) = self.shape(record, shape_outline.as_ref(), at) {
@@ -1395,17 +1421,20 @@ impl Decoder<'_> {
                 self.report.rasterized(
                     "psd.fill",
                     Some(at),
-                    "A pattern or unsupported fill was imported as pixels.",
+                    tr("A pattern or unsupported fill was imported as pixels."),
                 );
             } else {
-                self.report
-                    .dropped("psd.fill", Some(at), "A fill layer could not be imported.");
+                self.report.dropped(
+                    "psd.fill",
+                    Some(at),
+                    tr("A fill layer could not be imported."),
+                );
             }
         } else if record.any(&[b"SoLd", b"SoLE", b"PlLd"]).is_some() {
             self.report.rasterized(
                 "psd.smart-object",
                 Some(at),
-                "A smart object was imported as pixels; its original contents are not editable.",
+                tr("A smart object was imported as pixels; its original contents are not editable."),
             );
         }
 
@@ -1431,7 +1460,7 @@ impl Decoder<'_> {
             self.report.approximated(
                 "psd.shape-operations",
                 Some(at),
-                "A vector mask with subtracted or intersected shapes may look different.",
+                tr("A vector mask with subtracted or intersected shapes may look different."),
             );
         }
         layer.clip = vector.map(|v| Clip {

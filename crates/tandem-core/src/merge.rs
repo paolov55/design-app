@@ -7,6 +7,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use tandem_i18n::tr;
 
 use crate::asset::Asset;
 use crate::model::{Document, FormatId, LayerId, LayerKind, Scope};
@@ -131,10 +132,10 @@ impl Table {
             .map(|c| c.trim().to_string())
             .collect();
         if columns.iter().all(String::is_empty) {
-            return Err("The first line should name the columns.".into());
+            return Err(tr("The first line should name the columns.").into());
         }
         if columns.len() > MAX_COLUMNS {
-            return Err("Use at most 100 columns.".into());
+            return Err(tr("Use at most 100 columns.").into());
         }
         let rows: Vec<Vec<String>> = records
             .filter(|r| r.iter().any(|c| !c.trim().is_empty()))
@@ -144,10 +145,10 @@ impl Table {
             })
             .collect();
         if rows.is_empty() {
-            return Err("There are no rows under the column names.".into());
+            return Err(tr("There are no rows under the column names.").into());
         }
         if rows.len() > MAX_ROWS {
-            return Err("Use at most 1000 rows at once.".into());
+            return Err(tr("Use at most 1000 rows at once.").into());
         }
         Ok(Table { columns, rows })
     }

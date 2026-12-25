@@ -65,7 +65,10 @@ impl Ai {
                     .show_ui(ui, |ui| {
                         for (id, name) in MODELS {
                             let choice = &mut self.settings.model;
-                            if ui.selectable_value(choice, id.to_string(), name).changed() {
+                            if ui
+                                .selectable_value(choice, id.to_string(), tr(name))
+                                .changed()
+                            {
                                 self.prefs.saved.model = Some(id.to_string());
                                 self.prefs.save();
                             }

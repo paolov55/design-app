@@ -24,6 +24,7 @@ mod svg;
 mod types;
 
 use std::path::{Path, PathBuf};
+use tandem_i18n::{tr, trf};
 
 pub use error::{ImportError, Result};
 pub use palette::{PALETTE_EXTENSIONS, PaletteColor, read_palette};
@@ -102,7 +103,7 @@ pub fn import_path(path: impl AsRef<Path>, options: &ImportOptions) -> Result<Im
     let path = path.as_ref();
     let size = std::fs::metadata(path)?.len();
     if size > options.max_file_bytes {
-        return Err(ImportError::TooLarge(format!("{size} bytes")));
+        return Err(ImportError::TooLarge(trf!("{size} bytes", size)));
     }
     let data = std::fs::read(path)?;
     let name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
@@ -122,13 +123,18 @@ pub fn import_bytes(
     options: &ImportOptions,
 ) -> Result<ImportedDocument> {
     if data.len() as u64 > options.max_file_bytes {
-        return Err(ImportError::TooLarge(format!("{} bytes", data.len())));
+        return Err(ImportError::TooLarge(trf!(
+            "{size} bytes",
+            size = data.len()
+        )));
     }
     if data.starts_with(b"%!PS") {
         return Err(ImportError::Unsupported(
-            "this is a PostScript file, such as EPS or a very old Illustrator file. Save it \
-             as a current Illustrator file or as PDF and open that"
-                .into(),
+            tr(
+                "this is a PostScript file, such as EPS or a very old Illustrator file. Save it \
+                 as a current Illustrator file or as PDF and open that",
+            )
+            .into(),
         ));
     }
     match detect_format(data).ok_or(ImportError::UnsupportedFormat)? {

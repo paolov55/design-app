@@ -1,4 +1,5 @@
 use std::fmt;
+use tandem_i18n::trf;
 
 #[derive(Debug)]
 pub enum ExportError {
@@ -16,9 +17,11 @@ impl fmt::Display for ExportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Invalid(m) => f.write_str(m),
-            Self::Render(m) => write!(f, "could not draw the artboard: {m}"),
-            Self::Encode(m) => write!(f, "could not encode the file: {m}"),
-            Self::Io(e) => write!(f, "could not write the file: {e}"),
+            Self::Render(m) => {
+                f.write_str(&trf!("could not draw the artboard: {error}", error = m))
+            }
+            Self::Encode(m) => f.write_str(&trf!("could not encode the file: {error}", error = m)),
+            Self::Io(e) => f.write_str(&trf!("could not write the file: {error}", error = e)),
         }
     }
 }

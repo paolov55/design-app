@@ -1,6 +1,7 @@
 //! Finished pixels, 8-bit sRGB RGBA with straight (not premultiplied) alpha.
 
 use crate::error::ExportError;
+use tandem_i18n::trf;
 
 /// Largest side accepted, in pixels.
 pub const MAX_SIDE: u32 = 30_000;
@@ -27,8 +28,10 @@ pub(crate) fn check_size(width: u32, height: u32) -> Result<(), ExportError> {
         || height > MAX_SIDE
         || u64::from(width) * u64::from(height) > MAX_PIXELS
     {
-        return Err(ExportError::Invalid(format!(
-            "{width} x {height} px is not a size that can be exported"
+        return Err(ExportError::Invalid(trf!(
+            "{width} x {height} px is not a size that can be exported",
+            width,
+            height
         )));
     }
     Ok(())
@@ -40,9 +43,12 @@ impl Raster {
         check_size(width, height)?;
         let expected = width as usize * height as usize * 4;
         if data.len() != expected {
-            return Err(ExportError::Invalid(format!(
-                "expected {expected} bytes of RGBA for {width} x {height}, got {}",
-                data.len()
+            return Err(ExportError::Invalid(trf!(
+                "expected {expected} bytes of RGBA for {width} x {height}, got {got}",
+                expected,
+                width,
+                height,
+                got = data.len()
             )));
         }
         Ok(Self {
@@ -84,10 +90,11 @@ impl Raster {
     /// The strip `width` pixels wide that starts at column `left`.
     pub fn columns(&self, left: u32, width: u32) -> Result<Raster, ExportError> {
         if left.saturating_add(width) > self.width {
-            return Err(ExportError::Invalid(format!(
-                "columns {left} to {} are outside a picture {} px wide",
-                u64::from(left) + u64::from(width),
-                self.width
+            return Err(ExportError::Invalid(trf!(
+                "columns {left} to {right} are outside a picture {width} px wide",
+                left,
+                right = u64::from(left) + u64::from(width),
+                width = self.width
             )));
         }
         let (from, len) = (left as usize * 4, width as usize * 4);

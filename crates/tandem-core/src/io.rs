@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use tandem_i18n::{tr, trf};
 
 use serde::{Deserialize, Serialize};
 
@@ -127,16 +128,16 @@ pub fn to_json(doc: &Document) -> Result<String, String> {
 pub fn from_json(json: &str) -> Result<Document, String> {
     // The version first, without building the rest: a design with photos is
     // large, and a second copy of it in memory is worth avoiding.
-    let file: File<serde::de::IgnoredAny> =
-        serde_json::from_str(json).map_err(|e| format!("Not a Kinwell Design file: {e}"))?;
+    let file: File<serde::de::IgnoredAny> = serde_json::from_str(json)
+        .map_err(|e| trf!("Not a Kinwell Design file: {error}", error = e))?;
     if file.version > VERSION {
-        return Err("This file was made with a newer version of Kinwell Design.".into());
+        return Err(tr("This file was made with a newer version of Kinwell Design.").into());
     }
     let mut doc = serde_json::from_str::<File<Document>>(json)
-        .map_err(|e| format!("The file is damaged: {e}"))?
+        .map_err(|e| trf!("The file is damaged: {error}", error = e))?
         .document;
     if doc.formats.is_empty() {
-        return Err("The file has no formats.".into());
+        return Err(tr("The file has no formats.").into());
     }
     crate::textwrap::refresh(&mut doc);
     Ok(doc)
@@ -182,7 +183,7 @@ pub fn export_png(
     let mut written: Vec<PathBuf> = Vec::new();
     for format in &doc.formats {
         let pixmap = render_format(doc, format.id, text, factor)
-            .ok_or_else(|| format!("{} is too large to export", format.name))?;
+            .ok_or_else(|| trf!("{name} is too large to export", name = format.name))?;
         let base = format!("{name}-{}", slug(&format.name));
         let mut path = folder.join(format!("{base}.png"));
         let mut n = 2;

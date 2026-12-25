@@ -13,6 +13,14 @@
   <key>CFBundleVersion</key><string>@VERSION@</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <!-- The app's languages, so that the dialogs macOS draws for it, such as
+       Open and Save, follow the person's language. -->
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>en</string><string>zh-Hans</string><string>hi</string>
+    <string>es</string><string>ar</string><string>fr</string><string>bn</string>
+    <string>pt-BR</string><string>id</string><string>ur</string><string>ru</string>
+  </array>
   <key>CFBundleIconFile</key><string>kinwell.icns</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.graphics-design</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
