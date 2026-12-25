@@ -1222,6 +1222,7 @@ impl DesignHost for EditorHost<'_> {
                         id: s.id,
                         name: s.name.clone(),
                         instances: instances.into_values().collect(),
+                        variants: s.variants.iter().map(|v| v.name.clone()).collect(),
                     }
                 })
                 .collect(),
