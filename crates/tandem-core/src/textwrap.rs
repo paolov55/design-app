@@ -5,11 +5,17 @@
 //! lies over. What it covers is worked out from the design after each change,
 //! kept with each text's placement and never saved.
 
-use std::sync::Arc;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::{Arc, Weak};
 
 use tiny_skia::{Pixmap, Transform};
 
-use crate::model::{Document, FormatId, Layer, LayerKind};
+use crate::asset::Asset;
+use crate::geom::Rect;
+use crate::model::{Document, FormatId, Layer, LayerId, LayerKind};
+use crate::photo;
+use crate::props::Props;
 use crate::render::{Part, render_layer};
 use crate::text::TextEngine;
 
@@ -48,7 +54,65 @@ impl Around {
 struct Outline {
     /// The place of its layer in the stack.
     index: usize,
-    rows: Vec<Hole>,
+    rows: Arc<[Hole]>,
+}
+
+/// The picture something was drawn with. A weak hold keeps its address from
+/// being given to another one.
+struct Picture(Weak<Asset>);
+
+impl PartialEq for Picture {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+}
+
+/// Everything about a layer that its outline is drawn from.
+#[derive(PartialEq)]
+struct Drawn {
+    kind: LayerKind,
+    props: Props,
+    rect: Rect,
+    rotation: f32,
+    scale: f32,
+    pictures: [Option<Picture>; 2],
+}
+
+/// The same again gives the same rows.
+#[derive(PartialEq)]
+struct Source {
+    format: (f32, f32),
+    object: Drawn,
+    mask: Option<Drawn>,
+}
+
+/// The most outlines remembered, far more than the objects and formats of a design.
+const REMEMBERED: usize = 1024;
+
+/// Each outline last drawn, with what it was drawn from.
+type Memory = HashMap<(LayerId, FormatId), (Source, Arc<[Hole]>)>;
+
+thread_local! {
+    // Wrapping is worked out after every change, so only what changed is drawn.
+    static OUTLINES: RefCell<Memory> = RefCell::default();
+}
+
+fn drawn(doc: &Document, layer: &Layer, format: FormatId) -> Option<Drawn> {
+    let placement = layer.placements.get(&format)?;
+    let props = layer.props(format);
+    let picture = |id: Option<u64>| {
+        let asset = id.and_then(|id| doc.asset(id))?;
+        Some(Picture(Arc::downgrade(asset)))
+    };
+    let pictures = [picture(props.asset), picture(props.fill_style.asset())];
+    Some(Drawn {
+        kind: layer.kind,
+        rect: placement.rect,
+        rotation: placement.rotation,
+        scale: placement.scale,
+        pictures,
+        props,
+    })
 }
 
 fn pushes(layer: &Layer) -> bool {
@@ -93,76 +157,117 @@ fn outlines(doc: &Document, format: FormatId, text: &mut TextEngine) -> Vec<Outl
     let Some((width, height)) = doc.format(format).map(|f| f.size()) else {
         return Vec::new();
     };
-    let k = (DETAIL / width.max(height)).min(1.0);
-    let (w, h) = ((width * k).ceil() as u32, (height * k).ceil() as u32);
     let mut found = Vec::new();
     for (index, layer) in doc.layers.iter().enumerate() {
         if !pushes(layer) {
             continue;
         }
-        let Some(placement) = layer.placements.get(&format) else {
+        let Some(object) = drawn(doc, layer, format) else {
             continue;
         };
-        let wrap = layer.props(format).wrap;
+        let wrap = object.props.wrap;
         if !wrap.on {
             continue;
         }
-        let Some(mut alone) = Pixmap::new(w.max(1), h.max(1)) else {
-            continue;
-        };
-        render_layer(
-            doc,
-            layer,
-            format,
-            Part::Shape,
-            text,
-            &mut alone.as_mut(),
-            Transform::from_scale(k, k),
-        );
         // A clipped object covers only what its mask lets show.
         let mask = (index > 0 && layer.clipped)
             .then(|| (0..index).rev().find(|&i| !doc.layers[i].clipped))
             .flatten();
-        if let Some(mask) = mask {
-            let Some(mut shape) = Pixmap::new(alone.width(), alone.height()) else {
-                continue;
-            };
-            render_layer(
-                doc,
-                &doc.layers[mask],
-                format,
-                Part::Shape,
-                text,
-                &mut shape.as_mut(),
-                Transform::from_scale(k, k),
-            );
-            let inside = shape.data().chunks_exact(4);
-            for (pixel, inside) in alone.data_mut().chunks_exact_mut(4).zip(inside) {
-                if inside[3] <= 8 {
-                    pixel.fill(0);
+        let source = Source {
+            format: (width, height),
+            mask: mask.and_then(|i| drawn(doc, &doc.layers[i], format)),
+            object,
+        };
+        let key = (layer.id, format);
+        let known = OUTLINES.with_borrow(|known| {
+            known
+                .get(&key)
+                .filter(|(from, _)| *from == source)
+                .map(|(_, rows)| rows.clone())
+        });
+        let rows = match known {
+            Some(rows) => rows,
+            None => {
+                let Some(rows) = read_outline(doc, layer, mask, format, (width, height), text)
+                else {
+                    continue;
+                };
+                // A picture still being edited in the background shows as it was.
+                if !photo::is_deferred() {
+                    OUTLINES.with_borrow_mut(|known| {
+                        if known.len() >= REMEMBERED {
+                            known.clear();
+                        }
+                        known.insert(key, (source, rows.clone()));
+                    });
                 }
+                rows
             }
-        }
-        let gap = (wrap.gap * placement.scale).clamp(0.0, 2000.0);
-        let rows = alone
-            .data()
-            .chunks_exact(alone.width() as usize * 4)
-            .enumerate()
-            .filter_map(|(y, row)| {
-                let covered = |p: &[u8]| p[3] > 8;
-                let left = row.chunks_exact(4).position(covered)?;
-                let right = row.chunks_exact(4).rposition(covered)?;
-                Some(Hole {
-                    top: y as f32 / k - gap,
-                    bottom: (y + 1) as f32 / k + gap,
-                    left: left as f32 / k - gap,
-                    right: (right + 1) as f32 / k + gap,
-                })
-            })
-            .collect();
+        };
         found.push(Outline { index, rows });
     }
     found
+}
+
+/// Draws `layer` by itself and reads what each row of it covers.
+fn read_outline(
+    doc: &Document,
+    layer: &Layer,
+    mask: Option<usize>,
+    format: FormatId,
+    (width, height): (f32, f32),
+    text: &mut TextEngine,
+) -> Option<Arc<[Hole]>> {
+    let placement = layer.placements.get(&format)?;
+    let wrap = layer.props(format).wrap;
+    let k = (DETAIL / width.max(height)).min(1.0);
+    let (w, h) = ((width * k).ceil() as u32, (height * k).ceil() as u32);
+    let mut alone = Pixmap::new(w.max(1), h.max(1))?;
+    render_layer(
+        doc,
+        layer,
+        format,
+        Part::Shape,
+        text,
+        &mut alone.as_mut(),
+        Transform::from_scale(k, k),
+    );
+    if let Some(mask) = mask {
+        let mut shape = Pixmap::new(alone.width(), alone.height())?;
+        render_layer(
+            doc,
+            &doc.layers[mask],
+            format,
+            Part::Shape,
+            text,
+            &mut shape.as_mut(),
+            Transform::from_scale(k, k),
+        );
+        let inside = shape.data().chunks_exact(4);
+        for (pixel, inside) in alone.data_mut().chunks_exact_mut(4).zip(inside) {
+            if inside[3] <= 8 {
+                pixel.fill(0);
+            }
+        }
+    }
+    let gap = (wrap.gap * placement.scale).clamp(0.0, 2000.0);
+    let rows: Vec<Hole> = alone
+        .data()
+        .chunks_exact(alone.width() as usize * 4)
+        .enumerate()
+        .filter_map(|(y, row)| {
+            let covered = |p: &[u8]| p[3] > 8;
+            let left = row.chunks_exact(4).position(covered)?;
+            let right = row.chunks_exact(4).rposition(covered)?;
+            Some(Hole {
+                top: y as f32 / k - gap,
+                bottom: (y + 1) as f32 / k + gap,
+                left: left as f32 / k - gap,
+                right: (right + 1) as f32 / k + gap,
+            })
+        })
+        .collect();
+    Some(rows.into())
 }
 
 /// The holes in the box of the text at `index`.
@@ -185,7 +290,7 @@ fn around(doc: &Document, index: usize, format: FormatId, outlines: &[Outline]) 
     let holes: Vec<Hole> = outlines
         .iter()
         .filter(|o| Some(o.index) != mask)
-        .flat_map(|o| &o.rows)
+        .flat_map(|o| o.rows.iter())
         .map(|hole| Hole {
             top: hole.top - rect.y,
             bottom: hole.bottom - rect.y,
@@ -283,6 +388,22 @@ mod tests {
         let lines = engine.caret_lines(&props, size, placement.rect.w);
         let first = lines[0].stops.iter().map(|s| s.1).fold(0.0, f32::max);
         (first, engine.height(&props, size, placement.rect.w))
+    }
+
+    #[test]
+    fn a_remembered_outline_is_drawn_again_once_the_object_changes() {
+        let (mut doc, at, text, shape) = design();
+        wrap(&mut doc, at, shape, true);
+        let near = right_edge(&doc, at, text);
+        let mut moved_to = |x: f32| {
+            let layer = doc.layer_mut(shape).unwrap();
+            layer.placements.get_mut(&at.format).unwrap().rect.x = x;
+            refresh(&mut doc);
+            right_edge(&doc, at, text)
+        };
+        let farther = moved_to(700.0);
+        assert!(farther.0 > near.0 + 100.0, "{near:?} {farther:?}");
+        assert_eq!(moved_to(500.0), near);
     }
 
     #[test]

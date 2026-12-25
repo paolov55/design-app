@@ -33,6 +33,8 @@ mod export_sizes;
 mod export_window;
 mod export_zip;
 mod find_replace;
+mod package;
+pub(crate) use package::package;
 mod transform_each;
 
 pub(crate) use export_cli::export_with_preset;
@@ -41,7 +43,6 @@ mod change_keys;
 mod files;
 mod fonts;
 mod grid;
-mod history_window;
 mod import;
 mod keyboard;
 pub(crate) mod library;
@@ -113,7 +114,6 @@ pub struct TandemApp {
     grid_open: bool,
     tabs: tabs::Tabs,
     find_replace: find_replace::FindReplace,
-    history: history_window::HistoryWindow,
     export_window: Option<export_window::ExportWindow>,
     export_options: export_window::ExportOptions,
     /// What "Export again" repeats.
@@ -207,7 +207,6 @@ impl TandemApp {
             grid_open: false,
             tabs: Default::default(),
             find_replace: Default::default(),
-            history: Default::default(),
             export_window: None,
             export_options,
             last_export,
@@ -470,7 +469,6 @@ impl TandemApp {
     /// What sits over the window, whichever screen is under it, and what
     /// every frame ends with.
     fn windows(&mut self, ctx: &egui::Context) {
-        self.history_window(ctx);
         self.command_search(ctx);
         self.template_picker(ctx);
         self.change_keys_window(ctx);

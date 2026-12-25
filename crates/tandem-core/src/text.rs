@@ -112,6 +112,15 @@ fn small_capitals(text: &str) -> Vec<(Cow<'_, str>, bool)> {
     parts
 }
 
+/// Where the fonts of one family come from.
+#[derive(Debug, Default, PartialEq)]
+pub struct FamilyFiles {
+    /// The family comes with the app, so it needs no file.
+    pub built_in: bool,
+    /// Font files on this computer, each with the index of one face in it.
+    pub files: Vec<(std::path::PathBuf, u32)>,
+}
+
 pub struct TextEngine {
     fonts: FontSystem,
     swash: SwashCache,
@@ -173,6 +182,24 @@ impl TextEngine {
 
     pub fn families(&self) -> &[String] {
         &self.families
+    }
+
+    /// Both are empty when `family` is not on this computer.
+    pub fn family_files(&self, family: &str) -> FamilyFiles {
+        let mut found = FamilyFiles::default();
+        let faces = self.fonts.db().faces();
+        for face in faces.filter(|f| f.families.iter().any(|(name, _)| name == family)) {
+            match &face.source {
+                fontdb::Source::Binary(_) => found.built_in = true,
+                fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => {
+                    if !found.files.iter().any(|(known, _)| known == path) {
+                        found.files.push((path.clone(), face.index));
+                    }
+                }
+            }
+        }
+        found.files.sort();
+        found
     }
 
     /// Whether the plain face of `family` has the OpenType feature `tag`.
