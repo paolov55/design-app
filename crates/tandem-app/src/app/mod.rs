@@ -20,7 +20,7 @@ mod actions;
 mod auto_layout;
 mod brand_file;
 mod data_merge;
-pub(crate) use data_merge::export_from_file;
+pub(crate) use data_merge::{export_from_file, versions_for_ai};
 mod chart;
 mod default_button;
 pub(crate) mod dialog;
@@ -44,7 +44,7 @@ pub(crate) use package::package;
 mod transform_each;
 
 pub(crate) use export_cli::export_with_preset;
-pub(crate) use export_window::{ExportOptions, export_for_ai};
+pub(crate) use export_window::{ExportOptions, check_ai_settings, export_for_ai};
 mod change_keys;
 mod files;
 mod fonts;
@@ -187,12 +187,13 @@ impl TandemApp {
         let mut foreign = None;
         let mut several = Vec::new();
         // A brand file or a spreadsheet goes with the design, not in place of it.
-        let mut take = |ending: &str| {
-            let at = open.iter().position(|p| import::extension(p) == ending);
+        let mut take = |endings: &[&str]| {
+            let found = |p: &PathBuf| endings.contains(&import::extension(p).as_str());
+            let at = open.iter().position(found);
             at.map(|at| open.remove(at))
         };
-        let brand = take(brand_file::EXTENSION);
-        let spreadsheet = take("csv");
+        let brand = take(&[brand_file::EXTENSION]);
+        let spreadsheet = take(&data_merge::SPREADSHEETS);
         if open.len() > 1 {
             several = open;
         } else if let Some(path) = open.pop() {

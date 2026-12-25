@@ -459,13 +459,8 @@ pub(crate) struct Exported {
     pub notes: Vec<String>,
 }
 
-/// The export window's work without the window, into a folder that is new.
-pub(crate) fn export_for_ai(
-    doc: Document,
-    name: &str,
-    options: &ExportOptions,
-    folder: PathBuf,
-) -> Result<Exported, String> {
+/// Numbers an assistant sends are held to what the export window offers.
+pub(crate) fn check_ai_settings(options: &ExportOptions) -> Result<(), String> {
     let within = (1..=100).contains(&options.quality)
         && (10..=100_000).contains(&options.limit_kb)
         && (36.0..=1200.0).contains(&options.pdf_dpi)
@@ -479,6 +474,17 @@ pub(crate) fn export_for_ai(
         )
         .into());
     }
+    Ok(())
+}
+
+/// The export window's work without the window, into a folder that is new.
+pub(crate) fn export_for_ai(
+    doc: Document,
+    name: &str,
+    options: &ExportOptions,
+    folder: PathBuf,
+) -> Result<Exported, String> {
+    check_ai_settings(options)?;
     let request = options.request(name);
     if request.outputs.is_empty() {
         return Err(tr("No file type and size is chosen.").into());
