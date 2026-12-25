@@ -58,12 +58,106 @@ pub fn alternatives(
                         .zip(q.font_size)
                         .is_none_or(|(now, was)| now >= 0.8 * was)
                 })
+                && holds_together(design, target, auto, &a, opts.measurer)
         });
         if clean && out.iter().all(|(_, b)| differ(target, &a, b)) {
             out.push((variant, a));
         }
     }
     out
+}
+
+/// Whether what belongs together in the automatic result still does in `other`:
+/// shared left edges, rows such as a name and its price, lines set close under
+/// one another, and, on a wide canvas without pictures, both halves in use.
+fn holds_together(
+    design: &Design,
+    target: &Format,
+    auto: &Adaptation,
+    other: &Adaptation,
+    measurer: &dyn TextMeasurer,
+) -> bool {
+    let (w, h) = (target.width, target.height);
+    let source = &design.format;
+    // Each text as designed, in the automatic result and in the other one.
+    let words: Vec<(&Element, Rect, Rect)> = design
+        .elements
+        .iter()
+        .zip(auto.placements.iter().zip(&other.placements))
+        .filter(|(e, (p, _))| e.kind.is_words() && p.visible)
+        .map(|(e, (p, q))| (e, p.rect, q.rect))
+        .collect();
+    let level = |a: Rect, b: Rect| {
+        (a.y..=a.bottom()).contains(&b.cy()) && (b.y..=b.bottom()).contains(&a.cy())
+    };
+    let close = |a: Rect, b: Rect, height: f32| {
+        let gap = b.y - a.bottom();
+        a.x < b.right() && b.x < a.right() && (-1.0..0.08 * height).contains(&gap)
+    };
+    let left = |e: &Element| matches!(&e.kind, ElementKind::Text(s) if s.align == TextAlign::Left);
+    for &(e, a, a2) in &words {
+        for &(f, b, b2) in &words {
+            let edge = left(e)
+                && left(f)
+                && (e.rect.x - f.rect.x).abs() < 0.01 * source.width
+                && (a.x - b.x).abs() < 0.01 * w;
+            if edge && (0.015 * w..0.25 * w).contains(&(a2.x - b2.x).abs()) {
+                return false;
+            }
+            let row = e.rect.right() <= f.rect.x
+                && level(e.rect, f.rect)
+                && a.right() <= b.x
+                && level(a, b);
+            if row && !(level(a2, b2) && a2.right() <= b2.x + 1.0) {
+                return false;
+            }
+            let pair = close(e.rect, f.rect, source.height) && close(a, b, h);
+            if pair && b2.y - a2.bottom() > 0.15 * h {
+                return false;
+            }
+        }
+    }
+    let pictured = design
+        .elements
+        .iter()
+        .any(|e| matches!(e.kind, ElementKind::Image(_)));
+    if pictured || w <= 1.15 * h {
+        return true;
+    }
+    let reach = |a: &Adaptation| {
+        design
+            .elements
+            .iter()
+            .zip(&a.placements)
+            .filter(|(_, p)| p.visible)
+            .filter_map(|(e, p)| match &e.kind {
+                ElementKind::Text(spec) => Some(ink_right(spec, p.font_size?, p.rect, measurer)),
+                // A panel fills its side; a backdrop or a small ornament doesn't.
+                _ => (p.rect.w < 0.95 * w && p.rect.area() >= 0.15 * w * h).then(|| p.rect.right()),
+            })
+            .fold(0.0, f32::max)
+    };
+    reach(auto) < 0.65 * w || reach(other) >= 0.65 * w
+}
+
+/// Where the glyphs of a text end on the right, which may be well inside its box.
+fn ink_right(spec: &TextSpec, size: f32, r: Rect, measurer: &dyn TextMeasurer) -> f32 {
+    let lines = measurer.line_count(spec, size, r.w);
+    // The narrowest box that breaks into no more lines.
+    let (mut lo, mut hi) = (0.0, r.w);
+    for _ in 0..10 {
+        let mid = (lo + hi) / 2.0;
+        if measurer.line_count(spec, size, mid) > lines {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    match spec.align {
+        TextAlign::Left => r.x + hi,
+        TextAlign::Center => r.cx() + hi / 2.0,
+        TextAlign::Right => r.right(),
+    }
 }
 
 /// Whether two arrangements would look different in a small preview.

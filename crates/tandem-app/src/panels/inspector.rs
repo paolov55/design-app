@@ -6,8 +6,8 @@ use tandem_core::raster_tools::Effect;
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::{
-    ArrowKind, Cap, Color, FillStyle, Gradient, GradientKind, Join, LineProfile, LineStyle, PathOp,
-    PatternFill, Props, StrokeAlign, TextWrap,
+    ArrowKind, Cap, Color, ColorPoint, FillStyle, Freeform, Gradient, GradientKind, Join,
+    LineProfile, LineStyle, PathOp, PatternFill, Props, StrokeAlign, TextWrap,
 };
 use tandem_core::{
     Blend, Command, LayerKind, Pattern, Prop, Rect as DocRect, Rgba, Scope, TextAlign, Value,
@@ -78,6 +78,7 @@ enum FillKind {
     Linear,
     Radial,
     Pattern,
+    Freeform,
 }
 
 /// The inside of a layer: one colour, a two-colour gradient or a picture.
@@ -91,13 +92,14 @@ fn fill_section(
 ) {
     let current = match &props.fill_style {
         FillStyle::Gradient(g) => Some(g),
-        FillStyle::Solid | FillStyle::Pattern(_) => None,
+        FillStyle::Solid | FillStyle::Pattern(_) | FillStyle::Freeform(_) => None,
     };
     let kind = match &props.fill_style {
         FillStyle::Solid => FillKind::Solid,
         FillStyle::Gradient(g) if matches!(g.kind, GradientKind::Linear { .. }) => FillKind::Linear,
         FillStyle::Gradient(_) => FillKind::Radial,
         FillStyle::Pattern(_) => FillKind::Pattern,
+        FillStyle::Freeform(_) => FillKind::Freeform,
     };
     let mut chosen = kind;
     ui.horizontal(|ui| {
@@ -112,6 +114,7 @@ fn fill_section(
                 (FillKind::Linear, tr("Linear")),
                 (FillKind::Radial, tr("Radial")),
                 (FillKind::Pattern, tr("Pattern")),
+                (FillKind::Freeform, tr("Freeform")),
             ],
         );
     });
@@ -131,6 +134,7 @@ fn fill_section(
             FillKind::Solid => FillStyle::Solid,
             FillKind::Linear => FillStyle::Gradient(Gradient::linear(90.0, start, end)),
             FillKind::Radial => FillStyle::Gradient(Gradient::radial(start, end)),
+            FillKind::Freeform => FillStyle::Freeform(Freeform::between(start, end)),
             // The picture last brought into the design, or else one from a file.
             FillKind::Pattern => {
                 match editor.doc.assets.last().map(|a| a.0.id) {
@@ -145,6 +149,10 @@ fn fill_section(
     }
     if let FillStyle::Pattern(tile) = &props.fill_style {
         pattern_settings(ui, editor, *tile, actions);
+        return;
+    }
+    if let FillStyle::Freeform(fill) = &props.fill_style {
+        freeform_settings(ui, editor, fill);
         return;
     }
 
@@ -173,6 +181,44 @@ fn fill_section(
     }
     if changed != *gradient {
         editor.set_selected(Value::FillStyle(FillStyle::Gradient(changed)));
+    }
+}
+
+/// The colours of a freeform gradient.
+fn freeform_settings(ui: &mut egui::Ui, editor: &mut Editor, fill: &Freeform) {
+    let mut changed = fill.clone();
+    for (i, point) in changed.points.iter_mut().enumerate() {
+        ui.push_id(i, |ui| {
+            if let Some(c) = color_row(ui, "Color", point.color.0, false) {
+                point.color = Color(c);
+            }
+        });
+    }
+    ui.horizontal(|ui| {
+        let room = changed.points.len() < Freeform::POINTS;
+        if ui
+            .add_enabled(room, egui::Button::new(tr("Add point")))
+            .clicked()
+            && let Some(last) = changed.points.last().copied()
+        {
+            // Half way to the middle of the box.
+            changed.points.push(ColorPoint {
+                x: (last.x + 0.5) / 2.0,
+                y: (last.y + 0.5) / 2.0,
+                color: last.color,
+            });
+        }
+        let more = changed.points.len() > 1;
+        if ui
+            .add_enabled(more, egui::Button::new(tr("Remove point")))
+            .clicked()
+        {
+            changed.points.pop();
+        }
+    });
+    ui.weak(tr("Move the colours with the Gradient tool (G)."));
+    if changed != *fill {
+        editor.set_selected(Value::FillStyle(FillStyle::Freeform(changed)));
     }
 }
 
@@ -902,10 +948,7 @@ fn layer_inspector(
         let mut percent = scale / unit * 100.0;
         let before = percent;
         if field(ui, "Scale", &mut percent, 5.0..=2000.0, false, "%") && before > 0.0 {
-            editor.run(Command::ScaleLengths {
-                id,
-                factor: percent / before,
-            });
+            scale_layer(editor, id, percent / before);
         }
     }
 
@@ -1498,6 +1541,40 @@ fn effect_color(ui: &mut egui::Ui, id: &str, color: &mut [u8; 3]) {
         ui.push_id(id, |ui| ui.color_edit_button_srgb(color));
         ui.label(tr("Color"));
     });
+}
+
+/// The Scale field: the box and everything drawn in it grow about its middle,
+/// as with the Scale tool.
+fn scale_layer(editor: &mut Editor, id: LayerId, factor: f32) {
+    editor.run(Command::Scale {
+        ids: vec![id],
+        anchor: (0.5, 0.5),
+        factor: (factor, factor),
+    });
+}
+
+#[cfg(test)]
+mod scale_field_tests {
+    use super::*;
+    use tandem_core::{LayerKind, Props, Rect, TextEngine};
+
+    #[test]
+    fn the_scale_field_resizes_the_box_about_its_middle() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let id = editor
+            .add_layer(
+                LayerKind::Rect,
+                Rect::new(100.0, 200.0, 80.0, 40.0),
+                Props::default(),
+            )
+            .unwrap();
+        let format = editor.active;
+        let before = editor.doc.layer(id).unwrap().placements[&format].clone();
+        scale_layer(&mut editor, id, 2.0);
+        let after = editor.doc.layer(id).unwrap().placements[&format].clone();
+        assert_eq!(after.rect, Rect::new(60.0, 180.0, 160.0, 80.0));
+        assert_eq!(after.scale, before.scale * 2.0);
+    }
 }
 
 #[cfg(test)]

@@ -17,9 +17,10 @@ use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::vector_tools::paint::Color;
 use tandem_core::vector_tools::{self, Affine, Point};
 use tandem_core::{
-    Asset, Clip, Command, Document, FillStyle, FormatId, Gradient, GradientKind, GroupId, History,
-    LayerId, LayerKind, LetterCase, PathOp, Pattern, PatternFill, Props, Rect, Rgba, Scope, Target,
-    TextEngine, Trace, Value, Warp, WarpStyle, command, io, steps, turn, wrap_degrees,
+    Asset, Clip, Command, Document, FillStyle, FormatId, Freeform, Gradient, GradientKind, GroupId,
+    History, LayerId, LayerKind, LetterCase, PathOp, Pattern, PatternFill, Props, Rect, Rgba,
+    Scope, Target, TextEngine, Trace, Value, Warp, WarpStyle, command, io, steps, turn,
+    wrap_degrees,
 };
 
 use crate::image_edits::{Area, AreaShape, BrushSettings, CloneSource};
@@ -106,6 +107,30 @@ pub enum Align {
     Bottom,
 }
 
+/// Where `p`, in format pixels, is in a layer's box: 0 to 1 across and down,
+/// as the box was before it was turned.
+pub fn box_unit(rect: Rect, rotation: f32, p: (f32, f32)) -> (f32, f32) {
+    let (x, y) = turn(p, rect.center(), -rotation);
+    (
+        (x - rect.x) / rect.w.max(0.001),
+        (y - rect.y) / rect.h.max(0.001),
+    )
+}
+
+/// The other way round from `box_unit`.
+pub fn box_point(rect: Rect, rotation: f32, (x, y): (f32, f32)) -> (f32, f32) {
+    let p = (rect.x + x * rect.w, rect.y + y * rect.h);
+    turn(p, rect.center(), rotation)
+}
+
+/// A selected layer filled with a freeform gradient, as one format has it.
+pub struct Freeformed {
+    pub id: LayerId,
+    pub rect: Rect,
+    pub rotation: f32,
+    pub fill: Freeform,
+}
+
 /// The layer's gradient laid from `from` to `to` in format pixels. Gradients
 /// are kept in units of the layer's box, so every format shows the same one.
 fn gradient_along(
@@ -116,17 +141,13 @@ fn gradient_along(
     to: (f32, f32),
 ) -> Gradient {
     let unit = |p: (f32, f32)| {
-        // Into the box as it was before it was turned.
-        let (x, y) = turn(p, rect.center(), -rotation);
-        Point::new(
-            f64::from((x - rect.x) / rect.w.max(0.001)),
-            f64::from((y - rect.y) / rect.h.max(0.001)),
-        )
+        let (x, y) = box_unit(rect, rotation, p);
+        Point::new(f64::from(x), f64::from(y))
     };
     let (from, to) = (unit(from), unit(to));
     let mut gradient = match &props.fill_style {
         FillStyle::Gradient(gradient) => gradient.clone(),
-        FillStyle::Solid | FillStyle::Pattern(_) => {
+        FillStyle::Solid | FillStyle::Pattern(_) | FillStyle::Freeform(_) => {
             let [r, g, b, a] = props.fill;
             // Towards white, or towards black from a light colour.
             let light = u32::from(r) * 3 + u32::from(g) * 6 + u32::from(b) > 2000;
@@ -859,6 +880,7 @@ impl Editor {
                     match &props.fill_style {
                         FillStyle::Solid => add(props.fill),
                         FillStyle::Gradient(g) => g.stops.iter().for_each(|s| add(s.color.0)),
+                        FillStyle::Freeform(f) => f.points.iter().for_each(|p| add(p.color.0)),
                         FillStyle::Pattern(_) => {}
                     }
                 }
@@ -1856,6 +1878,30 @@ impl Editor {
         Ok(())
     }
 
+    /// The first selected layer that a freeform gradient fills in `format`.
+    pub fn freeform(&mut self, format: FormatId) -> Option<Freeformed> {
+        self.unlocked_selection().into_iter().find_map(|id| {
+            let layer = self.doc.layer(id)?;
+            let placed = layer.placements.get(&format)?;
+            let rect = layer_rect(&mut self.text, layer, format)?;
+            match layer.props(format).fill_style {
+                FillStyle::Freeform(fill) if layer.kind != LayerKind::Image => Some(Freeformed {
+                    id,
+                    rect,
+                    rotation: placed.rotation,
+                    fill,
+                }),
+                _ => None,
+            }
+        })
+    }
+
+    /// Changes a freeform gradient as part of the edit in progress.
+    pub fn set_freeform(&mut self, id: LayerId, fill: Freeform) {
+        let value = Value::FillStyle(FillStyle::Freeform(fill));
+        self.run(Command::Set { id, value });
+    }
+
     /// The Gradient tool: runs the selected layers' gradients from `from` to
     /// `to`, both in pixels of the active format, as part of the edit in
     /// progress. A layer without one gets one from its colour.
@@ -1872,7 +1918,11 @@ impl Editor {
                 continue;
             }
             let props = layer.props(format);
-            let gradient = gradient_along(&props, placed.rect, placed.rotation, from, to);
+            let rotation = placed.rotation;
+            let Some(rect) = layer_rect(&mut self.text, layer, format) else {
+                continue;
+            };
+            let gradient = gradient_along(&props, rect, rotation, from, to);
             let value = Value::FillStyle(FillStyle::Gradient(gradient));
             self.run(Command::Set { id, value });
         }

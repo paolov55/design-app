@@ -82,6 +82,11 @@ pub(super) enum Gesture {
         format: FormatId,
         points: Vec<Point>,
     },
+    /// A point of a freeform gradient on the move.
+    FreeformPoint {
+        format: FormatId,
+        index: usize,
+    },
     /// A Gradient tool drag.
     Gradient {
         format: FormatId,
@@ -212,7 +217,13 @@ impl Canvas {
                     .format_at(&editor.doc, pos)
                     .map_or(editor.active, |(format, ..)| format);
                 editor.active = format;
-                self.vector.gesture = Gesture::Gradient { format, start: pos };
+                match self.press_freeform(editor, format, pos, modifiers) {
+                    Some(Some(index)) => {
+                        self.vector.gesture = Gesture::FreeformPoint { format, index };
+                    }
+                    Some(None) => return,
+                    None => self.vector.gesture = Gesture::Gradient { format, start: pos },
+                }
                 self.drag = Drag::Vector;
             }
             Tool::Lasso => {
@@ -386,6 +397,9 @@ impl Canvas {
             Gesture::Gradient { format, start } => {
                 self.gradient_to(editor, *format, *start, pos, modifiers);
             }
+            Gesture::FreeformPoint { format, index } => {
+                self.drag_freeform(editor, *format, *index, pos);
+            }
             Gesture::Line { .. } | Gesture::Shape { .. } | Gesture::Idle => {}
         }
         self.vector.gesture = gesture;
@@ -445,6 +459,10 @@ impl Canvas {
                 editor.blob(points.collect());
             }
             // Applied as it was dragged.
+            Gesture::FreeformPoint { format, index } => {
+                self.drag_freeform(editor, format, index, pos);
+                editor.commit();
+            }
             Gesture::Gradient { format, start } => {
                 self.gradient_to(editor, format, start, pos, modifiers);
                 editor.commit();
@@ -754,7 +772,8 @@ impl Canvas {
                 painter.rect_stroke(r, 0.0, Stroke::new(1.0, accent), StrokeKind::Middle);
             }
             // Its trail is painted by `paint_path_brush`.
-            Gesture::Pen
+            Gesture::FreeformPoint { .. }
+            | Gesture::Pen
             | Gesture::Curve
             | Gesture::PathBrush { .. }
             | Gesture::Width(_)

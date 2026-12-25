@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::model::Document;
-use crate::props::{LineProfile, LineStyle, ListStyle, TypeFeatures};
+use crate::props::{FillStyle, LineProfile, LineStyle, ListStyle, TypeFeatures};
 use crate::render::render_format;
 use crate::text::TextEngine;
 
@@ -19,7 +19,7 @@ pub const EXTENSIONS: [&str; 2] = [EXTENSION, OLD_EXTENSION];
 // widths set by hand, 4 extra fills and lines, 5 text in a shape and 6 lists and type features,
 // which older builds would drop. A design is saved with the lowest version that holds what is in it, so
 // that older builds can still open the rest.
-const VERSION: u32 = 7;
+const VERSION: u32 = 8;
 
 fn version_of(doc: &Document) -> u32 {
     let custom = |line: LineStyle| matches!(line.profile, LineProfile::Custom(_));
@@ -57,6 +57,17 @@ fn version_of(doc: &Document) -> u32 {
                     || own.features.is_some_and(|f| f != TypeFeatures::default())
             })
     });
+    let freeform = |style: &FillStyle| matches!(style, FillStyle::Freeform(_));
+    let needs_8 = doc.layers.iter().any(|layer| {
+        freeform(&layer.shared.fill_style)
+            || layer
+                .placements
+                .values()
+                .any(|p| p.overrides.fill_style.as_ref().is_some_and(freeform))
+    });
+    if needs_8 {
+        return 8;
+    }
     let needs_7 = doc.layers.iter().any(|layer| {
         layer.shared.wrap.on
             || layer

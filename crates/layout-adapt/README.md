@@ -78,7 +78,9 @@ overrides.record(&presets::instagram_story(), element, story.placement(&element.
 `alternatives` returns the automatic result and, beside it, those made with one choice
 taken differently (`Options.variant`): the two sides swapped, one column on a wide canvas,
 pictures first or last, larger type or more space. Only those are listed that look
-different, add no warning and keep type at 80% of the automatic size or more.
+different, add no warning, keep type at 80% of the automatic size or more, and keep together
+what belongs together: shared left edges, rows, a headline and the line under it, and both
+halves of a wide canvas in use.
 
 `cargo run -p layout-adapt --example preview -- out` writes SVG sheets of two sample designs in
 seven formats. `cargo test -p layout-adapt` covers the behaviour above.
