@@ -128,6 +128,7 @@ pub struct TandemApp {
     /// Commands whose own keys were just pressed.
     keyed: Vec<String>,
     search: Option<panels::Search>,
+    help: Option<panels::Help>,
     grid_open: bool,
     guide: guide::Guide,
     /// The menus, in the Mac's own menu bar.
@@ -237,6 +238,7 @@ impl TandemApp {
             change_keys: None,
             keyed: Vec::new(),
             search: None,
+            help: None,
             grid_open: false,
             guide: guide::Guide::start(),
             #[cfg(target_os = "macos")]
@@ -584,6 +586,9 @@ impl TandemApp {
         self.workspaces.dialog(ctx);
         self.export_dialog(ctx);
         self.data_merge_dialog(ctx);
+        if self.help.as_mut().is_some_and(|help| !help.show(ctx)) {
+            self.help = None;
+        }
         // Recovering waits for an import, which would replace what came back.
         if self.importing.is_none() && self.import_notes.is_none() && self.missing_fonts.is_none() {
             self.recovery_dialog(ctx);

@@ -288,6 +288,7 @@ impl TandemApp {
             Action::SaveWorkspace => self.workspaces.start_naming(),
             Action::DeleteWorkspace(at) => self.workspaces.delete(at),
             Action::Guide => self.guide.show_again(),
+            Action::HowTo => self.help = Some(Default::default()),
             Action::Shortcuts => self.shortcuts_open = true,
             Action::ChangeShortcuts => self.change_keys = Some(Default::default()),
             Action::SearchCommands => self.search = Some(panels::Search::default()),

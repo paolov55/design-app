@@ -21,6 +21,7 @@ mod context_menu;
 mod fonts;
 mod formats;
 mod header;
+mod help;
 mod history;
 mod image;
 mod inspector;
@@ -47,6 +48,7 @@ use widgets::*;
 pub use context_bar::context_bar;
 pub use context_menu::context_menu;
 pub use header::header;
+pub use help::Help;
 pub use inspector::inspector;
 pub use inspector::{EFFECTS, has_effect, toggle_effect};
 pub use menu::menu_bar;
@@ -281,6 +283,8 @@ pub enum Action {
     },
     /// Shows the first-use guide again.
     Guide,
+    /// Opens the guide to the common jobs.
+    HowTo,
     /// Opens the window for choosing other keys.
     ChangeShortcuts,
     /// Opens the search for tools and commands.
