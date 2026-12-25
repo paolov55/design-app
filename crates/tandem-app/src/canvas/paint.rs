@@ -366,6 +366,7 @@ impl Canvas {
         }
 
         self.paint_measures(painter, response, editor);
+        self.paint_drop_line(painter, editor, accent);
 
         let pointer = painter.ctx().input(|i| i.pointer.interact_pos());
         if let Some(pos) = pointer {
@@ -436,6 +437,24 @@ impl Canvas {
                 FontId::proportional(12.0),
                 theme::DIM,
             );
+        }
+    }
+
+    /// While a member of an auto layout is dragged, where letting go puts it.
+    fn paint_drop_line(&self, painter: &egui::Painter, editor: &mut Editor, accent: Color32) {
+        let Drag::Move {
+            format,
+            moved: true,
+            ..
+        } = self.drag
+        else {
+            return;
+        };
+        if let Some(line) = editor.drop_line(format)
+            && let Some(board) = self.board(&editor.doc, format)
+        {
+            let ends = line.map(|(x, y)| self.to_screen(board.min + vec2(x, y)));
+            painter.line_segment(ends, Stroke::new(3.0, accent));
         }
     }
 }
