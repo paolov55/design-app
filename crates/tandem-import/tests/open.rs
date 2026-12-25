@@ -1025,3 +1025,60 @@ fn the_group_around_the_whole_design_is_not_kept() {
     let names: Vec<_> = doc.groups.iter().map(|g| g.name.as_str()).collect();
     assert_eq!(names, ["Button"]);
 }
+
+#[test]
+fn typed_bullets_and_small_caps_stay_editable() {
+    use design_import::LayerKind as Kind;
+    use tandem_core::{ListStyle, TypeFeatures};
+    let mut source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">
+            <text x="100" y="200" font-size="50">x</text>
+        </svg>"##,
+    );
+    let Kind::Text(text) = &mut source.layers[0].kind else {
+        panic!("not text");
+    };
+    text.content = "• Fresh bread\n\n• Open late".into();
+    text.runs[0].end = text.content.len();
+    text.runs[0].style.small_caps = true;
+    let mut engine = TextEngine::bundled_only();
+    let props = |source: &design_import::ImportedDocument, engine: &mut TextEngine| {
+        let doc = convert_document(source, "x", engine).unwrap().document;
+        doc.layers[0].props(doc.formats[0].id)
+    };
+    let got = props(&source, &mut engine);
+    assert_eq!(got.text, "Fresh bread\n\nOpen late");
+    assert_eq!(got.list, ListStyle::Bullets);
+    assert_eq!(
+        got.features,
+        TypeFeatures {
+            small_caps: true,
+            ..TypeFeatures::default()
+        }
+    );
+
+    // Numbers out of order are the words of the text, and so is one marker.
+    for words in ["2. Bread\n3. Cake", "• Bread"] {
+        let Kind::Text(text) = &mut source.layers[0].kind else {
+            panic!("not text");
+        };
+        text.content = words.into();
+        text.runs[0].end = words.len();
+        let got = props(&source, &mut engine);
+        assert_eq!((got.text.as_str(), got.list), (words, ListStyle::Off));
+    }
+}
+
+#[test]
+fn an_underline_does_not_raise_point_text() {
+    let top = |decoration: &str| {
+        let opened = open(&format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400">
+                <text x="20" y="200" font-size="80" {decoration}>Sale</text>
+            </svg>"##
+        ));
+        let doc = opened.document;
+        doc.layers[0].placements[&doc.formats[0].id].rect.y
+    };
+    assert_eq!(top(r#"text-decoration="underline""#), top(""));
+}

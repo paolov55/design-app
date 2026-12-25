@@ -154,6 +154,21 @@ pub enum Command {
         group: GroupId,
         chart: crate::chart::Chart,
     },
+    /// A table of rows and columns filling `rect` (pixels of the given format)
+    /// and the matching part of every other format. Each format sets its own
+    /// column widths, wrapping and text size, and may turn the table on its
+    /// side. Its cells are ordinary text layers in one group.
+    AddTable {
+        table: crate::table::Table,
+        rect: Rect,
+    },
+    /// Changes the words or settings of a table's group and lays it out again
+    /// in every format, keeping how its parts were styled. `table` replaces the
+    /// whole of the group's table.
+    EditTable {
+        group: GroupId,
+        table: crate::table::Table,
+    },
     /// Replaces the shape of a path layer; `path` is in pixels of the target
     /// format.
     SetOutline {
@@ -875,6 +890,12 @@ impl Command {
             Command::EditChart { group, chart } => {
                 crate::adapt::with_text(|text| doc.edit_chart(*group, chart, text))?
             }
+            Command::AddTable { table, rect } => {
+                crate::adapt::with_text(|text| doc.add_table(table, *rect, format, scope, text))?
+            }
+            Command::EditTable { group, table } => {
+                crate::adapt::with_text(|text| doc.edit_table(*group, table, text))?
+            }
             Command::Repeat { ids, pattern } => {
                 for id in ids {
                     need(doc, *id)?;
@@ -1018,7 +1039,11 @@ impl Command {
                 name,
                 width,
                 height,
-            } => vec![doc.add_format(name, *width, *height)],
+            } => {
+                let new = doc.add_format(name, *width, *height);
+                crate::adapt::with_text(|text| doc.lay_tables_in(new, text));
+                vec![new]
+            }
             Command::DuplicateFormat { id } => {
                 need_format(doc, *id)?;
                 doc.duplicate_format(*id).into_iter().collect()
@@ -1046,6 +1071,7 @@ impl Command {
             Command::ArrangeFormat { id, option } => {
                 need_format(doc, *id)?;
                 doc.arrange_format(*id, *option);
+                crate::adapt::with_text(|text| doc.lay_tables_in(*id, text));
                 Vec::new()
             }
             Command::ReplaceColor { from, to } => {

@@ -61,6 +61,7 @@ impl TandemApp {
             || self.custom_format.is_some()
             || self.distort.is_some()
             || self.chart.open
+            || self.table.open
             || self.templates.is_some()
             || self.shortcuts_open
             || self.change_keys.is_some()
