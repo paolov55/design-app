@@ -24,6 +24,11 @@ pub fn filter_tools() -> Vec<Tool> {
 /// How to write the settings that `filter_tools` only marks as `data`.
 pub fn data_settings() -> Json {
     json!({
+        "hue_saturation": "ranges: one [hue -180 to 180, saturation -100 to 100, lightness -100 \
+                           to 100] each for reds, yellows, greens, cyans, blues and magentas, in \
+                           that order and on top of the values for the whole picture. Making only \
+                           the blues richer: [[0,0,0], [0,0,0], [0,0,0], [0,0,0], [0,30,0], \
+                           [0,0,0]]",
         "levels": "rgb, red, green, blue: {\"in_black\": 0, \"in_white\": 255, \"gamma\": 1, \
                    \"out_black\": 0, \"out_white\": 255}, any field may be left out",
         "curves": "rgb, red, green, blue: points [[input, output], ...] from 0 to 255, such as \

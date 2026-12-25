@@ -25,6 +25,7 @@ use tandem_templates::Library;
 
 use crate::app::{ExportOptions, export_for_ai};
 use crate::editor::Editor;
+use crate::looks::Looks;
 
 use super::checks::{self, Problems};
 use super::guard::{self, Size};
@@ -232,6 +233,7 @@ fn values(patch: &StylePatch) -> Vec<Value> {
 /// first, so a later command can refer to what an earlier one made.
 struct Batch<'a> {
     shares: &'a Shares,
+    looks: &'a Looks,
     size: Size,
     doc: Document,
     active: FormatId,
@@ -658,6 +660,12 @@ impl Batch<'_> {
         format: Option<FormatId>,
         patch: &PhotoPatch,
     ) -> Result<(), String> {
+        // A look goes on first, so that the values given with it adjust it.
+        let mut values = patch.clone();
+        if let Some(name) = &patch.look {
+            self.give_look(id, scope, format, name, patch.reset)?;
+            values.reset = false;
+        }
         for prop in [Prop::Edits, Prop::Framing, Prop::Focus] {
             // Read the picture as the format that the change starts from sees it.
             let from = match (scope, format) {
@@ -675,7 +683,7 @@ impl Batch<'_> {
                 .ok_or(format!("Layer {id} has no picture."))?
                 .clone();
             let commands = match prop {
-                Prop::Edits => photo::edits(id, &props, patch)?,
+                Prop::Edits => photo::edits(id, &props, &values)?,
                 Prop::Framing => photo::framing(&props, &asset, patch)
                     .map(|framing| Command::Set {
                         id,
@@ -694,6 +702,37 @@ impl Batch<'_> {
             for command in commands {
                 self.change(id, prop, command, scope, Some(from))?;
             }
+        }
+        Ok(())
+    }
+
+    fn give_look(
+        &mut self,
+        id: LayerId,
+        scope: AiScope,
+        format: Option<FormatId>,
+        name: &str,
+        reset: bool,
+    ) -> Result<(), String> {
+        let from = match scope {
+            AiScope::One => format.ok_or("A format is needed.")?,
+            AiScope::All => self.source(id, Prop::Edits),
+        };
+        let layer = self.doc.layer(id);
+        let mut props = layer.ok_or(format!("There is no layer {id}."))?.props(from);
+        let mut commands = Vec::new();
+        if reset {
+            let steps = props.edits.steps.iter();
+            commands.extend(steps.map(|s| Command::RemoveEdit { id, step: s.id }));
+            props.edits = Default::default();
+        }
+        commands.extend(
+            self.looks
+                .commands(name, id, &props)
+                .ok_or(format!("There is no look {name:?}; get_design lists them."))?,
+        );
+        for command in commands {
+            self.change(id, Prop::Edits, command, scope, Some(from))?;
         }
         Ok(())
     }
@@ -929,7 +968,7 @@ impl DesignHost for EditorHost<'_> {
             height: asset.height(),
             source,
         };
-        let pictures = editor
+        let pictures: Vec<_> = editor
             .doc
             .assets
             .iter()
@@ -941,6 +980,12 @@ impl DesignHost for EditorHost<'_> {
                     .map(|(id, a)| picture(*id, a, PictureSource::SharedByPerson)),
             )
             .collect();
+        // Only worth telling when there is a picture to give one to.
+        let looks = if pictures.is_empty() {
+            Vec::new()
+        } else {
+            editor.looks.names().map(str::to_owned).collect()
+        };
         let guides = editor
             .doc
             .guides
@@ -985,6 +1030,7 @@ impl DesignHost for EditorHost<'_> {
                 .cloned()
                 .filter(|_| editor.can_redo()),
             pictures,
+            looks,
             guides,
             grid,
             swatches: (editor.doc.swatches.iter())
@@ -1037,8 +1083,10 @@ impl DesignHost for EditorHost<'_> {
 
     fn apply(&mut self, commands: &[EditCommand], label: &str) -> Result<ApplyReport, HostError> {
         self.history.sync(self.editor);
+        let looks = self.editor.looks.clone();
         let mut batch = Batch {
             shares: self.shares,
+            looks: &looks,
             size: Size::of(&self.editor.doc),
             doc: self.editor.doc.clone(),
             active: self.editor.active,
@@ -1635,6 +1683,66 @@ mod tests {
     }
 
     #[test]
+    fn a_look_goes_on_by_name_and_takes_the_place_of_the_earlier_one() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let feed = editor.doc.formats[0].id;
+        let id = editor.add_image("photo.png", png(8, 8), None).unwrap();
+        let mut rest = Rest::default();
+        let listed = rest.host(&mut editor, &mut history).snapshot().looks;
+        assert!(listed.iter().any(|l| l == "Faded film"), "{listed:?}");
+        let look = |name: &str| PhotoPatch {
+            look: Some(name.into()),
+            ..PhotoPatch::default()
+        };
+        let apply = |editor: &mut Editor, history: &mut AiHistory, patch| {
+            let mut rest = Rest::default();
+            rest.host(editor, history)
+                .apply(&[adjust(id, S::All, None, patch)], "AI: look")
+                .map(|_| {
+                    serde_json::to_string(&editor.doc.layer(id).unwrap().props(feed).edits).unwrap()
+                })
+        };
+        // A blur is not part of any look, so it stays through both.
+        let blurred = PhotoPatch {
+            blur: Some(4.0),
+            ..PhotoPatch::default()
+        };
+        apply(&mut editor, &mut history, blurred).unwrap();
+        let film = apply(&mut editor, &mut history, look("faded FILM")).unwrap();
+        assert!(
+            film.contains("curves") && film.contains("add_noise"),
+            "{film}"
+        );
+        // The next look replaces it, and a value given with it goes on top.
+        let mut cool = look("Cool");
+        cool.brightness = Some(12.0);
+        let cool = apply(&mut editor, &mut history, cool).unwrap();
+        assert!(!cool.contains("add_noise"), "{cool}");
+        assert!(cool.contains("gaussian_blur"), "{cool}");
+        assert!(cool.contains("\"brightness\":12.0"), "{cool}");
+        assert!(cool.contains("\"contrast\":8.0"), "{cool}");
+        // Starting over keeps only the look.
+        let mut fresh = look("Warm");
+        fresh.reset = true;
+        let warm = apply(&mut editor, &mut history, fresh).unwrap();
+        assert!(!warm.contains("gaussian_blur"), "{warm}");
+        assert!(warm.contains("temperature"), "{warm}");
+        assert!(apply(&mut editor, &mut history, look("Sparkle")).is_err());
+    }
+
+    #[test]
+    fn every_setting_the_list_only_calls_data_is_described() {
+        use tandem_core::raster_tools::Kind;
+        let described = photo::data_settings();
+        for tool in photo::filter_tools() {
+            if tool.params.iter().any(|p| matches!(p.kind, Kind::Data)) {
+                assert!(described.get(tool.id).is_some(), "{}", tool.id);
+            }
+        }
+    }
+
+    #[test]
     fn any_filter_in_the_apps_list_can_be_set_and_removed() {
         let mut editor = editor();
         let mut history = AiHistory::default();
@@ -1672,6 +1780,7 @@ mod tests {
             "color_balance": {"shadows": [-10, 0, 20]},
             "channel_mixer": {"red": [80, 20, 0, 0]},
             "black_and_white": {"tint": [120, 90, 60]},
+            "hue_saturation": {"ranges": [[0,0,0], [0,0,0], [0,0,0], [0,0,0], [0,30,0], [0,0,0]]},
         })))
         .unwrap()
         .unwrap();
@@ -1693,6 +1802,7 @@ mod tests {
         run(filters(json!({
             "gradient_map": null, "levels": null, "curves": null,
             "color_balance": null, "channel_mixer": null, "black_and_white": null,
+            "hue_saturation": null,
         })))
         .unwrap()
         .unwrap();

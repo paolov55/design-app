@@ -34,7 +34,8 @@ that cannot see, such as poor contrast or text lost against a picture, and in ta
 other things in the top 14% or bottom 20%, which the platform covers. Fix what you find with \
 scope \"one\". \
 For photos, use the \"adjust_photo\" operation (brightness, warmth, black and white, crop, \
-straighten and so on) and look at the picture with view_picture before cropping. \
+straighten and so on) and look at the picture with view_picture before cropping. Its `look` \
+gives one of get_design's `looks`, so that several pictures can be made to match. \
 To centre layers or put them against an edge, do not work out coordinates: send \
 {\"op\": \"app\", \"format\": id, \"command\": {\"command\": \"align\", \"ids\": [..], \
 \"horizontal\": \"left\"|\"center\"|\"right\", \"vertical\": \"top\"|\"middle\"|\"bottom\"}}, which places \

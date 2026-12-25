@@ -293,6 +293,11 @@ impl StylePatch {
 pub struct PhotoPatch {
     /// First remove every adjustment, filter and crop.
     pub reset: bool,
+    /// A name from get_design's `looks`: colour, light and texture as one. It takes
+    /// the place of the adjustments the picture's earlier look was made of, and the
+    /// other values given here are then set on top of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub look: Option<String>,
     /// -100 to 100.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub brightness: Option<f32>,
@@ -532,6 +537,9 @@ pub struct Snapshot {
     pub redo_label: Option<String>,
     #[serde(default)]
     pub pictures: Vec<PictureInfo>,
+    /// Ready-made and saved looks that adjust_photo can give a picture.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub looks: Vec<String>,
     #[serde(default)]
     pub guides: Vec<GuideInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
