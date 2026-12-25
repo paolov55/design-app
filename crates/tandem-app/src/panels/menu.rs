@@ -44,6 +44,10 @@ pub(super) struct Command {
     pub keys: String,
     pub enabled: bool,
     pub action: Action,
+    /// A line stands between it and what is above it. Only a menu bar the
+    /// system draws is built from this.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub after_line: bool,
 }
 
 /// What `commands` gathers in place of drawing the menus.
@@ -51,6 +55,8 @@ pub(super) struct Command {
 struct Gathered {
     trail: Vec<String>,
     commands: Vec<Command>,
+    /// A line was drawn since the last command.
+    line: bool,
 }
 
 fn gathering(ui: &egui::Ui) -> Option<Arc<Mutex<Gathered>>> {
@@ -99,6 +105,21 @@ fn read_through(
     content(ui);
     if let Ok(mut found) = found.lock() {
         found.trail.pop();
+    }
+}
+
+/// A line between groups of commands. Use this rather than `ui.separator`, so
+/// that a menu bar the system draws has it too.
+fn separator(ui: &mut egui::Ui) {
+    match gathering(ui) {
+        Some(found) => {
+            if let Ok(mut found) = found.lock() {
+                found.line = true;
+            }
+        }
+        None => {
+            ui.separator();
+        }
     }
 }
 
@@ -163,6 +184,7 @@ pub fn menu_bar(
                             keys: keys.to_string(),
                             enabled: on && ui.is_enabled(),
                             action,
+                            after_line: std::mem::take(&mut found.line),
                         };
                         found.commands.push(command);
                     }
@@ -199,15 +221,15 @@ pub fn menu_bar(
                                 Action::OpenRecent(at),
                             );
                         }
-                        ui.separator();
+                        separator(ui);
                         act(ui, "Clear list", "", true, Action::ClearRecent);
                     });
                 });
                 act(ui, "Open sample", "", true, Action::OpenSample);
-                ui.separator();
+                separator(ui);
                 act(ui, "Save", "Ctrl+S", true, Action::Save);
                 act(ui, "Save as…", "Ctrl+Shift+S", true, Action::SaveAs);
-                ui.separator();
+                separator(ui);
                 act(
                     ui,
                     "Place image or design…",
@@ -247,17 +269,17 @@ pub fn menu_bar(
                         }
                     });
                 });
-                ui.separator();
+                separator(ui);
                 act(ui, "Save brand…", "", true, Action::SaveBrand);
                 act(ui, "Open brand…", "", true, Action::OpenBrand);
-                ui.separator();
+                separator(ui);
                 act(ui, "Close tab", "Ctrl+W", true, Action::CloseTab);
                 act(ui, "Quit", "", true, Action::Quit);
             });
             menu(ui, "Edit", |ui| {
                 act(ui, "Undo", "Ctrl+Z", editor.can_undo(), Action::Undo);
                 act(ui, "Redo", "Ctrl+Shift+Z", editor.can_redo(), Action::Redo);
-                ui.separator();
+                separator(ui);
                 act(ui, "Cut", "Ctrl+X", selected, Action::Cut);
                 act(ui, "Copy", "Ctrl+C", selected, Action::Copy);
                 act(
@@ -279,7 +301,7 @@ pub fn menu_bar(
                 act(ui, "Paste in back", "Ctrl+B", true, Action::PasteBack);
                 act(ui, "Duplicate", "Ctrl+D", selected, Action::Duplicate);
                 act(ui, "Delete", noop("Del"), selected, Action::Delete);
-                ui.separator();
+                separator(ui);
                 let find = Action::FindReplace;
                 act(ui, "Find and replace text…", "", true, find);
                 let change = Action::ChangeShortcuts;
@@ -293,24 +315,24 @@ pub fn menu_bar(
                     true,
                     Action::NewPaintLayer,
                 );
-                ui.separator();
+                separator(ui);
                 act(ui, "Bring forward", "Ctrl+]", selected, Action::Forward);
                 act(ui, "Send backward", "Ctrl+[", selected, Action::Backward);
                 act(ui, "Bring to front", "]", selected, Action::Front);
                 act(ui, "Send to back", "[", selected, Action::Back);
-                ui.separator();
+                separator(ui);
                 act(ui, "Hide or show", "Ctrl+Shift+H", selected, Action::Hide);
                 act(ui, "Lock or unlock", "Ctrl+Shift+L", selected, Action::Lock);
                 let (locked, hidden) = (editor.any_locked(), editor.any_hidden());
                 act(ui, "Unlock all", "Ctrl+Alt+2", locked, Action::UnlockAll);
                 act(ui, "Show all", "Ctrl+Alt+3", hidden, Action::ShowAll);
-                ui.separator();
+                separator(ui);
                 act(ui, "Group", "Ctrl+G", selected, Action::Group);
                 let grouped = !editor.doc.whole_groups(&editor.selection).is_empty();
                 act(ui, "Ungroup", "Ctrl+Shift+G", grouped, Action::Ungroup);
                 act(ui, "Make symbol", "", selected, Action::MakeSymbol);
                 act(ui, "Save to library", "", selected, Action::SaveToLibrary);
-                ui.separator();
+                separator(ui);
                 act(
                     ui,
                     "Make clipping mask",
@@ -337,7 +359,7 @@ pub fn menu_bar(
                     ui,
                     "Release compound path",
                     "Ctrl+Alt+8",
-                    selected,
+                    !editor.compound().is_empty(),
                     Action::ReleaseCompoundPath,
                 );
                 // Designers know the text version of this by its own name.
@@ -408,7 +430,7 @@ pub fn menu_bar(
                     act(ui, "Join ends", "", selected, Action::Join);
                     let points = editor.tool == crate::editor::Tool::Node;
                     act(ui, "Cut at selected points", "", points, Action::CutPoints);
-                    ui.separator();
+                    separator(ui);
                     let offset = editor.offset;
                     for (label, op) in [
                         (noop("Offset outward"), PathOp::Offset { distance: offset }),
@@ -462,7 +484,7 @@ pub fn menu_bar(
                     ] {
                         act(ui, label, "", selected, Action::Distort(op));
                     }
-                    ui.separator();
+                    separator(ui);
                     let pair = editor.selection.len() > 1;
                     act(ui, "Fit into top shape", "", pair, Action::FitIntoShape);
                 });
@@ -488,7 +510,7 @@ pub fn menu_bar(
                 ] {
                     act(ui, label, "", several, Action::Distribute(axis));
                 }
-                ui.separator();
+                separator(ui);
                 act(ui, "Reset to shared", "", selected, Action::ResetToShared);
                 act(ui, "Apply to all formats", "", selected, Action::ApplyToAll);
             });
@@ -530,7 +552,7 @@ pub fn menu_bar(
                         act(ui, label, "", text, Action::ChangeCase(case));
                     }
                 });
-                ui.separator();
+                separator(ui);
                 let bigger = Action::TextSize(2.0);
                 act(ui, "Increase size", "Ctrl+Shift+>", text, bigger);
                 let smaller = Action::TextSize(-2.0);
@@ -542,14 +564,16 @@ pub fn menu_bar(
                 ] {
                     act(ui, label, "", text, Action::TextAlign(align));
                 }
-                ui.separator();
+                separator(ui);
                 let pair = editor.text_and_path().is_some();
                 act(ui, "Put text on path", "", pair, Action::TextOnPath);
                 let release = Action::ReleaseTextPath;
-                act(ui, "Release text from path", "", text, release);
+                let on = !editor.on_a_path().is_empty();
+                act(ui, "Release text from path", "", on, release);
                 act(ui, "Flow text inside shape", "", pair, Action::TextInShape);
                 let release = Action::ReleaseTextShape;
-                act(ui, "Release text from shape", "", text, release);
+                let inside = !editor.in_a_shape().is_empty();
+                act(ui, "Release text from shape", "", inside, release);
                 let outlines = Action::ConvertToPath;
                 act(ui, "Create outlines", "Ctrl+Shift+O", text, outlines);
             });
@@ -563,13 +587,13 @@ pub fn menu_bar(
                 let part = editor.area.as_ref();
                 let part = part.is_some_and(|a| editor.selection.contains(&a.layer));
                 act(ui, "Inverse", "Ctrl+Shift+I", part, Action::SelectInverse);
-                ui.separator();
+                separator(ui);
                 let layers = !editor.doc.layers.is_empty();
                 let above = Action::SelectStep { up: true };
                 act(ui, "Layer above", "Alt+]", layers, above);
                 let below = Action::SelectStep { up: false };
                 act(ui, "Layer below", "Alt+[", layers, below);
-                ui.separator();
+                separator(ui);
                 submenu(ui, "Select same", |ui| {
                     for (label, what) in [
                         (noop("Fill"), Same::Fill),
@@ -597,7 +621,7 @@ pub fn menu_bar(
                 let part = part.is_some_and(|a| editor.selection.contains(&a.layer));
                 act(ui, "Crop to selection", "", part, Action::CropToSelection);
                 act(ui, "Distort corners", "", on, Action::DistortPicture);
-                ui.separator();
+                separator(ui);
                 for (label, keys, op) in [
                     (noop("Auto tone"), "", ImageOp::AutoTone),
                     (noop("Auto contrast"), "", ImageOp::AutoContrast),
@@ -616,7 +640,7 @@ pub fn menu_bar(
                 ] {
                     act(ui, label, keys, on, Action::Image(op));
                 }
-                ui.separator();
+                separator(ui);
                 submenu(ui, "Adjustments", |ui| {
                     act(ui, "Levels", "Ctrl+L", on, Action::Filter("levels"));
                     act(ui, "Curves", "Ctrl+M", on, Action::Filter("curves"));
@@ -663,7 +687,7 @@ pub fn menu_bar(
                     selected,
                     Action::FitSelection,
                 );
-                ui.separator();
+                separator(ui);
                 let safe = if canvas.show_safe_zones {
                     noop("Hide safe zones")
                 } else {
@@ -676,7 +700,7 @@ pub fn menu_bar(
                     noop("Turn snapping on")
                 };
                 act(ui, snap, "", true, Action::ToggleSnapping);
-                ui.separator();
+                separator(ui);
                 let pick = |on: bool, hide, show| if on { hide } else { show };
                 let rulers = pick(canvas.show_rulers, noop("Hide rulers"), noop("Show rulers"));
                 act(ui, rulers, "Ctrl+R", true, Action::ToggleRulers);
@@ -702,7 +726,7 @@ pub fn menu_bar(
                     true,
                     Action::ToggleOutlineView,
                 );
-                ui.separator();
+                separator(ui);
                 act(ui, "History", "", true, Action::ToggleHistory);
                 act(ui, "Next design", "Ctrl+Tab", true, Action::NextTab);
                 let back = Action::PreviousTab;
@@ -715,7 +739,7 @@ pub fn menu_bar(
                     Action::TogglePanels,
                 );
                 act(ui, "AI assistant", "", true, Action::Assistant);
-                ui.separator();
+                separator(ui);
                 submenu(ui, "Language", |ui| {
                     let chosen = crate::language::chosen();
                     for (choice, name) in crate::language::choices() {

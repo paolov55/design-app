@@ -370,6 +370,8 @@ fn emit(builder: &mut Builder<'_, '_>, block: Block) {
         underline: false,
         strikethrough: false,
         rise: 0.0,
+        small_caps: false,
+        no_ligatures: false,
     };
     let (mut left, mut right) = (f64::MAX, f64::MIN);
     for (number, line) in block.lines.iter().enumerate() {
