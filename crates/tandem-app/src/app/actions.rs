@@ -103,9 +103,14 @@ impl TandemApp {
                     self.editor.say("Select the part to keep first.");
                 }
             }
+            Action::DistortPicture => {
+                if !self.editor.distort_picture() {
+                    self.editor.say(tr("Select a picture first."));
+                }
+            }
             Action::SelectSubject => {
                 if !self.editor.select_subject() {
-                    self.editor.say("Select a picture first.");
+                    self.editor.say(tr("Select a picture first."));
                 }
             }
             Action::SelectSame(what) => self.editor.select_same(what),
@@ -191,6 +196,9 @@ impl TandemApp {
                 self.canvas.finish_text_editing(&mut self.editor);
                 self.find_replace.open = true;
             }
+            Action::CloseTab => self.request_leave(ctx, Leaving::CloseTab),
+            Action::NextTab => self.step_tab(true),
+            Action::PreviousTab => self.step_tab(false),
             Action::ToggleHistory => self.history.open = !self.history.open,
             Action::ToggleRulers => self.canvas.show_rulers = !self.canvas.show_rulers,
             Action::ToggleOutlineView => self.canvas.outline_view = !self.canvas.outline_view,

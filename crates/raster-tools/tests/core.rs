@@ -870,3 +870,19 @@ fn refine_edge_moves_a_rough_outline_onto_the_picture_s_own() {
     assert_eq!((mask.get(100, 100), mask.get(5, 5)), (255, 0));
     assert!(mask.get(155, 100) > 200, "{}", mask.get(155, 100));
 }
+
+#[test]
+fn distorting_pins_the_whole_picture_to_four_corners() {
+    let picture = Image::filled(100, 100, [200, 40, 40, 255]);
+    let corners = [[0.25, 0.0], [0.75, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    let out = Filter::Perspective { corners }.apply(&picture, 1.0);
+    assert_eq!((out.width, out.height), (100, 100));
+    // A trapezium: the upper corners of the box are left empty.
+    assert_eq!(out.pixel(5, 5)[3], 0);
+    assert_eq!(out.pixel(50, 5), [200, 40, 40, 255]);
+    assert_eq!(out.pixel(5, 95)[3], 255);
+    // Corners all in a line leave the picture as it was.
+    let flat = [[0.0, 0.0]; 4];
+    let same = Filter::Perspective { corners: flat }.apply(&picture, 1.0);
+    assert_eq!(same.pixel(5, 5)[3], 255);
+}

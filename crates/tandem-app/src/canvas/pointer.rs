@@ -139,6 +139,11 @@ impl Canvas {
             self.drag_layers(editor, pos, under, modifiers, false);
             return;
         }
+        if let Some((id, index)) = self.pin_at(editor, pos) {
+            editor.commit();
+            self.drag = Drag::Pin { id, index };
+            return;
+        }
         match editor.tool {
             Tool::Zoom => self.drag = Drag::ZoomBox { start: pos },
             Tool::Crop => self.begin_crop(editor, pos),
@@ -649,6 +654,7 @@ impl Canvas {
                 points,
                 step,
             } => self.update_paint(editor, *format, *id, points, step, pos),
+            Drag::Pin { id, index } => self.update_pin(editor, *id, *index, pos),
             Drag::Outline {
                 format,
                 id,

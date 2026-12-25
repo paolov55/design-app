@@ -148,6 +148,21 @@ impl Recovery {
         None
     }
 
+    /// Brings the copy up to date before its design is put away.
+    pub fn flush(&mut self, editor: &mut Editor) {
+        self.tick(editor, Instant::now());
+        if editor.dirty && self.written != Some(editor.revision) {
+            self.write_now(editor);
+        }
+    }
+
+    /// The design is back under a new revision, unchanged since `flush`.
+    pub fn resume(&mut self, editor: &Editor) {
+        if self.written.is_some() {
+            self.written = Some(editor.revision);
+        }
+    }
+
     pub fn write_now(&mut self, editor: &Editor) {
         self.written = Some(editor.revision);
         self.since = None;
@@ -265,7 +280,9 @@ fn age(saved: SystemTime) -> String {
 /// The app's side of autosave.
 #[derive(Default)]
 pub struct Autosave {
+    /// The copy of the design being worked on.
     recovery: Option<Recovery>,
+    folder: Option<PathBuf>,
     /// Waiting for the user to decide.
     orphans: Vec<Orphan>,
 }
@@ -278,6 +295,7 @@ impl Autosave {
         match Recovery::start(&folder) {
             Ok((recovery, orphans)) => Autosave {
                 recovery: Some(recovery),
+                folder: Some(folder),
                 orphans,
             },
             Err(error) => {
@@ -309,6 +327,28 @@ impl Autosave {
                 recovery.write_now(editor);
             }
             recovery.close(keep);
+        }
+    }
+
+    /// A copy for one more open design.
+    pub fn another(&self) -> Option<Recovery> {
+        let folder = self.folder.as_deref()?;
+        // What earlier runs left behind was collected when this one started.
+        Recovery::start(folder).ok().map(|(recovery, _)| recovery)
+    }
+
+    /// Swaps the copy being kept for that of the design being switched to.
+    /// `editor` still holds the one being left.
+    pub fn put_away(&mut self, editor: &mut Editor, other: &mut Option<Recovery>) {
+        if let Some(recovery) = &mut self.recovery {
+            recovery.flush(editor);
+        }
+        std::mem::swap(&mut self.recovery, other);
+    }
+
+    pub fn resume(&mut self, editor: &Editor) {
+        if let Some(recovery) = &mut self.recovery {
+            recovery.resume(editor);
         }
     }
 
@@ -373,11 +413,12 @@ impl TandemApp {
         if let Some(i) = delete {
             self.autosave.orphans.remove(i).delete();
         } else if let Some(i) = recover {
-            self.canvas.finish_text_editing(&mut self.editor);
+            // Each comes back in a tab of its own.
+            let made = self.make_room();
             if self.autosave.recover(i, &mut self.editor) {
                 self.canvas.reset();
-                // The rest are offered again at the next start.
-                self.autosave.orphans.clear();
+            } else if made {
+                self.close_tab();
             }
         } else if later || modal.should_close() {
             self.autosave.orphans.clear();
@@ -410,6 +451,24 @@ mod tests {
     /// Stops the writer without cleaning up, as a crash would.
     fn crash(mut recovery: Recovery) {
         recovery.close(true);
+    }
+
+    #[test]
+    fn a_design_put_away_is_copied_at_once() {
+        let dir = folder("put-away");
+        let mut editor = edited();
+        let (mut first, _) = Recovery::start(&dir).unwrap();
+        // Well before the delay is up.
+        first.flush(&mut editor);
+        crash(first);
+        let (second, orphans) = Recovery::start(&dir).unwrap();
+        assert_eq!(orphans.len(), 1);
+        assert_eq!(
+            orphans[0].open().unwrap().layers.len(),
+            editor.doc.layers.len()
+        );
+        drop(second);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

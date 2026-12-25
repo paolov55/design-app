@@ -232,6 +232,7 @@ pub fn menu_bar(
                 act(ui, "Save brand…", "", true, Action::SaveBrand);
                 act(ui, "Open brand…", "", true, Action::OpenBrand);
                 ui.separator();
+                act(ui, "Close tab", "Ctrl+W", true, Action::CloseTab);
                 act(ui, "Quit", "", true, Action::Quit);
             });
             menu(ui, "Edit", |ui| {
@@ -528,6 +529,7 @@ pub fn menu_bar(
                 let part = editor.area.as_ref();
                 let part = part.is_some_and(|a| editor.selection.contains(&a.layer));
                 act(ui, "Crop to selection", "", part, Action::CropToSelection);
+                act(ui, "Distort corners", "", on, Action::DistortPicture);
                 ui.separator();
                 for (label, keys, op) in [
                     ("Auto tone", "", ImageOp::AutoTone),
@@ -617,6 +619,9 @@ pub fn menu_bar(
                 );
                 ui.separator();
                 act(ui, "History", "", true, Action::ToggleHistory);
+                act(ui, "Next design", "Ctrl+Tab", true, Action::NextTab);
+                let back = Action::PreviousTab;
+                act(ui, "Previous design", "Ctrl+Shift+Tab", true, back);
                 act(ui, "Show or hide panels", "Tab", true, Action::TogglePanels);
                 act(ui, "AI assistant", "", true, Action::Assistant);
             });
