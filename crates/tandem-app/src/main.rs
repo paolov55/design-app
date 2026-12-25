@@ -8,6 +8,7 @@ mod editor;
 mod heic;
 mod icons;
 mod image_edits;
+mod interface_size;
 mod keymap;
 mod language;
 mod language_fonts;

@@ -259,18 +259,18 @@ fn shown_place(place: &str) -> String {
 
 /// The lines that hold every word typed, the closest first.
 fn matching(lines: Vec<Line>, query: &str) -> Vec<Line> {
-    let query = query.trim().to_lowercase();
+    let query = folded(query.trim());
     let mut ranked: Vec<_> = lines
         .into_iter()
         .filter_map(|line| {
-            let name = tr(&line.name).to_lowercase();
-            let english = line.name.to_lowercase();
-            let other = format!("{} {}", also(&line.name), tr(also(&line.name)));
+            let name = folded(tr(&line.name));
+            let english = folded(&line.name);
+            let other = folded(&format!("{} {}", also(&line.name), tr(also(&line.name))));
             // Found by the words of either language.
             let all = format!(
                 "{} {} {name} {english} {other}",
-                line.place.to_lowercase(),
-                shown_place(&line.place).to_lowercase(),
+                folded(&line.place),
+                folded(&shown_place(&line.place)),
             );
             if !query.split_whitespace().all(|word| all.contains(word)) {
                 return None;
@@ -366,6 +366,7 @@ pub fn command_search(
 fn row(ui: &mut egui::Ui, line: &Line, marked: bool) -> egui::Response {
     let size = vec2(ui.available_width(), 28.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    super::widgets::named(&response, marked, tr(&line.name));
     if marked || response.hovered() {
         ui.painter().rect_filled(rect, 4.0, theme::ROW_ACTIVE);
     }

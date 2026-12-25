@@ -159,8 +159,8 @@ impl Filter {
     }
 
     fn holds(&self, doc: &tandem_core::Document, layer: &tandem_core::Layer) -> bool {
-        let wanted = self.name.trim().to_lowercase();
-        let named = |name: &str| name.to_lowercase().contains(&wanted);
+        let wanted = folded(self.name.trim());
+        let named = |name: &str| folded(name).contains(&wanted);
         let groups = || doc.group_chain(layer.group).into_iter();
         (wanted.is_empty()
             || named(&layer.name)
@@ -317,7 +317,11 @@ fn search_row(ui: &mut egui::Ui, filter: &mut Filter) {
                 .hint_text(tr("Search layers"))
                 .desired_width(f32::INFINITY)
                 .margin(egui::Margin::symmetric(10, 4));
-            filter.typing = ui.add(field).has_focus();
+            let field = ui.add(field);
+            ui.ctx().accesskit_node_builder(field.id, |node| {
+                node.set_label(tr("Search layers"));
+            });
+            filter.typing = field.has_focus();
         });
     });
     ui.add_space(2.0);
@@ -517,6 +521,9 @@ pub(super) fn layers(
                         let eye = ui.interact(cell(14.0), response.id.with("eye"), Sense::click());
                         let lock =
                             ui.interact(cell(36.0), response.id.with("lock"), Sense::click());
+                        named(&response, editor.selection.contains(&id), &name);
+                        named_switch(&eye, visible, &trf!("Show {name}", name));
+                        named_switch(&lock, locked, &trf!("Lock {name}", name));
                         let color = if visible { theme::TEXT } else { theme::DIM };
                         // Clipped layers sit indented, with an arrow down to their mask.
                         let indent = inset + if clipped { 14.0 } else { 0.0 };
@@ -567,15 +574,15 @@ pub(super) fn layers(
                                     Link::Own => noop("own change"),
                                     Link::Hidden => noop("hidden"),
                                 };
-                                let cell = ui
-                                    .interact(area, response.id.with(of.id), Sense::click())
-                                    .on_hover_text(trf!(
-                                        "{name} in {format}: {how}",
-                                        name,
-                                        format = of.name,
-                                        how = tr(how)
-                                    ));
-                                if cell.clicked() {
+                                let what = trf!(
+                                    "{name} in {format}: {how}",
+                                    name,
+                                    format = of.name,
+                                    how = tr(how)
+                                );
+                                let cell =
+                                    ui.interact(area, response.id.with(of.id), Sense::click());
+                                if called(cell, &what).on_hover_text(what).clicked() {
                                     to_format = Some(of.id);
                                 }
                             }
@@ -694,6 +701,10 @@ pub(super) fn layers(
                         };
                         let visible = !all(&|l| !l.props(format).visible);
                         let locked = all(&|l| l.locked);
+                        named(&response, selected, &name);
+                        named_switch(&arrow, open, &trf!("Open {name}", name));
+                        named_switch(&eye, visible, &trf!("Show {name}", name));
+                        named_switch(&lock, locked, &trf!("Lock {name}", name));
                         let color = if visible { theme::TEXT } else { theme::DIM };
                         let chevron = if open {
                             Icon::ChevronDown

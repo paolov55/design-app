@@ -833,6 +833,13 @@ pub fn menu_bar(
                 });
                 act(ui, "AI assistant", "", true, Action::Assistant);
                 separator(ui);
+                submenu(ui, "Interface size", |ui| {
+                    let chosen = crate::interface_size::chosen(ui.ctx());
+                    for (percent, name) in crate::interface_size::SIZES {
+                        let mark = if percent == chosen { "✔" } else { "" };
+                        act(ui, name, mark, true, Action::InterfaceSize(percent));
+                    }
+                });
                 submenu(ui, "Language", |ui| {
                     let chosen = crate::language::chosen();
                     for (choice, name) in crate::language::choices() {

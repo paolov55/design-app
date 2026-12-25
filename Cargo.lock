@@ -5764,6 +5764,7 @@ dependencies = [
  "tandem-templates",
  "tiny-skia 0.12.0",
  "ttf-parser",
+ "unicode-normalization",
  "unicode-segmentation",
  "winresource",
  "zip",

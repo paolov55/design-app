@@ -9,6 +9,7 @@ path = "src/main.rs"
 
 [dependencies]
 unicode-segmentation.workspace = true
+unicode-normalization.workspace = true
 tandem-i18n = { path = "../tandem-i18n" }
 tandem-core = { path = "../tandem-core", features = ["schema"] }
 tandem-import = { path = "../tandem-import" }

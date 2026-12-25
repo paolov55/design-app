@@ -261,6 +261,7 @@ impl TandemApp {
                 self.grid_open = true;
             }
             Action::TogglePanels => self.show_panels = !self.show_panels,
+            Action::InterfaceSize(percent) => crate::interface_size::choose(ctx, percent),
             Action::RenameLayers => self.rename.open = !self.editor.selection.is_empty(),
             Action::LabelColor(label) => {
                 let ids = self.editor.selection.clone();

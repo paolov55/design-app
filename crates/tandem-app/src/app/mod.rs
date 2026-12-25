@@ -164,6 +164,7 @@ impl TandemApp {
         show_sample: bool,
     ) -> Self {
         theme::apply(&cc.egui_ctx);
+        crate::interface_size::start(&cc.egui_ctx);
         let doc = if show_sample {
             sample::document()
         } else {
@@ -321,6 +322,7 @@ impl TandemApp {
                 });
         }
         let narrow = root.ctx().content_rect().width() < 1280.0;
+        let by_hand = root.input(|i| i.pointer.any_down() || i.pointer.any_released());
         if layout.layers {
             let usual = if narrow { 208.0 } else { 264.0 };
             let mut panel = egui::Panel::left("layers")
@@ -342,7 +344,8 @@ impl TandemApp {
                 );
             });
             let width = shown.response.rect.width();
-            self.workspaces.saw_width(Part::Layers, width, usual);
+            self.workspaces
+                .saw_width(Part::Layers, width, usual, by_hand);
         }
         if layout.properties {
             let usual = if narrow { 260.0 } else { 280.0 };
@@ -365,7 +368,8 @@ impl TandemApp {
                 );
             });
             let width = shown.response.rect.width();
-            self.workspaces.saw_width(Part::Properties, width, usual);
+            self.workspaces
+                .saw_width(Part::Properties, width, usual, by_hand);
         }
     }
 }
@@ -398,6 +402,9 @@ impl eframe::App for TandemApp {
     fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = root.ctx().clone();
         self.editor.validate();
+        if crate::interface_size::apply(&ctx) {
+            self.canvas.fit_requested = true;
+        }
         self.workspaces.publish(&ctx, self.show_panels);
 
         let unsaved = self.editor.dirty || self.tabs.unsaved().is_some();
