@@ -247,6 +247,8 @@ pub struct PanelState {
     pub(super) swatch_drag: Option<(u64, Box<Document>)>,
     /// The saved elements, read the first time they are asked for.
     pub(super) library: inspector::Shelf,
+    /// The pictures of the layouts a format can be given.
+    layouts: inspector::Layouts,
 }
 
 impl PanelState {

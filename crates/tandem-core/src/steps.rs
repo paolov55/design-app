@@ -28,6 +28,15 @@ pub fn describe(before: &Document, after: &Document) -> String {
         _ => return tr("Change formats").into(),
     }
 
+    let arranged = after.formats.iter().find(|f| {
+        before
+            .format(f.id)
+            .is_some_and(|was| was.arrangement != f.arrangement)
+    });
+    if let Some(format) = arranged {
+        return trf!("Change layout of {name}", name = format.name);
+    }
+
     let added: Vec<_> = after
         .layers
         .iter()

@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 use unicode_linebreak::linebreaks;
 
 use layout_adapt as engine;
+pub use layout_adapt::Variant as LayoutOption;
 
 use crate::geom::Rect;
 use crate::model::{Document, Format, FormatId, LayerId, LayerKind};
@@ -293,11 +294,50 @@ pub(crate) fn layout(
     target: &Format,
     without: &[LayerId],
 ) -> BTreeMap<LayerId, Laid> {
-    let Some(from) = doc.format(source) else {
+    let Some((ids, turns, design)) = design_of(doc, source, without) else {
         return BTreeMap::new();
     };
+    let options = engine::Options {
+        measurer: &Shaper,
+        variant: target.arrangement,
+        ..engine::Options::default()
+    };
+    let adapted = engine::adapt_with(&design, &engine_format(target), options);
+    placed(ids, turns, adapted)
+}
+
+/// The arrangements of `source`'s layers in `target` that differ enough to be
+/// worth showing.
+pub(crate) fn layout_options(
+    doc: &Document,
+    source: FormatId,
+    target: &Format,
+) -> Vec<LayoutOption> {
+    let Some((_, _, design)) = design_of(doc, source, &[]) else {
+        return Vec::new();
+    };
+    let options = engine::Options {
+        measurer: &Shaper,
+        ..engine::Options::default()
+    };
+    engine::alternatives(&design, &engine_format(target), options)
+        .into_iter()
+        .map(|(option, _)| option)
+        .collect()
+}
+
+/// Scale and rotation of each element in the format it is read from.
+type Turns = Vec<(f32, f32)>;
+
+/// The layers shown in format `source` as the engine sees them, with each
+/// one's id, scale and rotation there.
+fn design_of(
+    doc: &Document,
+    source: FormatId,
+    without: &[LayerId],
+) -> Option<(Vec<LayerId>, Turns, engine::Design)> {
+    let from = doc.format(source)?;
     let mut ids = Vec::new();
-    // Scale and rotation of each element in the source.
     let mut turns = Vec::new();
     let mut elements = Vec::new();
     for layer in &doc.layers {
@@ -388,11 +428,14 @@ pub(crate) fn layout(
         format: engine_format(from),
         elements,
     };
-    let options = engine::Options {
-        measurer: &Shaper,
-        overrides: None,
-    };
-    let adapted = engine::adapt_with(&design, &engine_format(target), options);
+    Some((ids, turns, design))
+}
+
+fn placed(
+    ids: Vec<LayerId>,
+    turns: Vec<(f32, f32)>,
+    adapted: engine::Adaptation,
+) -> BTreeMap<LayerId, Laid> {
     ids.into_iter()
         .zip(turns)
         .zip(adapted.placements)
@@ -498,5 +541,58 @@ mod tests {
     fn background_fills_every_format() {
         let (bg, _) = adapt(Rect::new(0.0, 0.0, 1080.0, 1350.0), FEED, (1200.0, 628.0));
         assert_eq!(bg, Rect::new(0.0, 0.0, 1200.0, 628.0));
+    }
+
+    /// A picture above a headline, with a wide format beside the one it was made in.
+    fn picture_and_headline() -> (crate::Document, FormatId, FormatId, LayerId) {
+        let mut doc = crate::Document::default();
+        let feed = doc.add_format("Feed", 1080, 1350);
+        let picture = doc.add_layer(
+            LayerKind::Rect,
+            feed,
+            Rect::new(0.0, 0.0, 1080.0, 720.0),
+            crate::Props::default(),
+        );
+        let headline = crate::Props {
+            text: "Summer sale starts today".into(),
+            font_size: 96.0,
+            ..crate::Props::default()
+        };
+        doc.add_layer(
+            LayerKind::Text,
+            feed,
+            Rect::new(80.0, 800.0, 920.0, 240.0),
+            headline,
+        );
+        let wide = doc.add_format("Wide", 1280, 720);
+        (doc, feed, wide, picture)
+    }
+
+    #[test]
+    fn a_chosen_layout_is_kept_and_later_layers_follow_it() {
+        let (mut doc, feed, wide, picture) = picture_and_headline();
+        assert!(doc.layout_options(feed).is_empty());
+        let options = doc.layout_options(wide);
+        assert!(options.contains(&LayoutOption::Swapped), "{options:?}");
+        let left = |doc: &crate::Document| doc.layer(picture).unwrap().placements[&wide].rect.x;
+        let before = left(&doc);
+
+        doc.arrange_format(wide, LayoutOption::Swapped);
+        let after = left(&doc);
+        assert!((before - after).abs() > 300.0, "{before} {after}");
+
+        let saved = serde_json::to_string(&doc).unwrap();
+        let mut doc: crate::Document = serde_json::from_str(&saved).unwrap();
+        assert_eq!(doc.format(wide).unwrap().arrangement, LayoutOption::Swapped);
+        doc.add_layer(
+            LayerKind::Rect,
+            feed,
+            Rect::new(80.0, 1150.0, 300.0, 100.0),
+            crate::Props::default(),
+        );
+        assert!((left(&doc) - after).abs() < 1.0);
+
+        doc.arrange_format(wide, LayoutOption::Automatic);
+        assert!(left(&doc) < 640.0);
     }
 }

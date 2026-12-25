@@ -8,9 +8,12 @@ license = "MIT OR Apache-2.0"
 [features]
 default = ["serde"]
 serde = ["dep:serde"]
+# JSON schema of the types a host may put in its commands.
+schema = ["dep:schemars", "serde"]
 
 [dependencies]
 serde = { workspace = true, optional = true }
+schemars = { version = "1.2", optional = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }

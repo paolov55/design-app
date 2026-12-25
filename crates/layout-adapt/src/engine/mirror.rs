@@ -85,6 +85,7 @@ pub(super) fn arrange(
         measurer: ctx.measurer,
         base: ctx.base,
         windowed: ctx.windowed,
+        variant: ctx.variant,
     };
     let arrangement = windowed(&flipped, visible, slots, warnings);
     for slot in slots.iter_mut().flatten() {
