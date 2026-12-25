@@ -179,6 +179,9 @@ pub enum Action {
     Table,
     /// Opens the Table window on the selected table.
     EditTable,
+    /// Stacks the selection so that it follows its contents.
+    AutoLayout,
+    RemoveAutoLayout,
     /// Opens the QR code window.
     Qr,
     /// Opens the QR code window on the selected code.

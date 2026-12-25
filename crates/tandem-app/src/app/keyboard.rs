@@ -530,6 +530,13 @@ impl TandemApp {
         if shift && pressed(Key::M) {
             self.editor.tool = Tool::ShapeBuilder;
         }
+        // Figma's key, before A, which ignores an extra Shift.
+        if shift
+            && pressed(Key::A)
+            && let Err(error) = self.editor.add_auto_layout()
+        {
+            self.editor.say(error);
+        }
         // Illustrator's Artboard tool, before O, which ignores an extra Shift.
         // Matched on the key press itself, so a quick tap of Shift still counts.
         if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::O)) {

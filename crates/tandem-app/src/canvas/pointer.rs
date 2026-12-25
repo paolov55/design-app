@@ -703,6 +703,8 @@ impl Canvas {
                 click_selects: Some(id),
                 ..
             } => editor.selection = editor.pick(id, false),
+            // A member dragged along its auto layout takes its new place.
+            Drag::Move { moved: true, .. } => editor.settle_auto_layout(),
             Drag::Create { format, start } => self.create(editor, format, start, pos, modifiers),
             Drag::NewFormat { start } => {
                 let size = (pos - start) / self.zoom;

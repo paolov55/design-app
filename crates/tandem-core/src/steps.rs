@@ -67,6 +67,13 @@ pub fn describe(before: &Document, after: &Document) -> String {
         std::cmp::Ordering::Less => return tr("Ungroup").into(),
         std::cmp::Ordering::Equal => {}
     }
+    let stacks = |doc: &Document| {
+        let auto = |g: &crate::groups::Group| g.auto.clone();
+        doc.groups.iter().map(auto).collect::<Vec<_>>()
+    };
+    if stacks(before) != stacks(after) {
+        return tr("Change auto layout").into();
+    }
     let order = |doc: &Document| doc.layers.iter().map(|l| l.id).collect::<Vec<_>>();
     if order(before) != order(after) {
         return tr("Reorder layers").into();
