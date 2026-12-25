@@ -23,17 +23,21 @@ use eframe::egui;
 use tandem_core::{TextEngine, io};
 
 const USAGE: &str = "Usage:
-  tandem [design.tandem | .psd | .svg | …]  open the editor
-  tandem feed.svg story.svg …              one design with a format for each file
-  tandem --sample                          open the editor with the example design
-  tandem --export FOLDER design.tandem     write one PNG per format, without a window
-  tandem --export FOLDER design.tandem --preset NAME
-                                           write what an export preset says, e.g. print
-  tandem mcp-stdio [--port N]              for AI assistants: connect to the open editor";
+  kinwell-design [design.kinwell | .psd | .svg | …]  open the editor
+  kinwell-design feed.svg story.svg …                one design with a format for each file
+  kinwell-design --sample                            open the editor with the example design
+  kinwell-design --export FOLDER design.kinwell      write one PNG per format, without a window
+  kinwell-design --export FOLDER design.kinwell --preset NAME
+                                                     write what an export preset says, e.g. print
+  kinwell-design mcp-stdio [--port N]                for AI assistants: connect to the open editor";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    // Before anything reads them. An assistant's helper reads none.
+    if args.first() != Some(&"mcp-stdio") {
+        app::bring_old_files();
+    }
     match args.as_slice() {
         ["--export", folder, file] => done(export(folder.into(), file.into(), None)),
         ["--export", folder, file, "--preset", preset] => {
@@ -95,7 +99,7 @@ fn export(folder: PathBuf, file: PathBuf, preset: Option<&str>) -> Result<(), St
 fn window(open: Vec<PathBuf>, sample: bool) -> ExitCode {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Kinwell Design")
-        .with_app_id("tandem")
+        .with_app_id("kinwell-design")
         .with_inner_size([1440.0, 900.0])
         .with_min_inner_size([1100.0, 700.0]);
     if cfg!(target_os = "macos") {
@@ -112,7 +116,7 @@ fn window(open: Vec<PathBuf>, sample: bool) -> ExitCode {
     // Files double-clicked in Finder arrive this way, not as arguments.
     tandem_macos_open::install();
     let result = eframe::run_native(
-        "Tandem",
+        "Kinwell Design",
         options,
         Box::new(move |cc| {
             let ctx = cc.egui_ctx.clone();

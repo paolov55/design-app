@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks on a real Mac that a document opened through macOS reaches the app,
 # both when the app has to start and when it is already running. Uses a small
-# probe app in place of Tandem, with Tandem's own Info.plist, so no GPU or window
+# probe app in place of the app, with the app's own Info.plist, so no GPU or window
 # is needed.
 set -euo pipefail
 
@@ -13,13 +13,13 @@ target_dir=$(cargo metadata --no-deps --format-version 1 |
   sed 's/.*"target_directory":"\([^"]*\)".*/\1/')
 
 work=$(mktemp -d)
-app="$work/TandemProbe.app"
+app="$work/KinwellProbe.app"
 trap 'pkill -f "$app/Contents/MacOS/" || true; rm -rf "$work"' EXIT
 
 mkdir -p "$app/Contents/MacOS"
-cp "$target_dir/debug/examples/open_probe" "$app/Contents/MacOS/tandem"
-# Its own identifier, so it never gets confused with an installed Tandem.
-sed -e 's/@VERSION@/0.0.0/g' -e 's/app\.tandem\./app.tandem.probe./g' \
+cp "$target_dir/debug/examples/open_probe" "$app/Contents/MacOS/kinwell-design"
+# Its own identifier, so it never gets confused with an installed Kinwell Design.
+sed -e 's/@VERSION@/0.0.0/g' -e 's/app\.kinwell\./app.kinwell.probe./g' \
   packaging/macos/Info.plist >"$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 
@@ -32,11 +32,11 @@ wait_for() {
   exit 1
 }
 
-echo '{}' >"$work/first.tandem"
+echo '{}' >"$work/first.kinwell"
 echo '{}' >"$work/second design é.tandem"
 
-open -a "$app" "$work/first.tandem"
-wait_for "$work/first.tandem.received" "file not delivered when starting the app"
+open -a "$app" "$work/first.kinwell"
+wait_for "$work/first.kinwell.received" "file not delivered when starting the app"
 echo "ok: delivered on start"
 
 open -a "$app" "$work/second design é.tandem"

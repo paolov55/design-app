@@ -56,7 +56,10 @@ fn to_result(output: ToolOutput) -> CallToolResult {
 impl<R: ToolRunner> ServerHandler for DesignServer<R> {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("tandem", env!("CARGO_PKG_VERSION")))
+            .with_server_info(Implementation::new(
+                "kinwell-design",
+                env!("CARGO_PKG_VERSION"),
+            ))
             .with_instructions(INSTRUCTIONS)
     }
 

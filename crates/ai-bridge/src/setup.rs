@@ -9,7 +9,10 @@ use crate::service::Connection;
 
 const CONFIG: &str = "claude_desktop_config.json";
 /// Claude Desktop's own settings as they were before the app was first added.
-const BACKUP: &str = "claude_desktop_config.before-tandem.json";
+const BACKUP: &str = "claude_desktop_config.before-kinwell.json";
+/// The name this app has in Claude Desktop, and the one it had as Tandem.
+const NAME: &str = "kinwell-design";
+const OLD_NAME: &str = "tandem";
 
 /// The settings folders of the Claude Desktop installs on this computer.
 pub fn claude_desktop_folders() -> Vec<PathBuf> {
@@ -46,12 +49,12 @@ fn windows_folders(roaming: Option<&Path>, local: Option<&Path>) -> Vec<PathBuf>
 pub fn add_to_claude_desktop(connection: &Connection) -> Result<(), String> {
     let settings: Value = serde_json::from_str(&connection.claude_desktop)
         .map_err(|_| "The connection settings could not be read.".to_string())?;
-    let entry = &settings["mcpServers"]["tandem"];
+    let entry = &settings["mcpServers"][NAME];
     let program = entry["command"].as_str().unwrap_or_default();
     // macOS runs a freshly downloaded app from a temporary place.
     if program.contains("/AppTranslocation/") || program.starts_with("/Volumes/") {
         return Err(
-            "Move Tandem to the Applications folder, open it from there and try \
+            "Move Kinwell Design to the Applications folder, open it from there and try \
                     again."
                 .into(),
         );
@@ -89,12 +92,18 @@ fn add(folder: &Path, entry: &Value) -> Result<(), String> {
     } else {
         serde_json::from_str(text).map_err(|_| broken())?
     };
-    settings
+    let servers = settings
         .entry("mcpServers")
         .or_insert_with(|| json!({}))
         .as_object_mut()
-        .ok_or_else(broken)?
-        .insert("tandem".into(), entry.clone());
+        .ok_or_else(broken)?;
+    // An entry this app made under its old name would point at a program that
+    // is gone. One someone else gave the same name is left alone.
+    let ours = |server: &Value| server["args"][0] == "mcp-stdio";
+    if servers.get(OLD_NAME).is_some_and(ours) {
+        servers.remove(OLD_NAME);
+    }
+    servers.insert(NAME.into(), entry.clone());
 
     let backup = folder.join(BACKUP);
     if old.is_some() && !backup.exists() {
@@ -102,7 +111,7 @@ fn add(folder: &Path, entry: &Value) -> Result<(), String> {
     }
     let new = serde_json::to_string_pretty(&settings).map_err(|_| broken())?;
     // Written beside the file and moved over it, so it is never left half written.
-    let partial = folder.join(format!("{CONFIG}.tandem-new"));
+    let partial = folder.join(format!("{CONFIG}.kinwell-new"));
     std::fs::write(&partial, new).map_err(|e| failed("write", e))?;
     std::fs::rename(&partial, &path).map_err(|e| failed("replace", e))
 }
@@ -141,25 +150,46 @@ mod tests {
         let folder = folder("keep");
         let before = r#"{"theme":"dark","mcpServers":{"other":{"command":"x"}}}"#;
         std::fs::write(folder.join(CONFIG), format!("\u{feff}{before}")).unwrap();
-        add(&folder, &json!({"command": "tandem"})).unwrap();
-        add(&folder, &json!({"command": "tandem2"})).unwrap();
+        add(&folder, &json!({"command": "kinwell-design"})).unwrap();
+        add(&folder, &json!({"command": "kinwell-design2"})).unwrap();
         let now = read(&folder.join(CONFIG));
         assert_eq!(now["theme"], "dark");
         assert_eq!(now["mcpServers"]["other"]["command"], "x");
-        assert_eq!(now["mcpServers"]["tandem"]["command"], "tandem2");
-        // The backup is of the settings from before Tandem, not from the second time.
+        assert_eq!(
+            now["mcpServers"]["kinwell-design"]["command"],
+            "kinwell-design2"
+        );
+        // The backup is of the settings from before Kinwell Design, not from the second time.
         let backup = std::fs::read_to_string(folder.join(BACKUP)).unwrap();
         assert_eq!(backup, format!("\u{feff}{before}"));
         std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
-    fn a_missing_file_is_made_and_a_broken_one_is_left_alone() {
-        let folder = folder("broken");
-        add(&folder, &json!({"command": "tandem"})).unwrap();
+    fn the_entry_from_the_old_name_is_taken_out() {
+        let folder = folder("renamed");
+        let before = r#"{"mcpServers":{"tandem":{"command":"tandem","args":["mcp-stdio"]}}}"#;
+        std::fs::write(folder.join(CONFIG), before).unwrap();
+        add(&folder, &json!({"command": "kinwell-design"})).unwrap();
+        assert!(read(&folder.join(CONFIG))["mcpServers"]["tandem"].is_null());
+        // Another program that happens to use the name stays.
+        let other = r#"{"mcpServers":{"tandem":{"command":"bikes","args":[]}}}"#;
+        std::fs::write(folder.join(CONFIG), other).unwrap();
+        add(&folder, &json!({"command": "kinwell-design"})).unwrap();
         assert_eq!(
             read(&folder.join(CONFIG))["mcpServers"]["tandem"]["command"],
-            "tandem"
+            "bikes"
+        );
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_missing_file_is_made_and_a_broken_one_is_left_alone() {
+        let folder = folder("broken");
+        add(&folder, &json!({"command": "kinwell-design"})).unwrap();
+        assert_eq!(
+            read(&folder.join(CONFIG))["mcpServers"]["kinwell-design"]["command"],
+            "kinwell-design"
         );
         assert!(!folder.join(BACKUP).exists());
         for broken in ["{ not json", r#"{"mcpServers": []}"#] {

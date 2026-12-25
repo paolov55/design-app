@@ -98,7 +98,7 @@ jobs:
           retention-days: 30
       - uses: actions/upload-artifact@v7
         with:
-          name: tandem-windows-unsigned
+          name: kinwell-design-windows-unsigned
           path: |
             dist/*-setup.exe
             dist/*-portable.zip
@@ -129,8 +129,8 @@ jobs:
         run: bash packaging/macos/package.sh
       - name: Check the result
         run: |
-          lipo dist/Tandem.app/Contents/MacOS/tandem -verify_arch arm64 x86_64
-          codesign --verify --strict dist/Tandem.app
+          lipo "dist/Kinwell Design.app/Contents/MacOS/kinwell-design" -verify_arch arm64 x86_64
+          codesign --verify --strict "dist/Kinwell Design.app"
           hdiutil verify dist/*.dmg
       - name: Start the installed app and take a screenshot
         run: bash packaging/macos/screenshot.sh
@@ -143,7 +143,7 @@ jobs:
           retention-days: 30
       - uses: actions/upload-artifact@v7
         with:
-          name: tandem-macos-unsigned
+          name: kinwell-design-macos-unsigned
           path: dist/*.dmg
           if-no-files-found: error
           retention-days: 7

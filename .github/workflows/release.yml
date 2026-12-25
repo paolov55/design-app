@@ -123,4 +123,4 @@ jobs:
           cd dist
           sha256sum -- * >SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" ./* --repo "$GITHUB_REPOSITORY" \
-            --draft --verify-tag --title "Tandem $GITHUB_REF_NAME" --generate-notes
+            --draft --verify-tag --title "Kinwell Design $GITHUB_REF_NAME" --generate-notes

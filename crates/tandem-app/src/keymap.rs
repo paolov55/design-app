@@ -172,7 +172,7 @@ pub struct Preset {
 
 pub const PRESETS: [Preset; 4] = [
     Preset {
-        name: "Tandem",
+        name: "Kinwell",
         keys: &[],
     },
     Preset {

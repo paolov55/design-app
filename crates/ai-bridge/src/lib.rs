@@ -1,4 +1,4 @@
-//! AI access to a Tandem design.
+//! AI access to a Kinwell design.
 //!
 //! Two ways in, one set of tools:
 //! - an MCP server on 127.0.0.1 ([`server::McpServer`]), so an AI assistant can connect;

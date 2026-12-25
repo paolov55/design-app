@@ -190,7 +190,7 @@ impl Ai {
     }
 
     fn key_entry(&mut self, ui: &mut egui::Ui) {
-        ui.label("To edit by writing what you want, Tandem needs an Anthropic API key.");
+        ui.label("To edit by writing what you want, Kinwell Design needs an Anthropic API key.");
         ui.label("1. Open the keys page and sign in.");
         ui.hyperlink_to("Get a key", KEYS_PAGE);
         ui.label("2. Choose Create key and copy it.");
@@ -381,7 +381,7 @@ impl Ai {
             ui.label(
                 RichText::new(
                     "Lets an assistant on this computer, such as Claude, read and edit the open \
-                     design. Off each time Tandem starts, unless you ask to keep it on.",
+                     design. Off each time Kinwell Design starts, unless you ask to keep it on.",
                 )
                 .small()
                 .color(theme::DIM),
@@ -390,7 +390,7 @@ impl Ai {
         };
         let keep = &mut self.prefs.saved.keep_connections;
         if ui
-            .checkbox(keep, "Keep this on when Tandem starts")
+            .checkbox(keep, "Keep this on when Kinwell Design starts")
             .changed()
         {
             self.prefs.save();
@@ -400,7 +400,7 @@ impl Ai {
             Some(Ok(())) => {
                 ui.label(
                     "Added. Quit Claude Desktop completely, open it again and ask it to change \
-                     your design. Tandem has to be open with AI connections allowed.",
+                     your design. Kinwell Design has to be open with AI connections allowed.",
                 );
             }
             Some(Err(problem)) => {

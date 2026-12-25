@@ -34,7 +34,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let token = access_token(&MemoryStore::default())?;
     let server = McpServer::start(DEFAULT_PORT, &token, Arc::new(handle)).await?;
     println!(
-        "claude mcp add --transport http tandem {} --header \"Authorization: Bearer {token}\"",
+        "claude mcp add --transport http kinwell-design {} --header \"Authorization: Bearer {token}\"",
         server.url()
     );
     std::future::pending::<()>().await;
