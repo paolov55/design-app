@@ -2374,5 +2374,11 @@
   "Kinwell Design is answering. If your assistant still does not see it, quit the assistant completely and open it again.": "Kinwell Design 有响应。如果助手仍然看不到它，请完全退出助手后重新打开。",
   "{name} connected.": "{name} 已连接。",
   "Already use an assistant such as Claude Desktop? It can edit your designs without a key.": "已经在用 Claude Desktop 之类的助手？它无需密钥就能编辑你的设计。",
-  "Set up an assistant": "设置助手"
+  "Set up an assistant": "设置助手",
+  "Changed: {layers}": "有改动：{layers}",
+  "Comments marked done: {number}": "已处理的批注：{number}",
+  "Copied. Paste it to your connected assistant, and it will work through the comments.": "已复制。粘贴给已连接的助手，它会处理这些批注。",
+  "Handle the comments": "处理批注",
+  "Let the AI handle them": "让 AI 处理",
+  "Work through the open comments pinned on this design: make each change, then mark that comment done. If one is unclear, leave it open and tell me why.": "请处理固定在这个设计上的未解决批注：逐条做出修改，然后将该批注标记为已解决。如果某条不清楚，请保留为未解决并告诉我原因。"
 }

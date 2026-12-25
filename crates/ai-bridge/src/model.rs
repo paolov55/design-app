@@ -509,6 +509,9 @@ pub struct CommentInfo {
     pub text: String,
     #[serde(default)]
     pub done: bool,
+    /// The layers under the pin, topmost first: what the comment is most likely about.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on: Vec<LayerId>,
 }
 
 /// A text style saved in the design. `apply_text_style` gives it to text.

@@ -2374,5 +2374,11 @@
   "Kinwell Design is answering. If your assistant still does not see it, quit the assistant completely and open it again.": "Kinwell Design menjawab. Jika asisten Anda masih tidak melihatnya, keluar sepenuhnya dari asisten lalu buka lagi.",
   "{name} connected.": "{name} terhubung.",
   "Already use an assistant such as Claude Desktop? It can edit your designs without a key.": "Sudah memakai asisten seperti Claude Desktop? Ia bisa mengedit desain Anda tanpa kunci.",
-  "Set up an assistant": "Siapkan asisten"
+  "Set up an assistant": "Siapkan asisten",
+  "Changed: {layers}": "Berubah: {layers}",
+  "Comments marked done: {number}": "Komentar selesai: {number}",
+  "Copied. Paste it to your connected assistant, and it will work through the comments.": "Disalin. Tempelkan ke asisten yang terhubung, dan ia akan mengerjakan komentarnya.",
+  "Handle the comments": "Kerjakan komentar",
+  "Let the AI handle them": "Biarkan AI mengerjakannya",
+  "Work through the open comments pinned on this design: make each change, then mark that comment done. If one is unclear, leave it open and tell me why.": "Kerjakan komentar terbuka yang disematkan pada desain ini: lakukan setiap perubahan, lalu tandai komentar itu selesai. Jika ada yang tidak jelas, biarkan terbuka dan beri tahu saya alasannya."
 }

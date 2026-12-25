@@ -2374,5 +2374,11 @@
   "Kinwell Design is answering. If your assistant still does not see it, quit the assistant completely and open it again.": "Kinwell Design जवाब दे रहा है। अगर आपका असिस्टेंट अब भी इसे न देखे, तो असिस्टेंट को पूरी तरह बंद करके फिर खोलें।",
   "{name} connected.": "{name} जुड़ गया।",
   "Already use an assistant such as Claude Desktop? It can edit your designs without a key.": "क्या आप पहले से Claude Desktop जैसा असिस्टेंट इस्तेमाल करते हैं? वह बिना कुंजी के आपके डिज़ाइन बदल सकता है।",
-  "Set up an assistant": "असिस्टेंट सेट करें"
+  "Set up an assistant": "असिस्टेंट सेट करें",
+  "Changed: {layers}": "बदला: {layers}",
+  "Comments marked done: {number}": "पूरी की गई टिप्पणियाँ: {number}",
+  "Copied. Paste it to your connected assistant, and it will work through the comments.": "कॉपी हो गया। इसे अपने जुड़े हुए असिस्टेंट में पेस्ट करें, वह टिप्पणियों पर काम करेगा।",
+  "Handle the comments": "टिप्पणियों पर काम करें",
+  "Let the AI handle them": "AI को इन पर काम करने दें",
+  "Work through the open comments pinned on this design: make each change, then mark that comment done. If one is unclear, leave it open and tell me why.": "इस डिज़ाइन पर लगी खुली टिप्पणियों पर काम करो: हर बदलाव करो, फिर उस टिप्पणी को पूरा चिह्नित करो। अगर कोई साफ़ न हो तो उसे खुला छोड़ो और मुझे बताओ क्यों।"
 }

@@ -221,6 +221,7 @@ impl TandemApp {
             Action::Zoom100 => self.canvas.zoom_to = Some(1.0 / ctx.pixels_per_point()),
             Action::FitAll => self.canvas.fit_requested = true,
             Action::FitSelection => self.canvas.fit_selection_requested = true,
+            Action::HandleComments => self.ai.handle_comments(ctx),
             Action::ToggleComments => {
                 self.canvas.show_comments = !self.canvas.show_comments;
             }

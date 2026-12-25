@@ -6,7 +6,7 @@
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions, vec2};
 use tandem_core::render::render_format;
 use tandem_core::{Document, FormatId, TextEngine};
-use tandem_i18n::tr;
+use tandem_i18n::{tr, trf};
 
 use crate::editor::Editor;
 use crate::theme;
@@ -17,6 +17,8 @@ use super::host::AiHistory;
 const SIDE: f32 = 300.0;
 /// Height the previews are shown at, in points.
 const SHOWN: f32 = 110.0;
+/// Most layer names given for one format.
+const NAMED: usize = 5;
 
 /// The design as a request found it.
 pub struct Baseline {
@@ -41,14 +43,27 @@ struct Shot {
     /// `None` for a format the request added.
     before: Option<ColorImage>,
     after: ColorImage,
+    /// The layers that are not as they were in this format.
+    layers: Vec<String>,
     textures: Option<(Option<TextureHandle>, TextureHandle)>,
 }
 
 pub struct Review {
     shots: Vec<Shot>,
+    /// The comments the request marked as done, each with its number.
+    resolved: Vec<String>,
     steps: usize,
     /// The editor revision the request left behind.
     revision: u64,
+}
+
+/// Resting the pointer on a small preview shows it at its full size.
+fn larger(preview: egui::Response, title: &str, texture: &TextureHandle) {
+    preview.on_hover_ui(|ui| {
+        let [w, h] = texture.resolution();
+        ui.label(title);
+        ui.add(egui::Image::new((texture.id(), vec2(w as f32, h as f32))));
+    });
 }
 
 impl Baseline {
@@ -71,6 +86,38 @@ fn picture(doc: &Document, format: FormatId, text: &mut TextEngine) -> Option<Co
     Some(ColorImage::from_rgba_premultiplied(size, pixmap.data()))
 }
 
+/// The names of the layers added, removed or changed in what `format` shows.
+fn changed_layers(before: &Document, after: &Document, format: FormatId) -> Vec<String> {
+    let new_or_changed = after.layers.iter().filter(|now| {
+        before.layer(now.id).is_none_or(|was| {
+            was.props(format) != now.props(format)
+                || was.kind != now.kind
+                || was.clipped != now.clipped
+        })
+    });
+    let gone = (before.layers.iter()).filter(|was| after.layer(was.id).is_none());
+    new_or_changed
+        .chain(gone)
+        .map(|layer| layer.name.clone())
+        .collect()
+}
+
+fn resolved(before: &Document, after: &Document) -> Vec<String> {
+    let newly = |c: &&tandem_core::Comment| c.done && before.comment(c.id).is_some_and(|b| !b.done);
+    (after.comments.iter().filter(newly))
+        .map(|c| format!("{}. {}", after.comment_number(c.id), c.text))
+        .collect()
+}
+
+/// A short list: the first few names and how many more.
+fn listed(names: &[String]) -> String {
+    let first = names[..names.len().min(NAMED)].join(", ");
+    match names.len().saturating_sub(NAMED) {
+        0 => first,
+        more => format!("{first} +{more}"),
+    }
+}
+
 impl Review {
     /// `None` if the request changed nothing, or the person worked on the design
     /// meanwhile, so that there is no longer one thing to take back.
@@ -90,16 +137,18 @@ impl Review {
             .filter_map(|(id, name)| {
                 let after = picture(&editor.doc, id, &mut editor.text)?;
                 let before = picture(&from.doc, id, &mut editor.text);
-                (before.as_ref() != Some(&after)).then_some(Shot {
+                (before.as_ref() != Some(&after)).then(|| Shot {
                     name,
                     before,
                     after,
+                    layers: changed_layers(&from.doc, &editor.doc, id),
                     textures: None,
                 })
             })
             .collect();
         Some(Self {
             shots,
+            resolved: resolved(&from.doc, &editor.doc),
             steps: steps - from.steps,
             revision: editor.revision,
         })
@@ -119,7 +168,19 @@ impl Review {
 
     /// Draws the previews. Returns true when the person asks for the undo.
     pub fn show(&mut self, ui: &mut egui::Ui) {
-        if self.shots.is_empty() {
+        if !self.resolved.is_empty() {
+            ui.label(trf!(
+                "Comments marked done: {number}",
+                number = self.resolved.len()
+            ));
+            for comment in &self.resolved {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("✔").color(theme::SHARED));
+                    ui.add(egui::Label::new(comment).truncate());
+                });
+            }
+        }
+        if self.shots.is_empty() && self.resolved.is_empty() {
             ui.label(egui::RichText::new(tr("Nothing looks different.")).color(theme::DIM));
         }
         for shot in &mut self.shots {
@@ -139,15 +200,56 @@ impl Review {
             ui.horizontal(|ui| {
                 match &textures.0 {
                     Some(before) => {
-                        ui.add(scaled(before)).on_hover_text(tr("Before"));
+                        larger(ui.add(scaled(before)), tr("Before"), before);
                     }
                     None => {
                         ui.label(egui::RichText::new(tr("New##version")).color(theme::DIM));
                     }
                 }
                 ui.label(egui::RichText::new("→").color(theme::DIM));
-                ui.add(scaled(&textures.1)).on_hover_text(tr("After"));
+                larger(ui.add(scaled(&textures.1)), tr("After"), &textures.1);
             });
+            if !shot.layers.is_empty() {
+                let names = trf!("Changed: {layers}", layers = listed(&shot.layers));
+                ui.add(egui::Label::new(egui::RichText::new(names).color(theme::DIM)).wrap());
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tandem_core::{Command, LayerKind, Props, Rect};
+
+    #[test]
+    fn what_changed_is_named_for_each_format_with_the_comments_done() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let format = editor.doc.formats[0].id;
+        let other = editor.doc.formats[1].id;
+        editor.run(Command::AddLayer {
+            kind: LayerKind::Rect,
+            rect: Rect::new(0.0, 0.0, 100.0, 100.0),
+            props: Box::new(Props::default()),
+            name: Some("Card".into()),
+        });
+        let layer = editor.doc.layers[0].id;
+        editor.run(Command::AddComment {
+            format,
+            x: 10.0,
+            y: 10.0,
+            text: "Brighter".into(),
+        });
+        let before = editor.doc.clone();
+        assert!(changed_layers(&before, &editor.doc, format).is_empty());
+        let id = editor.doc.comments[0].id;
+        editor.run(Command::ResolveComment { id, done: true });
+        assert_eq!(resolved(&before, &editor.doc), ["1. Brighter"]);
+        assert!(resolved(&editor.doc, &editor.doc).is_empty());
+        editor.run(Command::Delete { ids: vec![layer] });
+        assert_eq!(changed_layers(&before, &editor.doc, format), ["Card"]);
+        assert_eq!(changed_layers(&before, &editor.doc, other), ["Card"]);
+        let many: Vec<String> = (1..=7).map(|n| n.to_string()).collect();
+        assert_eq!(listed(&many), "1, 2, 3, 4, 5 +2");
     }
 }

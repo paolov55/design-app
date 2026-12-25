@@ -229,6 +229,8 @@ pub enum Action {
     FitSelection,
     ToggleSafeZones,
     ToggleComments,
+    /// Ask the assistant to work through the open comments.
+    HandleComments,
     Versions,
     Preview,
     ToggleSnapping,

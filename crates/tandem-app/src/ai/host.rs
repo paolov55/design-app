@@ -977,10 +977,34 @@ fn picture_named(doc: &Document, shares: &Shares, cell: &str) -> Result<Arc<Asse
         .ok_or_else(|| format!("there is no picture called {cell:?} among `pictures`"))
 }
 
+/// A pin on a busy spot can have many layers under it; the top few say enough.
+const MAX_UNDER: usize = 6;
+
+fn comment_infos(editor: &mut Editor) -> Vec<CommentInfo> {
+    let comments = editor.doc.comments.clone();
+    comments
+        .into_iter()
+        .map(|c| {
+            let mut on = editor.layers_under(c.format, c.x, c.y);
+            on.truncate(MAX_UNDER);
+            CommentInfo {
+                id: c.id,
+                format: c.format,
+                x: c.x,
+                y: c.y,
+                text: c.text,
+                done: c.done,
+                on,
+            }
+        })
+        .collect()
+}
+
 impl DesignHost for EditorHost<'_> {
     fn snapshot(&mut self) -> Snapshot {
         self.history.sync(self.editor);
         let editor = &mut *self.editor;
+        let comments = comment_infos(editor);
         let formats = editor
             .doc
             .formats
@@ -1227,16 +1251,7 @@ impl DesignHost for EditorHost<'_> {
                 })
                 .collect(),
             brand_notes: self.brand_notes.map(str::to_owned),
-            comments: (editor.doc.comments.iter())
-                .map(|c| CommentInfo {
-                    id: c.id,
-                    format: c.format,
-                    x: c.x,
-                    y: c.y,
-                    text: c.text.clone(),
-                    done: c.done,
-                })
-                .collect(),
+            comments,
         }
     }
 

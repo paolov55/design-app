@@ -2374,5 +2374,11 @@
   "Kinwell Design is answering. If your assistant still does not see it, quit the assistant completely and open it again.": "Kinwell Design отвечает. Если ассистент всё равно его не видит, полностью закройте ассистента и откройте снова.",
   "{name} connected.": "{name}: подключено.",
   "Already use an assistant such as Claude Desktop? It can edit your designs without a key.": "Уже пользуетесь ассистентом, например Claude Desktop? Он может редактировать ваши макеты без ключа.",
-  "Set up an assistant": "Настроить ассистента"
+  "Set up an assistant": "Настроить ассистента",
+  "Changed: {layers}": "Изменено: {layers}",
+  "Comments marked done: {number}": "Выполнено комментариев: {number}",
+  "Copied. Paste it to your connected assistant, and it will work through the comments.": "Скопировано. Вставьте это подключённому ассистенту, и он разберёт комментарии.",
+  "Handle the comments": "Разобрать комментарии",
+  "Let the AI handle them": "Поручить их ИИ",
+  "Work through the open comments pinned on this design: make each change, then mark that comment done. If one is unclear, leave it open and tell me why.": "Разбери открытые комментарии на этом макете: внеси каждое изменение и отметь комментарий выполненным. Если какой-то непонятен, оставь его открытым и объясни почему."
 }

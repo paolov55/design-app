@@ -2374,5 +2374,11 @@
   "Kinwell Design is answering. If your assistant still does not see it, quit the assistant completely and open it again.": "O Kinwell Design está respondendo. Se o assistente ainda não o encontrar, encerre o assistente completamente e abra-o novamente.",
   "{name} connected.": "{name} se conectou.",
   "Already use an assistant such as Claude Desktop? It can edit your designs without a key.": "Já usa um assistente como o Claude Desktop? Ele pode editar seus designs sem chave.",
-  "Set up an assistant": "Configurar um assistente"
+  "Set up an assistant": "Configurar um assistente",
+  "Changed: {layers}": "Mudou: {layers}",
+  "Comments marked done: {number}": "Comentários concluídos: {number}",
+  "Copied. Paste it to your connected assistant, and it will work through the comments.": "Copiado. Cole no seu assistente conectado, e ele resolverá os comentários.",
+  "Handle the comments": "Resolver os comentários",
+  "Let the AI handle them": "Deixar a IA resolver",
+  "Work through the open comments pinned on this design: make each change, then mark that comment done. If one is unclear, leave it open and tell me why.": "Resolva os comentários abertos fixados neste design: faça cada mudança e marque o comentário como concluído. Se algum não estiver claro, deixe-o aberto e me diga o porquê."
 }

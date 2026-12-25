@@ -59,6 +59,12 @@ pub struct Ai {
     guide: connect::Guide,
     /// Open the section about connecting an assistant.
     show_connections: bool,
+    /// The request about the comments was put on the clipboard.
+    request_copied: bool,
+    /// The prompt box should take the keyboard.
+    focus_prompt: bool,
+    /// Whether the design has comments still to deal with.
+    open_comments: bool,
     shares: Shares,
     brands: brands::Brands,
     /// The brand the open design names, kept here for the window to show.
@@ -139,6 +145,9 @@ impl Ai {
             desktop_note: None,
             guide: connect::Guide::default(),
             show_connections: false,
+            request_copied: false,
+            focus_prompt: false,
+            open_comments: false,
             shares: Shares::default(),
             brands: brands::Brands::load(brands::Brands::default_path()),
             design_brand: None,
@@ -167,6 +176,7 @@ impl Ai {
         if std::mem::take(&mut self.restore_connections) {
             self.allow_connections(true);
         }
+        self.open_comments = editor.doc.comments.iter().any(|c| !c.done);
         let Some(service) = &mut self.service else {
             return;
         };
