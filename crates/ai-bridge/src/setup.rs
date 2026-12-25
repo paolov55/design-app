@@ -45,6 +45,51 @@ fn windows_folders(roaming: Option<&Path>, local: Option<&Path>) -> Vec<PathBuf>
     found
 }
 
+/// How the Claude Desktop on this computer is set up for this app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Desktop {
+    /// Claude Desktop was not found.
+    Missing,
+    NotAdded,
+    /// It has an entry that starts another copy of the app, or uses another port.
+    Outdated,
+    Added,
+    /// Its settings file cannot be read.
+    Broken,
+}
+
+/// Reads Claude Desktop's settings. Cheap enough to ask every second or so.
+pub fn claude_desktop_state(connection: &Connection) -> Desktop {
+    state_in(&claude_desktop_folders(), connection)
+}
+
+fn state_in(folders: &[PathBuf], connection: &Connection) -> Desktop {
+    let wanted: Value = serde_json::from_str(&connection.claude_desktop).unwrap_or_default();
+    let wanted = &wanted["mcpServers"][NAME];
+    let entry = |folder: &PathBuf| match std::fs::read_to_string(folder.join(CONFIG)) {
+        Ok(text) if !text.trim().is_empty() => {
+            serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}'))
+                .map(|mut settings| Some(settings["mcpServers"][NAME].take()))
+                .map_err(drop)
+        }
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(()),
+        _ => Ok(None),
+    };
+    let Ok(entries) = folders.iter().map(entry).collect::<Result<Vec<_>, ()>>() else {
+        return Desktop::Broken;
+    };
+    let present = |e: &Option<Value>| e.as_ref().is_some_and(|e| !e.is_null());
+    if folders.is_empty() {
+        Desktop::Missing
+    } else if entries.iter().all(|e| e.as_ref() == Some(wanted)) {
+        Desktop::Added
+    } else if entries.iter().any(present) {
+        Desktop::Outdated
+    } else {
+        Desktop::NotAdded
+    }
+}
+
 /// Adds this app to every Claude Desktop found, keeping everything else in its
 /// settings. The person has to restart Claude Desktop afterwards.
 pub fn add_to_claude_desktop(connection: &Connection) -> Result<(), String> {
@@ -211,6 +256,32 @@ mod tests {
                 broken
             );
         }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn whether_claude_desktop_has_this_app_is_told() {
+        let folder = folder("state");
+        let connection = Connection {
+            url: String::new(),
+            token: String::new(),
+            claude_code: String::new(),
+            claude_desktop: r#"{"mcpServers":{"kinwell-design":{"command":"here","args":["mcp-stdio","--port","1"]}}}"#
+                .into(),
+        };
+        let folders = [folder.clone()];
+        let state = || state_in(&folders, &connection);
+        assert_eq!(state_in(&[], &connection), Desktop::Missing);
+        assert_eq!(state(), Desktop::NotAdded);
+        std::fs::write(folder.join(CONFIG), r#"{"mcpServers":{"other":{}}}"#).unwrap();
+        assert_eq!(state(), Desktop::NotAdded);
+        std::fs::write(folder.join(CONFIG), &connection.claude_desktop).unwrap();
+        assert_eq!(state(), Desktop::Added);
+        let moved = connection.claude_desktop.replace("here", "there");
+        std::fs::write(folder.join(CONFIG), moved).unwrap();
+        assert_eq!(state(), Desktop::Outdated);
+        std::fs::write(folder.join(CONFIG), "{ not json").unwrap();
+        assert_eq!(state(), Desktop::Broken);
         std::fs::remove_dir_all(folder).unwrap();
     }
 
