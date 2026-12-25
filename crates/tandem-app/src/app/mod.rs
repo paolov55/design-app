@@ -55,6 +55,7 @@ pub(crate) mod library;
 mod look_dialog;
 #[cfg(target_os = "macos")]
 mod mac_menu;
+mod preview;
 mod recent;
 mod recovery;
 mod rename;
@@ -137,6 +138,7 @@ pub struct TandemApp {
     find_replace: find_replace::FindReplace,
     rename: rename::Rename,
     versions: versions::Versions,
+    preview: preview::Preview,
     export_window: Option<export_window::ExportWindow>,
     export_options: export_window::ExportOptions,
     /// What "Export again" repeats.
@@ -241,6 +243,7 @@ impl TandemApp {
             find_replace: Default::default(),
             rename: Default::default(),
             versions: Default::default(),
+            preview: Default::default(),
             export_window: None,
             export_options,
             last_export,
@@ -567,6 +570,7 @@ impl TandemApp {
         self.find_replace_dialog(ctx);
         self.rename_dialog(ctx);
         self.versions_dialog(ctx);
+        self.preview_dialog(ctx);
         self.distort_dialog(ctx);
         self.transform_each_dialog(ctx);
         self.chart_dialog(ctx);

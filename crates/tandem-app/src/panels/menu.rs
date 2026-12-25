@@ -753,6 +753,7 @@ pub fn menu_bar(
                     noop("Show comments")
                 };
                 act(ui, comments, "", true, Action::ToggleComments);
+                act(ui, "Preview in feed and story…", "", true, Action::Preview);
                 let snap = if canvas.snapping {
                     noop("Turn snapping off")
                 } else {

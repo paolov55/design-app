@@ -266,6 +266,10 @@ impl TandemApp {
             Action::TogglePanels => self.show_panels = !self.show_panels,
             Action::InterfaceSize(percent) => crate::interface_size::choose(ctx, percent),
             Action::RenameLayers => self.rename.open = !self.editor.selection.is_empty(),
+            Action::Preview => {
+                self.editor.commit();
+                self.preview.open = true;
+            }
             Action::Versions => {
                 self.editor.commit();
                 self.versions.open = true;

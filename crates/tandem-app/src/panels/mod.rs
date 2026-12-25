@@ -221,6 +221,7 @@ pub enum Action {
     ToggleSafeZones,
     ToggleComments,
     Versions,
+    Preview,
     ToggleSnapping,
     /// The language to speak; `None` follows the computer.
     Language(Option<tandem_i18n::Lang>),
