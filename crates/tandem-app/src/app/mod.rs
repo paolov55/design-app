@@ -34,6 +34,7 @@ mod export_window;
 mod export_zip;
 mod find_replace;
 mod package;
+mod table;
 pub(crate) use package::package;
 mod transform_each;
 
@@ -100,6 +101,7 @@ pub struct TandemApp {
     distort: Option<distort::DistortDialog>,
     transform_each: Option<transform_each::TransformEachDialog>,
     chart: chart::ChartForm,
+    table: table::TableForm,
     templates: Option<templates::Picker>,
     /// The first screen, while it is up.
     start: Option<start_screen::StartScreen>,
@@ -195,6 +197,7 @@ impl TandemApp {
             distort: None,
             transform_each: None,
             chart: Default::default(),
+            table: Default::default(),
             templates: None,
             start,
             chosen_template: None,
@@ -477,6 +480,7 @@ impl TandemApp {
         self.distort_dialog(ctx);
         self.transform_each_dialog(ctx);
         self.chart_dialog(ctx);
+        self.table_dialog(ctx);
         self.export_dialog(ctx);
         self.data_merge_dialog(ctx);
         // Recovering waits for an import, which would replace what came back.

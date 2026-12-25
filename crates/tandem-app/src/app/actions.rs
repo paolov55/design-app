@@ -166,6 +166,8 @@ impl TandemApp {
             Action::TransformEach => self.open_transform_each(),
             Action::Chart => self.open_chart(),
             Action::EditChart => self.open_edit_chart(),
+            Action::Table => self.open_table(),
+            Action::EditTable => self.open_edit_table(),
             Action::FitIntoShape => self.editor.fit_into_top_shape(),
             Action::Combine(op) => self.editor.combine_selected(op),
             Action::Reshape(op) => self.editor.reshape_selected(op),

@@ -127,6 +127,9 @@ pub struct Layer {
     /// Which part of a chart the layer is; see `chart`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chart_part: Option<String>,
+    /// Which part of a table this is, such as "cell:1:2".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_part: Option<String>,
     pub shared: Props,
     /// The format that new formats adapt this layer from.
     pub home: FormatId,
@@ -653,6 +656,7 @@ impl Document {
         }
         self.layers.push(Layer {
             chart_part: None,
+            table_part: None,
             id,
             name: format!("{} {number}", kind.label()),
             kind,
@@ -997,6 +1001,7 @@ impl Document {
         }
         let picture = Layer {
             chart_part: None,
+            table_part: None,
             id,
             name: name.unwrap_or_else(|| format!("{} {number}", LayerKind::Image.label())),
             kind: LayerKind::Image,
