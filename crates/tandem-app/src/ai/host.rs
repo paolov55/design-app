@@ -1171,7 +1171,7 @@ impl DesignHost for EditorHost<'_> {
             .asset(picture)
             .or_else(|| self.shares.picture(picture))
             .ok_or_else(|| HostError::Rejected(format!("there is no picture {picture}")))?;
-        let source = &asset.mips[0];
+        let source = asset.full();
         let side = source.width().max(source.height()).max(1);
         let factor = (max_side as f32 / side as f32).min(1.0);
         let size = |v: u32| ((v as f32 * factor).round() as u32).max(1);
@@ -1182,7 +1182,7 @@ impl DesignHost for EditorHost<'_> {
             ..Default::default()
         };
         let scale = tiny_skia::Transform::from_scale(factor, factor);
-        small.draw_pixmap(0, 0, source.as_ref(), &paint, scale, None);
+        small.draw_pixmap(0, 0, (*source).as_ref(), &paint, scale, None);
         encode(&small)
     }
 

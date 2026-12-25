@@ -309,11 +309,7 @@ pub(crate) fn subject_of(asset: &Asset, focus: [f32; 2]) -> Rc<Subject> {
 }
 
 fn stands_out(asset: &Asset) -> Option<Subject> {
-    let small = asset
-        .mips
-        .iter()
-        .find(|m| m.width().max(m.height()) <= 800)
-        .or(asset.mips.last())?;
+    let small = asset.within(800);
     let (w, h) = (small.width(), small.height());
     let image = Image::from_premultiplied(w, h, small.data().to_vec())?;
     let mask = subject(&image);
