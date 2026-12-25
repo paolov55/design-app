@@ -698,6 +698,8 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::FontFamily => noop("Font"),
         Prop::FontSize => noop("Font size"),
         Prop::Bold => noop("Bold"),
+        Prop::Weight => noop("Weight"),
+        Prop::Stretch => noop("Width"),
         Prop::Italic => noop("Italic"),
         Prop::Underline => noop("Underline"),
         Prop::Strikethrough => noop("Strikethrough"),
@@ -1471,6 +1473,35 @@ fn text_section(
     });
     if set_tracking {
         editor.set_selected(Value::Tracking(tracking));
+    }
+    // A variable font takes any weight it has; others go to their nearest face.
+    let axis = editor.text.weight_axis(&props.font_family);
+    let (lightest, heaviest) = axis.unwrap_or((100, 900));
+    let mut weight = match props.weight {
+        0 if props.bold => 700,
+        0 => 400,
+        own => own,
+    };
+    let slider = egui::Slider::new(&mut weight, lightest..=heaviest)
+        .step_by(if axis.is_some() { 1.0 } else { 100.0 })
+        .text(tr("Weight"));
+    let heavy = ui.add(slider);
+    dot(ui, &heavy, over(Prop::Weight));
+    if heavy.changed() {
+        editor.set_selected(Value::Weight(weight));
+        if props.bold {
+            editor.set_selected(Value::Bold(false));
+        }
+    }
+    let mut width = props.stretch * 100.0;
+    let slider = egui::Slider::new(&mut width, 50.0..=200.0)
+        .fixed_decimals(0)
+        .suffix("%")
+        .text(tr("Width"));
+    let wide = ui.add(slider);
+    dot(ui, &wide, over(Prop::Stretch));
+    if wide.changed() {
+        editor.set_selected(Value::Stretch(width / 100.0));
     }
     ui.horizontal(|ui| {
         let bold = icons.button(ui, Icon::Bold, 28.0, props.bold, tr("Bold (Ctrl+B)"));

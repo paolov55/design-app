@@ -238,7 +238,12 @@ fn changing(prop: Prop) -> &'static str {
         Prop::BlendMode => noop("Change blend of {what}"),
         Prop::FontFamily => noop("Change font of {what}"),
         Prop::FontSize => noop("Change text size of {what}"),
-        Prop::Bold | Prop::Italic | Prop::Underline | Prop::Strikethrough => noop("Style {what}"),
+        Prop::Bold
+        | Prop::Weight
+        | Prop::Stretch
+        | Prop::Italic
+        | Prop::Underline
+        | Prop::Strikethrough => noop("Style {what}"),
         Prop::TextStyle => noop("Change text style of {what}"),
         Prop::Align => noop("Align text of {what}"),
         Prop::LineHeight | Prop::Tracking => noop("Change spacing of {what}"),

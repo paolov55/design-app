@@ -85,7 +85,10 @@ fn editable_text(
     styled: bool,
 ) -> Option<PsdText> {
     let props = layer.props(format.id);
-    if layer.kind != LayerKind::Text || !plain(&props, styled) {
+    if layer.kind != LayerKind::Text
+        || !plain(&props, styled)
+        || super::export_scene::reshaped(&props, text)
+    {
         return None;
     }
     let placement = layer.placements.get(&format.id)?;

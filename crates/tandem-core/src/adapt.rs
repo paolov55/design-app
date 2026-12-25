@@ -141,13 +141,15 @@ pub(crate) fn with_text<T>(f: impl FnOnce(&mut TextEngine) -> T) -> T {
 /// The properties that decide how text wraps, packed into the engine's key.
 fn style_key(p: &Props) -> String {
     format!(
-        "{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         p.font_family,
         p.bold,
         p.italic,
         p.tracking,
         p.list as u8,
-        p.features.bits()
+        p.features.bits(),
+        p.weight,
+        p.stretch
     )
 }
 
@@ -175,6 +177,8 @@ fn measured(spec: &engine::TextSpec, content: &str) -> Props {
         tracking: parts.next().and_then(|v| v.parse().ok()).unwrap_or(0.0),
         list: parts.next().map_or(ListStyle::Off, listed),
         features: TypeFeatures::from_bits(parts.next().and_then(|v| v.parse().ok()).unwrap_or(0)),
+        weight: parts.next().and_then(|v| v.parse().ok()).unwrap_or(0),
+        stretch: parts.next().and_then(|v| v.parse().ok()).unwrap_or(1.0),
         line_height: spec.line_height,
         ..Props::default()
     }
