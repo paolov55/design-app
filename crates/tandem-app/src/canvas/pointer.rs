@@ -98,6 +98,7 @@ impl Canvas {
     /// A right click acts on what is under it: a layer outside the selection
     /// replaces it, and bare canvas clears it.
     fn select_for_menu(&mut self, editor: &mut Editor, pos: Pos2) {
+        self.under_menu.clear();
         // Painting and picture tools work on what is already selected.
         if matches!(
             editor.tool,
@@ -110,6 +111,7 @@ impl Canvas {
             return;
         };
         editor.active = format;
+        self.under_menu = editor.layers_under(format, x, y);
         match editor.hit(format, x, y) {
             Some(id) if editor.selection.contains(&id) => {}
             Some(id) => editor.selection = editor.pick(id, false),

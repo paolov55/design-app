@@ -449,7 +449,8 @@ impl eframe::App for TandemApp {
                     self.canvas.mark_drop_target(ui, &self.editor.doc, at);
                 }
                 canvas.context_menu(|ui| {
-                    panels::context_menu(ui, &self.editor, &mut actions);
+                    let under = &self.canvas.under_menu;
+                    panels::context_menu(ui, &self.editor, under, &mut actions);
                 });
                 let busy = self.canvas.is_dragging() || self.canvas.is_editing_text();
                 if self.editor.doc.layers.is_empty() && !busy {
