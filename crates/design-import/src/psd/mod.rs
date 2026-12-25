@@ -8,6 +8,7 @@ mod adjustments;
 mod descriptor;
 mod effects;
 mod engine;
+mod patterns;
 pub(crate) mod pixels;
 mod reader;
 mod soften;
@@ -23,6 +24,7 @@ use descriptor::{Descriptor, Value};
 use moxcms::DataColorSpace;
 use pixels::ColorMode;
 use reader::Reader;
+use std::collections::HashMap;
 
 /// Deepest group nesting that is kept.
 const MAX_DEPTH: usize = 100;
@@ -430,6 +432,7 @@ pub(crate) fn import(data: &[u8], options: &ImportOptions) -> Result<ImportedDoc
     let mut section = r.sub(len)?;
     let mut records = Vec::new();
     let mut transparency = false;
+    let mut stored_patterns = HashMap::new();
     if section.remaining() > 0 {
         let info_len = section.length(header.wide)?;
         let info = section.sub(info_len)?;
@@ -440,6 +443,9 @@ pub(crate) fn import(data: &[u8], options: &ImportOptions) -> Result<ImportedDoc
             && section.skip(n as usize).is_ok()
         {
             for (key, block) in read_blocks(section, header.wide) {
+                if matches!(&key, b"Patt" | b"Pat2" | b"Pat3") {
+                    patterns::index(block, &mut stored_patterns);
+                }
                 if records.is_empty() && matches!(&key, b"Lr16" | b"Lr32" | b"Layr") {
                     (records, transparency) =
                         read_layer_info(Reader::new(block), &header, options)?;
@@ -457,6 +463,9 @@ pub(crate) fn import(data: &[u8], options: &ImportOptions) -> Result<ImportedDoc
         dpi: dpi.unwrap_or(72.0),
         cmyk,
         light: resources.light,
+        patterns: stored_patterns,
+        overlays: Vec::new(),
+        added: records.len() as u32,
     };
 
     // The merged image that follows the layers.
@@ -650,6 +659,12 @@ struct Decoder<'a> {
     /// The profile of a CMYK document.
     cmyk: Option<Profile>,
     light: effects::Light,
+    /// The file's patterns by id.
+    patterns: HashMap<String, &'a [u8]>,
+    /// Pattern overlays of the layer being read.
+    overlays: Vec<effects::PatternOverlay>,
+    /// The last id given to a layer, or to one made from a layer's styles.
+    added: u32,
 }
 
 impl Decoder<'_> {
@@ -1002,7 +1017,106 @@ impl Decoder<'_> {
                 ),
             );
         }
+        // A full color or gradient over the pattern hides it.
+        let hidden = found.effects.iter().any(|e| match e {
+            Effect::ColorOverlay(o) => o.color.a == 255 && o.blend == BlendMode::Normal,
+            Effect::GradientOverlay(g) => g.opacity >= 1.0 && g.blend == BlendMode::Normal,
+            _ => false,
+        });
+        self.overlays = if hidden { Vec::new() } else { found.patterns };
         found.effects
+    }
+
+    /// A layer's pattern overlays, each as a shape of that pattern clipped
+    /// to the layer.
+    fn pattern_layers(
+        &mut self,
+        record: &Record<'_>,
+        base: &Layer,
+        overlays: Vec<effects::PatternOverlay>,
+        at: At<'_>,
+    ) -> Vec<Layer> {
+        let mut layers = Vec::new();
+        for overlay in overlays {
+            let found = self
+                .patterns
+                .get(&overlay.id)
+                .and_then(|body| patterns::decode(body, self.cmyk.as_ref()))
+                .filter(|image| {
+                    self.pixels += u64::from(image.width) * u64::from(image.height);
+                    self.pixels <= self.options.max_total_pixels
+                });
+            let width = i64::from(record.right) - i64::from(record.left);
+            let height = i64::from(record.bottom) - i64::from(record.top);
+            let area = if width > 0 && height > 0 {
+                Some(Rect::new(
+                    f64::from(record.left),
+                    f64::from(record.top),
+                    width as f64,
+                    height as f64,
+                ))
+            } else {
+                base.bounds
+            };
+            // A layer that is itself clipped would pass the pattern on to the
+            // layer below.
+            let (Some(image), Some(area), false) = (found, area, base.clipped) else {
+                self.report.dropped(
+                    "psd.layer-effects",
+                    Some(at),
+                    "Layer effects were not imported: pattern overlay.",
+                );
+                continue;
+            };
+            // A linked pattern starts at the layer's reference point, which
+            // moves with it; the others start at the canvas corner.
+            let anchor = record
+                .block(b"fxrp")
+                .and_then(|b| {
+                    let mut r = Reader::new(b);
+                    Some((r.f64().ok()?, r.f64().ok()?))
+                })
+                .filter(|p| overlay.linked && p.0.is_finite() && p.1.is_finite())
+                .unwrap_or_default();
+            let (x, y) = (anchor.0 + overlay.phase.0, anchor.1 + overlay.phase.1);
+            let (sin, cos) = f64::from(overlay.angle).to_radians().sin_cos();
+            let scale = f64::from(overlay.scale);
+            let (tile_width, tile_height) = (f64::from(image.width), f64::from(image.height));
+            self.added += 2;
+            let mut tile = blank_layer(self.added - 1, "Pattern".into());
+            tile.bounds = Some(Rect::new(0.0, 0.0, tile_width, tile_height));
+            tile.kind = LayerKind::Image(image);
+            let mut layer = blank_layer(self.added, format!("{} pattern", base.name));
+            layer.visible = base.visible;
+            layer.clipped = true;
+            layer.opacity = overlay.opacity;
+            layer.blend_mode = overlay.blend;
+            layer.bounds = Some(area);
+            layer.kind = LayerKind::Shape(Shape {
+                geometry: Geometry::Rect {
+                    rect: area,
+                    rx: 0.0,
+                    ry: 0.0,
+                },
+                fill: Some(Paint::Pattern {
+                    layers: vec![tile],
+                    width: tile_width,
+                    height: tile_height,
+                    transform: Transform {
+                        a: cos * scale,
+                        b: -sin * scale,
+                        c: sin * scale,
+                        d: cos * scale,
+                        e: x,
+                        f: y,
+                    },
+                }),
+                fill_rule: FillRule::NonZero,
+                stroke: None,
+            });
+            layers.push(layer);
+        }
+        layers
     }
 
     /// Settings shared by groups and ordinary layers.
@@ -1030,6 +1144,14 @@ impl Decoder<'_> {
             ),
         }
         let found = self.effects(record, at);
+        // A pattern that covers the layer hides what Fill would fade.
+        if self
+            .overlays
+            .iter()
+            .any(|o| o.opacity >= 1.0 && o.blend == BlendMode::Normal)
+        {
+            layer.opacity = f32::from(record.opacity) / 255.0;
+        }
         if !found.is_empty() {
             // Fill fades the layer but not its effects.
             layer.opacity = f32::from(record.opacity) / 255.0;
@@ -1101,15 +1223,26 @@ impl Decoder<'_> {
                         Vec::new()
                     };
                     let layer = self.group(record, id, path, section_blend, children)?;
+                    if !std::mem::take(&mut self.overlays).is_empty() {
+                        self.report.dropped(
+                            "psd.layer-effects",
+                            Some(At { id, path }),
+                            "Layer effects were not imported: pattern overlay.",
+                        );
+                    }
                     if let Some(top) = stack.last_mut() {
                         top.push(layer);
                     }
                 }
                 _ => {
-                    if let Some(layer) = self.leaf(record, id, path)?
+                    let layer = self.leaf(record, id, path)?;
+                    let overlays = std::mem::take(&mut self.overlays);
+                    if let Some(layer) = layer
                         && let Some(top) = stack.last_mut()
                     {
+                        let over = self.pattern_layers(record, &layer, overlays, At { id, path });
                         top.push(layer);
+                        top.extend(over);
                     }
                 }
             }
