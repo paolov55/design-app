@@ -5407,6 +5407,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "tandem-i18n",
  "tiny-skia 0.12.0",
  "unicode-linebreak",
  "unicode-segmentation",
