@@ -6,6 +6,7 @@ use tandem_core::Command;
 use tandem_import::{PALETTE_EXTENSIONS, read_palette};
 
 use crate::editor::Editor;
+use tandem_i18n::{tr, trf};
 
 pub fn is_palette(path: &Path) -> bool {
     path.extension()
@@ -15,7 +16,7 @@ pub fn is_palette(path: &Path) -> bool {
 /// Asks for a palette file and adds its colours.
 pub fn pick(editor: &mut Editor) {
     let picked = rfd::FileDialog::new()
-        .add_filter("Colour palette", &PALETTE_EXTENSIONS)
+        .add_filter(tr("Colour palette"), &PALETTE_EXTENSIONS)
         .pick_file();
     if let Some(path) = picked {
         open(editor, &path);
@@ -27,7 +28,7 @@ pub fn open(editor: &mut Editor, path: &Path) {
     let file = file.to_string_lossy();
     match std::fs::read(path) {
         Ok(data) => add(editor, &file, &data),
-        Err(e) => editor.say(format!("Could not read {file}: {e}.")),
+        Err(e) => editor.say(trf!("Could not read {file}: {e}.", file, e)),
     }
 }
 
@@ -35,7 +36,7 @@ pub fn open(editor: &mut Editor, path: &Path) {
 fn add(editor: &mut Editor, file: &str, data: &[u8]) {
     let colors = match read_palette(data) {
         Ok(colors) => colors,
-        Err(e) => return editor.say(format!("Could not read {file}: {e}.")),
+        Err(e) => return editor.say(trf!("Could not read {file}: {e}.", file, e)),
     };
     let before = editor.doc.swatches.len();
     editor.run_step(colors.into_iter().map(|c| Command::AddSwatch {
@@ -43,9 +44,9 @@ fn add(editor: &mut Editor, file: &str, data: &[u8]) {
         color: [c.color.r, c.color.g, c.color.b, 255],
     }));
     match editor.doc.swatches.len() - before {
-        0 => editor.say(format!("The colours in {file} are already saved.")),
-        1 => editor.say(format!("Saved 1 colour from {file}.")),
-        n => editor.say(format!("Saved {n} colours from {file}.")),
+        0 => editor.say(trf!("The colours in {file} are already saved.", file)),
+        1 => editor.say(trf!("Saved 1 colour from {file}.", file)),
+        n => editor.say(trf!("Saved {n} colours from {file}.", n, file)),
     }
 }
 

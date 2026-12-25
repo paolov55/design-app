@@ -37,8 +37,8 @@ pub(super) fn section(ui: &mut egui::Ui, editor: &mut Editor, state: &mut PanelS
         }]);
     }
     if ui
-        .button("Import palette…")
-        .on_hover_text("Save the colours of an Adobe .ase or .aco file")
+        .button(tr("Import palette…"))
+        .on_hover_text(tr("Save the colours of an Adobe .ase or .aco file"))
         .clicked()
     {
         palette::pick(editor);
