@@ -40,8 +40,8 @@ fn error(a: &Image, b: &Image, columns: std::ops::Range<u32>) -> f32 {
     sum as f32 / n as f32
 }
 
-fn reduce(image: &Image, strength: f32, color: f32, scale: f32) -> Image {
-    Filter::ReduceNoise { strength, color }.apply(image, scale)
+fn reduce(image: &Image, luminance: f32, color: f32, scale: f32) -> Image {
+    Filter::ReduceNoise { luminance, color }.apply(image, scale)
 }
 
 #[test]

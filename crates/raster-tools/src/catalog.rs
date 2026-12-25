@@ -340,7 +340,7 @@ pub fn catalog() -> Vec<Tool> {
             "Reduce Noise",
             B,
             vec![
-                num("strength", "Strength", 0.0, 100.0, 40.0),
+                num("luminance", "Luminance noise", 0.0, 100.0, 40.0),
                 num("color", "Color noise", 0.0, 100.0, 60.0),
             ],
         ),

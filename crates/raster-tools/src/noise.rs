@@ -12,11 +12,11 @@ use crate::select::mean;
 /// Rows worked on at once, so a large photo does not need a large part of memory.
 const BAND: usize = 256;
 
-/// `strength` and `colour` are 0..100; `scale` is the image's size relative to full
+/// `luminance` and `colour` are 0..100; `scale` is the image's size relative to full
 /// resolution. See-through pixels keep their alpha and do not colour their neighbours.
-pub(crate) fn reduce(image: &Image, strength: f32, colour: f32, scale: f32) -> Image {
+pub(crate) fn reduce(image: &Image, luminance: f32, colour: f32, scale: f32) -> Image {
     let mut out = image.clone();
-    if image.is_empty() || (strength <= 0.0 && colour <= 0.0) {
+    if image.is_empty() || (luminance <= 0.0 && colour <= 0.0) {
         return out;
     }
     let width = image.width as usize;
@@ -47,8 +47,10 @@ pub(crate) fn reduce(image: &Image, strength: f32, colour: f32, scale: f32) -> I
                 blue.push(b - y);
                 red.push(r - y);
             }
-            let smooth = if strength > 0.0 {
-                let sigma = strength / 100.0 * 24.0 * grain;
+            let smooth = if luminance > 0.0 {
+                // Gentle at the low end, where detail matters; strong at the top for night shots.
+                let part = luminance / 100.0;
+                let sigma = part * (1.0 + part) * 24.0 * grain;
                 Local::new(&luma, &weight, width, near).follow(&luma, sigma * sigma)
             } else {
                 luma.clone()
