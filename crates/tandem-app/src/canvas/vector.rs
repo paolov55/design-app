@@ -1,6 +1,8 @@
 //! Path tools: what the pointer and keyboard do with them, and their overlays.
 //! The pen is in `pen.rs` and point editing in `nodes.rs`.
 
+use std::cell::RefCell;
+
 use eframe::egui::{self, Color32, Key, Modifiers, Pos2, Stroke, StrokeKind, vec2};
 use tandem_core::vector_tools::edit::AnchorRef;
 use tandem_core::vector_tools::freehand::{FitOptions, fit};
@@ -32,6 +34,14 @@ pub(super) struct VectorState {
     pub(super) width_pick: Option<(LayerId, f64)>,
     /// What the pressed pointer is doing.
     pub(super) gesture: Gesture,
+    /// The area the Shape Builder would act on, kept between frames.
+    build_hover: RefCell<Option<BuildHover>>,
+}
+
+struct BuildHover {
+    /// The document, format and shapes the area was worked out for.
+    of: (u64, u64, FormatId, Vec<LayerId>),
+    area: Path,
 }
 
 #[derive(Default)]
@@ -323,6 +333,60 @@ impl Canvas {
                 painter.line_segment(ends, stripe);
             }
             y += step;
+        }
+    }
+
+    /// Before a press, shows which area a click would merge, or with Alt
+    /// erase, as Illustrator does.
+    fn paint_build_hover(
+        &self,
+        painter: &egui::Painter,
+        editor: &Editor,
+        pos: Pos2,
+        erase: bool,
+        accent: Color32,
+    ) {
+        if editor.tool != Tool::ShapeBuilder
+            || self.is_dragging()
+            || !painter.clip_rect().contains(pos)
+        {
+            return;
+        }
+        let ids = editor.reshapable_selection();
+        if ids.len() < 2 {
+            return;
+        }
+        let format = self
+            .format_at(&editor.doc, pos)
+            .map_or(editor.active, |(format, ..)| format);
+        let Some(board) = self.board(&editor.doc, format) else {
+            return;
+        };
+        let p = self.point_in(&editor.doc, format, pos);
+        let of = (editor.revision, editor.generation, format, ids);
+        let mut hover = self.vector.build_hover.borrow_mut();
+        let known = hover
+            .as_ref()
+            .is_some_and(|h| h.of == of && h.area.contains(p));
+        if !known {
+            let at = (p.x as f32, p.y as f32);
+            let area = editor.doc.shape_area(&of.3, format, &[at]);
+            *hover = area.ok().map(|area| BuildHover { of, area });
+        }
+        let Some(BuildHover { area, .. }) = hover.as_ref().filter(|h| !h.area.is_empty()) else {
+            return;
+        };
+        self.hatch(painter, board, area, accent);
+        for segment in area.subpaths.iter().flat_map(|s| s.segments()) {
+            self.paint_segment(painter, board, segment, Stroke::new(2.0, accent));
+        }
+        // What a click does, beside the pointer.
+        let at = pos + vec2(14.0, 14.0);
+        let line = Stroke::new(1.5, accent);
+        painter.circle(at, 7.0, Color32::WHITE, line);
+        painter.line_segment([at - vec2(4.0, 0.0), at + vec2(4.0, 0.0)], line);
+        if !erase {
+            painter.line_segment([at - vec2(0.0, 4.0), at + vec2(0.0, 4.0)], line);
         }
     }
 
@@ -693,6 +757,7 @@ impl Canvas {
 
         let Some(pos) = pointer else { return };
         self.paint_pen_target(painter, editor, pos, accent);
+        self.paint_build_hover(painter, editor, pos, modifiers.alt, accent);
         match &self.vector.gesture {
             Gesture::Line { format, start } => {
                 if let Some(board) = self.board(&editor.doc, *format)
