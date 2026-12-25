@@ -152,7 +152,7 @@ impl Document {
     fn free_style_name(&self, name: &str, but: u64) -> String {
         let name = cleaned(name);
         let base = if name.is_empty() {
-            "Text style".to_string()
+            tr("Text style").to_string()
         } else {
             name
         };

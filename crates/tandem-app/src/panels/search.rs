@@ -142,6 +142,13 @@ const ALSO: &[(&str, &str)] = &[
     ),
     (noop("Edit table…"), noop("rows columns cells refit")),
     (
+        noop("Auto layout"),
+        noop("stack spacing padding button figma"),
+    ),
+    (noop("Remove auto layout"), noop("stack spacing padding")),
+    (noop("QR code…"), noop("link url scan barcode generator")),
+    (noop("Edit QR code…"), noop("link url change")),
+    (
         noop("Fit into top shape"),
         noop("envelope distort make with top object warp text"),
     ),

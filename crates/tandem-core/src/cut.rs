@@ -1,8 +1,9 @@
 //! The knife and the blend tool: operations that make new shape layers out of
 //! existing ones, format by format.
 
+use crate::model::numbered;
 use std::collections::HashMap;
-use tandem_i18n::{tr, trf};
+use tandem_i18n::{noop, tr, trf};
 
 use vector_tools::{Affine, Path, Point, boolean, effects};
 
@@ -242,7 +243,7 @@ impl Document {
         let mut added = Vec::new();
         for (k, ((results, looks), angles)) in shapes.into_iter().zip(looks).zip(angles).enumerate()
         {
-            let name = format!("Blend {}", k + 1);
+            let name = numbered(noop("Blend {number}"), k + 1);
             let id = self.copy_layer(from, name, below + 1 + k, format, scope)?;
             // The boxes are already where they belong, so stand the copy up
             // while storing them and turn it afterwards.

@@ -17,6 +17,7 @@ use crate::{sample, theme};
 use workspace::Part;
 
 mod actions;
+mod auto_layout;
 mod brand_file;
 mod data_merge;
 pub(crate) use data_merge::export_from_file;
@@ -36,6 +37,7 @@ mod export_window;
 mod export_zip;
 mod find_replace;
 mod package;
+mod qr;
 mod table;
 pub(crate) use package::package;
 mod transform_each;
@@ -55,6 +57,7 @@ mod look_dialog;
 mod mac_menu;
 mod recent;
 mod recovery;
+mod rename;
 mod shortcuts;
 mod start_screen;
 mod tabs;
@@ -110,6 +113,7 @@ pub struct TandemApp {
     transform_each: Option<transform_each::TransformEachDialog>,
     chart: chart::ChartForm,
     table: table::TableForm,
+    qr: qr::QrForm,
     templates: Option<templates::Picker>,
     /// The first screen, while it is up.
     start: Option<start_screen::StartScreen>,
@@ -130,6 +134,7 @@ pub struct TandemApp {
     look_name: Option<String>,
     tabs: tabs::Tabs,
     find_replace: find_replace::FindReplace,
+    rename: rename::Rename,
     export_window: Option<export_window::ExportWindow>,
     export_options: export_window::ExportOptions,
     /// What "Export again" repeats.
@@ -214,6 +219,7 @@ impl TandemApp {
             transform_each: None,
             chart: Default::default(),
             table: Default::default(),
+            qr: Default::default(),
             templates: None,
             start,
             chosen_template: None,
@@ -230,6 +236,7 @@ impl TandemApp {
             look_name: None,
             tabs: Default::default(),
             find_replace: Default::default(),
+            rename: Default::default(),
             export_window: None,
             export_options,
             last_export,
@@ -548,10 +555,12 @@ impl TandemApp {
         self.grid_dialog(ctx);
         self.look_dialog(ctx);
         self.find_replace_dialog(ctx);
+        self.rename_dialog(ctx);
         self.distort_dialog(ctx);
         self.transform_each_dialog(ctx);
         self.chart_dialog(ctx);
         self.table_dialog(ctx);
+        self.qr_dialog(ctx);
         self.workspaces.dialog(ctx);
         self.export_dialog(ctx);
         self.data_merge_dialog(ctx);

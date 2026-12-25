@@ -177,6 +177,13 @@ pub enum Action {
     Table,
     /// Opens the Table window on the selected table.
     EditTable,
+    /// Stacks the selection so that it follows its contents.
+    AutoLayout,
+    RemoveAutoLayout,
+    /// Opens the QR code window.
+    Qr,
+    /// Opens the QR code window on the selected code.
+    EditQr,
     /// Bends the selection into the shape on top of it.
     FitIntoShape,
     Blend,
@@ -234,6 +241,8 @@ pub enum Action {
     TogglePanels,
     /// Marks the selected layers with a colour, or takes the mark off.
     LabelColor(Option<LayerColor>),
+    /// Opens the window that renames the selected layers.
+    RenameLayers,
     /// Puts one panel away, or back.
     TogglePart(Part),
     /// A saved workspace by its place in the list, or None for the shipped one.

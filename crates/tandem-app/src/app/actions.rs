@@ -170,6 +170,21 @@ impl TandemApp {
             Action::EditChart => self.open_edit_chart(),
             Action::Table => self.open_table(),
             Action::EditTable => self.open_edit_table(),
+            Action::AutoLayout => {
+                if let Err(error) = self.editor.add_auto_layout() {
+                    self.editor.say(error);
+                }
+            }
+            Action::RemoveAutoLayout => {
+                if let Some(group) = self.editor.selected_stack()
+                    && let Err(error) = self.editor.set_stack(group, None)
+                {
+                    self.editor.say(error);
+                }
+                self.editor.commit();
+            }
+            Action::Qr => self.open_qr(),
+            Action::EditQr => self.open_edit_qr(),
             Action::FitIntoShape => self.editor.fit_into_top_shape(),
             Action::Combine(op) => self.editor.combine_selected(op),
             Action::Reshape(op) => self.editor.reshape_selected(op),
@@ -246,6 +261,7 @@ impl TandemApp {
                 self.grid_open = true;
             }
             Action::TogglePanels => self.show_panels = !self.show_panels,
+            Action::RenameLayers => self.rename.open = !self.editor.selection.is_empty(),
             Action::LabelColor(label) => {
                 let ids = self.editor.selection.clone();
                 if !ids.is_empty() {

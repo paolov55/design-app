@@ -20,7 +20,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::Read;
 use style::{PaintRef, Style};
-use tandem_i18n::{tr, trf};
+use tandem_i18n::{noop, tr, trf};
 use units::{Axis, Viewport, length};
 
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
@@ -440,7 +440,7 @@ fn import_here(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument>
     }
 
     // Opacity, visibility or a clip on the root applies to everything.
-    let mut wrapper = blank_layer(importer.new_id(), "Artwork".into());
+    let mut wrapper = blank_layer(importer.new_id(), tr("Artwork").into());
     wrapper.opacity = props
         .get("opacity")
         .and_then(|v| style::opacity(v))
@@ -449,7 +449,7 @@ fn import_here(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument>
     if let Some(value) = props.get("clip-path").filter(|v| **v != "none") {
         let at = At {
             id: wrapper.id,
-            path: "Artwork",
+            path: tr("Artwork"),
         };
         wrapper.clip = importer.clip(value, root, &ctx, at);
     }
@@ -642,15 +642,15 @@ impl<'a> Importer<'a> {
         let mut name = given_name(node);
         let explicit_name = !name.is_empty();
         if name.is_empty() && tag != "text" {
-            name = match tag {
-                "rect" => "Rectangle",
-                "circle" | "ellipse" => "Ellipse",
-                "line" => "Line",
-                "polyline" | "polygon" => "Polygon",
-                "path" => "Path",
-                "image" => "Image",
-                _ => "Group",
-            }
+            name = tr(match tag {
+                "rect" => noop("Rectangle"),
+                "circle" | "ellipse" => noop("Ellipse"),
+                "line" => noop("Line"),
+                "polyline" | "polygon" => noop("Polygon"),
+                "path" => noop("Path"),
+                "image" => noop("Image"),
+                _ => noop("Group##layer"),
+            })
             .to_string();
         }
         let mut layer = blank_layer(self.new_id(), name);
@@ -800,7 +800,7 @@ impl<'a> Importer<'a> {
         if !path.is_empty() {
             path.push_str(" / ");
         }
-        path.push_str(if name.is_empty() { "Text" } else { name });
+        path.push_str(if name.is_empty() { tr("Text") } else { name });
         path
     }
 
@@ -960,7 +960,7 @@ impl<'a> Importer<'a> {
         if fits || children.is_empty() || matches!(overflow, Some("visible" | "auto")) {
             return Ok(children);
         }
-        let mut group = blank_layer(self.new_id(), "Frame".into());
+        let mut group = blank_layer(self.new_id(), tr("Frame").into());
         group.bounds = Some(limit);
         group.clip = Some(Clip {
             shapes: vec![ClipShape {

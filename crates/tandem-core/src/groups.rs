@@ -5,8 +5,9 @@
 //! other in the stack. Grouping is shared by every format; hiding or locking a
 //! group acts on its layers, so the editing scope applies as usual.
 
+use crate::model::numbered;
 use std::collections::{BTreeMap, BTreeSet};
-use tandem_i18n::tr;
+use tandem_i18n::{noop, tr};
 
 use serde::{Deserialize, Serialize};
 
@@ -26,6 +27,9 @@ pub struct Group {
     /// The settings of a table, if the group is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub table: Option<Box<crate::table::TableData>>,
+    /// How the members stack themselves, if the group has auto layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto: Option<Box<crate::autolayout::AutoLayout>>,
 }
 
 /// Something that moves as one among its neighbours: a layer or a whole group.
@@ -169,7 +173,7 @@ impl Document {
         let parent = paths[0][..shared].last().copied();
 
         let id = self.take_id();
-        let name = format!("Group {}", self.groups.len() + 1);
+        let name = numbered(noop("Group {number}"), self.groups.len() + 1);
         for group in &mut self.groups {
             if whole.contains(&group.id) {
                 group.parent = Some(id);
@@ -181,6 +185,7 @@ impl Document {
             parent,
             chart: None,
             table: None,
+            auto: None,
         });
         let loose: Vec<LayerId> = ids
             .iter()
@@ -346,6 +351,7 @@ impl Document {
                     parent,
                     chart: group.chart.clone(),
                     table: group.table.clone(),
+                    auto: group.auto.clone(),
                 });
             }
         }

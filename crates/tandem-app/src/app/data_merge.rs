@@ -1,4 +1,4 @@
-//! File > Export from spreadsheet: every row of a CSV file fills the design,
+//! File > Export from spreadsheet: every row of a CSV or Excel file fills the design,
 //! and each filled design is exported in every format.
 
 use std::collections::HashMap;
@@ -85,6 +85,7 @@ fn words(problem: Problem) -> String {
             layer,
             cell
         ),
+        Problem::Code { layer } => trf!("\"{layer}\": the words do not fit a QR code", layer),
         Problem::Crowded { layer, formats } => trf!(
             "\"{layer}\" still takes more room than in the design: {formats}",
             layer,
@@ -282,7 +283,7 @@ fn lost_pictures(doc: &Document, table: &Table, beside: &Path) -> Vec<String> {
 fn some(list: &[String]) -> String {
     const SHOWN: usize = 4;
     let more = list.len().saturating_sub(SHOWN);
-    let shown = list[..list.len() - more].join(", ");
+    let shown = tandem_i18n::join(&list[..list.len() - more]);
     match more {
         0 => shown,
         more => trf!("{shown} and {more} more", shown, more),
@@ -315,7 +316,10 @@ impl TandemApp {
     pub(super) fn pick_spreadsheet(&mut self) {
         self.canvas.finish_text_editing(&mut self.editor);
         let picked = rfd::FileDialog::new()
-            .add_filter(tr("Spreadsheet (CSV)"), &["csv", "tsv", "txt"])
+            .add_filter(
+                tr("Spreadsheet (Excel or CSV)"),
+                &["xlsx", "csv", "tsv", "txt"],
+            )
             .pick_file();
         if let Some(path) = picked {
             self.open_spreadsheet(&path);

@@ -142,7 +142,7 @@ impl Review {
                         ui.add(scaled(before)).on_hover_text(tr("Before"));
                     }
                     None => {
-                        ui.label(egui::RichText::new(tr("New")).color(theme::DIM));
+                        ui.label(egui::RichText::new(tr("New##version")).color(theme::DIM));
                     }
                 }
                 ui.label(egui::RichText::new("→").color(theme::DIM));

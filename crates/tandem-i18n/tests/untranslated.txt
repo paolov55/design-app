@@ -53,3 +53,4 @@ Pictures
 Fonts
 {kb} KB
 {}: {size}
+d/m/yyyy h:mm

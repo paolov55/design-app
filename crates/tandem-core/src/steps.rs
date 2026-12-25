@@ -67,6 +67,13 @@ pub fn describe(before: &Document, after: &Document) -> String {
         std::cmp::Ordering::Less => return tr("Ungroup").into(),
         std::cmp::Ordering::Equal => {}
     }
+    let stacks = |doc: &Document| {
+        let auto = |g: &crate::groups::Group| g.auto.clone();
+        doc.groups.iter().map(auto).collect::<Vec<_>>()
+    };
+    if stacks(before) != stacks(after) {
+        return tr("Change auto layout").into();
+    }
     let order = |doc: &Document| doc.layers.iter().map(|l| l.id).collect::<Vec<_>>();
     if order(before) != order(after) {
         return tr("Reorder layers").into();
@@ -236,7 +243,7 @@ fn verb(was: &Layer, now: &Layer) -> &'static str {
 
 fn changing(prop: Prop) -> &'static str {
     match prop {
-        Prop::Text | Prop::Runs => noop("Edit text of {what}"),
+        Prop::Text | Prop::Runs | Prop::Qr => noop("Edit text of {what}"),
         Prop::Fill | Prop::FillStyle => noop("Change fill of {what}"),
         Prop::Stroke | Prop::StrokeWidth | Prop::Line => noop("Change stroke of {what}"),
         Prop::CornerRadius => noop("Round corners of {what}"),

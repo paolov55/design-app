@@ -2,6 +2,7 @@
 //! that one edit reaches every format.
 
 use std::sync::Arc;
+use tandem_i18n::Lang;
 use tandem_i18n::tr;
 
 use tandem_core::FillStyle;
@@ -40,6 +41,9 @@ fn generic(name: &str) -> bool {
         .replace("cópia", "")
         .replace("copia", "");
     let base = base.trim_matches(|c: char| !c.is_alphabetic());
+    if translated_name(base) {
+        return true;
+    }
     [
         "",
         "layer",
@@ -68,6 +72,37 @@ fn generic(name: &str) -> bool {
         "compound path",
     ]
     .contains(&base)
+}
+
+/// Whether `base` is what this app calls a new layer in one of its languages.
+fn translated_name(base: &str) -> bool {
+    [
+        "Rectangle",
+        "Rectangle {number}",
+        "Ellipse",
+        "Ellipse {number}",
+        "Line",
+        "Polygon",
+        "Path",
+        "Path {number}",
+        "Image",
+        "Image {number}",
+        "Text",
+        "Text {number}",
+        "Group##layer",
+        "Group {number}",
+        "Frame",
+    ]
+    .iter()
+    .any(|key| {
+        Lang::ALL.into_iter().any(|lang| {
+            lang.texts().get(*key).is_some_and(|name| {
+                let name = name.replace("{number}", "");
+                let name = name.trim_matches(|c: char| !c.is_alphabetic());
+                name.to_lowercase() == base
+            })
+        })
+    })
 }
 
 fn same_layer(a: &Item, b: &Item) -> bool {

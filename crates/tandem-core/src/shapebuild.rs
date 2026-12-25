@@ -456,7 +456,8 @@ impl Document {
                 .ok_or(tr("The layer disappeared"))?
                 .name
                 .clone();
-            let new = self.copy_layer(style, format!("{name} shape"), index, format, Scope::All)?;
+            let new =
+                self.copy_layer(style, trf!("{name} shape", name), index, format, Scope::All)?;
             self.convert_to_path(new)?;
             let layer = self.layer_mut(new).ok_or(tr("The layer disappeared"))?;
             layer.shared.visible = true;
@@ -574,7 +575,7 @@ impl Document {
             .ok_or(tr("The layer disappeared"))?
             .name
             .clone();
-        let new = self.copy_layer(style, format!("{name} paint"), index, format, Scope::All)?;
+        let new = self.copy_layer(style, trf!("{name} paint", name), index, format, Scope::All)?;
         self.convert_to_path(new)?;
         let layer = self.layer_mut(new).ok_or(tr("The layer disappeared"))?;
         layer.shared = Props {
