@@ -848,3 +848,25 @@ fn a_moved_selection_keeps_its_shape_somewhere_else() {
     let small = moved.render(&Image::new(50, 50), 0.5);
     assert_eq!((small.get(25, 30), small.get(10, 10)), (255, 0));
 }
+
+#[test]
+fn refine_edge_moves_a_rough_outline_onto_the_picture_s_own() {
+    // A light disc on a dark ground, selected with a circle three pixels too big.
+    let mut picture = Image::new(200, 200);
+    picture.for_each_pixel(|x, y, p| {
+        let inside = (x as f32 - 100.0).hypot(y as f32 - 100.0) < 60.0;
+        let v = if inside { 200 } else { 30 };
+        p.copy_from_slice(&[v, v, v, 255]);
+    });
+    let wide = MaskShape::Ellipse {
+        rect: Rect::new(37.0, 37.0, 126.0, 126.0),
+    };
+    let mut spec = MaskSpec::new(wide);
+    assert_eq!(spec.render(&picture, 1.0).get(161, 100), 255);
+    spec.refine = 16.0;
+    let mask = spec.render(&picture, 1.0);
+    // What was taken in of the ground nearly goes.
+    assert!(mask.get(161, 100) < 80, "{}", mask.get(161, 100));
+    assert_eq!((mask.get(100, 100), mask.get(5, 5)), (255, 0));
+    assert!(mask.get(155, 100) > 200, "{}", mask.get(155, 100));
+}

@@ -113,6 +113,9 @@ pub struct Layer {
     /// The symbol the layer shows, if it is part of an instance of one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<Link>,
+    /// Which part of a chart the layer is; see `chart`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chart_part: Option<String>,
     pub shared: Props,
     /// The format that new formats adapt this layer from.
     pub home: FormatId,
@@ -536,6 +539,7 @@ impl Document {
             }
         }
         self.layers.push(Layer {
+            chart_part: None,
             id,
             name: format!("{} {number}", kind.label()),
             kind,
@@ -879,6 +883,7 @@ impl Document {
             };
         }
         let picture = Layer {
+            chart_part: None,
             id,
             name: name.unwrap_or_else(|| format!("{} {number}", LayerKind::Image.label())),
             kind: LayerKind::Image,

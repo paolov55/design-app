@@ -1,7 +1,8 @@
 //! The Chart window: numbers typed or pasted in become a graph on the design.
 
 use eframe::egui;
-use tandem_core::{Chart, ChartKind, Command, Rect};
+use tandem_core::props::Rgba;
+use tandem_core::{Chart, ChartKind, Command, GroupId, Rect};
 
 use crate::theme;
 
@@ -11,6 +12,10 @@ use super::*;
 /// deleted and made again with one number changed.
 pub(crate) struct ChartForm {
     pub open: bool,
+    /// The chart being changed, or none to add one.
+    editing: Option<GroupId>,
+    colors: Vec<Rgba>,
+    text_color: Option<Rgba>,
     kind: ChartKind,
     numbers: String,
     show_values: bool,
@@ -21,6 +26,9 @@ impl Default for ChartForm {
     fn default() -> Self {
         ChartForm {
             open: false,
+            editing: None,
+            colors: Vec::new(),
+            text_color: None,
             kind: ChartKind::Column,
             numbers: String::new(),
             show_values: true,
@@ -53,10 +61,49 @@ impl crate::editor::Editor {
         self.selection = self.apply_batch(&[(target, command)])?;
         Ok(())
     }
+
+    /// The chart that a selected layer is part of.
+    pub(crate) fn selected_chart(&self) -> Option<GroupId> {
+        self.selection.iter().find_map(|&id| self.doc.chart_of(id))
+    }
+
+    /// Draws a chart again with what the window holds, and selects it.
+    pub(crate) fn edit_chart(&mut self, group: GroupId, chart: Chart) -> Result<(), String> {
+        let command = Command::EditChart { group, chart };
+        let target = self.target();
+        self.commit();
+        self.selection = self.apply_batch(&[(target, command)])?;
+        Ok(())
+    }
 }
 
 impl TandemApp {
+    pub(super) fn open_edit_chart(&mut self) {
+        let found = self.editor.selected_chart().and_then(|group| {
+            let data = self.editor.doc.group(group)?.chart.as_ref()?;
+            Some((group, data.chart.clone()))
+        });
+        let Some((group, chart)) = found else {
+            self.editor.say("Select a chart first.");
+            return;
+        };
+        self.chart = ChartForm {
+            open: true,
+            editing: Some(group),
+            numbers: chart.lines(),
+            colors: chart.colors,
+            text_color: chart.text_color,
+            kind: chart.kind,
+            show_values: chart.show_values,
+            error: String::new(),
+        };
+    }
+
     pub(super) fn open_chart(&mut self) {
+        if self.chart.editing.take().is_some() {
+            self.chart.colors.clear();
+            self.chart.text_color = None;
+        }
         self.chart.open = true;
         self.chart.error.clear();
     }
@@ -65,12 +112,18 @@ impl TandemApp {
         if !self.chart.open {
             return;
         }
+        // In the list of numbers Enter starts a new line.
+        let enter = super::default_button::entered(ctx, "chart") && !ctx.text_edit_focused();
         let form = &mut self.chart;
         let mut add = false;
         let mut close = false;
         let modal = egui::Modal::new(egui::Id::unique("chart")).show(ctx, |ui| {
             ui.set_width(320.0);
-            ui.label(egui::RichText::new("Chart").font(theme::semibold(14.0)));
+            let title = match form.editing {
+                Some(_) => "Edit chart",
+                None => "Chart",
+            };
+            ui.label(egui::RichText::new(title).font(theme::semibold(14.0)));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 for (name, kind) in KINDS {
@@ -95,19 +148,27 @@ impl TandemApp {
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                add = ui.button("Add chart").clicked();
+                let label = match form.editing {
+                    Some(_) => "Update",
+                    None => "Add chart",
+                };
+                add = ui.button(label).clicked() || enter;
                 close = ui.button("Cancel").clicked();
             });
         });
         if add {
             let chart = tandem_core::chart::parse(&form.numbers).and_then(|data| {
-                self.editor.add_chart(Chart {
+                let chart = Chart {
                     kind: form.kind,
                     data,
                     show_values: form.show_values,
-                    colors: Vec::new(),
-                    text_color: None,
-                })
+                    colors: form.colors.clone(),
+                    text_color: form.text_color,
+                };
+                match form.editing {
+                    Some(group) => self.editor.edit_chart(group, chart),
+                    None => self.editor.add_chart(chart),
+                }
             });
             match chart {
                 Ok(()) => close = true,
@@ -138,9 +199,17 @@ mod tests {
             colors: Vec::new(),
             text_color: None,
         };
-        editor.add_chart(chart).unwrap();
+        editor.add_chart(chart.clone()).unwrap();
         assert_eq!(editor.doc.layers.len(), before + 6);
         assert_eq!(editor.selection.len(), 6);
+        let group = editor.selected_chart().unwrap();
+        let more = Chart {
+            data: tandem_core::chart::parse("Yes 60\nNo 30\nMaybe 10").unwrap(),
+            ..chart
+        };
+        editor.edit_chart(group, more).unwrap();
+        assert_eq!(editor.selection.len(), 9);
+        editor.undo();
         editor.undo();
         assert_eq!(editor.doc.layers.len(), before);
     }

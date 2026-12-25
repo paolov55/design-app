@@ -58,9 +58,9 @@ mod tests {
     fn a_palette_is_saved_in_one_step() {
         let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
         // Two colours, red and blue, without names.
-        let file = [
-            0, 1, 0, 2, 0, 0, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 0, 0,
-        ];
+        let mut file = vec![0, 1, 0, 2];
+        file.extend([0, 0, 255, 255, 0, 0, 0, 0, 0, 0]);
+        file.extend([0, 0, 0, 0, 0, 0, 255, 255, 0, 0]);
         add(&mut editor, "brand.aco", &file);
         let names: Vec<_> = editor
             .doc

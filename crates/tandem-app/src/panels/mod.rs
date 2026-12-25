@@ -142,6 +142,8 @@ pub enum Action {
     TransformEach,
     /// Opens the Chart window.
     Chart,
+    /// Opens the Chart window on the selected chart.
+    EditChart,
     Blend,
     Trace(Trace),
     Join,
@@ -173,6 +175,7 @@ pub enum Action {
     ToggleSafeZones,
     ToggleSnapping,
     ToggleRulers,
+    ToggleHistory,
     ToggleGuides,
     LockGuides,
     ClearGuides,

@@ -37,6 +37,7 @@ mod change_keys;
 mod files;
 mod fonts;
 mod grid;
+mod history_window;
 mod import;
 mod keyboard;
 pub(crate) mod library;
@@ -96,6 +97,7 @@ pub struct TandemApp {
     keyed: Vec<String>,
     search: Option<panels::Search>,
     grid_open: bool,
+    history: history_window::HistoryWindow,
     export_window: Option<export_window::ExportWindow>,
     export_options: export_window::ExportOptions,
     /// What "Export again" repeats.
@@ -105,6 +107,7 @@ pub struct TandemApp {
     export_presets: export_presets::Presets,
     recent: recent::Recent,
     q_down_since: Option<Instant>,
+    typed_percent: keyboard::TypedPercent,
     title: String,
     ai: Ai,
     autosave: recovery::Autosave,
@@ -175,6 +178,7 @@ impl TandemApp {
             keyed: Vec::new(),
             search: None,
             grid_open: false,
+            history: Default::default(),
             export_window: None,
             export_options,
             last_export,
@@ -182,6 +186,7 @@ impl TandemApp {
             export_presets: export_presets::Presets::load(export_presets::Presets::default_path()),
             recent: recent::Recent::load(recent::Recent::default_store()),
             q_down_since: None,
+            typed_percent: Default::default(),
             title: String::new(),
             ai: Ai::new(&cc.egui_ctx),
             autosave,
@@ -390,6 +395,7 @@ impl eframe::App for TandemApp {
         for action in actions {
             self.run(&ctx, action);
         }
+        self.history_window(&ctx);
         self.command_search(&ctx);
         self.template_picker(&ctx);
         self.change_keys_window(&ctx);

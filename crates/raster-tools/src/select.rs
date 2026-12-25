@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use rayon::prelude::*;
+
 use crate::blur;
 use crate::color;
 use crate::geom::{Point, Rect};
@@ -571,6 +573,140 @@ pub fn grow(mask: &Mask, pixels: f32) -> Mask {
         invert(&mut work);
     }
     work
+}
+
+/// The mean of the square of side `2 * r + 1` round each value of a `width` wide
+/// picture, the rim repeated outwards.
+pub(crate) fn mean(values: &[f32], width: usize, r: usize) -> Vec<f32> {
+    let height = values.len() / width.max(1);
+    let size = (2 * r + 1) as f64;
+    let line = |from: &[f32], to: &mut [f32], n: usize, step: usize| {
+        let at = |i: isize| f64::from(from[i.clamp(0, n as isize - 1) as usize * step]);
+        let r = r as isize;
+        let mut sum: f64 = (-r..=r).map(at).sum();
+        for i in 0..n as isize {
+            to[i as usize * step] = (sum / size) as f32;
+            sum += at(i + r + 1) - at(i - r);
+        }
+    };
+    let mut across = vec![0.0; values.len()];
+    for y in 0..height {
+        line(&values[y * width..], &mut across[y * width..], width, 1);
+    }
+    let mut out = vec![0.0; values.len()];
+    for x in 0..width {
+        line(&across[x..], &mut out[x..], height, width);
+    }
+    out
+}
+
+/// Refine Edge: moves a selection's edge onto the picture's own edges within about
+/// `radius` pixels, and leaves hair and fur soft. A guided filter with the
+/// picture's colours as the guide, worked out on a smaller copy.
+pub fn refine(mask: &Mask, image: &Image, radius: f32) -> Mask {
+    let (w, h) = (mask.width as usize, mask.height as usize);
+    if radius.is_nan()
+        || radius < 1.0
+        || (image.width, image.height) != (mask.width, mask.height)
+        || w * h == 0
+    {
+        return mask.clone();
+    }
+    let step = ((radius / 4.0) as usize).max(1);
+    let (sw, sh) = (w.div_ceil(step), h.div_ceil(step));
+    let r = (radius as usize / step).max(1);
+    // Red, green, blue and the mask, each the mean of its block.
+    let small: Vec<Vec<f32>> = (0..4)
+        .into_par_iter()
+        .map(|c| {
+            let mut plane = Vec::with_capacity(sw * sh);
+            for by in 0..sh {
+                for bx in 0..sw {
+                    let (xs, ys) = (bx * step..(bx * step + step).min(w), by * step);
+                    let (mut sum, mut n) = (0u32, 0u32);
+                    for y in ys..(ys + step).min(h) {
+                        for x in xs.clone() {
+                            sum += u32::from(if c == 3 {
+                                mask.data[y * w + x]
+                            } else {
+                                image.pixel(x as u32, y as u32)[c]
+                            });
+                            n += 1;
+                        }
+                    }
+                    plane.push(sum as f32 / (n * 255) as f32);
+                }
+            }
+            plane
+        })
+        .collect();
+    // The means, then those of the colours times the mask and times each other.
+    const PAIRS: [(usize, usize); 9] = [
+        (0, 3),
+        (1, 3),
+        (2, 3),
+        (0, 0),
+        (0, 1),
+        (0, 2),
+        (1, 1),
+        (1, 2),
+        (2, 2),
+    ];
+    let means: Vec<Vec<f32>> = small.par_iter().map(|p| mean(p, sw, r)).collect();
+    let pairs: Vec<Vec<f32>> = PAIRS
+        .par_iter()
+        .map(|&(a, b)| {
+            let product: Vec<f32> = small[a].iter().zip(&small[b]).map(|(x, y)| x * y).collect();
+            mean(&product, sw, r)
+        })
+        .collect();
+    // In each neighbourhood the mask is fitted as `a · colour + b`.
+    let mut fit = vec![vec![0.0f32; sw * sh]; 4];
+    for i in 0..sw * sh {
+        let m = [0, 1, 2, 3].map(|c| f64::from(means[c][i]));
+        let pair = |k: usize| f64::from(pairs[k][i]) - m[PAIRS[k].0] * m[PAIRS[k].1];
+        let c = [pair(0), pair(1), pair(2)];
+        // How little the colours must vary for an edge to be passed over.
+        let eps = 1e-4;
+        let (xx, xy, xz) = (pair(3) + eps, pair(4), pair(5));
+        let (yy, yz, zz) = (pair(6) + eps, pair(7), pair(8) + eps);
+        let inverse = [
+            [yy * zz - yz * yz, xz * yz - xy * zz, xy * yz - xz * yy],
+            [xz * yz - xy * zz, xx * zz - xz * xz, xy * xz - xx * yz],
+            [xy * yz - xz * yy, xy * xz - xx * yz, xx * yy - xy * xy],
+        ];
+        let det = xx * inverse[0][0] + xy * inverse[0][1] + xz * inverse[0][2];
+        let mut b = m[3];
+        for (k, row) in inverse.iter().enumerate() {
+            let a = (row[0] * c[0] + row[1] * c[1] + row[2] * c[2]) / det;
+            fit[k][i] = a as f32;
+            b -= a * m[k];
+        }
+        fit[3][i] = b as f32;
+    }
+    let fit: Vec<Vec<f32>> = fit.par_iter().map(|p| mean(p, sw, r)).collect();
+    let mut out = mask.clone();
+    out.for_each(|x, y, v| {
+        let at =
+            |v: u32, n: usize| ((v as f32 + 0.5) / step as f32 - 0.5).clamp(0.0, (n - 1) as f32);
+        let (fx, fy) = (at(x, sw), at(y, sh));
+        let (ix, iy) = (fx as usize, fy as usize);
+        let (jx, jy) = ((ix + 1).min(sw - 1), (iy + 1).min(sh - 1));
+        let (tx, ty) = (fx - ix as f32, fy - iy as f32);
+        let sample = |p: &[f32]| {
+            let top = p[iy * sw + ix] * (1.0 - tx) + p[iy * sw + jx] * tx;
+            let bottom = p[jy * sw + ix] * (1.0 - tx) + p[jy * sw + jx] * tx;
+            top * (1.0 - ty) + bottom * ty
+        };
+        let colour = image.pixel(x, y);
+        let q: f32 = (0..3)
+            .map(|c| sample(&fit[c]) * f32::from(colour[c]) / 255.0)
+            .sum::<f32>()
+            + sample(&fit[3]);
+        // A little firmer than the fit, which fades wide.
+        *v = to_u8(((q - 0.5) * 1.4 + 0.5).clamp(0.0, 1.0) * 255.0);
+    });
+    out
 }
 
 /// Select > Modify > Feather.

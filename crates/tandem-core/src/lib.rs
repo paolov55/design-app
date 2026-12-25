@@ -26,6 +26,7 @@ pub mod repeat;
 pub mod runs;
 pub mod scale;
 pub mod shapebuild;
+pub mod steps;
 pub mod styles;
 pub mod swatches;
 pub mod symbols;
@@ -35,7 +36,7 @@ pub mod trace;
 
 pub use align::{AlignTo, AlignX, AlignY, Alignment, Spread};
 pub use asset::Asset;
-pub use chart::{Chart, ChartKind, Datum, MAX_ITEMS};
+pub use chart::{Chart, ChartData, ChartKind, Datum, MAX_ITEMS};
 pub use command::{Command, Target};
 pub use geom::{Rect, turn, wrap_degrees};
 pub use groups::{Group, GroupId};
