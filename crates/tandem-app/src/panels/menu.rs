@@ -608,6 +608,7 @@ pub fn menu_bar(
                     Action::ToggleOutlineView,
                 );
                 ui.separator();
+                act(ui, "History", "", true, Action::ToggleHistory);
                 act(ui, "Show or hide panels", "Tab", true, Action::TogglePanels);
                 act(ui, "AI assistant", "", true, Action::Assistant);
             });
