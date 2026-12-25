@@ -1080,6 +1080,7 @@
   "Text shape": "টেক্সটের আকৃতি",
   "Text style": "টেক্সট স্টাইল",
   "Text styles": "টেক্সট স্টাইল",
+  "That file is open in another tab. Close that tab, or use another name.": "এই ফাইলটি অন্য একটি ট্যাবে খোলা আছে। সেই ট্যাবটি বন্ধ করুন, অথবা অন্য নাম ব্যবহার করুন।",
   "The AI can use the pictures already in the design and the ones you add here. It cannot open other files.": "AI ডিজাইনে আগে থেকে থাকা ছবি এবং এখানে যোগ করা ছবি ব্যবহার করতে পারে। এটি অন্য ফাইল খুলতে পারে না।",
   "The AI features could not be started on this computer.": "এই কম্পিউটারে AI ফিচার চালু করা যায়নি।",
   "The ZIP could not be made: {why}": "ZIP তৈরি করা যায়নি: {why}",

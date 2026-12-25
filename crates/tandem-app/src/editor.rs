@@ -2414,6 +2414,12 @@ impl Editor {
         self.blank = false;
     }
 
+    /// The design the app starts with gives way to the first one opened,
+    /// unless it is a file the person asked for.
+    pub fn start_blank(&mut self) {
+        self.blank = self.path.is_none();
+    }
+
     /// Whether nothing would be lost if another design took this one's place.
     pub fn untouched(&self) -> bool {
         self.blank && !self.dirty && !self.can_undo() && !self.can_redo()
@@ -2749,6 +2755,17 @@ mod tests {
         assert!(editor.dirty && !shelf.dirty());
         editor.undo();
         assert_ne!(editor.doc.background, [1, 2, 3, 255]);
+    }
+
+    #[test]
+    fn only_a_design_with_no_file_gives_way_at_the_start() {
+        let mut editor = editor();
+        editor.start_blank();
+        assert!(editor.untouched());
+        // As after `tandem poster.tandem`, such as from a double click.
+        editor.path = Some("poster.tandem".into());
+        editor.start_blank();
+        assert!(!editor.untouched());
     }
 
     fn editor() -> Editor {

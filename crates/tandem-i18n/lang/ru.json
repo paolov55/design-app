@@ -1080,6 +1080,7 @@
   "Text shape": "Фигура текста",
   "Text style": "Стиль текста",
   "Text styles": "Стили текста",
+  "That file is open in another tab. Close that tab, or use another name.": "Этот файл открыт в другой вкладке. Закройте ту вкладку или выберите другое имя.",
   "The AI can use the pictures already in the design and the ones you add here. It cannot open other files.": "ИИ может использовать картинки, уже имеющиеся в дизайне, и те, что вы добавите здесь. Другие файлы он открыть не может.",
   "The AI features could not be started on this computer.": "Не удалось запустить функции ИИ на этом компьютере.",
   "The ZIP could not be made: {why}": "Не удалось создать ZIP: {why}",

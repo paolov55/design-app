@@ -40,6 +40,12 @@ impl TandemApp {
         let Some(path) = path else {
             return false;
         };
+        // That tab would later save its own design over this one.
+        if self.tabs.showing(&path).is_some() {
+            self.editor
+                .say("That file is open in another tab. Close that tab, or use another name.");
+            return false;
+        }
         match self.editor.save_to(&path) {
             Ok(()) => {
                 self.editor.say("Saved.");

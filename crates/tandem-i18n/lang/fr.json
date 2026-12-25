@@ -1080,6 +1080,7 @@
   "Text shape": "Forme du texte",
   "Text style": "Style de texte",
   "Text styles": "Styles de texte",
+  "That file is open in another tab. Close that tab, or use another name.": "Ce fichier est ouvert dans un autre onglet. Fermez cet onglet ou choisissez un autre nom.",
   "The AI can use the pictures already in the design and the ones you add here. It cannot open other files.": "L’IA peut utiliser les images déjà présentes dans la création et celles que vous ajoutez ici. Elle ne peut pas ouvrir d’autres fichiers.",
   "The AI features could not be started on this computer.": "Impossible de démarrer les fonctions IA sur cet ordinateur.",
   "The ZIP could not be made: {why}": "Impossible de créer le ZIP : {why}",

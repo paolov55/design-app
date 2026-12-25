@@ -1080,6 +1080,7 @@
   "Text shape": "टेक्स्ट का आकार",
   "Text style": "टेक्स्ट स्टाइल",
   "Text styles": "टेक्स्ट स्टाइल",
+  "That file is open in another tab. Close that tab, or use another name.": "वह फ़ाइल किसी दूसरे टैब में खुली है। वह टैब बंद करें, या कोई दूसरा नाम चुनें।",
   "The AI can use the pictures already in the design and the ones you add here. It cannot open other files.": "AI डिज़ाइन में पहले से मौजूद और आपकी यहाँ जोड़ी गई तस्वीरें इस्तेमाल कर सकता है। वह दूसरी फ़ाइलें नहीं खोल सकता।",
   "The AI features could not be started on this computer.": "इस कंप्यूटर पर AI सुविधाएँ शुरू नहीं की जा सकीं।",
   "The ZIP could not be made: {why}": "ZIP नहीं बन सका: {why}",
