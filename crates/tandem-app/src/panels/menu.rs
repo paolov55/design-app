@@ -845,6 +845,7 @@ pub fn menu_bar(
                 let search = Action::SearchCommands;
                 act(ui, "Search commands…", "Ctrl+K", true, search);
                 act(ui, "Keyboard shortcuts", "", true, Action::Shortcuts);
+                act(ui, "How to use Kinwell", "", true, Action::HowTo);
                 act(ui, "Getting started", "", true, Action::Guide);
                 separator(ui);
                 let mark = if crate::updates::enabled() { "✔" } else { "" };
