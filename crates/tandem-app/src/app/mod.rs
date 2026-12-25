@@ -187,12 +187,13 @@ impl TandemApp {
         let mut foreign = None;
         let mut several = Vec::new();
         // A brand file or a spreadsheet goes with the design, not in place of it.
-        let mut take = |ending: &str| {
-            let at = open.iter().position(|p| import::extension(p) == ending);
+        let mut take = |endings: &[&str]| {
+            let found = |p: &PathBuf| endings.contains(&import::extension(p).as_str());
+            let at = open.iter().position(found);
             at.map(|at| open.remove(at))
         };
-        let brand = take(brand_file::EXTENSION);
-        let spreadsheet = take("csv");
+        let brand = take(&[brand_file::EXTENSION]);
+        let spreadsheet = take(&data_merge::SPREADSHEETS);
         if open.len() > 1 {
             several = open;
         } else if let Some(path) = open.pop() {

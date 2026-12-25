@@ -60,3 +60,21 @@ Fonts
 {kb} KB
 {}: {size}
 d/m/yyyy h:mm
+h:mm AM/PM
+h:mm:ss AM/PM
+jan fev mar abr mai jun jul ago set out nov dez
+janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro
+dom seg ter qua qui sex sáb
+domingo segunda-feira terça-feira quarta-feira quinta-feira sexta-feira sábado
+ene feb mar abr may jun jul ago sept oct nov dic
+enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre
+dom lun mar mié jue vie sáb
+domingo lunes martes miércoles jueves viernes sábado
+janv. févr. mars avr. mai juin juil. août sept. oct. nov. déc.
+janvier février mars avril mai juin juillet août septembre octobre novembre décembre
+dim. lun. mar. mer. jeu. ven. sam.
+dimanche lundi mardi mercredi jeudi vendredi samedi
+Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec
+January February March April May June July August September October November December
+Sun Mon Tue Wed Thu Fri Sat
+Sunday Monday Tuesday Wednesday Thursday Friday Saturday

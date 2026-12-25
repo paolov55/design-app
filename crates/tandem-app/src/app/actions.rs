@@ -36,6 +36,9 @@ impl TandemApp {
             Action::Package => self.pick_package_folder(),
             Action::OpenBrand => self.pick_brand_file(),
             Action::ReplaceImage => self.replace_image(),
+            Action::ContentAwareFill => self.editor.content_aware_fill(),
+            Action::RemoveObject => self.editor.removal_asked = true,
+            Action::MaskToSelection => self.editor.mask_to_area(),
             Action::PatternPicture => {
                 if let Some((name, data)) = self.pick_image()
                     && let Err(error) =

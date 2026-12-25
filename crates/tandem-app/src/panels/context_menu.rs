@@ -53,10 +53,12 @@ pub fn context_menu(
     act(ui, "Cut", "Ctrl+X", true, Action::Cut);
     act(ui, "Copy", "Ctrl+C", true, Action::Copy);
     act(ui, "Paste", "Ctrl+V", true, Action::PasteClipboard);
-    let keys = "Ctrl+Shift+V";
-    act(ui, "Paste in place", keys, true, Action::PasteInPlace);
-    act(ui, "Paste in front", "Ctrl+F", true, Action::PasteFront);
-    act(ui, "Paste in back", "Ctrl+B", true, Action::PasteBack);
+    ui.menu_button(tr("Paste special"), |ui| {
+        let keys = "Ctrl+Shift+V";
+        act(ui, "Paste in place", keys, true, Action::PasteInPlace);
+        act(ui, "Paste in front", "Ctrl+F", true, Action::PasteFront);
+        act(ui, "Paste in back", "Ctrl+B", true, Action::PasteBack);
+    });
     act(ui, "Duplicate", "Ctrl+D", true, Action::Duplicate);
     act(ui, "Delete", tr("Del"), true, Action::Delete);
     ui.separator();
@@ -65,14 +67,6 @@ pub fn context_menu(
         act(ui, "Bring forward", "Ctrl+]", true, Action::Forward);
         act(ui, "Send backward", "Ctrl+[", true, Action::Backward);
         act(ui, "Send to back", "[", true, Action::Back);
-    });
-    ui.menu_button(tr("Layer colour"), |ui| {
-        let tick = label_tick(editor, None);
-        act(ui, "No colour", tick, true, Action::LabelColor(None));
-        for (label, name, _) in LABELS {
-            let tick = label_tick(editor, Some(label));
-            act(ui, name, tick, true, Action::LabelColor(Some(label)));
-        }
     });
     if editor.selection.len() > 1 {
         act(ui, "Group", "Ctrl+G", true, Action::Group);
@@ -87,7 +81,6 @@ pub fn context_menu(
         act(ui, "Edit table…", "", true, Action::EditTable);
     }
     act(ui, "Make symbol", "", true, Action::MakeSymbol);
-    act(ui, "Save to library", "", true, Action::SaveToLibrary);
     act(ui, "Hide or show", "Ctrl+Shift+H", true, Action::Hide);
     act(ui, "Lock or unlock", "Ctrl+Shift+L", true, Action::Lock);
     ui.separator();
@@ -107,24 +100,37 @@ pub fn context_menu(
             .layer(*id)
             .is_some_and(|l| l.kind == LayerKind::Image)
     });
-    if images_only {
-        ui.separator();
-        let can_copy = editor.can_copy_adjustments();
-        let copy = Action::CopyAdjustments;
-        act(ui, "Copy adjustments", "", can_copy, copy);
-        let can_paste = editor.copied_adjustments.is_some();
-        let paste = Action::PasteAdjustments;
-        act(ui, "Paste adjustments", "", can_paste, paste);
-    } else {
-        let label = if editor.has_text_selected() {
-            tr("Create outlines")
-        } else {
-            tr("Convert to path")
-        };
+    // Text's outlines are asked for often; a shape's path less so.
+    let text = editor.has_text_selected();
+    if !images_only && text {
+        let label = tr("Create outlines");
         act(ui, label, "Ctrl+Shift+O", true, Action::ConvertToPath);
     }
+    ui.menu_button(tr("More"), |ui| {
+        ui.menu_button(tr("Layer colour"), |ui| {
+            let tick = label_tick(editor, None);
+            act(ui, "No colour", tick, true, Action::LabelColor(None));
+            for (label, name, _) in LABELS {
+                let tick = label_tick(editor, Some(label));
+                act(ui, name, tick, true, Action::LabelColor(Some(label)));
+            }
+        });
+        act(ui, "Save to library", "", true, Action::SaveToLibrary);
+        if images_only {
+            let can_copy = editor.can_copy_adjustments();
+            let copy = Action::CopyAdjustments;
+            act(ui, "Copy adjustments", "", can_copy, copy);
+            let can_paste = editor.copied_adjustments.is_some();
+            let paste = Action::PasteAdjustments;
+            act(ui, "Paste adjustments", "", can_paste, paste);
+        }
+        if !images_only && !text {
+            let label = tr("Convert to path");
+            act(ui, label, "Ctrl+Shift+O", true, Action::ConvertToPath);
+        }
+    });
     ui.separator();
-    act(ui, "Reset to shared", "", true, Action::ResetToShared);
+    act(ui, "Reset own changes", "", true, Action::ResetToShared);
     act(ui, "Apply to all formats", "", true, Action::ApplyToAll);
 }
 
