@@ -370,6 +370,8 @@ pub struct Editor {
     pub distorting: Option<LayerId>,
     /// Ready-made and saved looks for pictures.
     pub looks: Looks,
+    /// The adjustments of a picture, waiting to be pasted onto others.
+    pub copied_adjustments: Option<Vec<tandem_core::raster_tools::Step>>,
     /// The panel asked to remove the selected object with the model; the window does it.
     #[cfg(feature = "ai-remove")]
     pub removal_asked: bool,
@@ -438,6 +440,7 @@ impl Editor {
             masking: None,
             distorting: None,
             looks: Looks::default(),
+            copied_adjustments: None,
             #[cfg(feature = "ai-remove")]
             removal_asked: false,
             brush: BrushSettings::default(),

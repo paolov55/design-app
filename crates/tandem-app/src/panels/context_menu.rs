@@ -107,7 +107,15 @@ pub fn context_menu(
             .layer(*id)
             .is_some_and(|l| l.kind == LayerKind::Image)
     });
-    if !images_only {
+    if images_only {
+        ui.separator();
+        let can_copy = editor.can_copy_adjustments();
+        let copy = Action::CopyAdjustments;
+        act(ui, "Copy adjustments", "", can_copy, copy);
+        let can_paste = editor.copied_adjustments.is_some();
+        let paste = Action::PasteAdjustments;
+        act(ui, "Paste adjustments", "", can_paste, paste);
+    } else {
         let label = if editor.has_text_selected() {
             tr("Create outlines")
         } else {

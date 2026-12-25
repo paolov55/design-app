@@ -681,6 +681,12 @@ pub fn menu_bar(
                         act(ui, label, "", on, Action::Filter(tool));
                     }
                 });
+                let can_copy = editor.can_copy_adjustments();
+                let copy = Action::CopyAdjustments;
+                act(ui, "Copy adjustments", "", can_copy, copy);
+                let can_paste = on && editor.copied_adjustments.is_some();
+                let paste = Action::PasteAdjustments;
+                act(ui, "Paste adjustments", "", can_paste, paste);
                 submenu(ui, "Looks", |ui| {
                     for (at, name) in Looks::ready_names().enumerate() {
                         act(ui, name, "", on, Action::ApplyLook(at));

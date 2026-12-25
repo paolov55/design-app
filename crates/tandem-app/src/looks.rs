@@ -36,6 +36,13 @@ fn in_look(step: &Step) -> bool {
         )
 }
 
+/// Noise reduction corrects one photo, so a look leaves it alone, but copying
+/// the adjustments of a photo takes it along.
+fn in_copy(step: &Step) -> bool {
+    let noise = matches!(step.op, Op::Filter(Filter::ReduceNoise { .. }));
+    in_look(step) || (noise && step.mask.is_none())
+}
+
 /// What of a picture's edits would be saved as a look.
 pub fn of(props: &Props) -> Vec<Step> {
     let steps = props.edits.steps.iter().map(|s| Step::clone(s));
@@ -101,9 +108,15 @@ const READY: [(&str, Recipe); 6] = [
 
 /// The commands that give the picture on a layer a look, in place of the one it had.
 fn give(look: &[Step], id: LayerId, props: &Props) -> Vec<Command> {
-    let had = props.edits.steps.iter().filter(|s| in_look(s));
+    replace(look, id, props, in_look)
+}
+
+/// The commands that put `steps` on a layer's picture in place of those of its
+/// own that `goes` picks out.
+fn replace(steps: &[Step], id: LayerId, props: &Props, goes: fn(&Step) -> bool) -> Vec<Command> {
+    let had = props.edits.steps.iter().filter(|s| goes(s));
     let take = had.map(|s| Command::RemoveEdit { id, step: s.id });
-    let add = look.iter().map(|step| {
+    let add = steps.iter().map(|step| {
         let step = Box::new(step.clone());
         Command::AddEdit { id, step }
     });
@@ -196,6 +209,54 @@ impl Editor {
             commands.extend(give(&look, id, &props));
         }
         self.run_step(commands);
+    }
+
+    /// Whether the selected picture has adjustments that can be copied.
+    pub fn can_copy_adjustments(&self) -> bool {
+        let images = self.selected_images();
+        let first = images.first();
+        first.is_some_and(|(_, props, _)| props.edits.steps.iter().any(|s| s.enabled && in_copy(s)))
+    }
+
+    /// Image > Copy adjustments: keeps the selected picture's colour, light and
+    /// texture settings until others are copied.
+    pub fn copy_adjustments(&mut self) {
+        let images = self.selected_images();
+        let Some((_, props, _)) = images.first() else {
+            self.say(tr("Select a picture first."));
+            return;
+        };
+        let steps = props.edits.steps.iter().map(|s| Step::clone(s));
+        let steps: Vec<Step> = steps.filter(|s| s.enabled && in_copy(s)).collect();
+        if steps.is_empty() {
+            self.say(tr("This picture has no adjustments to copy."));
+            return;
+        }
+        self.copied_adjustments = Some(steps);
+        self.say(tr("Adjustments copied."));
+    }
+
+    /// Gives the selected pictures the copied adjustments, in place of their
+    /// own, as one undo step.
+    pub fn paste_adjustments(&mut self) {
+        let Some(steps) = self.copied_adjustments.clone() else {
+            self.say(tr("Copy the adjustments of a picture first."));
+            return;
+        };
+        let images = self.selected_images();
+        if images.is_empty() {
+            self.say(tr("Select a picture first."));
+            return;
+        }
+        let commands = images
+            .iter()
+            .flat_map(|(id, props, _)| replace(&steps, *id, props, in_copy))
+            .collect::<Vec<_>>();
+        self.run_step(commands);
+        match images.len() {
+            1 => self.say(tr("Adjustments pasted onto the picture.")),
+            count => self.say(trf!("Adjustments pasted onto {count} pictures.", count)),
+        }
     }
 
     /// The picture a look would be saved from, if it has any settings to save.
@@ -317,5 +378,60 @@ mod tests {
         assert_eq!(read.saved.len(), 1);
         assert_eq!(read.saved[0].steps.len(), 3);
         let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn copied_adjustments_replace_those_of_every_selected_picture() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        editor.tool = Tool::Move;
+        let source = picture(&mut editor);
+        let others = [picture(&mut editor), picture(&mut editor)];
+        let add = |editor: &mut Editor, id, tool: &str, settings: Value| {
+            let step = Box::new(create_step(tool, &settings).unwrap());
+            editor.run_step([Command::AddEdit { id, step }]);
+        };
+        add(
+            &mut editor,
+            source,
+            "temperature",
+            json!({"temperature": -40}),
+        );
+        add(&mut editor, source, "gaussian_blur", json!({}));
+        add(
+            &mut editor,
+            others[0],
+            "temperature",
+            json!({"temperature": 30}),
+        );
+        add(&mut editor, others[1], "gaussian_blur", json!({}));
+
+        editor.selection = vec![source];
+        assert!(editor.can_copy_adjustments());
+        editor.copy_adjustments();
+        editor.selection = others.to_vec();
+        editor.paste_adjustments();
+
+        let steps = |editor: &Editor, id| {
+            let layer = editor.doc.layer(id).unwrap();
+            let steps = layer.props(editor.active).edits.steps;
+            steps.iter().map(|s| s.op.clone()).collect::<Vec<_>>()
+        };
+        let temperature = create_step("temperature", &json!({"temperature": -40})).unwrap();
+        let blur = create_step("gaussian_blur", &json!({})).unwrap();
+        // The source's blur stays with it, and each picture keeps its own.
+        assert_eq!(steps(&editor, others[0]), [temperature.op.clone()]);
+        assert_eq!(steps(&editor, others[1]), [blur.op, temperature.op]);
+        editor.undo();
+        assert_ne!(steps(&editor, others[0]), steps(&editor, source)[..1]);
+    }
+
+    #[test]
+    fn a_picture_without_adjustments_has_nothing_to_copy() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let id = picture(&mut editor);
+        editor.selection = vec![id];
+        assert!(!editor.can_copy_adjustments());
+        editor.copy_adjustments();
+        assert!(editor.copied_adjustments.is_none());
     }
 }

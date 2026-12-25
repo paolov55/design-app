@@ -245,6 +245,8 @@ pub enum Action {
     ApplyLook(usize),
     SaveLook,
     DeleteLook(usize),
+    CopyAdjustments,
+    PasteAdjustments,
     TogglePanels,
     /// Marks the selected layers with a colour, or takes the mark off.
     LabelColor(Option<LayerColor>),

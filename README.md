@@ -68,6 +68,8 @@ white, posterize and threshold.
 (warm, cool, vivid, soft matte, faded film, black and white), in place of their colour and light
 settings. **Save as look** keeps one picture's settings under a name, to give to others, so a
 series of posts matches. Brush work, masked adjustments, blurs and distortions stay as they were.
+To do the same without naming a look, use **Image → Copy adjustments** on one picture, select
+the others and **Paste adjustments**; this takes noise reduction along too.
 
 **Hue/Saturation** can change one family of colours alone (reds, yellows, greens, cyans, blues
 or magentas), for example to shift a product's colour and leave the rest of the photo.
