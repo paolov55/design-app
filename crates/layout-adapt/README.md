@@ -51,7 +51,8 @@ overrides.record(&presets::instagram_story(), element, story.placement(&element.
 | Sits on such a panel | Keeps its relative spot on it; on a large panel where that would collide or push text to the side, it is restacked with the same margins |
 | Sticker straddling a panel edge | Keeps straddling it, at a readable size, sliding along if it would cover text |
 | Strip across the canvas with a label on it | Stays edge to edge, label and all |
-| Words alone, a headline and plenty after it, on a landscape canvas | Headline in the left column, the rest in the right; the other way round when the headline is in Arabic or Hebrew |
+| Words alone, a headline and plenty after it, on a landscape canvas | Headline in the left column, the rest in the right |
+| A design mostly in Arabic or Hebrew | Every rule here runs the other way round: what would go left goes right. Pictures and texts themselves are not flipped |
 | Two columns on a landscape canvas, moving to a taller one | The second column goes under the first |
 | Pictures tiled with thin gutters (a collage) | Stay one grid; its frame may be cropped to fit |
 | Shapes of one height set close together (buttons, tags, stat tiles, a strip of partner logos) | Keep their arrangement and scale as one |
@@ -88,8 +89,8 @@ seven formats. `cargo test -p layout-adapt` covers the behaviour above.
 - A `TextMeasurer` should wrap the way the renderer does, also between words
   written without spaces (Chinese, Japanese). The engine leaves one pixel to
   spare on the boxes it sizes.
-- Only the headline and text columns follow Arabic or Hebrew. A design with
-  pictures keeps the order it was drawn in.
+- Right to left is judged for the whole design, by which way most of its
+  letters run. Words drawn as outlines don't count.
 - Profile pictures that overlap LinkedIn, X and Facebook covers are not
   modelled as unsafe areas.
 

@@ -206,7 +206,8 @@ impl Cache {
             },
         );
         if let Some(mask) = &want.mask {
-            let alpha = self.framed_mask(source_id, &source, mask, &want.framing, (w, h));
+            let alpha =
+                self.framed_mask(source_id, &source, &want.edits, mask, &want.framing, (w, h));
             for (pixel, a) in image.data.chunks_exact_mut(4).zip(alpha) {
                 pixel[3] = ((u32::from(pixel[3]) * u32::from(a) + 127) / 255) as u8;
             }
@@ -224,6 +225,7 @@ impl Cache {
         &mut self,
         source_id: u64,
         source: &Arc<Image>,
+        edits: &EditStack,
         mask: &MaskSpec,
         framing: &Framing,
         (width, height): (u32, u32),
@@ -238,7 +240,20 @@ impl Cache {
         let reference = self
             .renderer
             .render(source_id, source, &EditStack::default(), scale);
-        let coverage = mask.render(&reference, scale);
+        // A distorted picture takes its mask with it.
+        let distortion = edits.steps.iter().find(|s| {
+            s.enabled && s.mask.is_none() && matches!(s.op, Op::Filter(Filter::Perspective { .. }))
+        });
+        let coverage = match distortion.map(|s| (s, &s.op)) {
+            Some((step, Op::Filter(filter))) => {
+                let only = EditStack {
+                    steps: vec![step.clone()],
+                };
+                let shown = self.renderer.render(source_id, source, &only, scale);
+                mask.render_distorted(&reference, &shown, scale, filter)
+            }
+            _ => mask.render(&reference, scale),
+        };
         let white = Image {
             width: coverage.width,
             height: coverage.height,
@@ -361,7 +376,7 @@ pub fn mask_view(
     let (framing, w, h) = sized(asset, props, width, height)?;
     CACHE.with_borrow_mut(|cache| {
         let (source_id, source) = source_of(asset);
-        let alpha = cache.framed_mask(source_id, &source, mask, &framing, (w, h));
+        let alpha = cache.framed_mask(source_id, &source, &props.edits, mask, &framing, (w, h));
         Some((w, h, alpha))
     })
 }
