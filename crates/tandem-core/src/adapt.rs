@@ -319,7 +319,9 @@ pub(crate) fn layout(
             };
             let asset = doc.layer(id).and_then(|l| l.props(source).asset);
             if let Some(asset) = asset.and_then(|a| doc.asset(a)) {
-                let (x, y) = subject_of(asset, [spec.focal.0, spec.focal.1]).center();
+                let (x, y) = subject_of(asset, [spec.focal.0, spec.focal.1])
+                    .head
+                    .center();
                 spec.focal = (x, y);
             }
         }
