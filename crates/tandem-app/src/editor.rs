@@ -2637,9 +2637,46 @@ impl Editor {
         self.commit();
     }
 
+    /// The formats in which a selected layer differs from the shared design.
+    pub fn own_formats(&self) -> Vec<FormatId> {
+        let layers: Vec<_> = (self.selection.iter())
+            .filter_map(|id| self.doc.layer(*id))
+            .collect();
+        (self.doc.formats.iter())
+            .map(|f| f.id)
+            .filter(|f| layers.iter().any(|l| l.is_custom(*f)))
+            .collect()
+    }
+
+    /// Whether `reset_selected` has anything to put back.
+    pub fn can_reset(&self) -> bool {
+        match self.scope {
+            Scope::All => !self.own_formats().is_empty(),
+            Scope::Format => self.own_formats().contains(&self.active),
+        }
+    }
+
+    /// Gives the selected layers the shared design back: in every format while
+    /// all are being edited, otherwise in the one being edited. A format with
+    /// nothing of its own is left as it is.
     pub fn reset_selected(&mut self) {
-        let ids = self.selection.clone();
-        self.run_step(ids.into_iter().map(|id| Command::ResetToShared { id }));
+        let mut formats = self.own_formats();
+        if self.scope == Scope::Format {
+            formats.retain(|f| *f == self.active);
+        }
+        let scope = self.scope;
+        let mut batch = Vec::new();
+        for format in formats {
+            for &id in &self.selection {
+                if self.doc.layer(id).is_some_and(|l| l.is_custom(format)) {
+                    let target = Target { format, scope };
+                    batch.push((target, Command::ResetToShared { id }));
+                }
+            }
+        }
+        if let Err(error) = self.apply_batch(&batch) {
+            self.say(error);
+        }
     }
 
     pub fn apply_selected_to_all(&mut self) {
@@ -3594,6 +3631,30 @@ mod tests {
             let right = e.rect(id, format).unwrap().right();
             assert!((right - width).abs() < 0.01, "{right} {width}");
         }
+    }
+
+    #[test]
+    fn reset_with_all_formats_on_puts_back_only_the_formats_that_differ() {
+        let mut e = editor();
+        let id = rect(&mut e);
+        e.selection = vec![id];
+        let (feed, story) = (e.doc.formats[0].id, e.doc.formats[1].id);
+        let shared = e.rect(id, story).unwrap();
+        e.active = story;
+        e.scope = Scope::Format;
+        let moved = Rect::new(shared.x + 40.0, shared.y + 60.0, shared.w, shared.h);
+        e.run_step([Command::SetRect { id, rect: moved }]);
+        e.scope = Scope::All;
+        e.active = feed;
+        let before = e.rect(id, feed).unwrap();
+        assert_eq!(e.own_formats(), [story]);
+        let changed = e.doc.clone();
+        e.reset_selected();
+        let step = tandem_core::steps::describe(&changed, &e.doc);
+        assert!(step.starts_with("Reset "), "{step}");
+        assert!(e.own_formats().is_empty() && !e.can_reset());
+        assert_eq!(e.rect(id, story).unwrap(), shared);
+        assert_eq!(e.rect(id, feed).unwrap(), before);
     }
 
     #[test]
