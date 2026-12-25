@@ -482,12 +482,12 @@ pub fn menu_bar(
                 ] {
                     act(ui, label, keys, text, Action::TextStyle(style));
                 }
-                submenu(ui, "Change case", |ui| {
+                submenu(ui, noop("Change case"), |ui| {
                     for (label, case) in [
-                        ("UPPERCASE", LetterCase::Upper),
-                        ("lowercase", LetterCase::Lower),
-                        ("Title Case", LetterCase::Title),
-                        ("Sentence case", LetterCase::Sentence),
+                        (noop("UPPERCASE"), LetterCase::Upper),
+                        (noop("lowercase"), LetterCase::Lower),
+                        (noop("Title Case"), LetterCase::Title),
+                        (noop("Sentence case"), LetterCase::Sentence),
                     ] {
                         act(ui, label, "", text, Action::ChangeCase(case));
                     }
