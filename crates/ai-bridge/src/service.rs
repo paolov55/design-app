@@ -6,6 +6,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use tandem_i18n::tr;
 
 use anthropic::Client;
 use tokio::runtime::Runtime;
@@ -161,7 +162,7 @@ impl AiService {
     /// Starts carrying out a prompt. Progress arrives through [`AiService::poll`].
     pub fn send_prompt(&mut self, prompt: &str, settings: &PromptSettings) -> Result<(), String> {
         if self.is_busy() {
-            return Err("The assistant is still working on the last request.".into());
+            return Err(tr("The assistant is still working on the last request.").into());
         }
         let session = self.session_for(settings)?;
         let reported = Arc::new(AtomicBool::new(false));
@@ -201,7 +202,7 @@ impl AiService {
             let _ = self
                 .events
                 .0
-                .send(ServiceEvent::Finished(Err("Stopped.".into())));
+                .send(ServiceEvent::Finished(Err(tr("Stopped.").into())));
             (self.wake)();
         }
     }
@@ -226,7 +227,7 @@ impl AiService {
                     .secrets
                     .get(API_KEY)
                     .map_err(|e| e.to_string())?
-                    .ok_or("Add your API key in Settings to use prompts.")?;
+                    .ok_or(tr("Add your API key in Settings to use prompts."))?;
                 PromptSession::new(&key, settings).map_err(|e| e.to_string())?
             }
         };

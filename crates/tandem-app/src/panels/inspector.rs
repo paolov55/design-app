@@ -470,7 +470,10 @@ fn format_inspector(ui: &mut egui::Ui, editor: &mut Editor, canvas: &mut Canvas)
         .width(ui.available_width() - 8.0)
         .show_ui(ui, |ui| {
             for (name, w, h) in PRESETS {
-                if ui.button(trf!("{name}   {w} × {h}", name, w, h)).clicked() {
+                if ui
+                    .button(trf!("{name}   {w} × {h}", name = tr(name), w, h))
+                    .clicked()
+                {
                     editor.run_step([Command::ResizeFormat {
                         id,
                         width: *w,
@@ -955,7 +958,7 @@ fn layer_inspector(
         let label = ui.label(tr("Blend"));
         dot(ui, &label, over(Prop::BlendMode));
         egui::ComboBox::from_id_salt("blend")
-            .selected_text(blend.label())
+            .selected_text(tr(blend.label()))
             // Room for most of the list: there are 27 of them.
             .height(520.0)
             .show_ui(ui, |ui| {
@@ -971,7 +974,7 @@ fn layer_inspector(
                     ) {
                         ui.separator();
                     }
-                    ui.selectable_value(&mut blend, mode, mode.label());
+                    ui.selectable_value(&mut blend, mode, tr(mode.label()));
                 }
             });
     });

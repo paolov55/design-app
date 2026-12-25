@@ -6,6 +6,7 @@ use crate::report::At;
 use crate::types::*;
 use base64::Engine as _;
 use std::path::{Component, Path};
+use tandem_i18n::{fill, noop, tr, trf};
 
 impl<'a> Importer<'a> {
     /// Decodes the pixels an `<image>` refers to. `Ok(None)` means it could
@@ -26,7 +27,7 @@ impl<'a> Importer<'a> {
                     self.report.dropped(
                         "svg.image-data",
                         Some(at),
-                        "The embedded image data is damaged.",
+                        tr("The embedded image data is damaged."),
                     );
                     return Ok(None);
                 }
@@ -39,7 +40,7 @@ impl<'a> Importer<'a> {
                     self.report.dropped(
                         "svg.linked-image",
                         Some(at),
-                        format!("The linked image \"{shown}\" was not imported: {why}."),
+                        fill(tr(why), &[("name", shown)]),
                     );
                     return Ok(None);
                 }
@@ -50,7 +51,7 @@ impl<'a> Importer<'a> {
                 self.report.dropped(
                     "svg.nested-svg",
                     Some(at),
-                    "An SVG placed inside the SVG was not imported.",
+                    tr("An SVG placed inside the SVG was not imported."),
                 );
                 return Ok(None);
             }
@@ -58,7 +59,7 @@ impl<'a> Importer<'a> {
                 self.report.dropped(
                     "svg.image-format",
                     Some(at),
-                    "The image is in a format that is not supported.",
+                    tr("The image is in a format that is not supported."),
                 );
                 return Ok(None);
             }
@@ -67,7 +68,7 @@ impl<'a> Importer<'a> {
         let budget = self.options.max_total_pixels.saturating_sub(self.pixels);
         if budget == 0 {
             return Err(ImportError::TooLarge(
-                "too many image pixels in one file".into(),
+                tr("too many image pixels in one file").into(),
             ));
         }
         let max = self.options.max_pixels.min(budget);
@@ -81,7 +82,7 @@ impl<'a> Importer<'a> {
                 self.report.dropped(
                     "svg.image-data",
                     Some(at),
-                    format!("An image could not be read: {e}."),
+                    trf!("An image could not be read: {error}.", error = e),
                 );
                 Ok(None)
             }
@@ -89,15 +90,16 @@ impl<'a> Importer<'a> {
     }
 
     /// Reads a file next to the SVG. Anything outside that folder is refused,
-    /// so an SVG cannot make the app read arbitrary files.
+    /// so an SVG cannot make the app read arbitrary files. The error is the
+    /// whole warning, with `{name}` for the link, to be translated.
     fn read_linked(&self, link: &str) -> std::result::Result<Vec<u8>, &'static str> {
-        let dir = self
-            .options
-            .linked_files_dir
-            .as_deref()
-            .ok_or("linked files are not available")?;
+        let dir = self.options.linked_files_dir.as_deref().ok_or(noop(
+            "The linked image \"{name}\" was not imported: linked files are not available.",
+        ))?;
         if link.contains("://") {
-            return Err("web and absolute links are not followed");
+            return Err(noop(
+                "The linked image \"{name}\" was not imported: web and absolute links are not followed.",
+            ));
         }
         let decoded = percent_decode(link);
         let relative = Path::new(&decoded);
@@ -105,23 +107,32 @@ impl<'a> Importer<'a> {
             .components()
             .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
         {
-            return Err("it is outside the file's folder");
+            return Err(noop(
+                "The linked image \"{name}\" was not imported: it is outside the file's folder.",
+            ));
         }
-        let dir = dir
-            .canonicalize()
-            .map_err(|_| "the folder is not readable")?;
-        let full = dir
-            .join(relative)
-            .canonicalize()
-            .map_err(|_| "the file was not found")?;
+        let dir = dir.canonicalize().map_err(|_| {
+            noop("The linked image \"{name}\" was not imported: the folder is not readable.")
+        })?;
+        let full = dir.join(relative).canonicalize().map_err(|_| {
+            noop("The linked image \"{name}\" was not imported: the file was not found.")
+        })?;
         if !full.starts_with(&dir) {
-            return Err("it is outside the file's folder");
+            return Err(noop(
+                "The linked image \"{name}\" was not imported: it is outside the file's folder.",
+            ));
         }
-        let meta = full.metadata().map_err(|_| "the file is not readable")?;
+        let meta = full.metadata().map_err(|_| {
+            noop("The linked image \"{name}\" was not imported: the file is not readable.")
+        })?;
         if !meta.is_file() || meta.len() > self.options.max_file_bytes {
-            return Err("it is not a readable image file");
+            return Err(noop(
+                "The linked image \"{name}\" was not imported: it is not a readable image file.",
+            ));
         }
-        std::fs::read(full).map_err(|_| "the file is not readable")
+        std::fs::read(full).map_err(|_| {
+            noop("The linked image \"{name}\" was not imported: the file is not readable.")
+        })
     }
 
     /// An `<image>` element as a layer.

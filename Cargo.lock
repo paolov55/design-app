@@ -181,6 +181,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "tandem-i18n",
  "thiserror 2.0.24",
  "tiny-skia 0.12.0",
  "tokio",
@@ -1261,6 +1262,7 @@ dependencies = [
  "rustybuzz",
  "serde",
  "serde_json",
+ "tandem-i18n",
  "tiff",
  "unicode-bidi",
  "unicode-script",
@@ -1281,6 +1283,7 @@ dependencies = [
  "serde",
  "simplecss",
  "svgtypes",
+ "tandem-i18n",
  "thiserror 2.0.24",
  "zune-core",
  "zune-jpeg",
@@ -5447,6 +5450,7 @@ version = "0.1.0"
 dependencies = [
  "design-import",
  "tandem-core",
+ "tandem-i18n",
  "tiny-skia 0.12.0",
 ]
 

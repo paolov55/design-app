@@ -3,6 +3,7 @@
 use crate::error::ExportError;
 use crate::raster::Raster;
 use crate::scene::{ImageData, Node, Scene};
+use tandem_i18n::{tr, trf};
 
 /// How text goes into PDF and SVG.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -22,17 +23,19 @@ pub(crate) fn check_scene(scene: &Scene) -> Result<(), ExportError> {
         && scene.width >= 1.0
         && scene.height >= 1.0)
     {
-        return Err(ExportError::Invalid("the artboard has no size".into()));
+        return Err(ExportError::Invalid(tr("the artboard has no size").into()));
     }
     fn nodes_ok(nodes: &[Node], fonts: usize, depth: usize) -> Result<(), ExportError> {
         if depth > 128 {
-            return Err(ExportError::Invalid("groups are nested too deeply".into()));
+            return Err(ExportError::Invalid(
+                tr("groups are nested too deeply").into(),
+            ));
         }
         for node in nodes {
             if node.transform.0.iter().any(|v| !v.is_finite()) || !node.opacity.is_finite() {
-                return Err(ExportError::Invalid(format!(
-                    "layer \"{}\" has an invalid position",
-                    node.name
+                return Err(ExportError::Invalid(trf!(
+                    "layer \"{name}\" has an invalid position",
+                    name = node.name
                 )));
             }
             match &node.content {
@@ -42,9 +45,9 @@ pub(crate) fn check_scene(scene: &Scene) -> Result<(), ExportError> {
                         .iter()
                         .any(|r| r.font >= fonts || r.size.is_nan() || r.size <= 0.0) =>
                 {
-                    return Err(ExportError::Invalid(format!(
-                        "text layer \"{}\" refers to a missing font or has no size",
-                        node.name
+                    return Err(ExportError::Invalid(trf!(
+                        "text layer \"{name}\" refers to a missing font or has no size",
+                        name = node.name
                     )));
                 }
                 _ => {}
@@ -62,7 +65,7 @@ pub(crate) fn dashes(dash: &[f32]) -> Option<&[f32]> {
 }
 
 fn bad_image(e: impl std::fmt::Display) -> ExportError {
-    ExportError::Invalid(format!("unreadable image: {e}"))
+    ExportError::Invalid(trf!("unreadable image: {error}", error = e))
 }
 
 /// Decode an embedded image to RGBA.
@@ -77,7 +80,7 @@ pub(crate) fn decode(data: &ImageData) -> Result<Raster, ExportError> {
             let mut reader = decoder.read_info().map_err(bad_image)?;
             let size = reader
                 .output_buffer_size()
-                .ok_or_else(|| bad_image("too large"))?;
+                .ok_or_else(|| bad_image(tr("too large")))?;
             let (w, h) = (reader.info().width, reader.info().height);
             crate::raster::check_size(w, h)?;
             let mut buffer = vec![0; size];
@@ -89,7 +92,12 @@ pub(crate) fn decode(data: &ImageData) -> Result<Raster, ExportError> {
                     .chunks_exact(2)
                     .flat_map(|p| [p[0], p[0], p[0], p[1]])
                     .collect(),
-                other => return Err(bad_image(format!("unexpected color type {other:?}"))),
+                other => {
+                    return Err(bad_image(trf!(
+                        "unexpected color type {kind}",
+                        kind = format!("{other:?}")
+                    )));
+                }
             };
             Raster::from_rgba8(w, h, rgba)
         }
@@ -101,7 +109,9 @@ pub(crate) fn decode(data: &ImageData) -> Result<Raster, ExportError> {
                 options,
             );
             let pixels = decoder.decode().map_err(bad_image)?;
-            let (w, h) = decoder.dimensions().ok_or_else(|| bad_image("no size"))?;
+            let (w, h) = decoder
+                .dimensions()
+                .ok_or_else(|| bad_image(tr("no size")))?;
             Raster::from_rgba8(w as u32, h as u32, pixels)
         }
     }

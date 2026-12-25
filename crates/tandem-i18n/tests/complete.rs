@@ -3,6 +3,7 @@
 //! It reads the app's source. A text shown to the person must be given to
 //! `tr`, `trf!` or `noop`, or to a helper that translates what it is given
 //! (`KEY_ARGUMENTS`), and every such text must be in every `lang/*.json`.
+//! The crates in `MESSAGE_CRATES` are read too, for their notes and errors.
 //! Files still waiting to be converted are listed in `tests/pending.txt`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -152,13 +153,21 @@ fn walk(
     while at < tokens.len() {
         match &tokens[at] {
             TokenTree::Punct(p) if p.as_char() == '#' => {
-                // An attribute: skip it, noting tests.
+                // An attribute: skip it, noting tests. `#[error("…")]` is
+                // the one whose text a person reads.
                 let mut next = at + 1;
                 if matches!(tokens.get(next), Some(TokenTree::Punct(p)) if p.as_char() == '!') {
                     next += 1;
                 }
                 if let Some(TokenTree::Group(group)) = tokens.get(next) {
                     let attribute = group.stream().to_string().replace(' ', "");
+                    let parts: Vec<TokenTree> = group.stream().into_iter().collect();
+                    if let [TokenTree::Ident(name), TokenTree::Group(message)] = parts.as_slice()
+                        && name == "error"
+                        && !hidden
+                    {
+                        walk(message.stream(), Some(("error", 0)), hidden, file, found);
+                    }
                     test_item |= attribute == "cfg(test)" || attribute == "test";
                     at = next + 1;
                     continue;
@@ -244,21 +253,79 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Every literal of the app that is a key or reads as a text.
+/// The crates, besides the app, whose messages a person reads: import and
+/// export notes and errors. Much else in them is file formats and names saved
+/// in designs, so there only a sentence counts as a text.
+const MESSAGE_CRATES: [&str; 5] = [
+    "ai-bridge",
+    "design-export",
+    "design-import",
+    "tandem-core",
+    "tandem-import",
+];
+
+/// The files of those crates where every text counts, sentence or not.
+const ALL_TEXT: [&str; 1] = ["crates/tandem-core/src/steps.rs"];
+
+/// Whether a text has two words or more apart from its `{names}`, and is not
+/// markup.
+fn is_sentence(text: &str) -> bool {
+    let mut words = String::new();
+    let mut in_name = false;
+    for c in text.chars() {
+        match c {
+            '{' => in_name = true,
+            '}' => in_name = false,
+            _ if !in_name => words.push(c),
+            _ => {}
+        }
+    }
+    let count = words
+        .split_whitespace()
+        .filter(|w| w.chars().any(char::is_alphabetic))
+        .count();
+    count >= 2
+        && text.starts_with(|c: char| c.is_alphabetic() || c == '{')
+        && !text.contains('<')
+        && !text.contains("=\"")
+}
+
+fn literals_of(file: &Path) -> Vec<Found> {
+    // As the compiler reads it: a Windows checkout ends lines with `\r\n`,
+    // which would otherwise end up inside texts written over several lines.
+    let source = fs::read_to_string(file).unwrap().replace("\r\n", "\n");
+    let tokens: TokenStream = source.parse().unwrap();
+    let file = file.strip_prefix(root()).unwrap();
+    let mut found = Vec::new();
+    walk(tokens, None, false, file, &mut found);
+    found
+}
+
+/// Every literal that is a key or has to become one.
 fn literals() -> Vec<Found> {
     let mut files = Vec::new();
     rust_files(&root().join("crates/tandem-app/src"), &mut files);
-    // Outside the app, the files whose texts a person reads.
-    files.push(root().join("crates/tandem-core/src/steps.rs"));
     files.sort();
-    let mut found = Vec::new();
+    let mut found: Vec<Found> = files.iter().flat_map(|f| literals_of(f)).collect();
+
+    let mut files = Vec::new();
+    for name in MESSAGE_CRATES {
+        rust_files(&root().join("crates").join(name).join("src"), &mut files);
+    }
+    files.sort();
     for file in files {
-        // As the compiler reads it: a Windows checkout ends lines with `\r\n`,
-        // which would otherwise end up inside texts written over several lines.
-        let source = fs::read_to_string(&file).unwrap().replace("\r\n", "\n");
-        let tokens: TokenStream = source.parse().unwrap();
-        let file = file.strip_prefix(root()).unwrap().to_path_buf();
-        walk(tokens, None, false, &file, &mut found);
+        let all = literals_of(&file);
+        // A key repeated in its file is compared with, not shown.
+        let keys: BTreeSet<String> = all
+            .iter()
+            .filter(|f| f.key)
+            .map(|f| f.text.clone())
+            .collect();
+        found.extend(all.into_iter().filter(|f| {
+            f.key
+                || ALL_TEXT.contains(&name_of(&f.file).as_str())
+                || (is_sentence(&f.text) && !keys.contains(&f.text))
+        }));
     }
     found
 }
@@ -309,10 +376,10 @@ fn placeholders(text: &str) -> BTreeSet<&str> {
 
 #[test]
 fn every_language_has_every_text() {
-    let pending = list("pending.txt");
+    // Files in `pending.txt` too: what is marked there is translated.
     let keys: BTreeMap<String, String> = literals()
         .into_iter()
-        .filter(|f| f.key && !pending.contains(&name_of(&f.file)))
+        .filter(|f| f.key)
         .map(|f| (f.text, format!("{}:{}", f.file.display(), f.line)))
         .collect();
     let mut problems = Vec::new();
@@ -343,6 +410,9 @@ fn literals_are_told_apart() {
             act(ui, tr("Open…"), "Ctrl+Shift+O");
             let id = egui::Id::unique("some long id");
             let x = trf!("{n} layers", n);
+            #[error("The file is gone")]
+            #[error("{}", tr("No room"))]
+            struct Failed;
             let ids = ["fill-kind", "PNG"];
         }
         #[cfg(test)]
@@ -366,6 +436,8 @@ fn literals_are_told_apart() {
             ("Save", true),
             ("Open…", true),
             ("{n} layers", true),
+            ("The file is gone", false),
+            ("No room", true),
         ]
     );
 }

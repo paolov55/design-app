@@ -1,6 +1,7 @@
 //! Images used by a document, kept inside the file so it opens on any computer.
 
 use std::sync::Arc;
+use tandem_i18n::tr;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -55,7 +56,7 @@ impl Asset {
             if last.width() < 128 || last.height() < 128 {
                 break;
             }
-            mips.push(halved(last).ok_or("image too large")?);
+            mips.push(halved(last).ok_or(tr("image too large"))?);
         }
         Ok(Asset {
             id: 0,
@@ -108,7 +109,7 @@ impl Asset {
 }
 
 fn premultiplied(img: image::RgbaImage) -> Result<Pixmap, String> {
-    let size = IntSize::from_wh(img.width(), img.height()).ok_or("empty image")?;
+    let size = IntSize::from_wh(img.width(), img.height()).ok_or(tr("empty image"))?;
     let mut data = img.into_raw();
     for px in data.chunks_exact_mut(4) {
         let a = px[3] as u16;
@@ -120,7 +121,7 @@ fn premultiplied(img: image::RgbaImage) -> Result<Pixmap, String> {
             *c = ((*c as u16 * a + 127) / 255) as u8;
         }
     }
-    Pixmap::from_vec(data, size).ok_or_else(|| "image too large".to_string())
+    Pixmap::from_vec(data, size).ok_or_else(|| tr("image too large").to_string())
 }
 
 /// `from` at half its width and height, each pixel the average of the ones it
@@ -214,7 +215,7 @@ pub(crate) fn decode_all<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<AssetRef
                 .into_iter()
                 .map(|t| {
                     t.join()
-                        .unwrap_or_else(|_| Err("an image is damaged".into()))
+                        .unwrap_or_else(|_| Err(tr("an image is damaged").into()))
                 })
                 .collect()
         });

@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
+use tandem_i18n::{tr, trf};
 
 use base64::Engine;
 
@@ -425,7 +426,7 @@ impl<'a> Writer<'a> {
             self.notes.changed(
                 NoteKind::BlendMode,
                 Some(&node.name),
-                "blend modes show in browsers; some design apps ignore them in SVG",
+                tr("blend modes show in browsers; some design apps ignore them in SVG"),
             );
         }
         if !node.effects.is_empty() {
@@ -434,9 +435,9 @@ impl<'a> Writer<'a> {
             self.notes.changed(
                 NoteKind::Effect,
                 Some(&node.name),
-                format!(
-                    "the {} is an SVG filter; some design apps turn it into pixels or drop it",
-                    crate::pdf::describe_effects(&node.effects)
+                trf!(
+                    "the {what} is an SVG filter; some design apps turn it into pixels or drop it",
+                    what = crate::pdf::describe_effects(&node.effects)
                 ),
             );
         }
@@ -600,9 +601,9 @@ impl<'a> Writer<'a> {
                 self.notes.changed(
                     NoteKind::Font,
                     Some(layer),
-                    format!(
-                        "the license of {} forbids embedding, so its text became shapes",
-                        source.family
+                    trf!(
+                        "the license of {family} forbids embedding, so its text became shapes",
+                        family = source.family
                     ),
                 );
             }
@@ -610,9 +611,9 @@ impl<'a> Writer<'a> {
                 self.notes.lost(
                     NoteKind::Font,
                     Some(layer),
-                    format!(
-                        "the font {} could not be read, so its text is missing",
-                        source.family
+                    trf!(
+                        "the font {family} could not be read, so its text is missing",
+                        family = source.family
                     ),
                 );
             }
@@ -721,9 +722,9 @@ impl<'a> Writer<'a> {
             self.notes.changed(
                 NoteKind::Font,
                 None,
-                format!(
-                    "fonts are not inside the file; opening it needs: {}",
-                    list.join(", ")
+                trf!(
+                    "fonts are not inside the file; opening it needs: {fonts}",
+                    fonts = list.join(", ")
                 ),
             );
         }

@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use tandem_i18n::trf;
 
 /// The person's API key for the in-app prompt.
 pub const API_KEY: &str = "anthropic-api-key";
@@ -10,7 +11,7 @@ pub const API_KEY: &str = "anthropic-api-key";
 pub const MCP_TOKEN: &str = "mcp-access-token";
 
 #[derive(Debug, thiserror::Error)]
-#[error("the system credential store failed: {0}")]
+#[error("{}", trf!("the system credential store failed: {error}", error = .0))]
 pub struct SecretError(pub String);
 
 pub trait SecretStore: Send + Sync {

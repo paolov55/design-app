@@ -2,6 +2,7 @@
 //! opacity, visibility and clipping masks. Their content is pixels.
 
 use raster_tools::{Adjustment, Effect};
+use tandem_i18n::{tr, trf};
 
 use crate::color::{ColorProfile, Model, Target};
 use crate::error::ExportError;
@@ -401,10 +402,10 @@ pub fn to_psd(image: &LayeredImage, settings: &PsdSettings) -> Result<Psd, Expor
     let (width, height) = (image.composite.width(), image.composite.height());
     check_size(width, height)?;
     if image.layers.len() > i16::MAX as usize {
-        return Err(ExportError::Invalid("too many layers for a PSD".into()));
+        return Err(ExportError::Invalid(tr("too many layers for a PSD").into()));
     }
     if !(settings.dpi.is_finite() && settings.dpi >= 1.0 && settings.dpi < 30_000.0) {
-        return Err(ExportError::Invalid("DPI must be at least 1".into()));
+        return Err(ExportError::Invalid(tr("DPI must be at least 1").into()));
     }
     let mut notes = Notes::default();
     let editable = settings.editable_text && image.layers.iter().any(|l| l.text.is_some());
@@ -412,16 +413,20 @@ pub fn to_psd(image: &LayeredImage, settings: &PsdSettings) -> Result<Psd, Expor
         notes.changed(
             NoteKind::Editability,
             None,
-            "adjustment layers stay editable in PSD; Photoshop works some of them out its \
+            tr(
+                "adjustment layers stay editable in PSD; Photoshop works some of them out its \
              own way, so colors can differ a little",
+            ),
         );
     }
     if image.layers.iter().any(|l| !l.effects.is_empty()) {
         notes.changed(
             NoteKind::Editability,
             None,
-            "layer effects stay editable in PSD; Photoshop draws them its own way, so they \
+            tr(
+                "layer effects stay editable in PSD; Photoshop draws them its own way, so they \
              can look a little different",
+            ),
         );
     }
     let shapes = image.layers.iter().any(|l| l.shape.is_some());
@@ -429,21 +434,21 @@ pub fn to_psd(image: &LayeredImage, settings: &PsdSettings) -> Result<Psd, Expor
         NoteKind::Editability,
         None,
         match (editable, shapes) {
-            (true, true) => {
+            (true, true) => tr(
                 "plain text and simple shapes stay editable in PSD (Photoshop needs the same \
-                 fonts); the rest is pixels"
-            }
-            (true, false) => {
+                 fonts); the rest is pixels",
+            ),
+            (true, false) => tr(
                 "plain text stays editable in PSD (Photoshop needs the same fonts); shapes and \
-                 styled text are pixels"
-            }
-            (false, true) => {
-                "simple shapes stay editable in PSD; text and the rest of the drawing are pixels"
-            }
-            (false, false) => {
+                 styled text are pixels",
+            ),
+            (false, true) => tr(
+                "simple shapes stay editable in PSD; text and the rest of the drawing are pixels",
+            ),
+            (false, false) => tr(
                 "text and shapes are pixels in PSD; layers, names, blend modes, opacity \
-                 and clipping masks are kept"
-            }
+                 and clipping masks are kept",
+            ),
         },
     );
     let mut target = settings.color.target()?;
@@ -451,7 +456,7 @@ pub fn to_psd(image: &LayeredImage, settings: &PsdSettings) -> Result<Psd, Expor
         notes.changed(
             NoteKind::Color,
             None,
-            "PSD files are written in RGB, so sRGB was used instead of the CMYK profile",
+            tr("PSD files are written in RGB, so sRGB was used instead of the CMYK profile"),
         );
         target = ColorProfile::Srgb.target()?;
     }
@@ -508,7 +513,10 @@ pub fn to_psd(image: &LayeredImage, settings: &PsdSettings) -> Result<Psd, Expor
         if let Some(mask) = &source.mask
             && mask.values.len() as u64 != u64::from(mask.width) * u64::from(mask.height)
         {
-            let message = format!("the mask of \"{}\" does not fit its size", source.name);
+            let message = trf!(
+                "the mask of \"{name}\" does not fit its size",
+                name = source.name
+            );
             return Err(ExportError::Invalid(message));
         }
         // Colors in settings have to match the converted pixels too.
@@ -520,13 +528,19 @@ pub fn to_psd(image: &LayeredImage, settings: &PsdSettings) -> Result<Psd, Expor
         let mut blocks = match &source.adjustment {
             None => Vec::new(),
             Some(adjustment) => psd_adjustment::blocks(adjustment, convert).ok_or_else(|| {
-                let message = format!("Photoshop cannot hold the adjustment \"{}\"", source.name);
+                let message = trf!(
+                    "Photoshop cannot hold the adjustment \"{name}\"",
+                    name = source.name
+                );
                 ExportError::Invalid(message)
             })?,
         };
         if !source.effects.is_empty() {
             if !psd_effects::psd_can_style(&source.effects) {
-                let message = format!("Photoshop cannot hold the effects of \"{}\"", source.name);
+                let message = trf!(
+                    "Photoshop cannot hold the effects of \"{name}\"",
+                    name = source.name
+                );
                 return Err(ExportError::Invalid(message));
             }
             blocks.push(psd_effects::block(&source.effects, convert));

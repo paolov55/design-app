@@ -8,6 +8,7 @@ use crate::types::*;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage};
 use moxcms::DataColorSpace;
 use std::io::Cursor;
+use tandem_i18n::{tr, trf};
 use zune_core::bytestream::ZCursor;
 use zune_core::colorspace::ColorSpace;
 use zune_core::options::DecoderOptions;
@@ -44,7 +45,11 @@ pub(crate) fn decode(
     let mut decoder = reader.into_decoder().map_err(malformed)?;
     let (w, h) = decoder.dimensions();
     if u64::from(w) * u64::from(h) > max_pixels {
-        return Err(ImportError::TooLarge(format!("{w} × {h} pixels")));
+        return Err(ImportError::TooLarge(trf!(
+            "{width} × {height} pixels",
+            width = w,
+            height = h
+        )));
     }
 
     let original = decoder.original_color_type();
@@ -52,7 +57,7 @@ pub(crate) fn decode(
         report.approximated(
             "image.bit-depth",
             at,
-            "The image has more than 8 bits per channel; it was reduced to 8.",
+            tr("The image has more than 8 bits per channel; it was reduced to 8."),
         );
     }
     // The decoder reports CMYK JPEGs as ordinary RGB, so the header is asked.
@@ -80,14 +85,14 @@ pub(crate) fn decode(
         report.approximated(
             "image.cmyk",
             at,
-            "CMYK colors were converted to RGB without a color profile.",
+            tr("CMYK colors were converted to RGB without a color profile."),
         );
     }
     if icc.is_some() && profile.is_none() {
         report.approximated(
             "image.color-profile",
             at,
-            "The embedded color profile was not applied, so colors may shift slightly.",
+            tr("The embedded color profile was not applied, so colors may shift slightly."),
         );
     }
     let orientation = decoder.orientation().ok();
@@ -108,7 +113,7 @@ pub(crate) fn decode(
         report.dropped(
             "image.animation",
             at,
-            "Only the first frame of the animation was imported.",
+            tr("Only the first frame of the animation was imported."),
         );
     }
 
@@ -147,7 +152,7 @@ fn cmyk_jpeg(data: &[u8], w: u32, h: u32, profile: &Profile) -> Result<RgbaImage
         .decode()
         .map_err(|e| ImportError::Malformed(e.to_string()))?;
     if ink.len() != w as usize * h as usize * 4 {
-        return Err(ImportError::Malformed("short CMYK image".into()));
+        return Err(ImportError::Malformed(tr("short CMYK image").into()));
     }
     // Adobe programs, which write these files, store no ink as 255.
     for v in &mut ink {

@@ -2,6 +2,7 @@
 //! format.
 
 use std::collections::BTreeMap;
+use tandem_i18n::tr;
 
 use serde::{Deserialize, Serialize};
 use vector_tools::arrange::{Axis, distribute_spacing};
@@ -130,7 +131,7 @@ impl Document {
     ) -> Result<(), String> {
         let units = self.arranged_units(ids, within);
         if units.len() < 3 {
-            return Err("Select three or more layers or groups to space them evenly.".into());
+            return Err(tr("Select three or more layers or groups to space them evenly.").into());
         }
         let axis = match axis {
             Spread::Horizontal => Axis::Horizontal,
@@ -208,10 +209,10 @@ impl Document {
         how: Alignment,
     ) -> Result<(), String> {
         if how.horizontal.is_none() && how.vertical.is_none() {
-            return Err("Say which way to align: horizontal, vertical or both.".into());
+            return Err(tr("Say which way to align: horizontal, vertical or both.").into());
         }
         if !how.margin.is_finite() {
-            return Err("The margin is not a number.".into());
+            return Err(tr("The margin is not a number.").into());
         }
         // Which group, if any, each named layer moves with.
         let units = self.arranged_units(ids, how.within);

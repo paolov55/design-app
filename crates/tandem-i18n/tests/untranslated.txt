@@ -11,7 +11,34 @@ is not installed, so another one is used
 Brand: {}\n{notes}
 Kinwell Design
 Library/Application Support
+Library/Application Support/Claude
 Recovery
 Tandem
 "{layer}": {why}
 {}: {why}
+# In the other crates: parts of file formats and font names.
+Normal RGB
+Raster({} x {})
+PNG, {} bytes
+JPG, {} bytes
+underline line-through
+Times New Roman
+Courier New
+Adobe Illustrator
+{number} {generation} obj\n{body}\nendobj\n
+BT /F{i} 10 Tf 1 0 0 1 {x} 50 Tm (Aa) Tj ET
+xMidYMid meet
+a pixmap holds width x height pixels
+# Names new layers and styles get, saved in the design and matched on import.
+Chart axis
+Chart line
+Clipping group
+Text style
+clip path
+compound path
+# Said to AI clients and on the command line.
+requests from web pages are not accepted
+unexpected Host header
+missing or wrong access token
+claude mcp add --transport http kinwell-design {url} --header "Authorization: Bearer {token}"
+usage: tandem mcp-stdio [--port N]

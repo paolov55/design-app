@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use tandem_i18n::{tr, trf};
 
 use crate::error::ExportError;
 use crate::image_export::{ImageSettings, encode_image};
@@ -108,7 +109,7 @@ impl Scale {
         };
         if !(scale.is_finite() && scale > 0.0) {
             return Err(ExportError::Invalid(
-                "the scale must be more than zero".into(),
+                tr("the scale must be more than zero").into(),
             ));
         }
         let round = |v: u32| (f64::from(v) * f64::from(scale)).round().max(1.0) as u32;
@@ -282,11 +283,13 @@ fn plan_in(
 ) -> Result<Vec<PlannedFile>, ExportError> {
     if artboards.is_empty() {
         return Err(ExportError::Invalid(
-            "there are no formats to export".into(),
+            tr("there are no formats to export").into(),
         ));
     }
     if request.outputs.is_empty() {
-        return Err(ExportError::Invalid("choose at least one file type".into()));
+        return Err(ExportError::Invalid(
+            tr("choose at least one file type").into(),
+        ));
     }
     let mut taken = Taken::default();
     let mut files = Vec::new();
@@ -471,9 +474,9 @@ fn make(
     let board = &artboards[file.artboards[0]];
     let scene_of = |board: &Artboard<'_>| {
         board.scene.clone().ok_or_else(|| {
-            ExportError::Invalid(format!(
-                "\"{}\" has no vector description for PDF or SVG",
-                board.name
+            ExportError::Invalid(trf!(
+                "\"{name}\" has no vector description for PDF or SVG",
+                name = board.name
             ))
         })
     };
@@ -484,9 +487,9 @@ fn make(
             let width = file.slide.map_or(file.width, |s| s.full_width);
             let raster = match &board.pixels {
                 None => {
-                    return Err(ExportError::Invalid(format!(
-                        "\"{}\" has no pixels to export",
-                        board.name
+                    return Err(ExportError::Invalid(trf!(
+                        "\"{name}\" has no pixels to export",
+                        name = board.name
                     )));
                 }
                 Some(PixelSource::Render(render)) => {
@@ -503,7 +506,7 @@ fn make(
                         notes.changed(
                             NoteKind::Resolution,
                             None,
-                            "resampled to the requested size",
+                            tr("resampled to the requested size"),
                         );
                         raster.resized(size.width, size.height)?
                     } else {
@@ -515,10 +518,10 @@ fn make(
                         notes.changed(
                             NoteKind::Resolution,
                             None,
-                            format!(
-                                "enlarged from {} x {} px, so it looks softer than a fresh render",
-                                raster.width(),
-                                raster.height()
+                            trf!(
+                                "enlarged from {width} x {height} px, so it looks softer than a fresh render",
+                                width = raster.width(),
+                                height = raster.height()
                             ),
                         );
                     }
@@ -537,7 +540,7 @@ fn make(
             notes.info(
                 NoteKind::Layers,
                 None,
-                "image files are flat: layers and text can't be edited",
+                tr("image files are flat: layers and text can't be edited"),
             );
             Ok(Made {
                 bytes: encoded.bytes,
@@ -572,7 +575,7 @@ fn make(
         }
         Output::Psd(settings) => {
             let render = board.layers.as_ref().ok_or_else(|| {
-                ExportError::Invalid(format!("\"{}\" has no layers for PSD", board.name))
+                ExportError::Invalid(trf!("\"{name}\" has no layers for PSD", name = board.name))
             })?;
             let size = RenderSize {
                 scale: file.scale,
@@ -659,7 +662,7 @@ pub fn export(
                             make(artboards, request, file)
                         }))
                         .unwrap_or_else(|_| {
-                            Err(ExportError::Encode("unexpected internal error".into()))
+                            Err(ExportError::Encode(tr("unexpected internal error").into()))
                         });
                         match made {
                             Ok(made) => {

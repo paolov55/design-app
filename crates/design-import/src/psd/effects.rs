@@ -4,6 +4,7 @@ use super::descriptor::{self, Descriptor, Value};
 use super::reader::Reader;
 use super::vector::{color, gradient_stops};
 use crate::types::*;
+use tandem_i18n::noop;
 
 /// The light Photoshop shares between layers, from the image resources.
 #[derive(Debug, Clone, Copy)]
@@ -71,16 +72,16 @@ fn pattern(d: &Descriptor) -> Option<PatternOverlay> {
 /// Kinds in the order Photoshop draws them, with the keys that hold them: a
 /// list when a layer can have several, and a single object.
 const KINDS: &[(&str, &[&str])] = &[
-    ("drop shadow", &["dropShadowMulti", "DrSh"]),
-    ("outer glow", &["OrGl"]),
-    ("pattern overlay", &["patternFill"]),
-    ("gradient overlay", &["gradientFillMulti", "GrFl"]),
-    ("color overlay", &["solidFillMulti", "SoFi"]),
-    ("satin", &["ChFX"]),
-    ("inner glow", &["IrGl"]),
-    ("inner shadow", &["innerShadowMulti", "IrSh"]),
-    ("stroke", &["frameFXMulti", "FrFX"]),
-    ("bevel and emboss", &["ebbl"]),
+    (noop("drop shadow"), &["dropShadowMulti", "DrSh"]),
+    (noop("outer glow"), &["OrGl"]),
+    (noop("pattern overlay"), &["patternFill"]),
+    (noop("gradient overlay"), &["gradientFillMulti", "GrFl"]),
+    (noop("color overlay"), &["solidFillMulti", "SoFi"]),
+    (noop("satin"), &["ChFX"]),
+    (noop("inner glow"), &["IrGl"]),
+    (noop("inner shadow"), &["innerShadowMulti", "IrSh"]),
+    (noop("stroke"), &["frameFXMulti", "FrFX"]),
+    (noop("bevel and emboss"), &["ebbl"]),
 ];
 
 /// The descriptor of a `lmfx` or `lfx2` block.
@@ -162,7 +163,7 @@ fn effect(
     let mut solid = || {
         paint("Clr", opacity("Opct")).or_else(|| {
             let first = gradient_stops(d.object("Grad")?)?.first()?.color;
-            approximated.push("gradient colors");
+            approximated.push(noop("gradient colors"));
             Some(first.with_opacity(opacity("Opct")))
         })
     };
@@ -220,10 +221,10 @@ fn effect(
             let stops = gradient_stops(d.object("Grad")?)?;
             let kind = d.enumeration("Type").unwrap_or("Lnr");
             if !matches!(kind, "Lnr" | "Rdl") {
-                approximated.push("gradient style");
+                approximated.push(noop("gradient style"));
             }
             if stops.iter().any(|s| s.color.a < 255) {
-                approximated.push("see-through gradient stops");
+                approximated.push(noop("see-through gradient stops"));
             }
             Effect::GradientOverlay(GradientOverlay {
                 stops,
@@ -241,7 +242,7 @@ fn effect(
                 Some("Embs") => BevelStyle::Emboss,
                 Some("InrB") | None => BevelStyle::Inner,
                 Some(_) => {
-                    approximated.push("bevel style");
+                    approximated.push(noop("bevel style"));
                     BevelStyle::Emboss
                 }
             };
