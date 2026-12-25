@@ -20,7 +20,7 @@ mod actions;
 mod auto_layout;
 mod brand_file;
 mod data_merge;
-pub(crate) use data_merge::export_from_file;
+pub(crate) use data_merge::{export_from_file, versions_for_ai};
 mod chart;
 mod default_button;
 pub(crate) mod dialog;
@@ -44,7 +44,7 @@ pub(crate) use package::package;
 mod transform_each;
 
 pub(crate) use export_cli::export_with_preset;
-pub(crate) use export_window::{ExportOptions, export_for_ai};
+pub(crate) use export_window::{ExportOptions, check_ai_settings, export_for_ai};
 mod change_keys;
 mod files;
 mod fonts;

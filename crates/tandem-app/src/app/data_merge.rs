@@ -97,8 +97,6 @@ fn words(problem: Problem) -> String {
 
 /// What a run needs besides the design and the table.
 pub(crate) struct Settings {
-    /// The folder the spreadsheet is in.
-    pub beside: PathBuf,
     pub options: ExportOptions,
     pub stem: String,
     pub folder: PathBuf,
@@ -107,21 +105,22 @@ pub(crate) struct Settings {
 }
 
 /// Exports the design once for each row. `before_row` is told which row comes
-/// next and stops the run by answering no.
+/// next and stops the run by answering no, and `pictures` reads what a cell of
+/// a picture layer names.
 pub(crate) fn export_rows(
     doc: &Document,
     table: &Table,
     settings: &Settings,
     mut before_row: impl FnMut(usize) -> bool,
+    pictures: &mut dyn FnMut(&str) -> Result<Arc<Asset>, String>,
 ) -> Result<Versions, String> {
-    let mut pictures = Pictures::new(&settings.beside);
     let mut engine = TextEngine::new();
     let mut versions = Versions::default();
     for (at, row) in table.rows.iter().enumerate() {
         if !before_row(at) {
             break;
         }
-        let (mut filled, mut found) = merge::fill(doc, table, row, &mut |cell| pictures.open(cell));
+        let (mut filled, mut found) = merge::fill(doc, table, row, pictures);
         if settings.shrink {
             found.extend(merge::shrink(doc, &mut filled, &mut engine));
         }
@@ -172,19 +171,42 @@ pub(crate) fn export_from_file(
         Some(preset) => super::export_cli::preset_options(preset)?,
         None => ExportOptions::default(),
     };
+    let mut pictures = Pictures::new(data.parent().unwrap_or(Path::new("")));
     let settings = Settings {
-        beside: data.parent().unwrap_or(Path::new("")).to_path_buf(),
         options,
         stem: stem.into(),
         folder: folder.to_path_buf(),
         shrink: true,
     };
-    let mut versions = export_rows(&doc, &table, &settings, |_| true)?;
+    let mut versions = export_rows(&doc, &table, &settings, |_| true, &mut |cell| {
+        pictures.open(cell)
+    })?;
     if !plan.missing.is_empty() {
         let list = some(&plan.missing);
         versions.problems.push(trf!("No column for: {list}", list));
     }
     Ok(versions)
+}
+
+/// The rows an assistant sent. It names no files: `pictures` finds the ones it
+/// may use.
+pub(crate) fn versions_for_ai(
+    doc: &Document,
+    table: &Table,
+    options: ExportOptions,
+    stem: &str,
+    folder: &Path,
+    shrink: bool,
+    pictures: &mut dyn FnMut(&str) -> Result<Arc<Asset>, String>,
+) -> Result<Versions, String> {
+    super::check_ai_settings(&options)?;
+    let settings = Settings {
+        options,
+        stem: stem.into(),
+        folder: folder.to_path_buf(),
+        shrink,
+    };
+    export_rows(doc, table, &settings, |_| true, pictures)
 }
 
 /// The file endings of a spreadsheet that can be dropped on the window or
@@ -365,8 +387,8 @@ impl TandemApp {
             window.stage = Stage::Done(Err(tr("That preset has gone.").into()));
             return;
         };
+        let beside = window.beside.clone();
         let settings = Settings {
-            beside: window.beside.clone(),
             options,
             stem: (self.editor.path.as_deref().and_then(Path::file_stem))
                 .map(|s| s.to_string_lossy().into_owned())
@@ -380,11 +402,14 @@ impl TandemApp {
         let thread = std::thread::Builder::new().name("versions".into()).spawn({
             let (ctx, done, cancel) = (ctx.clone(), done.clone(), cancel.clone());
             move || {
-                let versions = export_rows(&doc, &table, &settings, |at| {
+                let mut pictures = Pictures::new(&beside);
+                let row = |at| {
                     done.store(at, Ordering::Relaxed);
                     ctx.request_repaint();
                     !cancel.load(Ordering::Relaxed)
-                });
+                };
+                let open = &mut |cell: &str| pictures.open(cell);
+                let versions = export_rows(&doc, &table, &settings, row, open);
                 ctx.request_repaint();
                 versions
             }
