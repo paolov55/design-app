@@ -183,6 +183,8 @@ pub enum Action {
     FitSelection,
     ToggleSafeZones,
     ToggleSnapping,
+    /// The language to speak; `None` follows the computer.
+    Language(Option<tandem_i18n::Lang>),
     ToggleRulers,
     ToggleHistory,
     FindReplace,

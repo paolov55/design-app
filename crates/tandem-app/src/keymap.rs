@@ -10,6 +10,7 @@ use std::fmt;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
+use tandem_i18n::noop;
 
 use eframe::egui::{self, Event, Key, Modifiers};
 
@@ -172,11 +173,11 @@ pub struct Preset {
 
 pub const PRESETS: [Preset; 4] = [
     Preset {
-        name: "Kinwell",
+        name: noop("Kinwell"),
         keys: &[],
     },
     Preset {
-        name: "Photoshop",
+        name: noop("Photoshop"),
         keys: &[
             // Marquee and lasso, which here are one tool.
             ("M", "W"),
@@ -184,7 +185,7 @@ pub const PRESETS: [Preset; 4] = [
         ],
     },
     Preset {
-        name: "Illustrator",
+        name: noop("Illustrator"),
         keys: &[
             ("R", "Shift+R"),
             ("S", "Shift+S"),
@@ -196,7 +197,7 @@ pub const PRESETS: [Preset; 4] = [
         ],
     },
     Preset {
-        name: "Figma",
+        name: noop("Figma"),
         keys: &[
             ("K", "Shift+S"),
             ("Shift+R", "Ctrl+R"),

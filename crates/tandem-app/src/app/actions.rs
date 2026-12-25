@@ -190,6 +190,7 @@ impl TandemApp {
                 self.canvas.show_safe_zones = !self.canvas.show_safe_zones;
             }
             Action::ToggleSnapping => self.canvas.snapping = !self.canvas.snapping,
+            Action::Language(choice) => crate::language::choose(choice),
             Action::FindReplace => {
                 self.canvas.finish_text_editing(&mut self.editor);
                 self.find_replace.open = true;

@@ -622,6 +622,14 @@ pub fn menu_bar(
                 act(ui, "Previous design", "Ctrl+Shift+Tab", true, back);
                 act(ui, "Show or hide panels", "Tab", true, Action::TogglePanels);
                 act(ui, "AI assistant", "", true, Action::Assistant);
+                ui.separator();
+                submenu(ui, "Language", |ui| {
+                    let chosen = crate::language::chosen();
+                    for (choice, name) in crate::language::choices() {
+                        let mark = if choice == chosen { "✔" } else { "" };
+                        act(ui, name, mark, true, Action::Language(choice));
+                    }
+                });
             });
             menu(ui, "Help", |ui| {
                 let search = Action::SearchCommands;

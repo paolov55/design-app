@@ -1,6 +1,7 @@
 //! New, open, save, images and drag and drop.
 
 use std::path::Path;
+use tandem_i18n::{tr, trf};
 
 use eframe::egui::{self};
 use tandem_core::io;
@@ -20,7 +21,7 @@ pub(super) fn file_name(path: &Path) -> String {
 
 impl TandemApp {
     pub(super) fn file_dialog(&self) -> rfd::FileDialog {
-        let dialog = rfd::FileDialog::new().add_filter("Kinwell design", &[io::EXTENSION]);
+        let dialog = rfd::FileDialog::new().add_filter(tr("Kinwell design"), &[io::EXTENSION]);
         match self.editor.path.as_ref().and_then(|p| p.parent()) {
             Some(folder) => dialog.set_directory(folder),
             None => dialog,
@@ -45,7 +46,7 @@ impl TandemApp {
                 true
             }
             Err(error) => {
-                self.editor.say(format!("Could not save: {error}"));
+                self.editor.say(trf!("Could not save: {error}", error));
                 false
             }
         }
@@ -56,10 +57,10 @@ impl TandemApp {
         let mut all = io::EXTENSIONS.to_vec();
         all.extend(tandem_import::EXTENSIONS);
         let dialog = rfd::FileDialog::new()
-            .add_filter("All designs and images", &all)
-            .add_filter("Kinwell design", &io::EXTENSIONS)
-            .add_filter("Photoshop", &["psd", "psb"])
-            .add_filter("PDF and Illustrator", &["pdf", "ai"])
+            .add_filter(tr("All designs and images"), &all)
+            .add_filter(tr("Kinwell design"), &io::EXTENSIONS)
+            .add_filter(tr("Photoshop"), &["psd", "psb"])
+            .add_filter(tr("PDF and Illustrator"), &["pdf", "ai"])
             .add_filter("SVG", &["svg", "svgz"]);
         match self.editor.path.as_ref().and_then(|p| p.parent()) {
             Some(folder) => dialog.set_directory(folder),
@@ -70,7 +71,7 @@ impl TandemApp {
     /// File > Place: any image or design file, added to the current design.
     pub(super) fn pick_and_place(&mut self, ctx: &egui::Context) {
         let picked = rfd::FileDialog::new()
-            .add_filter("Images and designs", tandem_import::EXTENSIONS)
+            .add_filter(tr("Images and designs"), tandem_import::EXTENSIONS)
             .pick_file();
         let Some(path) = picked else {
             return;
@@ -105,7 +106,7 @@ impl TandemApp {
         } else {
             self.recent.remove(&path);
             self.editor
-                .say(format!("{} is no longer there.", file_name(&path)));
+                .say(trf!("{path} is no longer there.", path = file_name(&path)));
         }
     }
 
@@ -132,7 +133,7 @@ impl TandemApp {
                 self.canvas.reset();
                 self.check_fonts();
             }
-            Err(error) => self.editor.say(format!("Could not open: {error}")),
+            Err(error) => self.editor.say(trf!("Could not open: {error}", error)),
         }
     }
 
@@ -195,7 +196,7 @@ impl TandemApp {
 
     pub(super) fn pick_image(&self) -> Option<(String, Result<Vec<u8>, String>)> {
         let path = rfd::FileDialog::new()
-            .add_filter("Images", &IMAGE_TYPES)
+            .add_filter(tr("Images"), &IMAGE_TYPES)
             .pick_file()?;
         let name = file_name(&path);
         Some((name, std::fs::read(&path).map_err(|e| e.to_string())))
@@ -229,7 +230,8 @@ impl TandemApp {
 
     fn placed(&mut self, name: &str, result: Result<tandem_core::LayerId, String>) {
         if let Err(error) = result {
-            self.editor.say(format!("Could not place {name}: {error}"));
+            self.editor
+                .say(trf!("Could not place {name}: {error}", name, error));
         }
         self.editor.tool = Tool::Move;
     }

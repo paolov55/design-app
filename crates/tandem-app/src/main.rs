@@ -8,6 +8,7 @@ mod editor;
 mod icons;
 mod image_edits;
 mod keymap;
+mod language;
 mod language_fonts;
 mod palette;
 mod panels;
@@ -109,6 +110,7 @@ fn window(open: Vec<PathBuf>, sample: bool) -> ExitCode {
     } else if let Ok(icon) = eframe::icon_data::from_png_bytes(tandem_icons::app::WINDOW_PNG) {
         viewport = viewport.with_icon(icon);
     }
+    language::start();
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()
