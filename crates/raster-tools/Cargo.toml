@@ -4,7 +4,13 @@ version.workspace = true
 edition.workspace = true
 description = "Non-destructive, Photoshop-style photo editing: framing, adjustments, filters, selections, masks, brushes, retouching and layer effects."
 
+[features]
+default = ["ai-cutout"]
+# Select Subject with the network in `subject-model`; without it, by sharpness and colour.
+ai-cutout = ["dep:subject-model"]
+
 [dependencies]
+subject-model = { path = "../subject-model", optional = true }
 # "rc" keeps steps behind Arc, so document snapshots do not copy strokes and masks.
 serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true

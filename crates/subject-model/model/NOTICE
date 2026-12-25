@@ -1,0 +1,10 @@
+u2netp.onnx
+
+The U²-Netp salient object network by Xuebin Qin and others, "U²-Net: Going Deeper with
+Nested U-Structure for Salient Object Detection", Pattern Recognition 106 (2020).
+https://github.com/xuebinqin/U-2-Net, licensed under the Apache License, Version 2.0
+(the text is in LICENSE, next to this file). Copyright the U²-Net authors.
+
+The ONNX file is the one published by the rembg project (https://github.com/danielgatis/rembg),
+taken unchanged from https://huggingface.co/edgetools/u2netp.
+SHA-256 309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8

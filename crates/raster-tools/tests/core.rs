@@ -915,3 +915,15 @@ fn a_distorted_picture_takes_its_cut_out_with_it() {
     let mask = MaskSpec::new(drawn).render_distorted(&stored, &shown, 1.0, &half);
     assert_eq!((mask.get(70, 50), mask.get(30, 50)), (255, 0));
 }
+
+#[test]
+fn a_plain_edge_is_told_from_a_busy_one() {
+    let white = Image::filled(50, 50, [250, 250, 250, 255]);
+    assert!(select::plain_rim(&white, 32));
+    let mut busy = Image::new(50, 50);
+    busy.for_each_pixel(|x, y, p| {
+        let v = ((x * 37 + y * 53) % 256) as u8;
+        p.copy_from_slice(&[v, 255 - v, v / 2, 255]);
+    });
+    assert!(!select::plain_rim(&busy, 32));
+}
