@@ -9,6 +9,7 @@ use tandem_core::io;
 use crate::editor::Tool;
 use crate::sample;
 
+use super::data_merge::SPREADSHEETS;
 use super::import::{can_import, extension};
 use super::*;
 use crate::heic;
@@ -130,7 +131,7 @@ impl TandemApp {
             self.open_brand(path);
             return;
         }
-        if extension(path) == "csv" {
+        if SPREADSHEETS.contains(&extension(path).as_str()) {
             self.open_spreadsheet(path);
             return;
         }
@@ -304,7 +305,7 @@ impl TandemApp {
                 palette::open(&mut self.editor, &path);
             } else if extension == brand_file::EXTENSION {
                 self.open_brand(&path);
-            } else if extension == "csv" {
+            } else if SPREADSHEETS.contains(&extension.as_str()) {
                 self.open_spreadsheet(&path);
             } else if io::EXTENSIONS.contains(&extension.as_str()) || layered {
                 self.request_leave(ctx, Leaving::OpenPath(path));
@@ -374,7 +375,11 @@ pub(super) fn placeable_hovering(ctx: &egui::Context) -> bool {
 /// designs.
 fn opening_order(paths: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let goes_into = |p: &PathBuf| {
-        palette::is_palette(p) || [brand_file::EXTENSION, "csv"].contains(&extension(p).as_str())
+        let extension = extension(p);
+        let extension = extension.as_str();
+        palette::is_palette(p)
+            || extension == brand_file::EXTENSION
+            || SPREADSHEETS.contains(&extension)
     };
     let (mut with, rest): (Vec<_>, Vec<_>) = paths.into_iter().partition(goes_into);
     let (others, mut designs): (Vec<_>, Vec<_>) = rest.into_iter().partition(|p| can_import(p));
@@ -392,13 +397,14 @@ mod tests {
         let (one_by_one, others) = opening_order(paths(&[
             "prices.csv",
             "feed.kinwell",
+            "more.XLSX",
             "art.svg",
             "old.tandem",
             "photo.png",
         ]));
         assert_eq!(
             one_by_one,
-            paths(&["feed.kinwell", "old.tandem", "prices.csv"])
+            paths(&["feed.kinwell", "old.tandem", "prices.csv", "more.XLSX"])
         );
         assert_eq!(others, paths(&["art.svg", "photo.png"]));
     }
