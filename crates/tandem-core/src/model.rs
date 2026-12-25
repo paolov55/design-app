@@ -874,6 +874,19 @@ impl Document {
                 layer.placements.insert(new, p);
             }
         }
+        // Charts and tables have the same room in the copy.
+        for group in &mut self.groups {
+            if let Some(table) = &mut group.table
+                && let Some(&room) = table.boxes.get(&id)
+            {
+                table.boxes.insert(new, room);
+            }
+            if let Some(chart) = &mut group.chart
+                && let Some(&room) = chart.boxes.get(&id)
+            {
+                chart.boxes.insert(new, room);
+            }
+        }
         self.copy_guides(id, new);
         Some(new)
     }
