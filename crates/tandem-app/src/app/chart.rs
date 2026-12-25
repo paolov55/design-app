@@ -112,6 +112,8 @@ impl TandemApp {
         if !self.chart.open {
             return;
         }
+        // In the list of numbers Enter starts a new line.
+        let enter = super::default_button::entered(ctx, "chart") && !ctx.text_edit_focused();
         let form = &mut self.chart;
         let mut add = false;
         let mut close = false;
@@ -150,7 +152,7 @@ impl TandemApp {
                     Some(_) => "Update",
                     None => "Add chart",
                 };
-                add = ui.button(label).clicked();
+                add = ui.button(label).clicked() || enter;
                 close = ui.button("Cancel").clicked();
             });
         });

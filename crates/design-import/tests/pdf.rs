@@ -196,3 +196,46 @@ fn a_soft_mask_that_cannot_be_drawn_is_reported() {
     assert!(doc.layers.iter().all(|l| l.soft_mask.is_none()));
     assert!(doc.warnings.iter().any(|w| w.code == "pdf.soft-mask"));
 }
+
+/// A 100×100 square filled with a tiling pattern that draws `cell`, one cell
+/// being `step` across and down.
+fn patterned(cell: &str, step: u32) -> ImportedDocument {
+    let pattern = format!(
+        "<< /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 \
+         /BBox [0 0 {step} {step}] /XStep {step} /YStep {step} /Resources << >> \
+         /Length {} >>\nstream\n{cell}\nendstream",
+        cell.len() + 1
+    );
+    let content = "/Pattern cs /P scn 0 0 100 100 re f";
+    let resources = "/Pattern << /P 5 0 R >>";
+    import(&document(&[content], resources, "", &[&pattern]))
+}
+
+#[test]
+fn a_tiling_pattern_is_a_repeated_tile() {
+    let doc = patterned("1 0 0 rg 0 0 10 10 re f", 20);
+    assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+    let LayerKind::Shape(shape) = &doc.layers[0].kind else {
+        panic!("{:?}", doc.layers[0].kind)
+    };
+    let Some(Paint::Pattern {
+        layers,
+        width,
+        height,
+        ..
+    }) = &shape.fill
+    else {
+        panic!("{:?}", shape.fill)
+    };
+    assert_eq!((layers.len(), *width, *height), (1, 20.0, 20.0));
+}
+
+#[test]
+fn a_photo_painted_as_a_pattern_is_a_picture() {
+    let photo = "q 200 0 0 200 0 0 cm BI /W 1 /H 1 /CS /RGB /BPC 8 /F /AHx ID ff0000> EI Q";
+    let doc = patterned(photo, 200);
+    assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+    assert_eq!(doc.layers.len(), 1);
+    assert!(matches!(doc.layers[0].kind, LayerKind::Image(_)));
+    assert!(doc.layers[0].clip.is_some());
+}

@@ -536,21 +536,23 @@ fn preset_row(
         }
     });
     ui.horizontal(|ui| {
-        ui.add(
+        let field = ui.add(
             egui::TextEdit::singleline(&mut row.name)
+                .id(preset_name())
                 .hint_text("Name these settings")
                 .desired_width(220.0),
         );
+        let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let name = export_presets::clean(&row.name);
         let label = if presets.has(&name) {
             "Replace"
         } else {
             "Save"
         };
-        if ui
+        let pressed = ui
             .add_enabled(!name.is_empty(), egui::Button::new(label))
-            .clicked()
-        {
+            .clicked();
+        if pressed || (entered && !name.is_empty()) {
             presets.save(&name, o);
             row.picked = Some(name);
         }
@@ -558,6 +560,10 @@ fn preset_row(
     if let Some(problem) = &presets.problem {
         ui.label(RichText::new(problem).color(DANGER));
     }
+}
+
+fn preset_name() -> egui::Id {
+    egui::Id::unique("preset-name")
 }
 
 /// The options column.
@@ -1133,6 +1139,8 @@ impl TandemApp {
         }
         let chosen = &mut self.export_options;
         let presets = &mut self.export_presets;
+        let naming = ctx.memory(|m| m.has_focus(preset_name()));
+        let enter = super::default_button::entered(ctx, "export") && !naming;
         let modal = egui::Modal::new(egui::Id::unique("export")).show(ctx, |ui| {
             ui.label(RichText::new("Export").font(theme::semibold(14.0)));
             match &window.stage {
@@ -1241,7 +1249,7 @@ impl TandemApp {
                         )
                         .fill(theme::SHARED)
                         .min_size(vec2(140.0, 28.0));
-                        start = ui.add_enabled(count > 0, button).clicked();
+                        start = ui.add_enabled(count > 0, button).clicked() || (enter && count > 0);
                         close = ui.button("Cancel").clicked();
                     });
                 }
@@ -1286,7 +1294,7 @@ impl TandemApp {
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        close = ui.button("Done").clicked();
+                        close = ui.button("Done").clicked() || enter;
                         if let Ok(finished) = finished {
                             if ui.button("Show folder").clicked() {
                                 show_folder(&finished.folder);

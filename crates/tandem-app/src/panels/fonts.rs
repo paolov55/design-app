@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 
-use eframe::egui::{self, Color32, Rect, TextureHandle, TextureOptions, pos2, vec2};
+use eframe::egui::{
+    self, Color32, Key, Modifiers, Rect, TextureHandle, TextureOptions, pos2, vec2,
+};
 use tandem_core::{Props, TextEngine};
 
 use crate::theme;
@@ -14,6 +16,10 @@ const SAMPLE: &str = "AaBbÇã";
 pub(crate) struct Fonts {
     filter: String,
     samples: HashMap<String, Option<TextureHandle>>,
+    /// Which of the matching fonts Enter picks.
+    at: usize,
+    /// The search field has yet to take the keyboard.
+    focus: bool,
 }
 
 impl Fonts {
@@ -30,12 +36,28 @@ impl Fonts {
         let combo = egui::ComboBox::from_id_salt(salt)
             .selected_text(current)
             .width(width)
-            .height(360.0)
+            .height(400.0)
             .truncate()
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show_ui(ui, |ui| {
                 ui.set_min_width(280.0);
-                ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Search fonts"));
+                let opened = !super::was_shown(ui.ctx(), ui.scope_id());
+                // Before the field, which would move its caret with these.
+                let (down, up, enter) = ui.input_mut(|i| {
+                    let mut pressed = |k| i.consume_key(Modifiers::NONE, k);
+                    (
+                        pressed(Key::ArrowDown),
+                        pressed(Key::ArrowUp),
+                        pressed(Key::Enter),
+                    )
+                });
+                let field =
+                    ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Search fonts"));
+                self.focus |= opened;
+                if self.focus && !ui.is_sizing_pass() {
+                    field.request_focus();
+                    self.focus = false;
+                }
                 let wanted = self.filter.to_lowercase();
                 let matches: Vec<String> = text
                     .families()
@@ -43,19 +65,36 @@ impl Fonts {
                     .filter(|f| f.to_lowercase().contains(&wanted))
                     .cloned()
                     .collect();
-                for family in matches {
-                    let row = ui.add_sized(
-                        vec2(ui.available_width(), 24.0),
-                        egui::Button::selectable(family == current, "").truncate(),
-                    );
-                    if ui.is_rect_visible(row.rect) {
-                        self.paint_row(ui, row.rect, &family, text);
-                    }
-                    if row.clicked() {
-                        picked = Some(family);
-                        ui.close();
-                    }
+                if field.changed() {
+                    self.at = 0;
+                } else if opened {
+                    self.at = matches.iter().position(|f| f == current).unwrap_or(0);
                 }
+                self.at = step(self.at, matches.len(), down, up);
+                let moved = down || up || field.changed() || opened;
+                // The list scrolls on its own, so the field stays in sight.
+                egui::ScrollArea::vertical()
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        for (at, family) in matches.into_iter().enumerate() {
+                            let marked = at == self.at;
+                            let row = ui.add_sized(
+                                vec2(ui.available_width(), 24.0),
+                                egui::Button::selectable(marked || family == current, "")
+                                    .truncate(),
+                            );
+                            if marked && moved {
+                                row.scroll_to_me(None);
+                            }
+                            if ui.is_rect_visible(row.rect) {
+                                self.paint_row(ui, row.rect, &family, text);
+                            }
+                            if row.clicked() || (marked && enter) {
+                                picked = Some(family);
+                                ui.close();
+                            }
+                        }
+                    });
             });
         (combo.response, picked)
     }
@@ -90,6 +129,13 @@ impl Fonts {
     }
 }
 
+/// The row the arrows move to, which stops at either end.
+fn step(at: usize, rows: usize, down: bool, up: bool) -> usize {
+    let at = at + usize::from(down);
+    at.saturating_sub(usize::from(up))
+        .min(rows.saturating_sub(1))
+}
+
 /// `SAMPLE` set in `family` at `size` pixels, or nothing if it draws nothing.
 fn sample(text: &mut TextEngine, family: &str, size: f32) -> Option<egui::ColorImage> {
     let props = Props {
@@ -122,6 +168,15 @@ fn sample(text: &mut TextEngine, family: &str, size: f32) -> Option<egui::ColorI
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arrows_stop_at_the_ends_of_the_list() {
+        assert_eq!(step(0, 3, false, true), 0);
+        assert_eq!(step(0, 3, true, false), 1);
+        assert_eq!(step(2, 3, true, false), 2);
+        // Nothing matches the search.
+        assert_eq!(step(0, 0, true, false), 0);
+    }
 
     #[test]
     fn each_bundled_font_has_its_own_sample() {

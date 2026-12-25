@@ -16,6 +16,7 @@ use crate::{sample, theme};
 mod actions;
 mod brand_file;
 mod chart;
+mod default_button;
 mod dialogs;
 mod distort;
 mod export_again;

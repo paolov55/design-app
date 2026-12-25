@@ -828,3 +828,23 @@ fn the_sharp_subject_is_told_from_a_soft_backdrop() {
     let none = MaskSpec::new(MaskShape::Subject).render(&flat, 1.0);
     assert_eq!(none.get(50, 50), 0);
 }
+
+#[test]
+fn a_moved_selection_keeps_its_shape_somewhere_else() {
+    let picture = Image::new(100, 100);
+    let square = MaskShape::Rect {
+        rect: Rect::new(10.0, 10.0, 20.0, 20.0),
+    };
+    let moved = MaskSpec::new(square).moved(30.0, 0.0).moved(0.0, 40.0);
+    // Two moves are kept as one.
+    assert!(matches!(
+        &moved.parts[0].shape,
+        MaskShape::Moved { mask, x, y }
+            if (*x, *y) == (30.0, 40.0) && matches!(mask.parts[0].shape, MaskShape::Rect { .. })
+    ));
+    let mask = moved.render(&picture, 1.0);
+    assert_eq!((mask.get(50, 60), mask.get(20, 20)), (255, 0));
+    // A preview at half size moves half as far.
+    let small = moved.render(&Image::new(50, 50), 0.5);
+    assert_eq!((small.get(25, 30), small.get(10, 10)), (255, 0));
+}
