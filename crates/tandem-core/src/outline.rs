@@ -3,6 +3,7 @@
 //! any other property.
 
 use serde::{Deserialize, Serialize};
+use tandem_i18n::{tr, trf};
 use vector_tools::boolean::{self, BooleanOp};
 use vector_tools::edit::{AnchorRef, join, round_corners};
 pub use vector_tools::effects::Warp;
@@ -195,7 +196,7 @@ impl PathOp {
         if ok {
             Ok(())
         } else {
-            Err("Those values are out of range.".into())
+            Err(tr("Those values are out of range.").into())
         }
     }
 
@@ -383,17 +384,17 @@ impl Document {
         op: &PathOp,
     ) -> Result<LayerId, String> {
         op.check()?;
-        let layer = self.layer(id).ok_or("The layer disappeared")?;
+        let layer = self.layer(id).ok_or(tr("The layer disappeared"))?;
         if layer.locked {
-            return Err(format!("{} is locked.", layer.name));
+            return Err(trf!("{name} is locked.", name = layer.name));
         }
         if matches!(layer.kind, LayerKind::Text | LayerKind::Image) {
-            return Err("This works on shapes and paths.".into());
+            return Err(tr("This works on shapes and paths.").into());
         }
         let looks = layer.props(format);
         let outlining = *op == PathOp::OutlineStroke;
         if outlining && (looks.stroke_width <= 0.0 || looks.stroke[3] == 0) {
-            return Err("There is no line to outline.".into());
+            return Err(tr("There is no line to outline.").into());
         }
 
         // Work out every format before changing anything.
@@ -408,11 +409,11 @@ impl Document {
             };
             let shape = op
                 .run(&path, &layer.props(f), p.scale)
-                .map_err(|e| format!("That did not work on this shape: {e}"))?;
+                .map_err(|e| trf!("That did not work on this shape: {error}", error = e))?;
             results.push((f, split(&shape)));
         }
         if results.iter().all(|r| r.1.is_none()) {
-            return Err("Nothing would be left of the shape.".into());
+            return Err(tr("Nothing would be left of the shape.").into());
         }
 
         let new_layer = match *op {
@@ -427,7 +428,7 @@ impl Document {
                     PathOp::OutlineStroke => " line",
                     _ => " offset",
                 };
-                let index = self.layer_index(id).ok_or("The layer disappeared")?;
+                let index = self.layer_index(id).ok_or(tr("The layer disappeared"))?;
                 let name = format!("{}{name}", self.layers[index].name);
                 self.copy_layer(id, name, index + usize::from(above), format, scope)?
             }
@@ -444,7 +445,7 @@ impl Document {
                 Value::Line(LineStyle::default()),
             ];
             if scope == Scope::All {
-                let layer = self.layer_mut(target).ok_or("The layer disappeared")?;
+                let layer = self.layer_mut(target).ok_or(tr("The layer disappeared"))?;
                 for p in layer.placements.values_mut() {
                     let colour = p.overrides.stroke;
                     for prop in [Prop::Fill, Prop::FillStyle, Prop::StrokeWidth, Prop::Line] {
@@ -487,19 +488,19 @@ impl Document {
             .filter(|id| ids.contains(id) && *id != shape)
             .collect();
         if sources.is_empty() {
-            return Err("Select what to fit, and a shape above it.".into());
+            return Err(tr("Select what to fit, and a shape above it.").into());
         }
         for &id in sources.iter().chain([&shape]) {
-            let layer = self.layer(id).ok_or("The layer disappeared")?;
+            let layer = self.layer(id).ok_or(tr("The layer disappeared"))?;
             if layer.locked {
-                return Err(format!("{} is locked.", layer.name));
+                return Err(trf!("{name} is locked.", name = layer.name));
             }
             if matches!(layer.kind, LayerKind::Image | LayerKind::Adjustment) {
-                return Err("Only shapes, paths and texts can be fitted.".into());
+                return Err(tr("Only shapes, paths and texts can be fitted.").into());
             }
         }
         if self.layer(shape).is_some_and(|l| l.kind == LayerKind::Text) {
-            return Err("The top object must be a shape or path.".into());
+            return Err(tr("The top object must be a shape or path.").into());
         }
 
         // Everything is made on a copy, so that a failure changes nothing.
@@ -552,7 +553,7 @@ impl Document {
             }
         }
         if results.iter().flatten().all(|r| r.1.is_none()) {
-            return Err("That shape has no room to fit into.".into());
+            return Err(tr("That shape has no room to fit into.").into());
         }
         for (&id, results) in sources.iter().zip(results) {
             // The turn is now part of the outline.
@@ -583,7 +584,7 @@ impl Document {
         format: FormatId,
         scope: Scope,
     ) -> Result<LayerId, String> {
-        let mut layer = self.layer(id).ok_or("The layer disappeared")?.clone();
+        let mut layer = self.layer(id).ok_or(tr("The layer disappeared"))?.clone();
         layer.id = self.take_id();
         layer.name = name;
         if scope == Scope::Format {
@@ -608,7 +609,7 @@ impl Document {
         scope: Scope,
         results: Shaped,
     ) -> Result<(), String> {
-        let layer = self.layer_mut(id).ok_or("The layer disappeared")?;
+        let layer = self.layer_mut(id).ok_or(tr("The layer disappeared"))?;
         let home = layer.home;
         if scope == Scope::All {
             let shared = results
@@ -662,15 +663,15 @@ impl Document {
             .map(|l| l.id)
             .collect();
         if inputs.len() < 2 {
-            return Err("Select two or more shapes to combine.".into());
+            return Err(tr("Select two or more shapes to combine.").into());
         }
         for id in &inputs {
-            let layer = self.layer(*id).ok_or("The layer disappeared")?;
+            let layer = self.layer(*id).ok_or(tr("The layer disappeared"))?;
             if layer.locked {
-                return Err(format!("{} is locked.", layer.name));
+                return Err(trf!("{name} is locked.", name = layer.name));
             }
             if matches!(layer.kind, LayerKind::Text | LayerKind::Image) {
-                return Err("Only shapes and paths can be combined.".into());
+                return Err(tr("Only shapes and paths can be combined.").into());
             }
         }
         let keep = match op {
@@ -700,7 +701,7 @@ impl Document {
                 BooleanOp::Intersect => boolean::intersect(&paths),
                 BooleanOp::Exclude => boolean::exclude(&paths),
             }
-            .map_err(|e| format!("Those shapes could not be combined: {e}"))?;
+            .map_err(|e| trf!("Those shapes could not be combined: {error}", error = e))?;
             let custom = inputs.iter().any(|id| {
                 self.layer(*id)
                     .and_then(|l| l.placements.get(&format))
@@ -723,16 +724,16 @@ impl Document {
         inputs: &[LayerId],
         results: Vec<Combined>,
     ) -> Result<LayerId, String> {
-        let home = self.layer(keep).ok_or("The layer disappeared")?.home;
+        let home = self.layer(keep).ok_or(tr("The layer disappeared"))?.home;
         let shared = results
             .iter()
             .find(|r| r.format == home && r.shape.is_some())
             .or_else(|| results.iter().find(|r| r.shape.is_some()))
             .and_then(|r| r.shape.as_ref())
             .map(|(unit, _)| unit.clone())
-            .ok_or("Those shapes leave nothing behind.")?;
+            .ok_or(tr("Those shapes leave nothing behind."))?;
 
-        let layer = self.layer_mut(keep).ok_or("The layer disappeared")?;
+        let layer = self.layer_mut(keep).ok_or(tr("The layer disappeared"))?;
         layer.kind = LayerKind::Path;
         layer.shared.outline = Some(shared.clone());
         layer.shared.corner_radius = 0.0;
@@ -772,15 +773,15 @@ impl Document {
             .map(|l| l.id)
             .collect();
         if inputs.len() < 2 {
-            return Err("Select two or more shapes to make one path of.".into());
+            return Err(tr("Select two or more shapes to make one path of.").into());
         }
         for id in &inputs {
-            let layer = self.layer(*id).ok_or("The layer disappeared")?;
+            let layer = self.layer(*id).ok_or(tr("The layer disappeared"))?;
             if layer.locked {
-                return Err(format!("{} is locked.", layer.name));
+                return Err(trf!("{name} is locked.", name = layer.name));
             }
             if matches!(layer.kind, LayerKind::Text | LayerKind::Image) {
-                return Err("Only shapes and paths can make a compound path.".into());
+                return Err(tr("Only shapes and paths can make a compound path.").into());
             }
         }
         let keep = inputs[0];
@@ -816,12 +817,12 @@ impl Document {
     /// of its own, with the path's style. Works in every format. Returns the
     /// pieces, bottom to top.
     pub fn release_compound(&mut self, id: LayerId) -> Result<Vec<LayerId>, String> {
-        let layer = self.layer(id).ok_or("The layer disappeared")?;
+        let layer = self.layer(id).ok_or(tr("The layer disappeared"))?;
         if layer.locked {
-            return Err(format!("{} is locked.", layer.name));
+            return Err(trf!("{name} is locked.", name = layer.name));
         }
         if layer.kind != LayerKind::Path {
-            return Err("Only a path can be released into pieces.".into());
+            return Err(tr("Only a path can be released into pieces.").into());
         }
         let original = layer.clone();
         let formats: Vec<FormatId> = self.formats.iter().map(|f| f.id).collect();
@@ -831,9 +832,9 @@ impl Document {
             .collect();
         let count = outlines.iter().map(|o| o.1.len()).max().unwrap_or(0);
         if count < 2 {
-            return Err("This path is all one piece.".into());
+            return Err(tr("This path is all one piece.").into());
         }
-        let index = self.layer_index(id).ok_or("The layer disappeared")?;
+        let index = self.layer_index(id).ok_or(tr("The layer disappeared"))?;
         let mut made = vec![id];
         for i in 1..count {
             let mut piece = original.clone();
@@ -874,18 +875,18 @@ impl Document {
             .map(|l| l.id)
             .collect();
         let Some(&keep) = inputs.last() else {
-            return Err("Select a path to join.".into());
+            return Err(tr("Select a path to join.").into());
         };
         for id in &inputs {
-            let layer = self.layer(*id).ok_or("The layer disappeared")?;
+            let layer = self.layer(*id).ok_or(tr("The layer disappeared"))?;
             if layer.locked {
-                return Err(format!("{} is locked.", layer.name));
+                return Err(trf!("{name} is locked.", name = layer.name));
             }
             if layer.kind != LayerKind::Path {
-                return Err("Only paths can be joined.".into());
+                return Err(tr("Only paths can be joined.").into());
             }
         }
-        let home = self.layer(keep).ok_or("The layer disappeared")?.home;
+        let home = self.layer(keep).ok_or(tr("The layer disappeared"))?.home;
         let open = |path: &Path| path.subpaths.iter().filter(|s| !s.closed).count();
         let total: usize = inputs
             .iter()
@@ -893,7 +894,7 @@ impl Document {
             .map(|p| open(&p))
             .sum();
         if total == 0 {
-            return Err("Only open paths can be joined.".into());
+            return Err(tr("Only open paths can be joined.").into());
         }
 
         let mut results = Vec::new();
@@ -914,7 +915,7 @@ impl Document {
             let mut joined = Path::new(all);
             // One piece is only closed when it was all there was to join.
             join_ends(&mut joined, total == 1)
-                .map_err(|e| format!("Those paths could not be joined: {e}"))?;
+                .map_err(|e| trf!("Those paths could not be joined: {error}", error = e))?;
             let custom = inputs.iter().any(|id| {
                 self.layer(*id)
                     .and_then(|l| l.placements.get(&format))
@@ -935,16 +936,16 @@ impl Document {
     pub fn convert_to_path(&mut self, id: LayerId) -> Result<(), String> {
         let home = {
             let Some(layer) = self.layer(id) else {
-                return Err(format!("There is no layer {id}."));
+                return Err(trf!("There is no layer {id}.", id));
             };
             match layer.kind {
                 LayerKind::Rect | LayerKind::Ellipse => {}
                 LayerKind::Path => return Ok(()),
-                _ => return Err("Only rectangles and ellipses can become paths.".into()),
+                _ => return Err(tr("Only rectangles and ellipses can become paths.").into()),
             }
             layer.home
         };
-        let layer = self.layer(id).ok_or("The layer disappeared")?;
+        let layer = self.layer(id).ok_or(tr("The layer disappeared"))?;
         let kind = layer.kind;
         let outlines: Vec<_> = layer
             .placements
@@ -960,8 +961,8 @@ impl Document {
             .find(|(f, _)| *f == home)
             .or_else(|| outlines.first())
             .map(|(_, p)| p.clone())
-            .ok_or("The layer is not in any format")?;
-        let layer = self.layer_mut(id).ok_or("The layer disappeared")?;
+            .ok_or(tr("The layer is not in any format"))?;
+        let layer = self.layer_mut(id).ok_or(tr("The layer disappeared"))?;
         layer.kind = LayerKind::Path;
         layer.shared.outline = Some(shared.clone());
         layer.shared.corner_radius = 0.0;

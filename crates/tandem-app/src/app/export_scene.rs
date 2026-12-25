@@ -106,6 +106,13 @@ fn pattern_needs_picture(kind: LayerKind, props: &Props, rect: Rect) -> bool {
     }
 }
 
+/// Whether letters are drawn otherwise than the files would set them as text:
+/// stretched, or a variable font away from the weight it comes in.
+pub(super) fn reshaped(props: &Props, text: &mut TextEngine) -> bool {
+    props.stretch != 1.0
+        || (props.bold || props.weight != 0) && text.weight_axis(&props.font_family).is_some()
+}
+
 /// The shape and strength of the mask `layer` makes for those clipped to it.
 fn mask_of(doc: &Document, format: &Format, layer: &Layer, text: &mut TextEngine) -> Mask {
     let Some(placement) = layer.placements.get(&format.id) else {
@@ -652,6 +659,7 @@ impl SceneBuilder {
         let filled_by_picture = pattern_of(doc, &props).is_some() || freeform_of(&props).is_some();
         if tandem_core::threed::shows(props.three_d, kind)
             || filled_by_picture && pattern_needs_picture(kind, &props, placement.rect)
+            || kind == LayerKind::Text && reshaped(&props, text)
         {
             return self.pattern_picture(doc, format, layer, &props, text);
         }
@@ -728,7 +736,9 @@ impl SceneBuilder {
             view,
         );
         let mut node = picture_node(&layer.name, &pixels);
-        let why = if tandem_core::threed::shows(props.three_d, layer.kind) {
+        let why = if layer.kind == LayerKind::Text && reshaped(props, text) {
+            tr("its letter width or weight made it a picture in PDF and SVG")
+        } else if tandem_core::threed::shows(props.three_d, layer.kind) {
             tr("its 3D made it a picture in PDF and SVG")
         } else if freeform_of(props).is_some() {
             tr("its freeform gradient made it a picture in PDF and SVG")

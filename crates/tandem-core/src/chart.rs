@@ -7,6 +7,7 @@
 //! or nudged.
 
 use std::collections::BTreeMap;
+use tandem_i18n::{tr, trf};
 
 use serde::{Deserialize, Serialize};
 use vector_tools::Shape;
@@ -91,7 +92,7 @@ pub fn parse(input: &str) -> Result<Vec<Datum>, String> {
     let mut data = Vec::new();
     for line in input.lines().map(str::trim).filter(|l| !l.is_empty()) {
         let (label, shown) = divide(line);
-        let value = number(shown).ok_or_else(|| format!("There is no number in \"{line}\"."))?;
+        let value = number(shown).ok_or_else(|| trf!("There is no number in \"{line}\".", line))?;
         let label = label
             .trim_end_matches([' ', '\t', ',', ';', ':', '='])
             .to_string();
@@ -203,19 +204,22 @@ impl Chart {
 
     fn check(&self) -> Result<(), String> {
         if self.data.is_empty() {
-            return Err("Type at least one number.".into());
+            return Err(tr("Type at least one number.").into());
         }
         if self.data.len() > MAX_ITEMS {
-            return Err(format!("A chart shows at most {MAX_ITEMS} numbers."));
+            return Err(trf!(
+                "A chart shows at most {max} numbers.",
+                max = MAX_ITEMS
+            ));
         }
         if self.data.iter().any(|d| !(0.0..=1e15).contains(&d.value)) {
-            return Err("Chart numbers cannot be negative.".into());
+            return Err(tr("Chart numbers cannot be negative.").into());
         }
         if self.data.iter().all(|d| d.value == 0.0) {
-            return Err("At least one number must be above zero.".into());
+            return Err(tr("At least one number must be above zero.").into());
         }
         if self.kind == ChartKind::Line && self.data.len() < 2 {
-            return Err("A line needs at least two numbers.".into());
+            return Err(tr("A line needs at least two numbers.").into());
         }
         Ok(())
     }
@@ -947,9 +951,12 @@ impl Document {
             .iter()
             .all(|v| v.is_finite());
         if !finite || rect.w < 20.0 || rect.h < 20.0 {
-            return Err("The chart needs a box of at least 20 by 20.".into());
+            return Err(tr("The chart needs a box of at least 20 by 20.").into());
         }
-        let home_size = self.format(format).ok_or("The format disappeared")?.size();
+        let home_size = self
+            .format(format)
+            .ok_or(tr("The format disappeared"))?
+            .size();
         let boxes = self
             .formats
             .iter()
@@ -1058,7 +1065,7 @@ impl Document {
         let data = self
             .group(group)
             .and_then(|g| g.chart.clone())
-            .ok_or("That is not a chart.")?;
+            .ok_or(tr("That is not a chart."))?;
         let members = self.group_members(group);
         let mut parts: Vec<(LayerId, Key)> = Vec::new();
         for &id in &members {
@@ -1069,10 +1076,10 @@ impl Document {
                 continue;
             };
             if layer.locked {
-                return Err(format!("{} is locked.", layer.name));
+                return Err(trf!("{name} is locked.", name = layer.name));
             }
             if layer.link.is_some() {
-                return Err("Detach the chart from its symbol first.".into());
+                return Err(tr("Detach the chart from its symbol first.").into());
             }
             parts.push((id, key));
         }
@@ -1082,9 +1089,9 @@ impl Document {
             .map(|l| l.home)
             .filter(|&f| self.format(f).is_some())
             .or_else(|| self.formats.first().map(|f| f.id))
-            .ok_or("There is no format to draw in.")?;
+            .ok_or(tr("There is no format to draw in."))?;
         if parts.is_empty() {
-            return Err("The chart has lost its parts.".into());
+            return Err(tr("The chart has lost its parts.").into());
         }
 
         // Where the chart is now in each format.
@@ -1182,7 +1189,7 @@ impl Document {
             .layers
             .iter()
             .rposition(|l| members.contains(&l.id))
-            .ok_or("The chart has lost its parts.")?;
+            .ok_or(tr("The chart has lost its parts."))?;
         self.layers.splice(
             top + 1..top + 1,
             new_layers.into_iter().map(|mut l| {

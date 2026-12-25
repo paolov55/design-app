@@ -7,6 +7,7 @@
 //! large it is in every format, its turn and its opacity.
 
 use serde::{Deserialize, Serialize};
+use tandem_i18n::{tr, trf};
 
 use crate::geom::Rect;
 use crate::groups::Group;
@@ -56,7 +57,7 @@ fn carried(rect: Rect, from: Rect, to: Rect, k: f32) -> Rect {
 }
 
 fn missing(id: u64) -> String {
-    format!("There is no symbol {id}.")
+    trf!("There is no symbol {id}.", id)
 }
 
 impl Document {
@@ -105,10 +106,10 @@ impl Document {
             .map(|l| l.id)
             .collect();
         if ids.is_empty() {
-            return Err("Select the layers to make a symbol of.".into());
+            return Err(tr("Select the layers to make a symbol of.").into());
         }
         if ids.iter().any(|&id| !self.instance_of(id).is_empty()) {
-            return Err("Break the link of a symbol before making another of it.".into());
+            return Err(tr("Break the link of a symbol before making another of it.").into());
         }
         if ids.len() > 1 {
             let whole = self.whole_groups(&ids);
@@ -166,7 +167,7 @@ impl Document {
     /// `layer` shows.
     pub fn update_symbol(&mut self, layer: LayerId) -> Result<(), String> {
         let link = (self.layer(layer).and_then(|l| l.link))
-            .ok_or("That layer is not part of a symbol.")?;
+            .ok_or(tr("That layer is not part of a symbol."))?;
         let source_ids = self.instance_of(layer);
         let source = self.parts(&source_ids);
         let mut others: Vec<u64> = (self.layers.iter())
@@ -254,7 +255,7 @@ impl Document {
     pub fn swap_symbol(&mut self, layer: LayerId, id: u64) -> Result<Vec<LayerId>, String> {
         let old = self.instance_of(layer);
         let Some(&lowest) = old.first() else {
-            return Err("That layer is not part of a symbol.".into());
+            return Err(tr("That layer is not part of a symbol.").into());
         };
         if self.symbol(id).is_none() {
             return Err(missing(id));

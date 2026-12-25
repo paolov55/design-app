@@ -249,10 +249,7 @@ impl TandemApp {
 
 /// Missing fonts get a dialog of their own, where they can be replaced.
 fn without_font_notes(mut notes: Vec<Note>) -> Vec<Note> {
-    notes.retain(|n| {
-        !n.message
-            .contains("is not installed, so another one is used")
-    });
+    notes.retain(|n| !n.missing_font);
     notes
 }
 

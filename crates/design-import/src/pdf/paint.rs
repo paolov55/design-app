@@ -5,6 +5,7 @@ use hayro_interpret::kurbo::{Affine, BezPath, PathEl, Point as KPoint};
 use hayro_interpret::pattern::Pattern;
 use hayro_interpret::shading::ShadingType;
 use hayro_interpret::{BlendMode as PdfBlend, Paint as PdfPaint};
+use tandem_i18n::tr;
 
 use crate::types::{
     BlendMode, Color, Geometry, GradientStop, Paint, PathSegment, Point, Rect, Spread, Transform,
@@ -106,7 +107,7 @@ pub(super) fn convert(paint: &PdfPaint<'_>, to_local: Affine) -> Converted {
                     b: 128,
                     a: 255,
                 }),
-                lost: Some("A repeating pattern fill was replaced with grey."),
+                lost: Some(tr("A repeating pattern fill was replaced with grey.")),
             },
         },
     }
@@ -154,7 +155,7 @@ fn flat(space: &ColorSpace, opacity: f32) -> Converted {
     let middle = vec![0.5; usize::from(space.num_components())];
     Converted {
         paint: Paint::Solid(solid(space.to_rgba(&middle, opacity).to_rgba8())),
-        lost: Some("A gradient mesh was replaced with a flat color."),
+        lost: Some(tr("A gradient mesh was replaced with a flat color.")),
     }
 }
 

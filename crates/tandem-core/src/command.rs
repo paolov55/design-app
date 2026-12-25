@@ -4,6 +4,7 @@
 //! (all formats, or only that one). Batches are atomic.
 
 use std::sync::Arc;
+use tandem_i18n::{tr, trf};
 
 use raster_tools::{Op, Step};
 use serde::{Deserialize, Serialize};
@@ -613,23 +614,23 @@ impl Command {
     pub fn apply(&self, doc: &mut Document, target: Target) -> Result<Vec<u64>, String> {
         let Target { format, scope } = target;
         if doc.format(format).is_none() {
-            return Err(format!("There is no format {format}."));
+            return Err(trf!("There is no format {format}.", format));
         }
         let need = |doc: &Document, id: LayerId| {
             doc.layer(id)
                 .map(|_| ())
-                .ok_or(format!("There is no layer {id}."))
+                .ok_or(trf!("There is no layer {id}.", id))
         };
         let image = |doc: &Document, id: LayerId| match doc.layer(id) {
             Some(l) if l.kind == LayerKind::Image => Ok(()),
-            Some(_) => Err("Only images can be edited this way.".to_string()),
-            None => Err(format!("There is no layer {id}.")),
+            Some(_) => Err(tr("Only images can be edited this way.").to_string()),
+            None => Err(trf!("There is no layer {id}.", id)),
         };
         // Adjustment layers take edits too, but only colour adjustments.
         let editable = |doc: &Document, id: LayerId, step: Option<&Step>| match doc.layer(id) {
             Some(l) if l.kind == LayerKind::Adjustment => match step {
                 Some(s) if !matches!(s.op, Op::Adjust(_)) => {
-                    Err("Adjustment layers take colour adjustments only.".to_string())
+                    Err(tr("Adjustment layers take colour adjustments only.").to_string())
                 }
                 _ => Ok(()),
             },
@@ -638,13 +639,13 @@ impl Command {
         let need_format = |doc: &Document, id: FormatId| {
             doc.format(id)
                 .map(|_| ())
-                .ok_or(format!("There is no format {id}."))
+                .ok_or(trf!("There is no format {id}.", id))
         };
         let finite = |r: &Rect| {
             if [r.x, r.y, r.w, r.h].iter().all(|v| v.is_finite()) && r.w >= 0.0 && r.h >= 0.0 {
                 Ok(())
             } else {
-                Err("The size or position is not a valid number.".to_string())
+                Err(tr("The size or position is not a valid number.").to_string())
             }
         };
         let created = match self {
@@ -681,7 +682,7 @@ impl Command {
                     LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path
                 ) || shape.clipped
                 {
-                    return Err("Pictures can only be placed into shapes.".into());
+                    return Err(tr("Pictures can only be placed into shapes.").into());
                 }
                 let holds = doc
                     .layers
@@ -705,7 +706,7 @@ impl Command {
             Command::ReplaceImage { id, asset } => {
                 need(doc, *id)?;
                 if doc.layer(*id).is_some_and(|l| l.kind != LayerKind::Image) {
-                    return Err("Only image layers hold a picture.".into());
+                    return Err(tr("Only image layers hold a picture.").into());
                 }
                 let asset = doc.add_asset(Asset::clone(asset));
                 doc.reset_framing(*id, format, scope);
@@ -744,7 +745,7 @@ impl Command {
                     whole_words: *whole_words,
                 };
                 if find::replace(doc, search, replace, format, scope) == 0 {
-                    return Err(format!("\"{find}\" was not found"));
+                    return Err(trf!("\"{find}\" was not found", find));
                 }
                 Vec::new()
             }
@@ -801,10 +802,10 @@ impl Command {
             Command::SetOutline { id, path } => {
                 need(doc, *id)?;
                 if doc.layer(*id).is_some_and(|l| l.kind != LayerKind::Path) {
-                    return Err("Only paths have a shape to edit.".into());
+                    return Err(tr("Only paths have a shape to edit.").into());
                 }
                 if !path.is_finite() || path.bounds().is_none() {
-                    return Err("The path is empty or not a valid shape.".into());
+                    return Err(tr("The path is empty or not a valid shape.").into());
                 }
                 doc.set_outline(*id, format, scope, path);
                 Vec::new()
@@ -843,7 +844,7 @@ impl Command {
                     need(doc, *id)?;
                 }
                 if !point.0.is_finite() || !point.1.is_finite() {
-                    return Err("The point to paint at is not a number.".into());
+                    return Err(tr("The point to paint at is not a number.").into());
                 }
                 let made = doc.paint_region(ids, format, *point, *color)?;
                 made.into_iter().collect()
@@ -875,7 +876,7 @@ impl Command {
                     need(doc, *id)?;
                 }
                 if !blade.is_finite() || blade.bounds().is_none() {
-                    return Err("The cut is empty or not a valid line.".into());
+                    return Err(tr("The cut is empty or not a valid line.").into());
                 }
                 doc.knife(ids, blade, format, scope)?
             }
@@ -966,7 +967,7 @@ impl Command {
             Command::SetRotation { id, degrees } => {
                 need(doc, *id)?;
                 if !degrees.is_finite() {
-                    return Err("The angle is not a valid number.".into());
+                    return Err(tr("The angle is not a valid number.").into());
                 }
                 doc.set_rotation(*id, format, scope, *degrees);
                 Vec::new()
@@ -974,7 +975,7 @@ impl Command {
             Command::ScaleLengths { id, factor } => {
                 need(doc, *id)?;
                 if !factor.is_finite() || *factor <= 0.0 {
-                    return Err("The scale factor must be above zero.".into());
+                    return Err(tr("The scale factor must be above zero.").into());
                 }
                 doc.scale_lengths(*id, format, scope, *factor);
                 Vec::new()
@@ -988,7 +989,7 @@ impl Command {
             Command::UpdateEdit { id, step } => {
                 editable(doc, *id, Some(step))?;
                 if !doc.update_edit(*id, format, scope, (**step).clone()) {
-                    return Err(format!("There is no edit {}.", step.id));
+                    return Err(trf!("There is no edit {id}.", id = step.id));
                 }
                 Vec::new()
             }
@@ -1068,7 +1069,7 @@ impl Command {
             Command::RemoveFormat { id } => {
                 need_format(doc, *id)?;
                 if doc.formats.len() <= 1 {
-                    return Err("A document needs at least one format.".into());
+                    return Err(tr("A document needs at least one format.").into());
                 }
                 doc.remove_format(*id);
                 Vec::new()
@@ -1097,7 +1098,7 @@ impl Command {
             }
             Command::AddSwatch { name, color } => vec![doc.add_swatch(name, *color)],
             Command::SetSwatch { id, name, color } => {
-                let missing = || format!("There is no saved colour {id}.");
+                let missing = || trf!("There is no saved colour {id}.", id);
                 if doc.swatch(*id).is_none() {
                     return Err(missing());
                 }
@@ -1111,7 +1112,7 @@ impl Command {
             }
             Command::DeleteSwatch { id } => {
                 if !doc.delete_swatch(*id) {
-                    return Err(format!("There is no saved colour {id}."));
+                    return Err(trf!("There is no saved colour {id}.", id));
                 }
                 Vec::new()
             }
@@ -1161,7 +1162,7 @@ impl Command {
             }
             Command::ReplaceFont { from, to } => {
                 if to.trim().is_empty() {
-                    return Err("A font needs a name.".into());
+                    return Err(tr("A font needs a name.").into());
                 }
                 doc.replace_font(from, to);
                 Vec::new()
@@ -1188,7 +1189,7 @@ impl Command {
             }
             Command::AddGuide { vertical, at } => {
                 if !at.is_finite() {
-                    return Err("The position is not a valid number.".into());
+                    return Err(tr("The position is not a valid number.").into());
                 }
                 doc.add_guide(format, scope, *vertical, *at)
                     .into_iter()
@@ -1196,17 +1197,17 @@ impl Command {
             }
             Command::MoveGuide { id, at } => {
                 if !at.is_finite() {
-                    return Err("The position is not a valid number.".into());
+                    return Err(tr("The position is not a valid number.").into());
                 }
                 if !doc.guides_in(format).any(|g| g.id == *id) {
-                    return Err(format!("There is no guide {id} in this format."));
+                    return Err(trf!("There is no guide {id} in this format.", id));
                 }
                 doc.move_guide(*id, format, *at);
                 Vec::new()
             }
             Command::RemoveGuide { id } => {
                 if doc.guide(*id).is_none() {
-                    return Err(format!("There is no guide {id}."));
+                    return Err(trf!("There is no guide {id}.", id));
                 }
                 doc.remove_guide(*id);
                 Vec::new()
@@ -1219,7 +1220,7 @@ impl Command {
                 if let Some(g) = grid
                     && !(g.gutter.is_finite() && g.margin.is_finite())
                 {
-                    return Err("The grid has a value that is not a number.".into());
+                    return Err(tr("The grid has a value that is not a number.").into());
                 }
                 doc.grid = *grid;
                 Vec::new()
@@ -1239,7 +1240,7 @@ impl Command {
             }
             Command::RenameGroup { id, name } => {
                 let group = doc.groups.iter_mut().find(|g| g.id == *id);
-                group.ok_or(format!("There is no group {id}."))?.name = name.clone();
+                group.ok_or(trf!("There is no group {id}.", id))?.name = name.clone();
                 Vec::new()
             }
             Command::SetLayerGroup { id, group } => {
@@ -1247,7 +1248,7 @@ impl Command {
                 if let Some(group) = group
                     && doc.group(*group).is_none()
                 {
-                    return Err(format!("There is no group {group}."));
+                    return Err(trf!("There is no group {group}.", group));
                 }
                 if let Some(layer) = doc.layer_mut(*id) {
                     layer.group = *group;
@@ -1256,7 +1257,7 @@ impl Command {
             }
             Command::MoveGroup { id, to } => {
                 if doc.group(*id).is_none() {
-                    return Err(format!("There is no group {id}."));
+                    return Err(trf!("There is no group {id}.", id));
                 }
                 doc.move_group(*id, *to);
                 Vec::new()
@@ -1271,7 +1272,7 @@ impl Command {
                 }
                 let numbers = [anchor.0, anchor.1, factor.0, factor.1];
                 if numbers.iter().any(|v| !v.is_finite()) || factor.0 <= 0.0 || factor.1 <= 0.0 {
-                    return Err("The scale factors must be above zero.".into());
+                    return Err(tr("The scale factors must be above zero.").into());
                 }
                 doc.scale_layers(ids, format, scope, *anchor, *factor);
                 Vec::new()

@@ -5,10 +5,12 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use raster_tools::effects::GradientOverlay;
 use raster_tools::image::Image;
 use raster_tools::subject::subject;
+use raster_tools::suggest_focus;
 use raster_tools::{BlendMode, Effect};
 
 use crate::adapt::{LayoutOption, with_text};
@@ -184,7 +186,7 @@ impl Document {
         let Some(asset) = asset.and_then(|a| self.asset(a)) else {
             return;
         };
-        let (x, y) = subject_of(asset, focus).center();
+        let (x, y) = subject_of(asset, focus).head.center();
         if let Some(p) = self.layers[picture].placements.get_mut(&format) {
             p.styled.focus = Some([x, y]);
         }
@@ -208,7 +210,7 @@ impl Document {
             return false;
         };
         let subject = subject_of(asset, self.chosen_focus(picture, format));
-        // Where that part of the picture lands in the format.
+        // Where the parts of the picture land in the format.
         let shown = photo::shown(
             asset.width(),
             asset.height(),
@@ -218,28 +220,43 @@ impl Document {
         );
         let crop = shown.crop_or_full(asset.width(), asset.height());
         let (pw, ph) = (asset.width() as f32, asset.height() as f32);
-        let subject = Rect::new(
-            (subject.x * pw - crop.x) / crop.w * w,
-            (subject.y * ph - crop.y) / crop.h * h,
-            subject.w * pw / crop.w * w,
-            subject.h * ph / crop.h * h,
-        );
-        let hidden: f32 = self.layers[picture + 1..]
+        let across = |x: f32| (x * pw - crop.x) / crop.w * w;
+        let down = |y: f32| (y * ph - crop.y) / crop.h * h;
+        let over: Vec<Rect> = self.layers[picture + 1..]
             .iter()
             .filter(|l| l.props(format).visible)
             .filter_map(|l| {
                 let p = l.placements.get(&format)?;
-                let r = match l.kind {
-                    LayerKind::Text => inked(&l.props(format), p),
-                    LayerKind::Adjustment => return None,
-                    _ => p.rect,
-                };
-                let across = r.right().min(subject.right()) - r.x.max(subject.x);
-                let down = r.bottom().min(subject.bottom()) - r.y.max(subject.y);
-                Some(across.max(0.0) * down.max(0.0))
+                match l.kind {
+                    LayerKind::Text => Some(inked(&l.props(format), p)),
+                    LayerKind::Adjustment => None,
+                    _ => Some(p.rect),
+                }
+            })
+            .collect();
+
+        let head = Rect::new(
+            across(subject.head.x),
+            down(subject.head.y),
+            subject.head.w * pw / crop.w * w,
+            subject.head.h * ph / crop.h * h,
+        );
+        let hidden: f32 = over
+            .iter()
+            .map(|r| {
+                let wide = r.right().min(head.right()) - r.x.max(head.x);
+                let tall = r.bottom().min(head.bottom()) - r.y.max(head.y);
+                wide.max(0.0) * tall.max(0.0)
             })
             .sum();
-        hidden > 0.1 * subject.w * subject.h
+        // A head is not always at the top, so the rest of the subject counts
+        // as well.
+        let under = subject
+            .points
+            .iter()
+            .filter(|&&(x, y)| over.iter().any(|r| r.contains(across(x), down(y))))
+            .count();
+        hidden > 0.17 * head.w * head.h || under as f32 > 0.25 * subject.points.len() as f32
     }
 }
 
@@ -255,29 +272,43 @@ fn inked(props: &Props, p: &Placement) -> Rect {
     }
 }
 
-thread_local! {
-    /// Finding a subject takes a moment, so each picture is looked at once.
-    static SUBJECTS: RefCell<HashMap<(u64, usize), Rect>> = RefCell::default();
+/// What a photo is of, in fractions of it.
+#[derive(Clone)]
+pub(crate) struct Subject {
+    /// The part that must not be covered at all, such as a face.
+    pub(crate) head: Rect,
+    /// Points spread over the whole of it. Empty where it was not found.
+    points: Vec<(f32, f32)>,
 }
 
-/// The part of a picture that must stay in sight, as fractions of it. Where the
-/// person set a focus, the part around it. Otherwise the top of what stands out
-/// from a soft background, where a face would be, or the middle when nothing
-/// stands out clearly.
-pub(crate) fn subject_of(asset: &Asset, focus: [f32; 2]) -> Rect {
+thread_local! {
+    /// Finding a subject takes a moment, so each picture is looked at once.
+    static SUBJECTS: RefCell<HashMap<(u64, usize), Rc<Subject>>> = RefCell::default();
+}
+
+/// The part of a picture that must stay in sight. Where the person set a focus,
+/// the part around it. Otherwise what stands out in the picture and where its
+/// head would be, or the middle when nothing stands out clearly.
+pub(crate) fn subject_of(asset: &Asset, focus: [f32; 2]) -> Rc<Subject> {
     if focus != [0.5, 0.5] {
-        return Rect::new(focus[0] - 0.18, focus[1] - 0.18, 0.36, 0.36);
+        return Rc::new(Subject {
+            head: Rect::new(focus[0] - 0.18, focus[1] - 0.18, 0.36, 0.36),
+            points: Vec::new(),
+        });
     }
     let key = (asset.id, asset.data.len());
-    if let Some(found) = SUBJECTS.with(|s| s.borrow().get(&key).copied()) {
+    if let Some(found) = SUBJECTS.with(|s| s.borrow().get(&key).cloned()) {
         return found;
     }
-    let found = stands_out(asset).unwrap_or(Rect::new(0.32, 0.25, 0.36, 0.38));
-    SUBJECTS.with(|s| s.borrow_mut().insert(key, found));
+    let found = Rc::new(stands_out(asset).unwrap_or(Subject {
+        head: Rect::new(0.32, 0.25, 0.36, 0.38),
+        points: Vec::new(),
+    }));
+    SUBJECTS.with(|s| s.borrow_mut().insert(key, found.clone()));
     found
 }
 
-fn stands_out(asset: &Asset) -> Option<Rect> {
+fn stands_out(asset: &Asset) -> Option<Subject> {
     let small = asset
         .mips
         .iter()
@@ -290,29 +321,27 @@ fn stands_out(asset: &Asset) -> Option<Rect> {
         .flat_map(|y| (0..w).map(move |x| (x, y)))
         .filter(|&(x, y)| mask.get(x, y) > 127)
         .collect();
-    // A subject that is most of the picture tells nothing about where to look.
+    // A subject that is nearly all of the picture, or a speck, says little.
     let share = inside.len() as f32 / (w * h) as f32;
-    if !(0.03..=0.45).contains(&share) {
+    if !(0.01..=0.75).contains(&share) {
         return None;
     }
     let left = inside.iter().map(|p| p.0).min()?;
     let right = inside.iter().map(|p| p.0).max()?;
     let top = inside.first()?.1;
     let bottom = inside.last()?.1;
-    let height = 0.4 * (bottom - top) as f32;
-    let head: Vec<u32> = inside
-        .iter()
-        .filter(|p| (p.1 - top) as f32 <= height)
-        .map(|p| p.0)
-        .collect();
-    let middle = head.iter().map(|&x| x as f32).sum::<f32>() / head.len() as f32;
-    let width = 0.7 * (right - left) as f32;
-    Some(Rect::new(
-        (middle - width / 2.0) / w as f32,
-        top as f32 / h as f32,
-        width / w as f32,
-        height / h as f32,
-    ))
+    let at = suggest_focus(&image);
+    let width = 0.6 * (right - left) as f32 / w as f32;
+    let height = 0.4 * (bottom - top) as f32 / h as f32;
+    let step = (inside.len() / 500).max(1);
+    Some(Subject {
+        head: Rect::new(at.x - width / 2.0, at.y - height / 2.0, width, height),
+        points: inside
+            .iter()
+            .step_by(step)
+            .map(|&(x, y)| ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32))
+            .collect(),
+    })
 }
 
 fn luminance(c: Rgba) -> f32 {

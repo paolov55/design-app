@@ -219,6 +219,19 @@ impl TextEngine {
         font.as_swash().features().any(|f| f.tag() == tag)
     }
 
+    /// The lightest and heaviest weight of a family that is one variable
+    /// font, or none if it comes in separate faces.
+    pub fn weight_axis(&mut self, family: &str) -> Option<(u16, u16)> {
+        let face = self.fonts.db().query(&fontdb::Query {
+            families: &[fontdb::Family::Name(family)],
+            ..fontdb::Query::default()
+        })?;
+        let font = self.fonts.get_font(face, Weight::NORMAL)?;
+        let tag = u32::from_be_bytes(*b"wght");
+        let axis = font.as_swash().variations().find(|v| v.tag() == tag)?;
+        Some((axis.min_value() as u16, axis.max_value() as u16))
+    }
+
     fn layout(&mut self, props: &Props, size: f32, width: f32) -> Buffer {
         let size = size.clamp(1.0, 4000.0);
         let line = (size * props.line_height.clamp(0.5, 4.0)).max(1.0);
@@ -285,7 +298,7 @@ impl TextEngine {
                 let italic = style.italic.unwrap_or(props.italic);
                 let attrs = base
                     .clone()
-                    .weight(if bold { Weight::BOLD } else { Weight::NORMAL })
+                    .weight(weight_of(props, bold))
                     .style(if italic { Style::Italic } else { Style::Normal })
                     .metadata(i);
                 let attrs = match &style.font {
@@ -384,6 +397,21 @@ impl TextEngine {
     /// The lines of a text as they are drawn: down its box, or inside the
     /// shape it flows in.
     fn lines(&mut self, props: &Props, size: f32, width: f32) -> Vec<Run> {
+        let k = stretch_of(props);
+        let mut lines = self.unstretched(props, size, width / k);
+        if k != 1.0 {
+            for run in &mut lines {
+                run.indent *= k;
+                for glyph in &mut run.glyphs {
+                    glyph.x *= k;
+                    glyph.w *= k;
+                }
+            }
+        }
+        lines
+    }
+
+    fn unstretched(&mut self, props: &Props, size: f32, width: f32) -> Vec<Run> {
         if props.is_in_area() || !props.around.is_empty() {
             return self.flow(props, size, width).runs;
         }
@@ -429,6 +457,7 @@ impl TextEngine {
             let line = (size * props.line_height.clamp(0.5, 4.0)).max(1.0);
             return ends.fold(line, f32::max);
         }
+        let width = width / stretch_of(props);
         if props.list != ListStyle::Off {
             let lines = self.listed(props, size, width);
             let words = lines.iter().filter(|run| !run.marker);
@@ -462,17 +491,18 @@ impl TextEngine {
         line.text = props.text.replace(['\r', '\n'], " ");
         line.align = TextAlign::Left;
         let buffer = self.layout(&line, size, 1.0e6);
+        let k = stretch_of(props);
         let mut glyphs = Vec::new();
         for run in buffer.layout_runs() {
             for glyph in run.glyphs {
                 let key = glyph.physical((0.0, 0.0), 1.0).cache_key;
-                let x = glyph.font_size * glyph.x_offset;
+                let x = glyph.font_size * glyph.x_offset * k;
                 let y = glyph.y - glyph.font_size * glyph.y_offset;
                 let mut path = PathBuilder::new();
                 if let Some(commands) = self.swash.get_outline_commands(&mut self.fonts, key) {
-                    add_outline(&mut path, commands, x, y);
+                    add_outline(&mut path, commands, (x, y), k);
                 }
-                glyphs.push((glyph.w, path.finish(), glyph.color_opt.map(rgba)));
+                glyphs.push((glyph.w * k, path.finish(), glyph.color_opt.map(rgba)));
             }
         }
         glyphs
@@ -481,17 +511,18 @@ impl TextEngine {
     /// Outline of the text, warped if the layer asks, relative to the top left
     /// corner of its box.
     pub fn path(&mut self, props: &Props, size: f32, width: f32) -> Option<Path> {
+        let k = stretch_of(props);
         let lines = self.lines(props, size, width);
         let mut path = PathBuilder::new();
         for run in &lines {
             for glyph in &run.glyphs {
                 let key = glyph.physical((0.0, 0.0), 1.0).cache_key;
-                let x = glyph.x + glyph.font_size * glyph.x_offset;
+                let x = glyph.x + glyph.font_size * glyph.x_offset * k;
                 let y = run.line_y + glyph.y - glyph.font_size * glyph.y_offset;
                 let Some(commands) = self.swash.get_outline_commands(&mut self.fonts, key) else {
                     continue;
                 };
-                add_outline(&mut path, commands, x, y);
+                add_outline(&mut path, commands, (x, y), k);
             }
         }
         let bars = self.bars(&lines, props);
@@ -514,12 +545,13 @@ impl TextEngine {
             let whole = self.path(props, size, width);
             return whole.map(|p| (None, p)).into_iter().collect();
         }
+        let k = stretch_of(props);
         let lines = self.lines(props, size, width);
         let mut groups: Vec<(Option<Rgba>, PathBuilder)> = Vec::new();
         for run in &lines {
             for glyph in &run.glyphs {
                 let key = glyph.physical((0.0, 0.0), 1.0).cache_key;
-                let x = glyph.x + glyph.font_size * glyph.x_offset;
+                let x = glyph.x + glyph.font_size * glyph.x_offset * k;
                 let y = run.line_y + glyph.y - glyph.font_size * glyph.y_offset;
                 let Some(commands) = self.swash.get_outline_commands(&mut self.fonts, key) else {
                     continue;
@@ -532,7 +564,7 @@ impl TextEngine {
                         groups.push((colour, PathBuilder::new()));
                         groups.len() - 1
                     });
-                add_outline(&mut groups[i].1, commands, x, y);
+                add_outline(&mut groups[i].1, commands, (x, y), k);
             }
         }
         let bars = self.bars(&lines, props);
@@ -748,18 +780,44 @@ fn turning(path: &Path) -> f32 {
 }
 
 /// Adds a glyph outline with its origin at `x`, `y`.
-fn add_outline(path: &mut PathBuilder, commands: &[Command], x: f32, y: f32) {
-    // Font outlines point up, the canvas points down.
+fn add_outline(path: &mut PathBuilder, commands: &[Command], (x, y): (f32, f32), k: f32) {
+    // Font outlines point up, the canvas points down. `k` is how wide they are.
     for command in commands {
         match *command {
-            Command::MoveTo(p) => path.move_to(x + p.x, y - p.y),
-            Command::LineTo(p) => path.line_to(x + p.x, y - p.y),
-            Command::QuadTo(c, p) => path.quad_to(x + c.x, y - c.y, x + p.x, y - p.y),
-            Command::CurveTo(a, b, p) => {
-                path.cubic_to(x + a.x, y - a.y, x + b.x, y - b.y, x + p.x, y - p.y)
-            }
+            Command::MoveTo(p) => path.move_to(x + p.x * k, y - p.y),
+            Command::LineTo(p) => path.line_to(x + p.x * k, y - p.y),
+            Command::QuadTo(c, p) => path.quad_to(x + c.x * k, y - c.y, x + p.x * k, y - p.y),
+            Command::CurveTo(a, b, p) => path.cubic_to(
+                x + a.x * k,
+                y - a.y,
+                x + b.x * k,
+                y - b.y,
+                x + p.x * k,
+                y - p.y,
+            ),
             Command::Close => path.close(),
         }
+    }
+}
+
+/// The weight a text is set in, where `bold` says whether these words are.
+fn weight_of(props: &Props, bold: bool) -> Weight {
+    Weight(match props.weight {
+        0 if bold => 700,
+        0 => 400,
+        own if bold => own.clamp(700, 1000),
+        own => own.clamp(1, 1000),
+    })
+}
+
+/// How wide the letters are set. Text flowing in or round a shape is laid out
+/// by the shape, and keeps its own width.
+pub(crate) fn stretch_of(props: &Props) -> f32 {
+    let flows = props.is_in_area() || !props.around.is_empty();
+    if flows || !props.stretch.is_finite() {
+        1.0
+    } else {
+        props.stretch.clamp(0.5, 2.0)
     }
 }
 
@@ -868,6 +926,49 @@ mod tests {
         let pieces = engine.pieces(&props, 100.0, 4000.0);
         let struck: Vec<_> = pieces.iter().map(|p| p.strikethrough).collect();
         assert_eq!(struck, [true, false]);
+    }
+
+    #[test]
+    fn letters_can_be_widened_and_given_a_weight_between_regular_and_bold() {
+        let mut text = TextEngine::bundled_only();
+        let props = Props {
+            text: "Sale this week".into(),
+            font_family: "Poppins".into(),
+            ..Props::default()
+        };
+        let mut ink = |props: &Props| text.path(props, 100.0, 4000.0).unwrap().bounds();
+        let plain = ink(&props);
+        let wide = ink(&Props {
+            stretch: 1.5,
+            ..props.clone()
+        });
+        assert!((wide.width() / plain.width() - 1.5).abs() < 0.02);
+        assert!((wide.height() - plain.height()).abs() < 0.5);
+        // Poppins has a face at 600, between its regular and its bold.
+        let weight = |weight| Props {
+            weight,
+            ..props.clone()
+        };
+        let (semi, bold) = (ink(&weight(600)), ink(&weight(700)));
+        assert!(plain.width() < semi.width() && semi.width() < bold.width());
+        // A family with one face stays itself at any weight.
+        let anton = Props {
+            font_family: "Anton".into(),
+            ..props.clone()
+        };
+        let thin = Props {
+            weight: 200,
+            ..anton.clone()
+        };
+        assert_eq!(ink(&thin), ink(&anton));
+        // Wider letters wrap sooner, in the same box.
+        let narrow = text.height(&props, 100.0, 800.0);
+        let stretched = Props {
+            stretch: 2.0,
+            ..props.clone()
+        };
+        assert!(text.height(&stretched, 100.0, 800.0) > narrow);
+        assert_eq!(text.weight_axis("Poppins"), None);
     }
 
     #[test]

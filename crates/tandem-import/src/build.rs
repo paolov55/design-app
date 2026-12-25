@@ -2,6 +2,7 @@
 //! that one edit reaches every format.
 
 use std::sync::Arc;
+use tandem_i18n::tr;
 
 use tandem_core::FillStyle;
 use tandem_core::vector_tools::{Path, Point};
@@ -407,7 +408,7 @@ pub(crate) fn document(mut boards: Vec<Board>) -> Result<Document, String> {
         }
     }
     if formats.is_empty() {
-        return Err("There is nothing to open in this file.".into());
+        return Err(tr("There is nothing to open in this file.").into());
     }
     let mut builder = Builder {
         doc,
