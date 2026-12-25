@@ -725,6 +725,9 @@ data! {
         pub letter_spacing: f64,
         pub underline: bool,
         pub strikethrough: bool,
+        /// How far above the line's baseline the characters sit, in local
+        /// units; negative is below it.
+        pub rise: f64,
     }
 }
 
@@ -741,6 +744,7 @@ impl Default for TextStyle {
             letter_spacing: 0.0,
             underline: false,
             strikethrough: false,
+            rise: 0.0,
         }
     }
 }

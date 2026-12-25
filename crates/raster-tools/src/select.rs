@@ -437,7 +437,12 @@ pub fn color_range(image: &Image, target: [u8; 3], fuzziness: f32) -> Mask {
     m.for_each(|x, y, v| {
         let p = image.pixel(x, y);
         let c = color::from_u8([p[0], p[1], p[2]]);
-        let d = (0..3).map(|i| (c[i] - t[i]).powi(2)).sum::<f32>().sqrt();
+        // A change of hue counts for more than one of light, so a colour is followed
+        // through its shadows and highlights without taking in other colours.
+        let apart = [c[0] - t[0], c[1] - t[1], c[2] - t[2]];
+        let light = 0.2126 * apart[0] + 0.7152 * apart[1] + 0.0722 * apart[2];
+        let hue: f32 = apart.iter().map(|a| (a - light).powi(2)).sum();
+        let d = (3.0 * (light * light + hue)).sqrt();
         *v = to_u8((1.0 - d / range).clamp(0.0, 1.0) * 2.0 * p[3] as f32);
     });
     m

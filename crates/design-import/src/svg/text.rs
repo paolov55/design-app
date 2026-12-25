@@ -32,7 +32,8 @@ struct Cursor {
 struct Line {
     x: f64,
     y: f64,
-    spans: Vec<(String, Style)>,
+    /// Each stretch with its style and how far above the baseline it sits.
+    spans: Vec<(String, Style, f64)>,
 }
 
 impl<'a> Importer<'a> {
@@ -207,7 +208,7 @@ impl<'a> Importer<'a> {
             spans: pieces
                 .into_iter()
                 .filter(|p| !p.text.is_empty())
-                .map(|p| (p.text, p.style))
+                .map(|p| (p.text, p.style, 0.0))
                 .collect(),
         };
         let align = line.spans.first()?.1.anchor;
@@ -352,8 +353,20 @@ impl<'a> Importer<'a> {
                 let new_line = match lines.last() {
                     None => true,
                     Some(line) => {
-                        force_break
-                            || (piece.y.is_finite() && (piece.y - line.y).abs() > size * 0.5)
+                        // Without an x of its own a piece carries on where
+                        // the last one ended, so a smaller shift than a line
+                        // only raises or lowers it, as with the cents of a
+                        // price.
+                        let reach = if piece.x.is_some() {
+                            size * 0.5
+                        } else {
+                            line.spans
+                                .iter()
+                                .map(|s| s.1.font_size)
+                                .fold(size, f64::max)
+                                * 0.9
+                        };
+                        force_break || (piece.y.is_finite() && (piece.y - line.y).abs() > reach)
                     }
                 };
                 if new_line {
@@ -379,30 +392,27 @@ impl<'a> Importer<'a> {
                         spans: Vec::new(),
                     });
                     force_break = false;
-                } else if let Some(line) = lines.last() {
-                    if piece.x.is_some() && i == 0 {
-                        self.report.approximated(
-                            "svg.text-glyph-positions",
-                            Some(at),
-                            "Manual spacing within a line was not kept.",
-                        );
-                    }
-                    if piece.y.is_finite() && (piece.y - line.y).abs() > 0.01 {
-                        self.report.approximated(
-                            "svg.text-baseline",
-                            Some(at),
-                            "Raised or lowered characters were moved to the baseline.",
-                        );
-                    }
+                } else if piece.x.is_some() && i == 0 && !lines.is_empty() {
+                    self.report.approximated(
+                        "svg.text-glyph-positions",
+                        Some(at),
+                        "Manual spacing within a line was not kept.",
+                    );
                 }
                 if let Some(line) = lines.last_mut() {
-                    line.spans.push((part.to_string(), piece.style.clone()));
+                    let rise = if piece.y.is_finite() && (piece.y - line.y).abs() > 0.01 {
+                        line.y - piece.y
+                    } else {
+                        0.0
+                    };
+                    line.spans
+                        .push((part.to_string(), piece.style.clone(), rise));
                 }
             }
         }
         // Indentation between positioned pieces must not leave trailing spaces.
         for line in &mut lines {
-            while let Some((text, style)) = line.spans.last_mut() {
+            while let Some((text, style, _)) = line.spans.last_mut() {
                 if style.preserve_space || !text.ends_with(' ') {
                     break;
                 }
@@ -433,10 +443,11 @@ impl<'a> Importer<'a> {
                     run.end = content.len();
                 }
             }
-            for (text, style) in &line.spans {
+            for (text, style, rise) in &line.spans {
                 let start = content.len();
                 content.push_str(text);
-                let style = self.text_style(style, ctx, at);
+                let mut style = self.text_style(style, ctx, at);
+                style.rise = *rise;
                 match runs.last_mut() {
                     Some(run) if run.style == style => run.end = content.len(),
                     _ => runs.push(TextRun {
@@ -465,16 +476,16 @@ impl<'a> Importer<'a> {
         let mut spans = lines
             .iter()
             .flat_map(|l| &l.spans)
-            .filter(|(text, _)| !text.trim().is_empty());
+            .filter(|(text, ..)| !text.trim().is_empty());
         let first = &spans.next()?.1;
-        let same = spans.all(|(_, s)| s.fill == first.fill);
+        let same = spans.all(|(_, s, _)| s.fill == first.fill);
         let mut found = same
             .then(|| self.text_gradient(&first.fill, first.fill_opacity, first, ctx))
             .flatten();
         let painted = lines
             .iter()
             .flat_map(|l| &l.spans)
-            .any(|(_, s)| matches!(s.fill, super::style::PaintRef::Url(..)));
+            .any(|(_, s, _)| matches!(s.fill, super::style::PaintRef::Url(..)));
         match &mut found {
             Some(gradient) if !gradient.boxed => {
                 let back = Transform::translate(-lines[0].x, -lines[0].y);
@@ -536,6 +547,7 @@ impl<'a> Importer<'a> {
             letter_spacing: style.letter_spacing,
             underline: style.underline,
             strikethrough: style.strikethrough,
+            rise: 0.0,
         }
     }
 
