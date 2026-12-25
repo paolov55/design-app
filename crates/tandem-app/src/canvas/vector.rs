@@ -722,7 +722,13 @@ impl Canvas {
         }
     }
 
-    pub(super) fn paint_vector(&self, painter: &egui::Painter, editor: &Editor, accent: Color32) {
+    pub(super) fn paint_vector(
+        &self,
+        painter: &egui::Painter,
+        editor: &Editor,
+        next_point: Option<Point>,
+        accent: Color32,
+    ) {
         self.paint_nodes(painter, editor, accent);
         self.paint_pen_points(painter, editor, accent);
 
@@ -745,7 +751,8 @@ impl Canvas {
             if !matches!(self.vector.gesture, Gesture::Pen)
                 && let Some(pos) = pointer
             {
-                let at = self.point_in(&editor.doc, drawing.format, pos);
+                let at =
+                    next_point.unwrap_or_else(|| self.point_in(&editor.doc, drawing.format, pos));
                 if let Some(segment) = drawing.pen.preview(at, self.pen_modifiers(modifiers)) {
                     self.paint_segment(painter, board, segment, Stroke::new(1.0, accent));
                 }
@@ -1062,6 +1069,34 @@ pub(super) mod tests {
         w.hold(Modifiers::NONE);
         w.editor.undo();
         assert!(w.path().subpaths[0].anchors[1].handle_out.is_none());
+    }
+
+    #[test]
+    fn points_line_up_with_each_other_as_they_are_placed_and_moved() {
+        let mut w = Window::new(Tool::Pen);
+        w.canvas.snapping = true;
+        w.click(200.0, 200.0);
+        // A little off level, and off the middle of the format across.
+        w.click(400.0, 208.0);
+        w.click(546.0, 600.0);
+        w.key(Key::Enter);
+        let part = w.path().subpaths[0].clone();
+        assert!(near(part.anchors[1].pos, 400.0, 200.0), "{part:?}");
+        assert!((part.anchors[2].pos.x - 540.0).abs() < 0.5, "{part:?}");
+        // Dragged nearly under the first point, a point lines up with it.
+        w.editor.tool = Tool::Node;
+        w.drag((400.0, 200.0), (208.0, 420.0));
+        let moved = w.path().subpaths[0].anchors[1].pos;
+        assert!((moved.x - 200.0).abs() < 0.5, "{moved:?}");
+        // With snapping off it lands where it is let go.
+        w.canvas.snapping = false;
+        // Far enough apart in time not to count as a double click.
+        w.time += 1.0;
+        w.drag((200.0, moved.y as f32), (300.0, 420.0));
+        w.time += 1.0;
+        w.drag((300.0, 420.0), (209.0, 420.0));
+        let free = w.path().subpaths[0].anchors[1].pos;
+        assert!((free.x - 209.0).abs() < 2.0, "{free:?}");
     }
 
     #[test]

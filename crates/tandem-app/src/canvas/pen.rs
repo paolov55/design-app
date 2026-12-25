@@ -20,6 +20,9 @@ pub(super) struct Drawing {
     pub(super) pen: Pen,
     /// The open path being carried on.
     onto: Option<Continued>,
+    /// Where the button went down, until the pointer leaves that spot and
+    /// the press becomes a drag.
+    held_at: Option<Pos2>,
 }
 
 #[derive(Clone, Copy)]
@@ -127,6 +130,7 @@ impl Canvas {
                 self.vector.drawing = Some(Drawing {
                     format,
                     pen: Pen::resume(part),
+                    held_at: None,
                     onto: Some(Continued {
                         layer: id,
                         part: r.subpath,
@@ -178,16 +182,71 @@ impl Canvas {
         };
         editor.active = format;
         let at = self.point_in(&editor.doc, format, pos);
+        let (at, guides) = self.pen_point(editor, format, at, modifiers);
+        self.guides = guides;
         let tolerance = f64::from(HANDLE_REACH / self.zoom);
         let m = self.pen_modifiers(modifiers);
         let drawing = self.vector.drawing.get_or_insert_with(|| Drawing {
             format,
             pen: Pen::new(),
             onto: None,
+            held_at: None,
         });
         drawing.pen.press(at, tolerance, m);
+        drawing.held_at = Some(pos);
         self.vector.gesture = Gesture::Pen;
         self.drag = Drag::Vector;
+    }
+
+    /// Where a click at `at` puts a point: lined up with the other points of
+    /// the path and with what is around, unless Ctrl or Shift is held.
+    fn pen_point(
+        &self,
+        editor: &mut Editor,
+        format: FormatId,
+        at: Point,
+        modifiers: Modifiers,
+    ) -> (Point, Vec<Guide>) {
+        let anchors: Vec<Point> = (self.vector.drawing.iter())
+            .flat_map(|d| d.pen.anchors())
+            .map(|a| a.pos)
+            .collect();
+        // A click meant to close the path stays on its first point.
+        let near = f64::from(HANDLE_REACH / self.zoom);
+        let closing = anchors.len() >= 2 && anchors[0].distance(at) <= near;
+        if closing || !self.snapping || modifiers.command || modifiers.shift {
+            return (at, Vec::new());
+        }
+        let (nudge, guides) = self.line_up(editor, format, &[at], &anchors, &[]);
+        (at + nudge, guides)
+    }
+
+    /// Where the next click of the pen would go, before it is made.
+    pub(super) fn pen_hover(
+        &self,
+        editor: &mut Editor,
+        painter: &egui::Painter,
+    ) -> Option<(Point, Vec<Guide>)> {
+        if editor.tool != Tool::Pen || self.is_dragging() {
+            return None;
+        }
+        let (pos, modifiers) = painter
+            .ctx()
+            .input(|i| (i.pointer.hover_pos(), i.modifiers));
+        let pos = pos.filter(|p| painter.clip_rect().contains(*p))?;
+        let format = match &self.vector.drawing {
+            Some(drawing) => drawing.format,
+            None => {
+                let (format, ..) = self.format_at(&editor.doc, pos)?;
+                // Over a path the click changes it instead.
+                if self.pen_hint(editor, format, pos).is_some() {
+                    return None;
+                }
+                format
+            }
+        };
+        let at = self.point_in(&editor.doc, format, pos);
+        Some(self.pen_point(editor, format, at, modifiers))
     }
 
     pub(super) fn pen_drag(&mut self, editor: &mut Editor, pos: Pos2, modifiers: Modifiers) {
@@ -197,6 +256,14 @@ impl Canvas {
         };
         let at = self.point_in(&editor.doc, format, pos);
         if let Some(drawing) = &mut self.vector.drawing {
+            // A click that shakes a little still makes a corner.
+            if drawing
+                .held_at
+                .is_some_and(|from| from.distance(pos) < DRAG_START)
+            {
+                return;
+            }
+            drawing.held_at = None;
             drawing.pen.drag(at, m);
         }
     }

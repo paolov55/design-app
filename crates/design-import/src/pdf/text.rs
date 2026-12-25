@@ -488,6 +488,7 @@ fn emit(builder: &mut Builder<'_, '_>, block: Block) {
         frame: TextFrame::Point,
         line_height: block.step,
         warp: None,
+        anchor: Default::default(),
         gradient,
         path: None,
     };

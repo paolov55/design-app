@@ -1010,6 +1010,10 @@ fn layer_inspector(
     if count == 1 {
         own_changes(ui, editor, &layer, actions);
     }
+    // A picture is adjusted more than it is laid out, so that comes first.
+    if layer.kind == LayerKind::Image {
+        image::adjust_section(ui, editor, &props, over, actions);
+    }
 
     ui.separator();
     heading(ui, "Align");
