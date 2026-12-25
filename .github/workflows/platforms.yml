@@ -1,103 +1,168 @@
-# Builds both installers on real Windows and macOS machines and tries them out:
-# on pull requests that touch packaging, once a day if main has changed, on
-# version tags, and by hand. No secrets here either: see the note in ci.yml.
+# Temporary probe on a scratch branch: upgrade from the old Tandem installers to
+# the Kinwell Design ones, and open a design the old app saved. Never merge this.
 name: Installers
 
 on:
-  schedule:
-    - cron: "17 6 * * *"
-  pull_request:
-    paths:
-      - ".cargo/**"
-      - ".github/workflows/platforms.yml"
-      - "packaging/**"
-      - "crates/tandem-app/build.rs"
-      - "crates/tandem-app/src/main.rs"
-      - "crates/tandem-icons/app-icon/**"
-      - "crates/tandem-macos-open/**"
-  push:
-    tags: ["v*"]
   workflow_dispatch:
     inputs:
-      intel:
-        description: Also test on an Intel Mac
-        type: boolean
-        default: false
+      new_run:
+        description: Installers run holding the Kinwell Design artifacts
+        required: true
+      new_mac_run:
+        description: Run holding the Mac dmg, if it is another one
+        required: false
 
 permissions:
   contents: read
-
-concurrency:
-  group: installers-${{ github.ref }}
-  cancel-in-progress: true
+  actions: read
 
 env:
-  RUST_VERSION: "1.97"
-  CARGO_TERM_COLOR: always
-  CARGO_PROFILE_DEV_DEBUG: "0"
+  OLD_RUN: "51671287610"
+  GH_TOKEN: ${{ github.token }}
+  NEW_RUN: ${{ inputs.new_run }}
+  NEW_MAC_RUN: ${{ inputs.new_mac_run }}
 
 jobs:
-  changed:
-    name: Anything new?
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-    outputs:
-      run: ${{ steps.check.outputs.run }}
-    steps:
-      - id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          run=true
-          if [[ $GITHUB_EVENT_NAME == schedule ]]; then
-            # Skip the day if this commit already passed.
-            last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/platforms.yml/runs?event=schedule&status=success&per_page=1" \
-              --jq '.workflow_runs[0].head_sha // ""')
-            if [[ $last == "$GITHUB_SHA" ]]; then run=false; fi
-          fi
-          echo "run=$run" >>"$GITHUB_OUTPUT"
-
-  macos:
-    needs: changed
-    if: needs.changed.outputs.run == 'true'
-    # Temporary, for this branch only: Apple silicon runners are not picking up jobs.
-    runs-on: macos-15-intel
-    timeout-minutes: 120
+  windows:
+    name: Upgrade on Windows
+    runs-on: windows-2025
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Install Rust
+      - name: Download both installers
+        shell: pwsh
         run: |
-          rustup toolchain install ${{ env.RUST_VERSION }} --profile minimal
-          rustup default ${{ env.RUST_VERSION }}
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo test --workspace --locked
-        if: github.event_name != 'pull_request'
-      - name: Files opened from macOS reach the app
-        run: bash packaging/macos/test-file-open.sh
-      - name: Build universal app and dmg
-        run: bash packaging/macos/package.sh
-      - name: Check the result
+          gh run download $env:OLD_RUN -R $env:GITHUB_REPOSITORY -n tandem-windows-unsigned -D old
+          gh run download $env:NEW_RUN -R $env:GITHUB_REPOSITORY -n kinwell-design-windows-unsigned -D new
+      - name: Upgrade and open the old design
+        shell: pwsh
         run: |
-          lipo "dist/Kinwell Design.app/Contents/MacOS/kinwell-design" -verify_arch arm64 x86_64
-          codesign --verify --strict "dist/Kinwell Design.app"
-          hdiutil verify dist/*.dmg
-      - name: Start the installed app and take a screenshot
-        run: bash packaging/macos/screenshot.sh
+          New-Item -ItemType Directory -Force shots | Out-Null
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force | Out-Null } catch {}
+          $classes = 'HKCU:\Software\Classes'
+          $uninst = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+          function Report($when) {
+            Write-Host "--- $when"
+            Write-Host "old folder: $(Test-Path "$env:LOCALAPPDATA/Programs/Tandem")"
+            Write-Host "old Installed apps entry: $(Test-Path "$uninst\Tandem")"
+            Write-Host "old Start menu shortcut: $(Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Tandem.lnk")"
+            Write-Host "new Installed apps entry: $(Test-Path "$uninst\Kinwell Design")"
+            Write-Host ".tandem opens with: $((Get-ItemProperty "$classes\.tandem" -ErrorAction SilentlyContinue).'(default)')"
+          }
+          Start-Process (Get-Item old/*-setup.exe).FullName -ArgumentList '/S' -Wait
+          Report 'old app installed'
+          Start-Process (Get-Item new/*-setup.exe).FullName -ArgumentList '/S' -Wait
+          Report 'after the new installer'
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class Win32 {
+              [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
+              [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+          }
+          '@
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+          # First the app on its own, as someone starting it sees it.
+          function Shot($name) {
+            $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $image = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+            $graphics = [System.Drawing.Graphics]::FromImage($image)
+            $graphics.CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+            $image.Save("$PWD/shots/$name.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          }
+          $first = Start-Process "$env:LOCALAPPDATA/Programs/Kinwell Design/kinwell-design.exe" -PassThru
+          Start-Sleep 20
+          $first.Refresh()
+          [Win32]::ShowWindow($first.MainWindowHandle, 3) | Out-Null
+          [Win32]::SetForegroundWindow($first.MainWindowHandle) | Out-Null
+          Start-Sleep 5
+          Shot 'windows-start'
+          Stop-Process -Id $first.Id -Force; $first.WaitForExit()
+
+          # The same as double-clicking the file.
+          Start-Process (Resolve-Path probe/saved-in-tandem.tandem).Path
+          $app = $null
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep 1
+            $app = Get-Process kinwell-design -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0
+            if ($app) { break }
+          }
+          if (-not $app) { throw 'FAILED: double-clicking the .tandem file did not open a Kinwell Design window' }
+          [Win32]::ShowWindow($app.MainWindowHandle, 3) | Out-Null
+          [Win32]::SetForegroundWindow($app.MainWindowHandle) | Out-Null
+          Start-Sleep 15
+          $app.Refresh()
+          Write-Host "Window title: $($app.MainWindowTitle)"
+          Shot 'windows-old-file'
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: screenshot-macos
-          path: dist/screenshots
-          if-no-files-found: ignore
-          retention-days: 30
-      - uses: actions/upload-artifact@v7
-        with:
-          name: kinwell-design-macos-unsigned
-          path: dist/*.dmg
-          if-no-files-found: error
-          retention-days: 7
+          name: probe-windows
+          path: shots
+          retention-days: 3
 
+  macos:
+    name: Upgrade on macOS
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Download both installers
+        run: |
+          gh run download "$OLD_RUN" -R "$GITHUB_REPOSITORY" -n tandem-macos-unsigned -D old
+          gh run download "${NEW_MAC_RUN:-$NEW_RUN}" -R "$GITHUB_REPOSITORY" -n kinwell-design-macos-unsigned -D new
+      - name: Upgrade and open the old design
+        run: |
+          mkdir -p shots
+          put() {
+            mount=$(mktemp -d)
+            hdiutil attach "$1" -nobrowse -quiet -mountpoint "$mount"
+            ditto "$mount/$2" "/Applications/$2"
+            hdiutil detach "$mount" -quiet
+          }
+          quit() { pkill -x tandem || true; pkill -x kinwell-design || true; sleep 3; }
+          running() {
+            echo "old app running: $(pgrep -x tandem >/dev/null && echo yes || echo no)"
+            echo "Kinwell Design running: $(pgrep -x kinwell-design >/dev/null && echo yes || echo no)"
+          }
+          put old/*.dmg Tandem.app
+          open /Applications/Tandem.app; sleep 10; quit
+          put new/*.dmg "Kinwell Design.app"
+          open "/Applications/Kinwell Design.app"; sleep 15
+          screencapture -x shots/mac-start-screen.png
+          quit
+
+          echo "--- double-click a .tandem file with BOTH apps installed"
+          open probe/saved-in-tandem.tandem; sleep 15; running
+          screencapture -x shots/mac-both-installed.png
+          quit
+
+          echo "--- after removing Tandem.app"
+          rm -rf /Applications/Tandem.app
+          open probe/saved-in-tandem.tandem; sleep 20; running
+          pgrep -x kinwell-design >/dev/null || { echo "FAILED: the .tandem file did not open in Kinwell Design"; exit 1; }
+          screencapture -x shots/mac-old-file-screen.png
+          window=$(swift - "$(pgrep -x kinwell-design | head -n 1)" <<'SWIFT'
+          import CoreGraphics
+          let pid = Int(CommandLine.arguments[1])!
+          let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]]
+          for window in windows
+          where window[kCGWindowOwnerPID as String] as? Int == pid
+            && window[kCGWindowLayer as String] as? Int == 0
+          {
+              print(window[kCGWindowNumber as String]!)
+              break
+          }
+          SWIFT
+          )
+          screencapture -x -o -l "$window" shots/mac-old-file.png
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: probe-macos
+          path: shots
+          retention-days: 3
