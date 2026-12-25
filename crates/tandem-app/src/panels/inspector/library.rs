@@ -133,6 +133,7 @@ fn add_style(editor: &mut Editor, style: &TextStyle) {
         formats: Vec::new(),
         groups: Vec::new(),
         text_styles: vec![style.clone()],
+        symbols: Vec::new(),
     };
     editor.run_step([Command::Paste {
         clip: Box::new(clip),

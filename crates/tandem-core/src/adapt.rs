@@ -186,6 +186,21 @@ fn engine_format(f: &Format) -> engine::Format {
     .with_safe(safe_insets(&f.name, f.width, f.height))
 }
 
+/// How much of a picture shows nothing at all.
+fn clear_share(doc: &Document, asset: u64) -> f32 {
+    let Some(mip) = doc.asset(asset).and_then(|a| {
+        // Small enough to count quickly, large enough to keep thin letters.
+        a.mips
+            .iter()
+            .find(|m| m.width().max(m.height()) <= 256)
+            .or_else(|| a.mips.last())
+    }) else {
+        return 0.0;
+    };
+    let clear = mip.pixels().iter().filter(|p| p.alpha() < 16).count();
+    clear as f32 / mip.pixels().len().max(1) as f32
+}
+
 /// A picture with transparency that is small on the canvas is treated as a logo,
 /// which is never cropped.
 fn is_logo(doc: &Document, asset: u64, rect: Rect, canvas: (f32, f32)) -> bool {
@@ -239,7 +254,26 @@ pub(crate) fn layout(
                 engine::ElementKind::Text(spec)
             }
             (LayerKind::Image, Some(asset)) => {
-                if is_logo(doc, asset, p, from.size()) {
+                // Words flattened to pixels, and cut-outs, lose letters or
+                // limbs if their frame is cropped. What bleeds off a side is a
+                // backdrop whatever it holds.
+                let (cw, ch) = from.size();
+                let backdrop = p.w >= 0.98 * cw || p.h >= 0.98 * ch;
+                let clear = if backdrop {
+                    0.0
+                } else {
+                    clear_share(doc, asset)
+                };
+                let logo = is_logo(doc, asset, p, from.size());
+                // A small mark at the top or bottom is a signature; a long
+                // line of it is more likely words.
+                let middle = p.y + p.h / 2.0;
+                let signature = (middle < 0.18 * ch || middle > 0.82 * ch) && p.w < 5.0 * p.h;
+                if logo && signature {
+                    engine::ElementKind::Logo
+                } else if clear > 0.3 && p.w >= 1.5 * p.h {
+                    engine::ElementKind::Lettering
+                } else if logo || clear > 0.12 {
                     engine::ElementKind::Logo
                 } else {
                     engine::ElementKind::Image(engine::ImageSpec {
@@ -258,6 +292,15 @@ pub(crate) fn layout(
                         },
                     })
                 }
+            }
+            // Text turned into outlines (Figma does so on export) reads as
+            // words: it must not be taken for a drawing next to the shapes.
+            _ if props
+                .outline
+                .as_ref()
+                .is_some_and(|o| o.subpaths.len() >= 3 && p.w >= 1.5 * p.h) =>
+            {
+                engine::ElementKind::Lettering
             }
             _ => engine::ElementKind::Shape,
         };

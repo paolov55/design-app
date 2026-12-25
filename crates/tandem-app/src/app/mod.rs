@@ -31,6 +31,7 @@ mod transform_each;
 
 pub(crate) use export_cli::export_with_preset;
 pub(crate) use export_window::{ExportOptions, export_for_ai};
+mod change_keys;
 mod files;
 mod fonts;
 mod grid;
@@ -83,6 +84,9 @@ pub struct TandemApp {
     templates: Option<templates::Picker>,
     chosen_template: Option<Document>,
     shortcuts_open: bool,
+    keymap: crate::keymap::Keymap,
+    keys_path: Option<PathBuf>,
+    change_keys: Option<change_keys::ChangeKeys>,
     search: Option<panels::Search>,
     grid_open: bool,
     export_window: Option<export_window::ExportWindow>,
@@ -135,6 +139,9 @@ impl TandemApp {
             .as_ref()
             .map(|(options, _)| export_again::LastExport::remembered(options.clone()));
         let (export_options, export_folder_before) = recalled.unwrap_or_default();
+        let keys_path = crate::keymap::Keymap::default_path();
+        let keymap = crate::keymap::Keymap::load(keys_path.as_ref());
+        crate::keymap::publish(&cc.egui_ctx, &keymap);
         let mut app = TandemApp {
             editor,
             canvas: Canvas::default(),
@@ -149,6 +156,9 @@ impl TandemApp {
             templates: None,
             chosen_template: None,
             shortcuts_open: false,
+            keymap,
+            keys_path,
+            change_keys: None,
             search: None,
             grid_open: false,
             export_window: None,
@@ -346,6 +356,7 @@ impl eframe::App for TandemApp {
         }
         self.command_search(&ctx);
         self.template_picker(&ctx);
+        self.change_keys_window(&ctx);
         self.dialogs(&ctx);
         self.grid_dialog(&ctx);
         self.distort_dialog(&ctx);
