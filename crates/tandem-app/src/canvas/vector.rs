@@ -798,9 +798,13 @@ pub(super) mod tests {
         }
 
         pub(in crate::canvas) fn frame(&mut self, events: Vec<Event>) {
+            self.frame_sized(vec2(1200.0, 800.0), events);
+        }
+
+        pub(in crate::canvas) fn frame_sized(&mut self, size: egui::Vec2, events: Vec<Event>) {
             self.time += 0.05;
             let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0))),
+                screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, size)),
                 time: Some(self.time),
                 events,
                 ..Default::default()
@@ -1175,5 +1179,22 @@ pub(super) mod tests {
             (rect.x, rect.y, rect.w, rect.h),
             (150.0, 160.0, 150.0, 140.0)
         );
+    }
+
+    #[test]
+    fn an_empty_design_stays_fitted_when_the_window_changes_size() {
+        let mut w = Window::new(Tool::Move);
+        let wide = w.canvas.zoom;
+        w.frame_sized(vec2(700.0, 500.0), Vec::new());
+        assert!(w.canvas.zoom < wide, "{} then {}", wide, w.canvas.zoom);
+    }
+
+    #[test]
+    fn a_design_with_layers_keeps_its_view_when_the_window_changes_size() {
+        let mut w = Window::new(Tool::Rect);
+        w.drag((200.0, 300.0), (600.0, 700.0));
+        let before = w.canvas.zoom;
+        w.frame_sized(vec2(700.0, 500.0), Vec::new());
+        assert_eq!(w.canvas.zoom, before);
     }
 }

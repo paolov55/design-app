@@ -1,6 +1,8 @@
 //! The selection tool: drag or click on a picture to choose part of it, and the
 //! tint that shows what is chosen.
 
+use std::sync::Arc;
+
 use eframe::egui::{
     Color32, ColorImage, Mesh, Modifiers, Painter, Pos2, Shape, Stroke, TextureOptions, pos2,
 };
@@ -8,7 +10,7 @@ use tandem_core::raster_tools::{self, Brush, Combine, MaskShape, MaskSpec, Point
 use tandem_core::{FormatId, LayerId, LayerKind, photo, turn};
 
 use crate::editor::{Editor, Tool};
-use crate::image_edits::AreaShape;
+use crate::image_edits::{Area, AreaShape};
 use crate::theme;
 
 use super::*;
@@ -56,6 +58,22 @@ impl Canvas {
             return;
         }
         self.area_before = editor.area.clone();
+        // As in Photoshop, dragging inside a selection with a marquee or the
+        // lasso moves its outline.
+        let outlines = matches!(
+            editor.area_shape,
+            AreaShape::Rectangle | AreaShape::Ellipse | AreaShape::Lasso
+        );
+        let point = self.in_format(&editor.doc, format, pos);
+        if outlines && combine == Combine::Replace && self.on_selection(editor, format, id, point) {
+            self.drag = Drag::Outline {
+                format,
+                id,
+                start: pos,
+                moved: false,
+            };
+            return;
+        }
         self.drag = Drag::Area {
             format,
             id,
@@ -129,6 +147,30 @@ impl Canvas {
             .collect();
         if let Some(points) = points {
             editor.select_area(id, MaskShape::Polygon { points }, combine);
+        }
+    }
+
+    /// Puts the selection's outline as far from where it was as the pointer
+    /// is from where the drag began.
+    pub(super) fn move_outline(
+        &self,
+        editor: &mut Editor,
+        format: FormatId,
+        id: LayerId,
+        start: Pos2,
+        end: Pos2,
+    ) {
+        let (Some(a), Some(b)) = (
+            self.in_picture(editor, format, id, start),
+            self.in_picture(editor, format, id, end),
+        ) else {
+            return;
+        };
+        if let Some(area) = &self.area_before {
+            editor.area = Some(Area {
+                layer: id,
+                mask: Arc::new(area.mask.moved(b.x - a.x, b.y - a.y)),
+            });
         }
     }
 

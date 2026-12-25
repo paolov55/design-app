@@ -76,6 +76,16 @@ pub(super) fn name_field(
     None
 }
 
+/// Whether `id` asked this on the frame before too, which tells something that
+/// has just opened from something already open.
+pub(crate) fn was_shown(ctx: &egui::Context, id: egui::Id) -> bool {
+    let now = ctx.cumulative_pass_nr();
+    let id = id.with("shown");
+    let last: Option<u64> = ctx.data_mut(|d| d.get_temp(id));
+    ctx.data_mut(|d| d.insert_temp(id, now));
+    last.is_some_and(|last| last + 1 >= now)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -481,6 +481,17 @@ impl Editor {
         });
     }
 
+    /// Select > Subject: what stands out from the backdrop of the selected picture.
+    pub fn select_subject(&mut self) -> bool {
+        let Some(&(id, ..)) = self.selected_images().first() else {
+            return false;
+        };
+        self.selection = vec![id];
+        self.select_area(id, MaskShape::Subject, Combine::Replace);
+        self.tool = Tool::Area;
+        true
+    }
+
     /// Widens or narrows the colours already picked by Colour range.
     pub fn set_fuzziness(&mut self, value: f32) {
         self.fuzziness = value;

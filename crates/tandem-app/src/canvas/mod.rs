@@ -127,6 +127,13 @@ pub(super) enum Drag {
         start: Pos2,
     },
     /// Drawing a selection on a picture; `points` are on screen.
+    /// The selection tool moving the outline of what is selected.
+    Outline {
+        format: FormatId,
+        id: LayerId,
+        start: Pos2,
+        moved: bool,
+    },
     Area {
         format: FormatId,
         id: LayerId,
@@ -418,10 +425,17 @@ impl Canvas {
     pub fn show(&mut self, ui: &mut egui::Ui, editor: &mut Editor) -> egui::Response {
         let area = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(area, Sense::click_and_drag());
+        // An empty design has no view worth keeping, so it stays fitted when
+        // the window changes size and the start hints stay clear of it.
+        if editor.doc.layers.is_empty() && area.size() != self.area.size() {
+            self.fit_requested = true;
+        }
         self.area = area;
         if self.fit_requested && area.width() > 100.0 {
             self.fit_all(&editor.doc);
             self.fit_requested = false;
+            // The status bar is already drawn with the old zoom.
+            ui.ctx().request_repaint();
         }
         if let Some(zoom) = self.zoom_to.take() {
             self.zoom_about(&editor.doc, zoom / self.zoom, None);

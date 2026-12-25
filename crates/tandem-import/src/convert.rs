@@ -14,6 +14,7 @@ use crate::paint::{Painter, View};
 use crate::shapes::{self, Frame, affine, gradient_of, local};
 use crate::styles;
 use crate::text::{Block, along, gradient_over, has_family, holds_all_styles, split_styles};
+use crate::tiles;
 use tandem_core::raster_tools::{Adjustment, EditStack, Filter, Step};
 
 /// Largest side of an image the app accepts.
@@ -108,6 +109,7 @@ pub(crate) fn boards(
         let area = di::Rect::new(0.0, 0.0, doc.width, doc.height);
         let mut items = Vec::new();
         converter.siblings(&doc.layers, area, &start, &mut items);
+        unwrap_frame(&mut items);
         return vec![Board {
             name: canvas_name(doc.width, doc.height, name),
             width: side(doc.width),
@@ -154,6 +156,7 @@ pub(crate) fn boards(
                     adjust::color(&stack, color)
                 })
         });
+        unwrap_frame(&mut items);
         boards.push(Board {
             name: layer.name.clone(),
             width: side(area.width),
@@ -164,6 +167,21 @@ pub(crate) fn boards(
         });
     }
     boards
+}
+
+/// A group around everything on a canvas is the frame the design was drawn in,
+/// as Figma writes it. Kept, a click on any layer would take the whole design.
+fn unwrap_frame(items: &mut [Item]) {
+    while items.len() > 1
+        && let Some(outer) = items[0].groups.first().map(|g| g.0)
+        && items
+            .iter()
+            .all(|item| item.groups.first().is_some_and(|g| g.0 == outer))
+    {
+        for item in items.iter_mut() {
+            item.groups.remove(0);
+        }
+    }
 }
 
 /// The guides that cross `area`, measured from its top left corner.
@@ -727,6 +745,14 @@ impl Converter<'_> {
                         effects: item.props.effects,
                         ..found.props
                     };
+                    if let (Some(to_box), Some(paint)) = (found.tiles, &shape.fill) {
+                        let mut painter = Painter { text: self.text };
+                        let Some((fill, png)) = tiles::fill(&mut painter, paint, to_box) else {
+                            return self.rasterize(layer, area, inherited, out);
+                        };
+                        item.props.fill_style = FillStyle::Pattern(fill);
+                        item.image = Some(Arc::new(png));
+                    }
                     out.push(item);
                 }
                 _ => self.rasterize(layer, area, inherited, out),

@@ -286,10 +286,11 @@ impl Canvas {
             } else {
                 format!("{:.0}% \u{d7} {:.0}%", x * 100.0, y * 100.0)
             };
-            let galley = painter.layout_no_wrap(text, crate::theme::semibold(12.0), Color32::WHITE);
+            let galley =
+                painter.layout_no_wrap(text, crate::theme::semibold(12.0), crate::theme::ON_ACCENT);
             let label = egui::Rect::from_min_size(pos + vec2(14.0, 14.0), galley.size());
             painter.rect_filled(label.expand(4.0), 4.0, accent);
-            painter.galley(label.min, galley, Color32::WHITE);
+            painter.galley(label.min, galley, crate::theme::ON_ACCENT);
         }
     }
 }

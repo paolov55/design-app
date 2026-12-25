@@ -27,6 +27,7 @@ mod thumbs;
 mod tone;
 mod tool_rail;
 mod widgets;
+pub(crate) use widgets::was_shown;
 
 use formats::formats;
 use layers::layers;
@@ -37,7 +38,7 @@ pub use context_menu::context_menu;
 pub use inspector::inspector;
 pub use inspector::{EFFECTS, has_effect, toggle_effect};
 pub use menu::menu_bar;
-pub use search::{Found, Outcome, Search, command_search, shortcut_list};
+pub use search::{Found, Outcome, Search, command_search, keyed, shortcut_list};
 pub use status::status_bar;
 pub use tool_rail::tool_rail;
 
@@ -70,6 +71,8 @@ pub enum Action {
     Save,
     SaveAs,
     PlaceImage,
+    SaveBrand,
+    OpenBrand,
     /// An empty layer to paint on.
     NewPaintLayer,
     ReplaceImage,
@@ -110,6 +113,10 @@ pub enum Action {
     /// Alt+Delete: paints the pixel selection in the brush's colour.
     FillSelection,
     SelectAll,
+    /// Selects what stands out from the backdrop of the selected picture.
+    SelectSubject,
+    /// Crops the picture to what is selected of it.
+    CropToSelection,
     SelectSame(crate::editor::Same),
     Deselect,
     Forward,
@@ -133,6 +140,10 @@ pub enum Action {
     Distort(PathOp),
     /// Opens Transform Each on the selection.
     TransformEach,
+    /// Opens the Chart window.
+    Chart,
+    /// Opens the Chart window on the selected chart.
+    EditChart,
     Blend,
     Trace(Trace),
     Join,

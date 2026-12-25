@@ -69,7 +69,9 @@ to a new layer, with the picture left as it was, and
 Move tool cuts it out and moves it (Alt drags a copy). **Fade bottom** and **Fade top** make a picture
 fade out behind text. **Remove background** cuts a subject out from a plain background, with a
 slider for how much goes. **Brush the mask** fixes the
-rest by hand: the brush brings back and the eraser hides. Masks stick to the picture, so
+rest by hand: the brush brings back and the eraser hides.
+**Select subject** picks what stands sharp against a softer backdrop, as in a portrait.
+Drag inside a selection to move its outline; **Image > Crop to selection** keeps the box around it. Masks stick to the picture, so
 they cover the same things in every format. With a selection, **Delete** clears what is selected
 and keeps the layer, and **Alt+Delete** fills it with the brush's colour.
 
@@ -108,13 +110,33 @@ Each change made by the AI is one undo step.
 | `crates/tandem-macos-open` | Files opened from Finder on macOS |
 | `packaging` | Windows installer and macOS disk image |
 | `crates/tandem-templates` | Starter designs, each laid out in five formats |
+| `crates/tandem-i18n` | The interface texts in every language (see Languages below) |
+| `vendor/epaint` | egui's text layout with right-to-left added (see its README-PATCH) |
 | `crates/layout-adapt` | Lays a design out in another format (no UI, no app types) |
 | `crates/design-export` | PNG, JPG, WebP, TIFF, GIF, AVIF, PDF, SVG and layered PSD (optionally with editable text and adjustment layers) export of every format at once, with ready-made and saved presets (File > Export with preset, or `tandem --export FOLDER design.tandem --preset NAME`), the last export repeated in one step, wide formats cut into carousel slides, one ZIP of the results, and the selection alone as a transparent PNG or an SVG (File > Export selection) |
 | `crates/raster-tools` | Photo editing: framing, adjustments, filters, masks, retouching, layer effects |
 | `crates/design-import` | Reads SVG, PSD, PDF, Illustrator and image files made in other software |
 | `crates/tandem-import` | Turns those files into Tandem designs, with artboards as formats |
 | `crates/ai-bridge` | AI access: local MCP server and in-app prompt (see its README) |
-| `assets/fonts` | Bundled fonts (Inter, Poppins, Anton, DM Serif Display; SIL Open Font License) |
+| `assets/fonts` | Bundled fonts (Inter, Poppins, Anton, DM Serif Display for designs; Urbanist and JetBrains Mono for the interface, with Noto and Vazirmatn for other scripts; SIL Open Font License) |
+
+## Languages
+
+The interface is being translated into English, Chinese, Hindi, Spanish,
+Arabic, French, Bengali, Portuguese (Brazil), Indonesian, Urdu and Russian.
+
+Write interface texts in English and pass them through `tandem-i18n`:
+
+```rust
+ui.button(tr("Save as…"));
+ui.label(trf!("Editing {name} only.", name = format.name));
+const SHAPES: [&str; 2] = [noop("Round"), noop("Square")]; // tr() where drawn
+```
+
+Then add the English text as a key, with its translation, to every file in
+`crates/tandem-i18n/lang`. `cargo test -p tandem-i18n` fails and lists what is
+missing. The app's files are being converted; until then, the test that finds
+texts skipping `tr` is turned off.
 
 ## Installers
 

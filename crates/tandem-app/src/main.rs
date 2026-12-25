@@ -8,6 +8,7 @@ mod editor;
 mod icons;
 mod image_edits;
 mod keymap;
+mod language_fonts;
 mod panels;
 mod sample;
 mod selection;
@@ -92,7 +93,7 @@ fn export(folder: PathBuf, file: PathBuf, preset: Option<&str>) -> Result<(), St
 
 fn window(open: Vec<PathBuf>, sample: bool) -> ExitCode {
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Tandem")
+        .with_title("Kinwell Design")
         .with_app_id("tandem")
         .with_inner_size([1440.0, 900.0])
         .with_min_inner_size([1100.0, 700.0]);
@@ -123,7 +124,7 @@ fn window(open: Vec<PathBuf>, sample: bool) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("Tandem could not start: {error}");
+            eprintln!("Kinwell Design could not start: {error}");
             ExitCode::FAILURE
         }
     }

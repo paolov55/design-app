@@ -801,3 +801,50 @@ fn colour_range_follows_a_colour_through_shade_but_not_to_another_hue() {
     assert!(mask.get(1, 0) > 200, "{}", mask.get(1, 0));
     assert_eq!(mask.get(2, 0), 0);
 }
+
+#[test]
+fn the_sharp_subject_is_told_from_a_soft_backdrop() {
+    // A finely checked disc in front of a smooth green ramp.
+    let mut picture = Image::new(600, 400);
+    picture.for_each_pixel(|x, y, p| {
+        let inside = (x as f32 - 300.0).hypot(y as f32 - 220.0) < 120.0;
+        let checked = (x / 6 + y / 6) % 2 == 0;
+        let [r, g, b] = match (inside, checked) {
+            (true, true) => [190, 150, 110],
+            (true, false) => [110, 80, 60],
+            _ => [60, 110 + (x / 12) as u8, 40],
+        };
+        p.copy_from_slice(&[r, g, b, 255]);
+    });
+    let mask = MaskSpec::new(MaskShape::Subject).render(&picture, 1.0);
+    for (x, y) in [(300, 220), (210, 220), (300, 120), (300, 320)] {
+        assert_eq!(mask.get(x, y), 255, "{x} {y}");
+    }
+    for (x, y) in [(20, 20), (580, 380), (140, 220), (300, 60)] {
+        assert_eq!(mask.get(x, y), 0, "{x} {y}");
+    }
+    // A flat picture has no subject.
+    let flat = Image::filled(100, 100, [90, 90, 90, 255]);
+    let none = MaskSpec::new(MaskShape::Subject).render(&flat, 1.0);
+    assert_eq!(none.get(50, 50), 0);
+}
+
+#[test]
+fn a_moved_selection_keeps_its_shape_somewhere_else() {
+    let picture = Image::new(100, 100);
+    let square = MaskShape::Rect {
+        rect: Rect::new(10.0, 10.0, 20.0, 20.0),
+    };
+    let moved = MaskSpec::new(square).moved(30.0, 0.0).moved(0.0, 40.0);
+    // Two moves are kept as one.
+    assert!(matches!(
+        &moved.parts[0].shape,
+        MaskShape::Moved { mask, x, y }
+            if (*x, *y) == (30.0, 40.0) && matches!(mask.parts[0].shape, MaskShape::Rect { .. })
+    ));
+    let mask = moved.render(&picture, 1.0);
+    assert_eq!((mask.get(50, 60), mask.get(20, 20)), (255, 0));
+    // A preview at half size moves half as far.
+    let small = moved.render(&Image::new(50, 50), 0.5);
+    assert_eq!((small.get(25, 30), small.get(10, 10)), (255, 0));
+}

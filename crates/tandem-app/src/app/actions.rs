@@ -29,6 +29,8 @@ impl TandemApp {
                 self.save(true);
             }
             Action::PlaceImage => self.pick_and_place(ctx),
+            Action::SaveBrand => self.save_brand(),
+            Action::OpenBrand => self.pick_brand_file(),
             Action::ReplaceImage => self.replace_image(),
             Action::PatternPicture => {
                 if let Some((name, data)) = self.pick_image()
@@ -95,6 +97,16 @@ impl TandemApp {
                 }
             }
             Action::SelectAll => self.editor.select_all(),
+            Action::CropToSelection => {
+                if !self.editor.crop_to_selection() {
+                    self.editor.say("Select the part to keep first.");
+                }
+            }
+            Action::SelectSubject => {
+                if !self.editor.select_subject() {
+                    self.editor.say("Select a picture first.");
+                }
+            }
             Action::SelectSame(what) => self.editor.select_same(what),
             // A part of a picture is let go of first, as with Esc.
             Action::Deselect => {
@@ -136,6 +148,8 @@ impl TandemApp {
             Action::ConvertToPath => self.editor.convert_selected_to_path(),
             Action::Distort(op) => self.open_distort(op),
             Action::TransformEach => self.open_transform_each(),
+            Action::Chart => self.open_chart(),
+            Action::EditChart => self.open_edit_chart(),
             Action::Combine(op) => self.editor.combine_selected(op),
             Action::Reshape(op) => self.editor.reshape_selected(op),
             Action::Blend => self.editor.blend_selected(),
