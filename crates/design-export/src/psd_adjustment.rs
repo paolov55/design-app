@@ -188,6 +188,7 @@ pub(crate) fn blocks(
             saturation,
             lightness,
             colorize,
+            ranges,
         } => {
             // Stored from -180 to 180.
             let hue = whole((hue + 180.0).rem_euclid(360.0) - 180.0, -180, 180)?;
@@ -203,16 +204,25 @@ pub(crate) fn blocks(
             for v in tint.into_iter().chain(master) {
                 i16_be(&mut data, v);
             }
-            // Reds, yellows, greens, cyans, blues and magentas, left alone.
-            for limits in [
+            // Reds, yellows, greens, cyans, blues and magentas.
+            for (at, limits) in [
                 [315, 345, 15, 45],
                 [15, 45, 75, 105],
                 [75, 105, 135, 165],
                 [135, 165, 195, 225],
                 [195, 225, 255, 285],
                 [255, 285, 315, 345],
-            ] {
-                for v in limits.into_iter().chain([0; 3]) {
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let [h, sat, light] = if *colorize { [0.0; 3] } else { ranges[at] };
+                let values = [
+                    whole(h, -180, 180)?,
+                    whole(sat, -100, 100)?,
+                    whole(light, -100, 100)?,
+                ];
+                for v in limits.into_iter().chain(values) {
                     i16_be(&mut data, v);
                 }
             }

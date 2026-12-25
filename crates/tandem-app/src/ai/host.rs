@@ -2,6 +2,7 @@
 //! as the rest of the app.
 
 use std::sync::Arc;
+use tandem_i18n::trf;
 
 use ai_bridge::model::{
     BlendMode, FormatInfo, GridInfo, GroupInfo, GuideInfo, GuidePosition, LayerInfo,
@@ -214,6 +215,8 @@ fn values(patch: &StylePatch) -> Vec<Value> {
         p.font_family.map(Value::FontFamily),
         p.font_size.map(Value::FontSize),
         p.bold.map(Value::Bold),
+        p.weight.map(Value::Weight),
+        p.width.map(Value::Stretch),
         p.italic.map(Value::Italic),
         p.underline.map(Value::Underline),
         p.strikethrough.map(Value::Strikethrough),
@@ -831,6 +834,8 @@ impl DesignHost for EditorHost<'_> {
                 font_family: s.font_family.clone(),
                 font_size: s.font_size,
                 bold: s.bold,
+                weight: s.weight,
+                width: s.stretch,
                 italic: s.italic,
                 underline: s.underline,
                 strikethrough: s.strikethrough,
@@ -866,6 +871,8 @@ impl DesignHost for EditorHost<'_> {
                             font_family: o.font_family.clone(),
                             font_size: o.font_size,
                             bold: o.bold,
+                            weight: o.weight,
+                            width: o.stretch,
                             italic: o.italic,
                             underline: o.underline,
                             strikethrough: o.strikethrough,
@@ -882,6 +889,10 @@ impl DesignHost for EditorHost<'_> {
                 name: layer.name.clone(),
                 kind,
                 locked: layer.locked,
+                label: layer.label.and_then(|label| {
+                    let written = serde_json::to_value(label).ok()?;
+                    written.as_str().map(str::to_string)
+                }),
                 style,
                 placements,
                 groups: editor
@@ -1065,7 +1076,7 @@ impl DesignHost for EditorHost<'_> {
             .pop()
             .ok_or_else(|| HostError::Rejected("there is no AI step to undo".into()))?;
         self.editor.undo();
-        self.editor.say(format!("Undone: {label}"));
+        self.editor.say(trf!("Undone: {label}", label));
         self.history.redo.push(label);
         self.history.revision = self.editor.revision;
         Ok(())
@@ -1079,7 +1090,7 @@ impl DesignHost for EditorHost<'_> {
             .pop()
             .ok_or_else(|| HostError::Rejected("there is no AI step to redo".into()))?;
         self.editor.redo();
-        self.editor.say(format!("Redone: {label}"));
+        self.editor.say(trf!("Redone: {label}", label));
         self.history.undo.push(label);
         self.history.revision = self.editor.revision;
         Ok(())
@@ -1145,6 +1156,7 @@ impl DesignHost for EditorHost<'_> {
             "name": found.name,
             "kind": found.kind.label(),
             "locked": found.locked,
+            "label": found.label,
             "note": "shared lengths are design units and shared.outline is relative to the box \
                      (0 to 1). set_outline takes pixels, as in outline_in_pixels.",
             "shared": shared,

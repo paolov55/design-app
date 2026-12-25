@@ -65,7 +65,10 @@ impl Ai {
                     .show_ui(ui, |ui| {
                         for (id, name) in MODELS {
                             let choice = &mut self.settings.model;
-                            if ui.selectable_value(choice, id.to_string(), name).changed() {
+                            if ui
+                                .selectable_value(choice, id.to_string(), tr(name))
+                                .changed()
+                            {
                                 self.prefs.saved.model = Some(id.to_string());
                                 self.prefs.save();
                             }
@@ -111,10 +114,10 @@ impl Ai {
         let chosen = self.design_brand.clone();
         let mut picked = chosen.clone();
         egui::ComboBox::from_id_salt("ai-brand")
-            .selected_text(chosen.as_deref().unwrap_or(tr("None")))
+            .selected_text(chosen.as_deref().unwrap_or(tr("None##brand")))
             .width(260.0)
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut picked, None, tr("None"));
+                ui.selectable_value(&mut picked, None, tr("None##brand"));
                 for name in self.brands.names() {
                     ui.selectable_value(&mut picked, Some(name.to_string()), name);
                 }

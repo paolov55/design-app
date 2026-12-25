@@ -28,6 +28,9 @@ pub struct Orphan {
     copy: PathBuf,
     /// The design it was made from, if that had been saved.
     pub source: Option<PathBuf>,
+    /// What a design without a file was called, such as the picture it was
+    /// made from.
+    title: Option<String>,
     pub saved: SystemTime,
     /// Held so that no other window offers the same copy.
     _lock: File,
@@ -39,6 +42,7 @@ impl Orphan {
             .as_deref()
             .and_then(Path::file_name)
             .map(|n| n.to_string_lossy().into_owned())
+            .or_else(|| self.title.clone())
             .unwrap_or_else(|| tr("Untitled").into())
     }
 
@@ -62,7 +66,8 @@ impl Orphan {
 }
 
 enum Job {
-    Write(Box<Document>, Option<PathBuf>),
+    /// The design, its file and the name it goes by without one.
+    Write(Box<Document>, Option<PathBuf>, Option<String>),
     Remove,
 }
 
@@ -97,14 +102,16 @@ impl Recovery {
         let writer = std::thread::spawn(move || {
             for job in inbox {
                 match job {
-                    Job::Write(doc, source) => {
-                        if let Err(error) = write(&target, &doc, source.as_deref()) {
+                    Job::Write(doc, source, title) => {
+                        let written = write(&target, &doc, source.as_deref(), title.as_deref());
+                        if let Err(error) = written {
                             let _ = report.send(error);
                         }
                     }
                     Job::Remove => {
                         let _ = fs::remove_file(&target);
                         let _ = fs::remove_file(target.with_extension("path"));
+                        let _ = fs::remove_file(target.with_extension("name"));
                     }
                 }
             }
@@ -170,6 +177,7 @@ impl Recovery {
         self.send(Job::Write(
             Box::new(editor.doc.clone()),
             editor.path.clone(),
+            editor.name.clone(),
         ));
     }
 
@@ -194,20 +202,32 @@ impl Recovery {
     }
 }
 
-fn write(copy: &Path, doc: &Document, source: Option<&Path>) -> Result<(), String> {
+fn write(
+    copy: &Path,
+    doc: &Document,
+    source: Option<&Path>,
+    title: Option<&str>,
+) -> Result<(), String> {
     io::save(doc, copy)?;
-    let note = copy.with_extension("path");
-    match source.and_then(Path::to_str) {
-        Some(source) => fs::write(note, source).map_err(|e| e.to_string()),
+    note(&copy.with_extension("path"), source.and_then(Path::to_str))?;
+    // A file is called by its own name.
+    let title = title.filter(|_| source.is_none());
+    note(&copy.with_extension("name"), title)
+}
+
+/// Writes `text` beside a copy, or clears what an earlier write left there.
+fn note(path: &Path, text: Option<&str>) -> Result<(), String> {
+    match text {
+        Some(text) => fs::write(path, text).map_err(|e| e.to_string()),
         None => {
-            let _ = fs::remove_file(note);
+            let _ = fs::remove_file(path);
             Ok(())
         }
     }
 }
 
 fn remove_files(copy: &Path) {
-    for extension in [io::EXTENSION, io::OLD_EXTENSION, "path", "lock"] {
+    for extension in [io::EXTENSION, io::OLD_EXTENSION, "path", "name", "lock"] {
         let _ = fs::remove_file(copy.with_extension(extension));
     }
 }
@@ -242,9 +262,11 @@ fn scan(folder: &Path) -> Vec<Orphan> {
             let source = fs::read_to_string(copy.with_extension("path"))
                 .ok()
                 .map(PathBuf::from);
+            let title = fs::read_to_string(copy.with_extension("name")).ok();
             Some(Orphan {
                 copy,
                 source,
+                title,
                 saved,
                 _lock: lock,
             })
@@ -412,6 +434,7 @@ impl Autosave {
             Ok(doc) => {
                 let orphan = self.orphans.remove(index);
                 editor.replace_document(doc, orphan.save_target());
+                editor.name = orphan.title.clone();
                 editor.dirty = true;
                 if let Some(recovery) = &mut self.recovery {
                     // Keep a copy of our own before dropping the old one.
@@ -551,6 +574,35 @@ mod tests {
         assert_eq!(orphans[0].open().unwrap().layers, editor.doc.layers);
         orphans.remove(0).delete();
         third.close(false);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_design_without_a_file_keeps_its_name() {
+        let dir = folder("name");
+        let mut editor = edited();
+        editor.name = Some("red-panda".into());
+        let (mut first, _) = Recovery::start(&dir).unwrap();
+        first.write_now(&editor);
+        crash(first);
+        let (recovery, orphans) = Recovery::start(&dir).unwrap();
+        assert_eq!(orphans[0].name(), "red-panda");
+
+        let mut autosave = Autosave {
+            recovery: Some(recovery),
+            orphans,
+            ..Autosave::default()
+        };
+        let mut next = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        assert!(autosave.recover(0, &mut next));
+        assert_eq!(next.title(), "red-panda");
+        // Recovered and lost once more, it is still called that.
+        autosave.close(&next, false);
+        let (mut last, mut orphans) = Recovery::start(&dir).unwrap();
+        assert_eq!(orphans[0].name(), "red-panda");
+        orphans.remove(0).delete();
+        last.close(false);
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
         fs::remove_dir_all(&dir).unwrap();
     }

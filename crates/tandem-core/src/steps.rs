@@ -30,13 +30,19 @@ pub fn describe(before: &Document, after: &Document) -> String {
         _ => return tr("Change formats").into(),
     }
 
-    let arranged = after.formats.iter().find(|f| {
-        before
-            .format(f.id)
-            .is_some_and(|was| was.arrangement != f.arrangement)
-    });
-    if let Some(format) = arranged {
-        return trf!("Change layout of {name}", name = format.name);
+    let arranged: Vec<_> = after
+        .formats
+        .iter()
+        .filter(|f| {
+            before
+                .format(f.id)
+                .is_some_and(|was| was.arrangement != f.arrangement)
+        })
+        .collect();
+    match arranged.as_slice() {
+        [] => {}
+        [one] => return trf!("Change layout of {name}", name = one.name),
+        _ => return tr("Change layout of several formats").into(),
     }
 
     let added: Vec<_> = after
@@ -230,7 +236,7 @@ fn verb(was: &Layer, now: &Layer) -> &'static str {
 
 fn changing(prop: Prop) -> &'static str {
     match prop {
-        Prop::Text | Prop::Runs => noop("Edit text of {what}"),
+        Prop::Text | Prop::Runs | Prop::Qr => noop("Edit text of {what}"),
         Prop::Fill | Prop::FillStyle => noop("Change fill of {what}"),
         Prop::Stroke | Prop::StrokeWidth | Prop::Line => noop("Change stroke of {what}"),
         Prop::CornerRadius => noop("Round corners of {what}"),
@@ -238,7 +244,12 @@ fn changing(prop: Prop) -> &'static str {
         Prop::BlendMode => noop("Change blend of {what}"),
         Prop::FontFamily => noop("Change font of {what}"),
         Prop::FontSize => noop("Change text size of {what}"),
-        Prop::Bold | Prop::Italic | Prop::Underline | Prop::Strikethrough => noop("Style {what}"),
+        Prop::Bold
+        | Prop::Weight
+        | Prop::Stretch
+        | Prop::Italic
+        | Prop::Underline
+        | Prop::Strikethrough => noop("Style {what}"),
         Prop::TextStyle => noop("Change text style of {what}"),
         Prop::Align => noop("Align text of {what}"),
         Prop::LineHeight | Prop::Tracking => noop("Change spacing of {what}"),

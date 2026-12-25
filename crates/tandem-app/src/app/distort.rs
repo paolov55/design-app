@@ -102,7 +102,7 @@ fn settings(ui: &mut egui::Ui, op: &mut PathOp) {
         } => {
             ui.add(egui::Slider::new(size, 0.0..=100.0).text(tr("Size")));
             ui.add(egui::Slider::new(ridges, 1..=30).text(tr("Ridges")));
-            ui.checkbox(smooth, tr("Smooth"));
+            ui.checkbox(smooth, tr("Smooth##points"));
         }
         PathOp::Roughen { size, detail, seed } => {
             ui.add(egui::Slider::new(size, 0.0..=50.0).text(tr("Size")));

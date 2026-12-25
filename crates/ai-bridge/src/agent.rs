@@ -10,15 +10,19 @@ use anthropic::types::beta::messages::{
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use tandem_i18n::{noop, tr, trf};
 
 use crate::tools::{INSTRUCTIONS, Part, ToolOutput, ToolRunner, catalogue};
 
 pub const DEFAULT_MODEL: &str = "claude-opus-5-6";
 /// Offered in the settings menu, best first.
 pub const MODELS: [(&str, &str); 3] = [
-    ("claude-opus-5-6", "Claude Opus 5.6 (best results)"),
-    ("claude-sonnet-5-6", "Claude Sonnet 5.6 (faster, cheaper)"),
-    ("claude-haiku-5-5", "Claude Haiku 5.5 (cheapest)"),
+    ("claude-opus-5-6", noop("Claude Opus 5.6 (best results)")),
+    (
+        "claude-sonnet-5-6",
+        noop("Claude Sonnet 5.6 (faster, cheaper)"),
+    ),
+    ("claude-haiku-5-5", noop("Claude Haiku 5.5 (cheapest)")),
 ];
 
 const MAX_TOKENS: i64 = 16_000;
@@ -58,15 +62,21 @@ pub enum PromptEvent {
 
 #[derive(Debug, thiserror::Error)]
 pub enum PromptError {
-    #[error("The API key was not accepted. Check it in Settings.")]
+    #[error("{}", tr("The API key was not accepted. Check it in Settings."))]
     BadKey,
-    #[error("The request was declined by the model's safety checks.")]
+    #[error("{}", tr("The request was declined by the model's safety checks."))]
     Declined,
-    #[error("The reply was cut off. Try a smaller request.")]
+    #[error("{}", tr("The reply was cut off. Try a smaller request."))]
     CutOff,
-    #[error("The assistant did not finish in {MAX_TURNS} steps. What it changed so far is kept.")]
+    #[error(
+        "{}",
+        trf!(
+            "The assistant did not finish in {steps} steps. What it changed so far is kept.",
+            steps = MAX_TURNS
+        )
+    )]
     TooManySteps,
-    #[error("Could not reach the AI service: {0}")]
+    #[error("{}", trf!("Could not reach the AI service: {error}", error = .0))]
     Service(String),
 }
 
@@ -195,21 +205,21 @@ fn service_error(error: anthropic::CallError) -> PromptError {
 
 fn describe(call: &BetaToolUseBlock) -> String {
     match call.name.as_str() {
-        "get_design" => "Reading the design".into(),
-        "render_design" => "Looking at the result".into(),
-        "undo_ai_edit" => "Undoing".into(),
-        "redo_ai_edit" => "Redoing".into(),
-        "list_app_commands" => "Checking what the app can do".into(),
-        "get_layer" => "Reading a layer".into(),
-        "view_picture" => "Looking at a picture".into(),
-        "export_design" => "Exporting".into(),
-        "list_templates" => "Looking at the templates".into(),
-        "start_from_template" => "Starting from a template".into(),
+        "get_design" => tr("Reading the design").into(),
+        "render_design" => tr("Looking at the result").into(),
+        "undo_ai_edit" => tr("Undoing").into(),
+        "redo_ai_edit" => tr("Redoing").into(),
+        "list_app_commands" => tr("Checking what the app can do").into(),
+        "get_layer" => tr("Reading a layer").into(),
+        "view_picture" => tr("Looking at a picture").into(),
+        "export_design" => tr("Exporting").into(),
+        "list_templates" => tr("Looking at the templates").into(),
+        "start_from_template" => tr("Starting from a template").into(),
         _ => call
             .input
             .get("summary")
             .and_then(|s| s.as_str())
-            .map_or_else(|| "Editing".into(), str::to_owned),
+            .map_or_else(|| tr("Editing").into(), str::to_owned),
     }
 }
 

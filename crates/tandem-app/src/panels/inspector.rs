@@ -65,6 +65,15 @@ fn field(
     response.changed()
 }
 
+/// The text a blend mode is listed under: `Color` the mode is told apart from
+/// a colour.
+fn blend_name(mode: Blend) -> &'static str {
+    match mode {
+        Blend::Color => noop("Color##blend"),
+        mode => mode.label(),
+    }
+}
+
 /// Two number fields side by side.
 fn pair(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui, &mut egui::Ui)) {
     ui.columns(2, |columns| {
@@ -578,8 +587,8 @@ fn format_inspector(
     let mut height = format.height as f32;
     let mut changed = false;
     pair(ui, |a, b| {
-        changed |= field(a, "W", &mut width, 16.0..=8192.0, false, "");
-        changed |= field(b, "H", &mut height, 16.0..=8192.0, false, "");
+        changed |= field(a, "W##width", &mut width, 16.0..=8192.0, false, "");
+        changed |= field(b, "H##height", &mut height, 16.0..=8192.0, false, "");
     });
     if changed {
         editor.run(Command::ResizeFormat {
@@ -593,7 +602,10 @@ fn format_inspector(
         .width(ui.available_width() - 8.0)
         .show_ui(ui, |ui| {
             for (name, w, h) in PRESETS {
-                if ui.button(trf!("{name}   {w} × {h}", name, w, h)).clicked() {
+                if ui
+                    .button(trf!("{name}   {w} × {h}", name = tr(name), w, h))
+                    .clicked()
+                {
                     editor.run_step([Command::ResizeFormat {
                         id,
                         width: *w,
@@ -698,6 +710,9 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::FontFamily => noop("Font"),
         Prop::FontSize => noop("Font size"),
         Prop::Bold => noop("Bold"),
+        Prop::Weight => noop("Weight"),
+        Prop::Qr => noop("QR code"),
+        Prop::Stretch => noop("Width"),
         Prop::Italic => noop("Italic"),
         Prop::Underline => noop("Underline"),
         Prop::Strikethrough => noop("Strikethrough"),
@@ -798,7 +813,7 @@ fn own_changes(
                     what.push(tr(prop_name(*p)));
                 }
             }
-            Some((f.id, f.name.clone(), what.join(", ")))
+            Some((f.id, f.name.clone(), tandem_i18n::join(&what)))
         })
         .collect();
     if custom.is_empty() {
@@ -950,6 +965,10 @@ fn layer_inspector(
         });
     }
 
+    if editor.selected_qr().is_some() && ui.button(tr("Edit QR code…")).clicked() {
+        actions.push(Action::EditQr);
+    }
+
     if editor.text_and_path().is_some() {
         if ui.button(tr("Put text on path")).clicked() {
             actions.push(Action::TextOnPath);
@@ -989,7 +1008,7 @@ fn layer_inspector(
             moved |= field(b, "Y", &mut y, -20000.0..=20000.0, placement.custom, "");
         });
         pair(ui, |a, b| {
-            moved |= field(a, "W", &mut w, 1.0..=20000.0, false, "");
+            moved |= field(a, "W##width", &mut w, 1.0..=20000.0, false, "");
             // Words and shapes bend as a live effect, which can be changed or taken off.
             let bends = match layer.kind {
                 LayerKind::Text => !props.is_on_path() && !props.is_in_area(),
@@ -997,9 +1016,11 @@ fn layer_inspector(
                 LayerKind::Image | LayerKind::Adjustment => false,
             };
             if bends {
-                b.add_enabled_ui(false, |b| field(b, "H", &mut h, 1.0..=20000.0, false, ""));
+                b.add_enabled_ui(false, |b| {
+                    field(b, "H##height", &mut h, 1.0..=20000.0, false, "")
+                });
             } else {
-                moved |= field(b, "H", &mut h, 1.0..=20000.0, false, "");
+                moved |= field(b, "H##height", &mut h, 1.0..=20000.0, false, "");
             }
         });
         let mut degrees = placement.rotation;
@@ -1086,10 +1107,10 @@ fn layer_inspector(
     }
     let mut blend = props.blend;
     ui.horizontal(|ui| {
-        let label = ui.label(tr("Blend"));
+        let label = ui.label(tr("Blend##mode"));
         dot(ui, &label, over(Prop::BlendMode));
         egui::ComboBox::from_id_salt("blend")
-            .selected_text(blend.label())
+            .selected_text(tr(blend_name(blend)))
             // Room for most of the list: there are 27 of them.
             .height(520.0)
             .show_ui(ui, |ui| {
@@ -1105,7 +1126,7 @@ fn layer_inspector(
                     ) {
                         ui.separator();
                     }
-                    ui.selectable_value(&mut blend, mode, mode.label());
+                    ui.selectable_value(&mut blend, mode, tr(blend_name(mode)));
                 }
             });
     });
@@ -1115,6 +1136,12 @@ fn layer_inspector(
     if layer.kind == LayerKind::Adjustment {
         image::adjustment_layer_section(ui, editor, id, &props, over, actions);
         return;
+    }
+    if !layer.shared.qr.is_empty() {
+        ui.add(egui::Label::new(egui::RichText::new(&props.qr).weak()).truncate());
+        if ui.button(tr("Edit QR code…")).clicked() {
+            actions.push(Action::EditQr);
+        }
     }
     if layer.kind != LayerKind::Image {
         let (colour, style) = (over(Prop::Fill), over(Prop::FillStyle));
@@ -1476,6 +1503,35 @@ fn text_section(
     if set_tracking {
         editor.set_selected(Value::Tracking(tracking));
     }
+    // A variable font takes any weight it has; others go to their nearest face.
+    let axis = editor.text.weight_axis(&props.font_family);
+    let (lightest, heaviest) = axis.unwrap_or((100, 900));
+    let mut weight = match props.weight {
+        0 if props.bold => 700,
+        0 => 400,
+        own => own,
+    };
+    let slider = egui::Slider::new(&mut weight, lightest..=heaviest)
+        .step_by(if axis.is_some() { 1.0 } else { 100.0 })
+        .text(tr("Weight"));
+    let heavy = ui.add(slider);
+    dot(ui, &heavy, over(Prop::Weight));
+    if heavy.changed() {
+        editor.set_selected(Value::Weight(weight));
+        if props.bold {
+            editor.set_selected(Value::Bold(false));
+        }
+    }
+    let mut width = props.stretch * 100.0;
+    let slider = egui::Slider::new(&mut width, 50.0..=200.0)
+        .fixed_decimals(0)
+        .suffix("%")
+        .text(tr("Width"));
+    let wide = ui.add(slider);
+    dot(ui, &wide, over(Prop::Stretch));
+    if wide.changed() {
+        editor.set_selected(Value::Stretch(width / 100.0));
+    }
     ui.horizontal(|ui| {
         let bold = icons.button(ui, Icon::Bold, 28.0, props.bold, tr("Bold (Ctrl+B)"));
         dot(ui, &bold, over(Prop::Bold));
@@ -1611,7 +1667,7 @@ fn effects_section(ui: &mut egui::Ui, editor: &mut Editor, props: &Props, overri
         });
         pair(ui, |a, b| {
             field(a, "Distance", &mut s.distance, 0.0..=1000.0, false, "");
-            field(b, "Blur", &mut s.size, 0.0..=250.0, false, "");
+            field(b, "Blur##size", &mut s.size, 0.0..=250.0, false, "");
         });
     }
 

@@ -3,6 +3,7 @@
 
 use super::reader::Reader;
 use crate::error::{ImportError, Result};
+use tandem_i18n::{noop, tr};
 
 const MAX_DEPTH: usize = 32;
 /// Total values read from one descriptor.
@@ -95,13 +96,13 @@ pub(super) fn read(r: &mut Reader<'_>) -> Result<Descriptor> {
 pub(super) fn read_versioned(r: &mut Reader<'_>) -> Result<Descriptor> {
     let version = r.u32()?;
     if version != 16 {
-        return Err(bad("unknown descriptor version"));
+        return Err(bad(noop("unknown descriptor version")));
     }
     read(r)
 }
 
 fn bad(what: &str) -> ImportError {
-    ImportError::Malformed(what.into())
+    ImportError::Malformed(tr(what).into())
 }
 
 struct Parser<'r, 'a> {
@@ -122,7 +123,7 @@ impl Parser<'_, '_> {
         let n = self.r.u32()? as usize;
         self.values = self.values.saturating_add(n);
         if self.values > MAX_VALUES {
-            return Err(bad("descriptor too large"));
+            return Err(bad(noop("descriptor too large")));
         }
         Ok(n)
     }
@@ -142,7 +143,7 @@ impl Parser<'_, '_> {
 
     fn value(&mut self, depth: usize) -> Result<Value> {
         if depth > MAX_DEPTH {
-            return Err(bad("descriptor nested too deeply"));
+            return Err(bad(noop("descriptor nested too deeply")));
         }
         let kind: [u8; 4] = self.r.array()?;
         Ok(match &kind {
@@ -181,7 +182,7 @@ impl Parser<'_, '_> {
                 self.r.skip(4)?;
                 let n = self.count()?;
                 self.r
-                    .skip(n.checked_mul(8).ok_or_else(|| bad("descriptor"))?)?;
+                    .skip(n.checked_mul(8).ok_or_else(|| bad(noop("descriptor")))?)?;
                 Value::Other
             }
             b"ObAr" => {
@@ -221,12 +222,12 @@ impl Parser<'_, '_> {
                             self.id()?;
                             self.r.unicode()?;
                         }
-                        _ => return Err(bad("unknown reference in descriptor")),
+                        _ => return Err(bad(noop("unknown reference in descriptor"))),
                     }
                 }
                 Value::Other
             }
-            _ => return Err(bad("unknown value in descriptor")),
+            _ => return Err(bad(noop("unknown value in descriptor"))),
         })
     }
 }

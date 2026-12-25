@@ -247,17 +247,14 @@ impl TandemApp {
 
 /// Missing fonts get a dialog of their own, where they can be replaced.
 fn without_font_notes(mut notes: Vec<Note>) -> Vec<Note> {
-    notes.retain(|n| {
-        !n.message
-            .contains("is not installed, so another one is used")
-    });
+    notes.retain(|n| !n.missing_font);
     notes
 }
 
 /// The first few names, and how many more there are.
 fn layer_list(layers: &[String]) -> String {
     const SHOWN: usize = 4;
-    let names = layers[..layers.len().min(SHOWN)].join(", ");
+    let names = tandem_i18n::join(&layers[..layers.len().min(SHOWN)]);
     match layers.len().saturating_sub(SHOWN) {
         0 => names,
         more => trf!("{names} and {more} more", names, more),

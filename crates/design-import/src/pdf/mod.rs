@@ -19,6 +19,7 @@ use hayro_interpret::{
     Context, InterpreterCache, InterpreterSettings, InterpreterWarning, RenderContent,
     interpret_page,
 };
+use tandem_i18n::{tr, trf};
 
 use std::sync::{Arc, Mutex};
 
@@ -42,16 +43,20 @@ pub(crate) fn import(data: &[u8], options: &ImportOptions) -> Result<ImportedDoc
             .spawn_scoped(scope, || read(data, options))?
             .join()
             // A damaged file must not take the program down with it.
-            .unwrap_or_else(|_| Err(ImportError::Malformed("the PDF could not be read".into())))
+            .unwrap_or_else(|_| {
+                Err(ImportError::Malformed(
+                    tr("the PDF could not be read").into(),
+                ))
+            })
     })
 }
 
 fn load(data: Vec<u8>) -> Result<Pdf> {
     Pdf::new(data).map_err(|error| match error {
         LoadPdfError::Decryption(_) => {
-            ImportError::Unsupported("the file is protected by a password".into())
+            ImportError::Unsupported(tr("the file is protected by a password").into())
         }
-        LoadPdfError::Invalid => ImportError::Malformed("this is not a readable PDF".into()),
+        LoadPdfError::Invalid => ImportError::Malformed(tr("this is not a readable PDF").into()),
     })
 }
 
@@ -68,20 +73,26 @@ fn read(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument> {
             None => report.dropped(
                 "pdf.hidden-layers",
                 None,
-                format!("Hidden layers were not imported: {}.", hidden.join(", ")),
+                trf!(
+                    "Hidden layers were not imported: {names}.",
+                    names = hidden.join(", ")
+                ),
             ),
         }
     }
 
     let pages: Vec<&Page<'_>> = pdf.pages().iter().take(MAX_PAGES).collect();
     if pages.is_empty() {
-        return Err(ImportError::Malformed("the file has no pages".into()));
+        return Err(ImportError::Malformed(tr("the file has no pages").into()));
     }
     if pdf.pages().len() > MAX_PAGES {
         report.dropped(
             "pdf.pages",
             None,
-            format!("Only the first {MAX_PAGES} pages were imported."),
+            trf!(
+                "Only the first {count} pages were imported.",
+                count = MAX_PAGES
+            ),
         );
     }
     let format = if is_illustrator(&pdf) {
@@ -115,7 +126,7 @@ fn read(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument> {
         let (w, h) = page.render_dimensions();
         let (w, h) = (f64::from(w), f64::from(h));
         if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
-            return Err(ImportError::Malformed("a page has no size".into()));
+            return Err(ImportError::Malformed(tr("a page has no size").into()));
         }
         let place = Affine::translate((x, 0.0)) * page.initial_transform(true).to_kurbo();
         let area = KRect::new(x, 0.0, x + w, h);
@@ -125,7 +136,7 @@ fn read(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument> {
         interpret_page(page, &mut context, &mut builder);
         let layers = builder.finish();
         boards.push((
-            format!("Page {}", number + 1),
+            trf!("Page {number}", number = number + 1),
             Rect::new(x, 0.0, w, h),
             layers,
         ));
@@ -135,16 +146,18 @@ fn read(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument> {
             report.dropped(
                 "pdf.annotations",
                 None,
-                "Comments and form fields were not imported.",
+                tr("Comments and form fields were not imported."),
             );
         }
     }
 
     if shared.placeholder {
         return Err(ImportError::Unsupported(
-            "this Illustrator file was saved without PDF content. Save it again in \
-             Illustrator with \"Create PDF Compatible File\" turned on"
-                .into(),
+            tr(
+                "this Illustrator file was saved without PDF content. Save it again in \
+                 Illustrator with \"Create PDF Compatible File\" turned on",
+            )
+            .into(),
         ));
     }
     if let Ok(problems) = font_problems.lock() {
@@ -152,11 +165,11 @@ fn read(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument> {
             report.dropped(
                 "pdf.font",
                 None,
-                "Some text uses a font that could not be read and is missing.",
+                tr("Some text uses a font that could not be read and is missing."),
             );
         }
         if problems.1 {
-            report.dropped("pdf.image-data", None, "Some images could not be read.");
+            report.dropped("pdf.image-data", None, tr("Some images could not be read."));
         }
     }
 

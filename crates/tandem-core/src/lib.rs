@@ -24,6 +24,7 @@ pub mod outline;
 pub mod photo;
 pub mod presets;
 pub mod props;
+pub mod qr;
 pub mod recolour;
 pub mod render;
 pub mod repeat;
@@ -53,7 +54,9 @@ pub use geom::{Rect, turn, wrap_degrees};
 pub use groups::{Group, GroupId};
 pub use guides::{Anchor, Grid, Guide, GuideId};
 pub use history::History;
-pub use model::{Clip, Document, Format, FormatId, Layer, LayerId, LayerKind, Placement, Scope};
+pub use model::{
+    Clip, Document, Format, FormatId, Layer, LayerColor, LayerId, LayerKind, Placement, Scope,
+};
 pub use outline::{PathOp, Warp};
 pub use props::{
     AreaText, ArrowKind, ArtShape, Blend, Brush, Cap, Color, ColorPoint, FillStyle, Freeform,

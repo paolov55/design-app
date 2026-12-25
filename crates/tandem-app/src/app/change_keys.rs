@@ -177,7 +177,7 @@ impl TandemApp {
                                     if keys.is_empty() {
                                         "—".into()
                                     } else {
-                                        keys.join(", ")
+                                        tandem_i18n::join(&keys)
                                     }
                                 };
                                 let button = egui::Button::new(keys);

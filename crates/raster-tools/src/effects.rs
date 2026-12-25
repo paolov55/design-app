@@ -5,6 +5,8 @@
 //! from the bottom: drop shadow, outer glow, (layer), gradient overlay, color overlay, inner
 //! glow, inner shadow, stroke, bevel. Effects of the same kind stack in list order.
 
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -325,11 +327,52 @@ impl LayerStyle {
         mode: BlendMode,
         opacity: f32,
     ) {
-        if layer.is_empty() || base.is_empty() {
+        let opacity = finite(opacity, 0.0, 1.0, 1.0);
+        if layer.is_empty() || base.is_empty() || opacity <= 0.0 {
+            return;
+        }
+        let same = |k: &Arc<Remembered>| {
+            k.scale == scale
+                && k.fill == self.fill_opacity
+                && k.effects == self.effects
+                && k.layer == *layer
+        };
+        let found = {
+            let mut known = remembered();
+            known.iter().position(same).map(|at| {
+                let found = known.remove(at);
+                known.insert(0, found.clone());
+                found
+            })
+        };
+        if let Some(found) = found {
+            apply(base, &found.coats, found.pad, (x, y), mode, opacity);
             return;
         }
         let plan = Plan::new(layer, &self.effects, self.fill_opacity, scale);
-        plan.draw(base, x, y, mode, finite(opacity, 0.0, 1.0, 1.0));
+        let (pad, coats) = (plan.pad, plan.coats());
+        apply(base, &coats, pad, (x, y), mode, opacity);
+        let bytes = layer.data.len() + coats.iter().map(Coat::bytes).sum::<usize>();
+        // One huge layer must not push out all the others.
+        if bytes > REMEMBERED_BYTES / 2 {
+            return;
+        }
+        let made = Arc::new(Remembered {
+            layer: layer.clone(),
+            effects: self.effects.clone(),
+            fill: self.fill_opacity,
+            scale,
+            pad,
+            coats,
+            bytes,
+        });
+        let mut known = remembered();
+        known.insert(0, made);
+        let mut held = 0;
+        known.retain(|k| {
+            held += k.bytes;
+            held <= REMEMBERED_BYTES
+        });
     }
 }
 
@@ -442,6 +485,81 @@ fn is_enabled(e: &Effect) -> bool {
 }
 
 /// Everything shared by the effects of one layer.
+/// One colour painted through a mask the size of the working canvas.
+struct Coat {
+    cover: Mask,
+    color: Colour,
+    /// `None` mixes as the layer itself does.
+    mode: Option<BlendMode>,
+    strength: f32,
+}
+
+enum Colour {
+    Flat([u8; 3]),
+    /// Each pixel in the colour of the same pixel of this picture.
+    Of(Image),
+}
+
+impl Coat {
+    fn bytes(&self) -> usize {
+        let color = match &self.color {
+            Colour::Flat(_) => 0,
+            Colour::Of(image) => image.data.len(),
+        };
+        self.cover.data.len() + color
+    }
+}
+
+/// Paints `coats` with the layer's top-left corner at `(x, y)` of `base`.
+fn apply(
+    base: &mut Image,
+    coats: &[Coat],
+    pad: u32,
+    (x, y): (i64, i64),
+    mode: BlendMode,
+    opacity: f32,
+) {
+    let at = (x - pad as i64, y - pad as i64);
+    for coat in coats {
+        let mode = coat.mode.unwrap_or(mode);
+        let strength = coat.strength * opacity;
+        match &coat.color {
+            Colour::Flat(color) => paint(base, at, &coat.cover, solid(*color), mode, strength),
+            Colour::Of(image) => {
+                let color = |x, y| {
+                    let p = image.pixel(x, y);
+                    [p[0], p[1], p[2]]
+                };
+                paint(base, at, &coat.cover, color, mode, strength);
+            }
+        }
+    }
+}
+
+/// The coats of a styled layer drawn before, and what they were made from.
+struct Remembered {
+    layer: Image,
+    effects: Vec<Effect>,
+    fill: f32,
+    scale: f32,
+    pad: u32,
+    coats: Vec<Coat>,
+    bytes: usize,
+}
+
+/// The most memory kept for layers that may be drawn again unchanged.
+const REMEMBERED_BYTES: usize = 96 * 1024 * 1024;
+
+// Shadows and outlines are slow to work out, and most layers have not changed
+// since they were last drawn. The most recently used come first. One list for
+// all threads, so that the limit holds however many are exporting.
+static REMEMBERED: Mutex<Vec<Arc<Remembered>>> = Mutex::new(Vec::new());
+
+fn remembered() -> MutexGuard<'static, Vec<Arc<Remembered>>> {
+    // The list is whole after every change, so a panic elsewhere cannot spoil it.
+    REMEMBERED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 struct Plan<'a> {
     layer: &'a Image,
     effects: Vec<&'a Effect>,
@@ -610,10 +728,23 @@ impl<'a> Plan<'a> {
     }
 
     fn draw(&self, base: &mut Image, x: i64, y: i64, mode: BlendMode, opacity: f32) {
-        if opacity <= 0.0 {
-            return;
+        if opacity > 0.0 {
+            apply(base, &self.coats(), self.pad, (x, y), mode, opacity);
         }
-        let at = (x - self.pad as i64, y - self.pad as i64);
+    }
+
+    /// Everything that is painted, back to front. It follows from the layer and
+    /// its effects alone, whatever lies underneath.
+    fn coats(&self) -> Vec<Coat> {
+        let mut coats = Vec::new();
+        let mut coat = |cover, color, mode, strength| {
+            coats.push(Coat {
+                cover,
+                color: Colour::Flat(color),
+                mode: Some(mode),
+                strength,
+            });
+        };
         let scale = self.scale;
 
         // Effects behind the layer.
@@ -627,28 +758,14 @@ impl<'a> Plan<'a> {
                     if s.knockout {
                         self.knock_out(&mut cover);
                     }
-                    paint(
-                        base,
-                        at,
-                        &cover,
-                        solid(s.color),
-                        s.blend,
-                        s.opacity.min(1.0) * opacity,
-                    );
+                    coat(cover, s.color, s.blend, s.opacity.min(1.0));
                 }
                 Effect::OuterGlow(g) => {
                     let p = soft(g.size, g.spread, scale);
                     let mut cover = blur::gaussian_mask(&self.silhouette(p.spread), p.sigma);
                     boost(&mut cover, g.range);
                     self.knock_out(&mut cover);
-                    paint(
-                        base,
-                        at,
-                        &cover,
-                        solid(g.color),
-                        g.blend,
-                        g.opacity.min(1.0) * opacity,
-                    );
+                    coat(cover, g.color, g.blend, g.opacity.min(1.0));
                 }
                 _ => {}
             }
@@ -661,34 +778,23 @@ impl<'a> Plan<'a> {
                     if width > 0.0 {
                         let mut cover = self.by_distance(|d, _| (width - d + 0.5).clamp(0.0, 1.0));
                         self.knock_out(&mut cover);
-                        paint(
-                            base,
-                            at,
-                            &cover,
-                            solid(s.color),
-                            s.blend,
-                            s.opacity.min(1.0) * opacity,
-                        );
+                        coat(cover, s.color, s.blend, s.opacity.min(1.0));
                     }
                 }
                 Effect::BevelEmboss(b) if b.style != BevelStyle::InnerBevel => {
                     if let Some((mut light, mut dark)) = self.bevel(b) {
                         self.knock_out(&mut light);
                         self.knock_out(&mut dark);
-                        let k = b.opacity.min(1.0) * opacity;
-                        paint(
-                            base,
-                            at,
-                            &dark,
-                            solid(b.shadow_color),
+                        let k = b.opacity.min(1.0);
+                        coat(
+                            dark,
+                            b.shadow_color,
                             b.shadow_blend,
                             b.shadow_opacity.min(1.0) * k,
                         );
-                        paint(
-                            base,
-                            at,
-                            &light,
-                            solid(b.highlight_color),
+                        coat(
+                            light,
+                            b.highlight_color,
                             b.blend,
                             b.highlight_opacity.min(1.0) * k,
                         );
@@ -705,11 +811,13 @@ impl<'a> Plan<'a> {
             let a = inside.pixel(x, y)[3] as u32;
             *v = ((*v as u32 * a + 127) / 255) as u8;
         });
-        let colors = |x, y| {
-            let p = inside.pixel(x, y);
-            [p[0], p[1], p[2]]
-        };
-        paint(base, at, &shape, colors, mode, opacity);
+        coats.push(Coat {
+            cover: shape,
+            color: Colour::Of(inside),
+            mode: None,
+            strength: 1.0,
+        });
+        coats
     }
 
     /// The layer's colours at `fill` strength with inner effects on top, before clipping.
@@ -1101,4 +1209,46 @@ fn signed_distance(alpha: &Mask) -> Vec<f32> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_layer_drawn_before_looks_the_same_over_anything_else() {
+        let shadow = Effect::DropShadow(Shadow::default());
+        let stroke = Effect::Stroke(StrokeStyle::default());
+        let base = |shade: u8| Image::filled(64, 64, [shade, shade, 90, 255]);
+        let layer = Image::filled(20, 20, [200, 0, 0, 255]);
+        let mut other = layer.clone();
+        other.data[3] = 0;
+        let both = vec![shadow, stroke.clone()];
+        let fewer = vec![stroke];
+        let cases = [
+            (&both, &layer, 200, 1.0),
+            (&both, &layer, 30, 0.5),
+            (&fewer, &layer, 200, 1.0),
+            (&both, &other, 200, 1.0),
+            (&both, &layer, 200, 1.0),
+        ];
+        for (effects, layer, shade, opacity) in cases {
+            let style = LayerStyle {
+                effects: effects.clone(),
+                ..LayerStyle::default()
+            };
+            let mut drawn = base(shade);
+            style.draw(&mut drawn, layer, 20, 20, 1.0, BlendMode::Normal, opacity);
+            let mut afresh = base(shade);
+            Plan::new(layer, effects, style.fill_opacity, 1.0).draw(
+                &mut afresh,
+                20,
+                20,
+                BlendMode::Normal,
+                opacity,
+            );
+            assert_eq!(drawn, afresh);
+            assert_ne!(drawn, base(shade));
+        }
+    }
 }

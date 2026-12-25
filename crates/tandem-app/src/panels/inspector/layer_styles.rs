@@ -175,7 +175,7 @@ fn settings(ui: &mut egui::Ui, effect: &mut Effect) {
             });
             pair(ui, |a, b| {
                 field(a, "Distance", &mut s.distance, 0.0..=1000.0, false, "");
-                field(b, "Blur", &mut s.size, 0.0..=250.0, false, "");
+                field(b, "Blur##size", &mut s.size, 0.0..=250.0, false, "");
             });
             field(ui, "Choke", &mut s.spread, 0.0..=100.0, false, "%");
         }

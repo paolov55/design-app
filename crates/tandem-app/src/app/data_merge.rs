@@ -86,6 +86,7 @@ fn words(problem: Problem) -> String {
             layer,
             cell
         ),
+        Problem::Code { layer } => trf!("\"{layer}\": the words do not fit a QR code", layer),
         Problem::Crowded { layer, formats } => trf!(
             "\"{layer}\" still takes more room than in the design: {formats}",
             layer,
@@ -283,7 +284,7 @@ fn lost_pictures(doc: &Document, table: &Table, beside: &Path) -> Vec<String> {
 fn some(list: &[String]) -> String {
     const SHOWN: usize = 4;
     let more = list.len().saturating_sub(SHOWN);
-    let shown = list[..list.len() - more].join(", ");
+    let shown = tandem_i18n::join(&list[..list.len() - more]);
     match more {
         0 => shown,
         more => trf!("{shown} and {more} more", shown, more),

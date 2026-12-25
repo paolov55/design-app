@@ -250,7 +250,7 @@ impl BrandFile {
         let line = |what: &str, names: Vec<&str>| {
             (!names.is_empty()).then(|| {
                 let more = names.len().saturating_sub(SHOWN);
-                let mut list = names[..names.len() - more].join(", ");
+                let mut list = tandem_i18n::join(&names[..names.len() - more]);
                 if more > 0 {
                     list = trf!("{list} and {more} more", list, more);
                 }
@@ -438,7 +438,7 @@ impl TandemApp {
                     lines(ui, file);
                     if !replaced.is_empty() {
                         ui.add_space(6.0);
-                        let names = replaced.join(", ");
+                        let names = tandem_i18n::join(replaced);
                         ui.label(
                             RichText::new(trf!("Replaces yours: {names}.", names))
                                 .color(theme::LOCAL),

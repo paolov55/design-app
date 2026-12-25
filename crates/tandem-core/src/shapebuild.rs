@@ -5,6 +5,7 @@
 //! An area is told apart by the shapes that cover it, so the same drag also
 //! finds its areas in formats where the shapes are laid out differently.
 
+use tandem_i18n::{tr, trf};
 use vector_tools::boolean::{self, BooleanOp};
 use vector_tools::kurbo::Shape as _;
 use vector_tools::stroke::{Cap, Join, StrokeStyle, outline};
@@ -20,7 +21,7 @@ const MAX_POINTS: usize = 5000;
 type Result<T> = std::result::Result<T, String>;
 
 fn failed(error: impl std::fmt::Display) -> String {
-    format!("Those shapes could not be worked out: {error}")
+    trf!("Those shapes could not be worked out: {error}", error)
 }
 
 /// Contours thinner than this, in pixels, are leftovers of edges that should
@@ -174,7 +175,7 @@ impl Document {
         width: f32,
     ) -> Result<()> {
         if !(width > 0.0 && width <= 5000.0) {
-            return Err("The eraser's size is out of range.".into());
+            return Err(tr("The eraser's size is out of range.").into());
         }
         let swath = swath(points, width)?;
         let formats: Vec<FormatId> = self
@@ -213,7 +214,7 @@ impl Document {
             work.push((id, results));
         }
         if work.is_empty() {
-            return Err("Drag across a filled shape to erase part of it.".into());
+            return Err(tr("Drag across a filled shape to erase part of it.").into());
         }
         for (id, results) in work {
             if scope == Scope::All && results.iter().all(|r| r.1.is_none()) {
@@ -221,7 +222,7 @@ impl Document {
                 continue;
             }
             self.convert_to_path(id)?;
-            let layer = self.layer_mut(id).ok_or("The layer disappeared")?;
+            let layer = self.layer_mut(id).ok_or(tr("The layer disappeared"))?;
             // The shapes worked from already include the turn.
             for (f, _) in &results {
                 if let Some(p) = layer.placements.get_mut(f) {
@@ -248,13 +249,13 @@ impl Document {
         color: Rgba,
     ) -> Result<LayerId> {
         if !(width > 0.0 && width <= 5000.0) {
-            return Err("The brush's size is out of range.".into());
+            return Err(tr("The brush's size is out of range.").into());
         }
         let swath = swath(points, width)?;
         // A stroke that crosses itself is still one area.
         let swath = joined(std::slice::from_ref(&swath))?;
         let Some((unit, rect)) = split(&swath) else {
-            return Err("Drag to paint.".into());
+            return Err(tr("Drag to paint.").into());
         };
         let touched = self.same_paint(ids, format, color, &swath)?;
         // The topmost shape takes the paint in; the others become part of it.
@@ -276,7 +277,7 @@ impl Document {
         };
         let here = self
             .shown_outline(target, format)
-            .ok_or("The layer disappeared")?;
+            .ok_or(tr("The layer disappeared"))?;
         // Work out every format before changing anything.
         let mut results = Vec::new();
         for f in self.formats.iter().map(|f| f.id) {
@@ -295,7 +296,7 @@ impl Document {
             results.push((f, split(&joined(&areas)?)));
         }
         self.convert_to_path(target)?;
-        let layer = self.layer_mut(target).ok_or("The layer disappeared")?;
+        let layer = self.layer_mut(target).ok_or(tr("The layer disappeared"))?;
         // The shapes worked from already include the turn.
         for (f, _) in &results {
             if let Some(p) = layer.placements.get_mut(f) {
@@ -360,15 +361,15 @@ impl Document {
             .map(|l| l.id)
             .collect();
         if inputs.len() < 2 {
-            return Err("Select two or more overlapping shapes first.".into());
+            return Err(tr("Select two or more overlapping shapes first.").into());
         }
         for id in &inputs {
-            let layer = self.layer(*id).ok_or("The layer disappeared")?;
+            let layer = self.layer(*id).ok_or(tr("The layer disappeared"))?;
             if layer.locked {
-                return Err(format!("{} is locked.", layer.name));
+                return Err(trf!("{name} is locked.", name = layer.name));
             }
             if matches!(layer.kind, LayerKind::Text | LayerKind::Image) {
-                return Err("Shape Builder works on shapes and paths.".into());
+                return Err(tr("Shape Builder works on shapes and paths.").into());
             }
         }
         Ok(inputs)
@@ -410,10 +411,10 @@ impl Document {
         let inputs = self.buildable(ids)?;
         let dragged = touched(&self.shown_shapes(&inputs, format), points)?;
         let Some(first) = dragged.covers.first() else {
-            return Err("Drag across the selected shapes.".into());
+            return Err(tr("Drag across the selected shapes.").into());
         };
         let Some(&top) = first.last() else {
-            return Err("Drag across the selected shapes.".into());
+            return Err(tr("Drag across the selected shapes.").into());
         };
         let style = inputs[top];
 
@@ -452,12 +453,13 @@ impl Document {
             let index = above.map_or(self.layers.len(), |i| i + 1);
             let name = self
                 .layer(style)
-                .ok_or("The layer disappeared")?
+                .ok_or(tr("The layer disappeared"))?
                 .name
                 .clone();
-            let new = self.copy_layer(style, format!("{name} shape"), index, format, Scope::All)?;
+            let new =
+                self.copy_layer(style, trf!("{name} shape", name), index, format, Scope::All)?;
             self.convert_to_path(new)?;
-            let layer = self.layer_mut(new).ok_or("The layer disappeared")?;
+            let layer = self.layer_mut(new).ok_or(tr("The layer disappeared"))?;
             layer.shared.visible = true;
             for p in layer.placements.values_mut() {
                 p.overrides.clear(Prop::Visible);
@@ -481,7 +483,7 @@ impl Document {
                 continue;
             }
             self.convert_to_path(id)?;
-            let layer = self.layer_mut(id).ok_or("The layer disappeared")?;
+            let layer = self.layer_mut(id).ok_or(tr("The layer disappeared"))?;
             // The shapes worked from already include the turn.
             for p in layer.placements.values_mut() {
                 p.rotation = 0.0;
@@ -506,10 +508,10 @@ impl Document {
         let mut inputs = Vec::new();
         for layer in self.layers.iter().filter(|l| ids.contains(&l.id)) {
             if layer.locked {
-                return Err(format!("{} is locked.", layer.name));
+                return Err(trf!("{name} is locked.", name = layer.name));
             }
             if matches!(layer.kind, LayerKind::Text | LayerKind::Image) {
-                return Err("The paint bucket works on shapes and paths.".into());
+                return Err(tr("The paint bucket works on shapes and paths.").into());
             }
             inputs.push(layer.id);
         }
@@ -517,13 +519,13 @@ impl Document {
         let shown = self.shown_shapes(&inputs, format);
         let cover = shown.cover(at);
         let Some(&top) = cover.last() else {
-            return Err("Click inside a shape.".into());
+            return Err(tr("Click inside a shape.").into());
         };
         let region = boolean::split_areas(&shown.area(&cover)?)
             .map_err(failed)?
             .into_iter()
             .find(|piece| piece.contains(at))
-            .ok_or("Click inside a shape.")?;
+            .ok_or(tr("Click inside a shape."))?;
 
         let whole = cover.iter().rev().copied().find(|&i| {
             shown.shapes[i].as_ref().is_some_and(|shape| {
@@ -532,7 +534,9 @@ impl Document {
             })
         });
         if let Some(i) = whole {
-            let layer = self.layer_mut(inputs[i]).ok_or("The layer disappeared")?;
+            let layer = self
+                .layer_mut(inputs[i])
+                .ok_or(tr("The layer disappeared"))?;
             layer.shared.fill = color;
             layer.shared.fill_style = FillStyle::Solid;
             for p in layer.placements.values_mut() {
@@ -568,12 +572,12 @@ impl Document {
         let style = inputs[top];
         let name = self
             .layer(style)
-            .ok_or("The layer disappeared")?
+            .ok_or(tr("The layer disappeared"))?
             .name
             .clone();
-        let new = self.copy_layer(style, format!("{name} paint"), index, format, Scope::All)?;
+        let new = self.copy_layer(style, trf!("{name} paint", name), index, format, Scope::All)?;
         self.convert_to_path(new)?;
-        let layer = self.layer_mut(new).ok_or("The layer disappeared")?;
+        let layer = self.layer_mut(new).ok_or(tr("The layer disappeared"))?;
         layer.shared = Props {
             fill: color,
             ..Props::default()

@@ -141,13 +141,15 @@ pub(crate) fn with_text<T>(f: impl FnOnce(&mut TextEngine) -> T) -> T {
 /// The properties that decide how text wraps, packed into the engine's key.
 fn style_key(p: &Props) -> String {
     format!(
-        "{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         p.font_family,
         p.bold,
         p.italic,
         p.tracking,
         p.list as u8,
-        p.features.bits()
+        p.features.bits(),
+        p.weight,
+        p.stretch
     )
 }
 
@@ -175,6 +177,8 @@ fn measured(spec: &engine::TextSpec, content: &str) -> Props {
         tracking: parts.next().and_then(|v| v.parse().ok()).unwrap_or(0.0),
         list: parts.next().map_or(ListStyle::Off, listed),
         features: TypeFeatures::from_bits(parts.next().and_then(|v| v.parse().ok()).unwrap_or(0)),
+        weight: parts.next().and_then(|v| v.parse().ok()).unwrap_or(0),
+        stretch: parts.next().and_then(|v| v.parse().ok()).unwrap_or(1.0),
         line_height: spec.line_height,
         ..Props::default()
     }
@@ -272,10 +276,12 @@ fn keep_lockups(
         level > 0.5 * a.h.min(b.h) && across < 0.2 * a.w.min(b.w)
     };
     groups.retain(|&id, members| {
-        // A chart or table is one thing made of parts, at any size.
+        // A chart, table or QR code is one thing made of parts, at any size.
+        let code = |&i: &usize| doc.layer(ids[i]).is_some_and(|l| !l.shared.qr.is_empty());
         if doc
             .group(id)
             .is_some_and(|g| g.chart.is_some() || g.table.is_some())
+            || members.len() == 2 && members.iter().any(code)
         {
             return true;
         }
@@ -315,7 +321,9 @@ pub(crate) fn layout(
             };
             let asset = doc.layer(id).and_then(|l| l.props(source).asset);
             if let Some(asset) = asset.and_then(|a| doc.asset(a)) {
-                let (x, y) = subject_of(asset, [spec.focal.0, spec.focal.1]).center();
+                let (x, y) = subject_of(asset, [spec.focal.0, spec.focal.1])
+                    .head
+                    .center();
                 spec.focal = (x, y);
             }
         }
@@ -431,6 +439,8 @@ fn design_of(
                     })
                 }
             }
+            // A QR code must stay square to be read.
+            _ if !props.qr.is_empty() => engine::ElementKind::Lettering,
             // Text turned into outlines (Figma does so on export) reads as
             // words: it must not be taken for a drawing next to the shapes.
             _ if props

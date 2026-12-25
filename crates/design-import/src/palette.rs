@@ -4,6 +4,7 @@
 use crate::error::{ImportError, Result};
 use crate::psd::pixels::{cmyk_to_rgb, lab_to_rgb};
 use crate::types::Color;
+use tandem_i18n::tr;
 
 /// File extensions [`read_palette`] understands.
 pub const PALETTE_EXTENSIONS: [&str; 2] = ["ase", "aco"];
@@ -28,7 +29,7 @@ pub fn read_palette(data: &[u8]) -> Result<Vec<PaletteColor>> {
     match colors {
         Some(colors) if !colors.is_empty() => Ok(colors),
         _ => Err(ImportError::Malformed(
-            "no colours could be read from the palette".into(),
+            tr("no colours could be read from the palette").into(),
         )),
     }
 }

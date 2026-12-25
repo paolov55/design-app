@@ -1,6 +1,7 @@
 //! Repeat: copies of the selection laid out in a grid or around a circle.
 
 use serde::{Deserialize, Serialize};
+use tandem_i18n::{tr, trf};
 
 use crate::geom::{Rect, turn, wrap_degrees};
 use crate::model::{Document, FormatId, LayerId, Scope};
@@ -30,11 +31,11 @@ impl Pattern {
             Pattern::Grid { columns, rows, gap } if gap.is_finite() => columns
                 .checked_mul(rows)
                 .filter(|n| columns > 0 && rows > 0 && *n > 1)
-                .ok_or_else(|| "A grid needs at least two cells.".into()),
+                .ok_or_else(|| tr("A grid needs at least two cells.").into()),
             Pattern::Radial { count, radius } if radius.is_finite() && radius > 0.0 => (count > 1)
                 .then_some(count)
-                .ok_or_else(|| "A circle needs at least two copies.".into()),
-            _ => Err("Those repeat settings are not valid.".into()),
+                .ok_or_else(|| tr("A circle needs at least two copies.").into()),
+            _ => Err(tr("Those repeat settings are not valid.").into()),
         }
     }
 }
@@ -60,10 +61,13 @@ impl Document {
             .map(|(i, l)| (i, l.id))
             .collect();
         let Some(&(top, _)) = sources.last() else {
-            return Err("Select something to repeat.".into());
+            return Err(tr("Select something to repeat.").into());
         };
         if (count - 1).saturating_mul(sources.len() as u32) > MAX_COPIES {
-            return Err(format!("That is more than {MAX_COPIES} new layers."));
+            return Err(trf!(
+                "That is more than {max} new layers.",
+                max = MAX_COPIES
+            ));
         }
         let ids: Vec<LayerId> = sources.iter().map(|s| s.1).collect();
         // A layer copied without its mask is no longer clipped.

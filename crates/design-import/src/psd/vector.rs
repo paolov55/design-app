@@ -5,6 +5,7 @@ use super::pixels::{cmyk_to_rgb, lab_to_rgb};
 use super::reader::Reader;
 use crate::error::Result;
 use crate::types::*;
+use tandem_i18n::tr;
 
 const MAX_KNOTS: usize = 200_000;
 
@@ -333,7 +334,7 @@ pub(super) fn fill(d: &Descriptor, bounds: Rect) -> Option<Fill> {
                 o.number("Hrzn") != Some(0.0) || o.number("Vrtc") != Some(0.0)
             }) =>
         {
-            Some("The position of a gradient was reset to the center.")
+            Some(tr("The position of a gradient was reset to the center."))
         }
         "Lnr" | "Rdl" | "Rflc"
             if matches!(
@@ -341,10 +342,10 @@ pub(super) fn fill(d: &Descriptor, bounds: Rect) -> Option<Fill> {
                 Some("Perc" | "Lnr")
             ) =>
         {
-            Some("Colors between gradient stops may differ slightly.")
+            Some(tr("Colors between gradient stops may differ slightly."))
         }
         "Lnr" | "Rdl" | "Rflc" => None,
-        _ => Some("This gradient style was replaced by a linear gradient."),
+        _ => Some(tr("This gradient style was replaced by a linear gradient.")),
     };
     let paint = if kind == "Rdl" {
         Paint::RadialGradient {

@@ -2,6 +2,7 @@
 //! the first unclipped layer below the run has pixels.
 
 use crate::model::{Document, LayerId, LayerKind};
+use tandem_i18n::tr;
 
 impl Document {
     /// Whether the layer at `upper` can be clipped to the one at `base`. The
@@ -55,7 +56,7 @@ impl Document {
         picked.sort_unstable();
         picked.dedup();
         let Some(&top) = picked.last() else {
-            return Err("Select a layer first.".into());
+            return Err(tr("Select a layer first.").into());
         };
         if !clipped {
             let mut release = picked.clone();
@@ -69,7 +70,7 @@ impl Document {
         }
         if picked.len() == 1 {
             if top == 0 {
-                return Err("There is no layer below to clip to.".into());
+                return Err(tr("There is no layer below to clip to.").into());
             }
             self.layers[top].clipped = true;
             return Ok(());
