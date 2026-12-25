@@ -249,6 +249,13 @@ pub enum Command {
     ConvertToPath {
         id: LayerId,
     },
+    /// Bends shapes and texts to fill the outline of `shape`, which is used up
+    /// (hidden, in "This format"). Texts become outlines of their letters
+    /// first. Returns the bent layers.
+    FitIntoShape {
+        ids: Vec<LayerId>,
+        shape: LayerId,
+    },
     /// Turns a layer to `degrees` clockwise about the centre of its box.
     SetRotation {
         id: LayerId,
@@ -815,6 +822,14 @@ impl Command {
                 need(doc, *path)?;
                 doc.text_on_path(*text, *path)?;
                 Vec::new()
+            }
+            Command::FitIntoShape { ids, shape } => {
+                for id in ids.iter().chain([shape]) {
+                    need(doc, *id)?;
+                }
+                crate::adapt::with_text(|text| {
+                    doc.fit_into_shape(ids, *shape, format, scope, text)
+                })?
             }
             Command::ReleaseTextPath { id } => {
                 need(doc, *id)?;

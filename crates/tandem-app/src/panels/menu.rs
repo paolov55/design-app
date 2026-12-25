@@ -425,6 +425,9 @@ pub fn menu_bar(
                     ] {
                         act(ui, label, "", selected, Action::Distort(op));
                     }
+                    ui.separator();
+                    let pair = editor.selection.len() > 1;
+                    act(ui, "Fit into top shape", "", pair, Action::FitIntoShape);
                 });
                 submenu(ui, "Warp", |ui| {
                     let bend = editor.warp.1;

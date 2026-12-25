@@ -7,7 +7,8 @@ use vector_tools::boolean::{self, BooleanOp};
 use vector_tools::edit::{AnchorRef, join, round_corners};
 pub use vector_tools::effects::Warp;
 use vector_tools::effects::{
-    corners_hold, free_distort, perspective, pucker_bloat, roughen, skew, twirl, warp, zig_zag,
+    Envelope, corners_hold, free_distort, perspective, pucker_bloat, roughen, skew, twirl, warp,
+    zig_zag,
 };
 use vector_tools::offset::offset;
 use vector_tools::shapes::Shape;
@@ -18,6 +19,10 @@ use vector_tools::{Affine, FillRule, Path, Point, Rect as KRect};
 use crate::geom::Rect;
 use crate::model::{Document, FormatId, LayerId, LayerKind, Scope};
 use crate::props::{FillStyle, LineStyle, Prop, Props, Value};
+use crate::text::TextEngine;
+
+/// What a shape has become in each format; none where nothing is left of it.
+type Shaped = Vec<(FormatId, Option<(Path, Rect)>)>;
 
 /// Smallest box side, in pixels, so that straight lines can still be resized.
 const MIN_SIDE: f64 = 1.0;
@@ -434,6 +439,110 @@ impl Document {
         Ok(target)
     }
 
+    /// Bends the layers in `ids` so that together they fill the outline of
+    /// `shape`, in each format by that format's own places and sizes. The shape
+    /// is used up.
+    pub fn fit_into_shape(
+        &mut self,
+        ids: &[LayerId],
+        shape: LayerId,
+        format: FormatId,
+        scope: Scope,
+        text: &mut TextEngine,
+    ) -> Result<Vec<LayerId>, String> {
+        let mut sources: Vec<LayerId> = self
+            .layers
+            .iter()
+            .map(|l| l.id)
+            .filter(|id| ids.contains(id) && *id != shape)
+            .collect();
+        if sources.is_empty() {
+            return Err("Select what to fit, and a shape above it.".into());
+        }
+        for &id in sources.iter().chain([&shape]) {
+            let layer = self.layer(id).ok_or("The layer disappeared")?;
+            if layer.locked {
+                return Err(format!("{} is locked.", layer.name));
+            }
+            if matches!(layer.kind, LayerKind::Image | LayerKind::Adjustment) {
+                return Err("Only shapes, paths and texts can be fitted.".into());
+            }
+        }
+        if self.layer(shape).is_some_and(|l| l.kind == LayerKind::Text) {
+            return Err("The top object must be a shape or path.".into());
+        }
+
+        // Everything is made on a copy, so that a failure changes nothing.
+        let mut doc = self.clone();
+        let mut i = 0;
+        while i < sources.len() {
+            let id = sources[i];
+            if doc.layer(id).is_some_and(|l| l.kind == LayerKind::Text) {
+                let had: Vec<LayerId> = doc.layers.iter().map(|l| l.id).collect();
+                doc.create_outlines(id, text)?;
+                // Words in several colours become several shapes.
+                let made = doc.layers.iter().map(|l| l.id).filter(|n| !had.contains(n));
+                let made: Vec<LayerId> = made.collect();
+                if doc.layer(id).is_none() {
+                    sources.remove(i);
+                } else {
+                    i += 1;
+                }
+                sources.splice(i..i, made.iter().copied());
+                i += made.len();
+            } else {
+                doc.convert_to_path(id)?;
+                i += 1;
+            }
+        }
+
+        let mut results: Vec<Shaped> = sources.iter().map(|_| Vec::new()).collect();
+        let formats: Vec<FormatId> = doc.formats.iter().map(|f| f.id).collect();
+        for f in formats {
+            if scope == Scope::Format && f != format {
+                continue;
+            }
+            let Some(envelope) = doc.shown_outline(shape, f).and_then(|p| Envelope::new(&p)) else {
+                continue;
+            };
+            let paths: Vec<Option<Path>> =
+                sources.iter().map(|&id| doc.shown_outline(id, f)).collect();
+            let Some(from) = paths
+                .iter()
+                .flatten()
+                .filter_map(Path::bounds)
+                .reduce(|a, b| a.union(b))
+            else {
+                continue;
+            };
+            for (k, path) in paths.into_iter().enumerate() {
+                if let Some(path) = path {
+                    results[k].push((f, split(&envelope.fit(&path, from))));
+                }
+            }
+        }
+        if results.iter().flatten().all(|r| r.1.is_none()) {
+            return Err("That shape has no room to fit into.".into());
+        }
+        for (&id, results) in sources.iter().zip(results) {
+            // The turn is now part of the outline.
+            if let Some(layer) = doc.layer_mut(id) {
+                for (f, _) in &results {
+                    if let Some(p) = layer.placements.get_mut(f) {
+                        p.rotation = 0.0;
+                    }
+                }
+            }
+            doc.apply_shapes(id, format, scope, results)?;
+        }
+        match scope {
+            Scope::All => doc.remove_layers(&[shape]),
+            Scope::Format => doc.set_prop(shape, format, scope, Value::Visible(false)),
+        }
+        *self = doc;
+        Ok(sources)
+    }
+
     /// Puts a copy of a layer at `index` in the stack. In "This format" the
     /// copy shows only there, like anything added in one format.
     pub(crate) fn copy_layer(
@@ -467,7 +576,7 @@ impl Document {
         id: LayerId,
         format: FormatId,
         scope: Scope,
-        results: Vec<(FormatId, Option<(Path, Rect)>)>,
+        results: Shaped,
     ) -> Result<(), String> {
         let layer = self.layer_mut(id).ok_or("The layer disappeared")?;
         let home = layer.home;
@@ -879,6 +988,101 @@ mod tests {
 
     fn edit(doc: &mut Document, format: FormatId, scope: Scope, command: Command) {
         command.apply(doc, Target { format, scope }).unwrap();
+    }
+
+    fn add(doc: &mut Document, format: FormatId, kind: LayerKind, rect: Rect) -> LayerId {
+        doc.add_layer(kind, format, rect, Props::default())
+    }
+
+    #[test]
+    fn a_shape_fitted_into_a_circle_fills_it_in_every_format() {
+        let (mut doc, feed, story, _) = setup();
+        let bar = add(
+            &mut doc,
+            feed,
+            LayerKind::Rect,
+            Rect::new(100.0, 300.0, 600.0, 100.0),
+        );
+        let ball = add(
+            &mut doc,
+            feed,
+            LayerKind::Ellipse,
+            Rect::new(200.0, 500.0, 400.0, 400.0),
+        );
+        let circles = [rect(&doc, ball, feed), rect(&doc, ball, story)];
+        let command = Command::FitIntoShape {
+            ids: vec![bar],
+            shape: ball,
+        };
+        edit(&mut doc, feed, Scope::All, command);
+        assert!(doc.layer(ball).is_none());
+        for (f, circle) in [feed, story].into_iter().zip(circles) {
+            let now = rect(&doc, bar, f);
+            assert!((now.x - circle.x).abs() < 2.0 && (now.w - circle.w).abs() < 4.0);
+            assert!((now.h - circle.h).abs() < 4.0, "{now:?} {circle:?}");
+            // The corners of the rectangle are now on the circle.
+            let path = doc.outline_in(bar, f).unwrap();
+            let (cx, cy) = circle.center();
+            let r = f64::from(circle.w) / 2.0;
+            for anchor in path.subpaths.iter().flat_map(|s| &s.anchors) {
+                let far = anchor.pos.distance(Point::new(cx.into(), cy.into()));
+                assert!(far < r + 2.0, "{far} {r}");
+            }
+        }
+    }
+
+    #[test]
+    fn words_become_outlines_before_they_are_fitted() {
+        let (mut doc, feed, story, ball) = setup();
+        let words = doc.add_layer(
+            LayerKind::Text,
+            feed,
+            Rect::new(100.0, 400.0, 600.0, 100.0),
+            Props {
+                text: "SALE".into(),
+                ..Props::default()
+            },
+        );
+        let command = Command::FitIntoShape {
+            ids: vec![words],
+            shape: ball,
+        };
+        let into = rect(&doc, ball, story);
+        edit(&mut doc, story, Scope::Format, command);
+        assert_eq!(doc.layer(words).unwrap().kind, LayerKind::Path);
+        // Only the story is bent, and only there is the shape used up.
+        let triangle = doc.layer(ball).unwrap();
+        assert!(triangle.props(feed).visible);
+        assert!(!triangle.props(story).visible);
+        let bent = rect(&doc, words, story);
+        assert!((bent.w - into.w).abs() < into.w * 0.05, "{bent:?} {into:?}");
+        // The letters reach from the point of the triangle to its base.
+        assert!(
+            bent.h > into.h * 0.8 && bent.h < into.h * 1.02,
+            "{bent:?} {into:?}"
+        );
+    }
+
+    #[test]
+    fn a_text_cannot_be_the_shape_to_fill() {
+        let (mut doc, feed, _, shape) = setup();
+        let words = add(
+            &mut doc,
+            feed,
+            LayerKind::Text,
+            Rect::new(0.0, 0.0, 300.0, 80.0),
+        );
+        let before = doc.clone();
+        let command = Command::FitIntoShape {
+            ids: vec![shape],
+            shape: words,
+        };
+        let target = Target {
+            format: feed,
+            scope: Scope::All,
+        };
+        assert!(command.apply(&mut doc, target).is_err());
+        assert_eq!(doc.layers, before.layers);
     }
 
     #[test]
