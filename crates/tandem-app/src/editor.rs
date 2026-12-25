@@ -4,6 +4,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
+use tandem_i18n::{tr, trf};
 
 use tandem_core::align::{AlignTo, AlignX, AlignY, Spread};
 use tandem_core::appearance;
@@ -357,7 +358,8 @@ impl Editor {
     }
 
     pub fn say(&mut self, message: impl Into<String>) {
-        self.status = Some((message.into(), Instant::now()));
+        let message = message.into();
+        self.status = Some((tr(&message).to_string(), Instant::now()));
     }
 
     // ----- history -------------------------------------------------------
@@ -488,7 +490,7 @@ impl Editor {
         let current = self.pending.as_ref().unwrap_or(&self.doc);
         let states: Vec<_> = self.history.states(current).collect();
         let named = states.windows(2).map(|w| steps::describe(w[0], w[1]));
-        std::iter::once("Start".into()).chain(named).collect()
+        std::iter::once(tr("Start").into()).chain(named).collect()
     }
 
     /// The step the document is at.
@@ -1185,9 +1187,9 @@ impl Editor {
         }
         let made = self.run_step(commands);
         if !made.is_empty() {
-            self.say(format!(
-                "Traced into {} shapes. The picture is hidden under them.",
-                made.len()
+            self.say(trf!(
+                "Traced into {made} shapes. The picture is hidden under them.",
+                made = made.len()
             ));
             self.selection = made;
         }
@@ -1408,10 +1410,10 @@ impl Editor {
             .apply(doc, target)
         })?;
         self.commit();
-        let id = *created.first().ok_or("The image was not added")?;
+        let id = *created.first().ok_or(tr("The image was not added"))?;
         self.selection = vec![id];
         if let Some(shape) = shape {
-            self.say(format!("Placed inside {shape}. Undo to take it out."));
+            self.say(trf!("Placed inside {shape}. Undo to take it out.", shape));
         }
         Ok(id)
     }
@@ -1438,7 +1440,7 @@ impl Editor {
         let asset = Asset::decode(name, data)?;
         let (iw, ih) = size.unwrap_or((asset.width() as f32, asset.height() as f32));
         let Some(format) = self.doc.format(self.active) else {
-            return Err("No format selected".into());
+            return Err(tr("No format selected").into());
         };
         let (fw, fh) = format.size();
         let fit = (fw * 0.8 / iw).min(fh * 0.8 / ih).min(1.0);
@@ -1475,15 +1477,24 @@ impl Editor {
     }
 
     fn new_paint_layer(&mut self) -> Result<LayerId, String> {
-        let format = self.doc.format(self.active).ok_or("No format selected")?;
+        let format = self
+            .doc
+            .format(self.active)
+            .ok_or(tr("No format selected"))?;
         let (width, height) = format.size();
         let data = see_through(width.round() as u32, height.round() as u32)?;
+        let (before, after) = tr("Paint {number}")
+            .split_once("{number}")
+            .unwrap_or_default();
         let number = 1
             + (self.doc.layers.iter())
-                .filter_map(|l| l.name.strip_prefix("Paint ")?.parse::<u32>().ok())
+                .filter_map(|l| {
+                    let rest = l.name.strip_prefix(before)?;
+                    rest.strip_suffix(after)?.parse::<u32>().ok()
+                })
                 .max()
                 .unwrap_or(0);
-        let name = format!("Paint {number}");
+        let name = trf!("Paint {number}", number);
         self.place_picture(
             Asset::decode(&name, data)?,
             Rect::new(0.0, 0.0, width, height),
@@ -1508,7 +1519,7 @@ impl Editor {
             .apply(doc, target)
         })?;
         self.commit();
-        let id = *created.first().ok_or("The image was not added")?;
+        let id = *created.first().ok_or(tr("The image was not added"))?;
         self.selection = vec![id];
         Ok(id)
     }
@@ -1672,8 +1683,9 @@ impl Editor {
         self.run_step([Command::Delete { ids }]);
         if self.scope == Scope::Format {
             let name = self.format_name(self.active);
-            self.say(format!(
-                "Hidden in {name} only. Switch to All formats to delete."
+            self.say(trf!(
+                "Hidden in {name} only. Switch to All formats to delete.",
+                name
             ));
         }
     }
@@ -2044,7 +2056,10 @@ impl Editor {
 
     pub(crate) fn note_shared_only(&mut self, what: &str) {
         if self.scope == Scope::Format {
-            self.say(format!("{what} is always shared by all formats."));
+            self.say(trf!(
+                "{what} is always shared by all formats.",
+                what = tr(what)
+            ));
         }
     }
 
@@ -2288,7 +2303,7 @@ impl Editor {
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().into_owned())
             .or_else(|| self.name.clone())
-            .unwrap_or_else(|| "Untitled".into())
+            .unwrap_or_else(|| tr("Untitled").into())
     }
 
     pub fn stem(&self) -> String {
@@ -2406,7 +2421,8 @@ fn unpainted(
 
 /// A PNG of the given size with nothing in it.
 fn see_through(width: u32, height: u32) -> Result<Vec<u8>, String> {
-    let empty = tiny_skia::Pixmap::new(width.max(1), height.max(1)).ok_or("Format too large")?;
+    let empty =
+        tiny_skia::Pixmap::new(width.max(1), height.max(1)).ok_or(tr("Format too large"))?;
     empty.encode_png().map_err(|e| e.to_string())
 }
 

@@ -2,6 +2,7 @@
 
 use eframe::egui::{self};
 use tandem_core::LayerKind;
+use tandem_i18n::tr;
 
 use crate::editor::Editor;
 
@@ -49,9 +50,9 @@ pub fn context_menu(ui: &mut egui::Ui, editor: &Editor, actions: &mut Vec<Action
     act(ui, "Paste in front", "Ctrl+F", true, Action::PasteFront);
     act(ui, "Paste in back", "Ctrl+B", true, Action::PasteBack);
     act(ui, "Duplicate", "Ctrl+D", true, Action::Duplicate);
-    act(ui, "Delete", "Del", true, Action::Delete);
+    act(ui, "Delete", tr("Del"), true, Action::Delete);
     ui.separator();
-    ui.menu_button("Arrange", |ui| {
+    ui.menu_button(tr("Arrange"), |ui| {
         act(ui, "Bring to front", "]", true, Action::Front);
         act(ui, "Bring forward", "Ctrl+]", true, Action::Forward);
         act(ui, "Send backward", "Ctrl+[", true, Action::Backward);
@@ -89,9 +90,9 @@ pub fn context_menu(ui: &mut egui::Ui, editor: &Editor, actions: &mut Vec<Action
     });
     if !images_only {
         let label = if editor.has_text_selected() {
-            "Create outlines"
+            tr("Create outlines")
         } else {
-            "Convert to path"
+            tr("Convert to path")
         };
         act(ui, label, "Ctrl+Shift+O", true, Action::ConvertToPath);
     }

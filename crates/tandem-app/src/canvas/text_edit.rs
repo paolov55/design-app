@@ -10,6 +10,7 @@ use eframe::egui::{
 };
 use tandem_core::text::{CaretLine, line_of, offset_at};
 use tandem_core::{Command, FormatId, LayerId, LayerKind, Props, Rect as DocRect, Value, turn};
+use tandem_i18n::{noop, tr};
 
 use crate::editor::{Editor, Tool};
 use crate::theme;
@@ -18,9 +19,9 @@ use super::typing::{Outcome, Typing};
 use super::*;
 
 const FINISH: &str = if cfg!(target_os = "macos") {
-    "Esc or Cmd+Enter to finish"
+    noop("Esc or Cmd+Enter to finish")
 } else {
-    "Esc or Ctrl+Enter to finish"
+    noop("Esc or Ctrl+Enter to finish")
 };
 
 /// What the app puts on the clipboard when layers are copied.
@@ -500,7 +501,7 @@ impl Canvas {
                             value: Value::Text(text.clone()),
                         });
                     }
-                    ui.label(egui::RichText::new(FINISH).small().color(theme::DIM));
+                    ui.label(egui::RichText::new(tr(FINISH)).small().color(theme::DIM));
                 });
             });
         if let Some(editing) = &mut self.editing {

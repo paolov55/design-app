@@ -6,6 +6,7 @@
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions, vec2};
 use tandem_core::render::render_format;
 use tandem_core::{Document, FormatId, TextEngine};
+use tandem_i18n::tr;
 
 use crate::editor::Editor;
 use crate::theme;
@@ -119,7 +120,7 @@ impl Review {
     /// Draws the previews. Returns true when the person asks for the undo.
     pub fn show(&mut self, ui: &mut egui::Ui) {
         if self.shots.is_empty() {
-            ui.label(egui::RichText::new("Nothing looks different.").color(theme::DIM));
+            ui.label(egui::RichText::new(tr("Nothing looks different.")).color(theme::DIM));
         }
         for shot in &mut self.shots {
             let textures = shot.textures.get_or_insert_with(|| {
@@ -138,14 +139,14 @@ impl Review {
             ui.horizontal(|ui| {
                 match &textures.0 {
                     Some(before) => {
-                        ui.add(scaled(before)).on_hover_text("Before");
+                        ui.add(scaled(before)).on_hover_text(tr("Before"));
                     }
                     None => {
-                        ui.label(egui::RichText::new("New").color(theme::DIM));
+                        ui.label(egui::RichText::new(tr("New")).color(theme::DIM));
                     }
                 }
                 ui.label(egui::RichText::new("→").color(theme::DIM));
-                ui.add(scaled(&textures.1)).on_hover_text("After");
+                ui.add(scaled(&textures.1)).on_hover_text(tr("After"));
             });
         }
     }

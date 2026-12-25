@@ -2,6 +2,7 @@
 //! Illustrator, so that all of them fit a short window.
 
 use eframe::egui::{self, Align2, FontId, Popup, RectAlign, SetOpenCommand, Shape, pos2, vec2};
+use tandem_i18n::{noop, tr, trf};
 
 use crate::editor::{Editor, Tool};
 use crate::icons::{Icon, Icons};
@@ -28,90 +29,105 @@ const fn entry(tool: Tool, icon: Icon, name: &'static str, keys: &'static str) -
 /// One button each. An empty slot is a dividing line.
 const SLOTS: &[&[Entry]] = &[
     &[
-        entry(Tool::Move, Icon::Move, "Move", "V"),
-        entry(Tool::Rotate, Icon::Rotate, "Rotate", "Shift+R"),
-        entry(Tool::Scale, Icon::Scale, "Scale", "Shift+S"),
-        entry(Tool::Reflect, Icon::Reflect, "Reflect", ""),
+        entry(Tool::Move, Icon::Move, noop("Move"), "V"),
+        entry(Tool::Rotate, Icon::Rotate, noop("Rotate"), "Shift+R"),
+        entry(Tool::Scale, Icon::Scale, noop("Scale"), "Shift+S"),
+        entry(Tool::Reflect, Icon::Reflect, noop("Reflect"), ""),
     ],
     &[
-        entry(Tool::Node, Icon::DirectSelect, "Edit points", "A"),
-        entry(Tool::Lasso, Icon::Lasso, "Lasso", ""),
-        entry(Tool::MagicWand, Icon::MagicWand, "Magic wand", "Y"),
+        entry(Tool::Node, Icon::DirectSelect, noop("Edit points"), "A"),
+        entry(Tool::Lasso, Icon::Lasso, noop("Lasso"), ""),
+        entry(Tool::MagicWand, Icon::MagicWand, noop("Magic wand"), "Y"),
     ],
-    &[entry(Tool::Format, Icon::Format, "Format", "F")],
+    &[entry(Tool::Format, Icon::Format, noop("Format"), "F")],
     &[],
-    &[entry(Tool::Text, Icon::Text, "Text", "T")],
+    &[entry(Tool::Text, Icon::Text, noop("Text"), "T")],
     &[
-        entry(Tool::Pen, Icon::Pen, "Pen", "P"),
-        entry(Tool::Pencil, Icon::Pencil, "Pencil", "Shift+P"),
-        entry(Tool::Curvature, Icon::Curvature, "Curvature", "Shift+`"),
-        entry(Tool::Smooth, Icon::Smooth, "Smooth", ""),
-        entry(Tool::PathEraser, Icon::PathEraser, "Path eraser", ""),
-        entry(Tool::Width, Icon::Width, "Width", "Shift+W"),
+        entry(Tool::Pen, Icon::Pen, noop("Pen"), "P"),
+        entry(Tool::Pencil, Icon::Pencil, noop("Pencil"), "Shift+P"),
+        entry(
+            Tool::Curvature,
+            Icon::Curvature,
+            noop("Curvature"),
+            "Shift+`",
+        ),
+        entry(Tool::Smooth, Icon::Smooth, noop("Smooth"), ""),
+        entry(Tool::PathEraser, Icon::PathEraser, noop("Path eraser"), ""),
+        entry(Tool::Width, Icon::Width, noop("Width"), "Shift+W"),
     ],
     &[
-        entry(Tool::Line, Icon::Line, "Line", "L"),
-        entry(Tool::Arc, Icon::Arc, "Arc", ""),
-        entry(Tool::Spiral, Icon::Spiral, "Spiral", ""),
-        entry(Tool::Grid, Icon::Grid, "Rectangular grid", ""),
-        entry(Tool::PolarGrid, Icon::PolarGrid, "Polar grid", ""),
+        entry(Tool::Line, Icon::Line, noop("Line"), "L"),
+        entry(Tool::Arc, Icon::Arc, noop("Arc"), ""),
+        entry(Tool::Spiral, Icon::Spiral, noop("Spiral"), ""),
+        entry(Tool::Grid, Icon::Grid, noop("Rectangular grid"), ""),
+        entry(Tool::PolarGrid, Icon::PolarGrid, noop("Polar grid"), ""),
     ],
     &[
-        entry(Tool::Rect, Icon::Rectangle, "Rectangle", "R or M"),
-        entry(Tool::Ellipse, Icon::Ellipse, "Ellipse", "O"),
-        entry(Tool::Polygon, Icon::Polygon, "Polygon", ""),
-        entry(Tool::Star, Icon::Star, "Star", ""),
+        entry(Tool::Rect, Icon::Rectangle, noop("Rectangle"), "R or M"),
+        entry(Tool::Ellipse, Icon::Ellipse, noop("Ellipse"), "O"),
+        entry(Tool::Polygon, Icon::Polygon, noop("Polygon"), ""),
+        entry(Tool::Star, Icon::Star, noop("Star"), ""),
     ],
     &[
-        entry(Tool::Knife, Icon::Knife, "Knife", "K"),
-        entry(Tool::Scissors, Icon::Cut, "Scissors", "Shift+K"),
+        entry(Tool::Knife, Icon::Knife, noop("Knife"), "K"),
+        entry(Tool::Scissors, Icon::Cut, noop("Scissors"), "Shift+K"),
         entry(
             Tool::ShapeBuilder,
             Icon::ShapeBuilder,
-            "Shape builder",
+            noop("Shape builder"),
             "Shift+M",
         ),
     ],
     &[entry(
         Tool::Image,
         Icon::Image,
-        "Place image",
+        noop("Place image"),
         "Ctrl+Shift+K",
     )],
     &[
-        entry(Tool::Crop, Icon::Crop, "Crop image", "C"),
+        entry(Tool::Crop, Icon::Crop, noop("Crop image"), "C"),
         entry(
             Tool::Area,
             Icon::SelectArea,
-            "Select part of a picture",
+            noop("Select part of a picture"),
             "W",
         ),
     ],
     &[
-        entry(Tool::Brush, Icon::Brush, "Brush", "B"),
-        entry(Tool::Eraser, Icon::Eraser, "Eraser", "E"),
-        entry(Tool::BlobBrush, Icon::BlobBrush, "Blob Brush", "Shift+B"),
+        entry(Tool::Brush, Icon::Brush, noop("Brush"), "B"),
+        entry(Tool::Eraser, Icon::Eraser, noop("Eraser"), "E"),
+        entry(
+            Tool::BlobBrush,
+            Icon::BlobBrush,
+            noop("Blob Brush"),
+            "Shift+B",
+        ),
     ],
     &[
-        entry(Tool::Clone, Icon::Stamp, "Clone stamp", "S"),
-        entry(Tool::Heal, Icon::Heal, "Healing", "J"),
+        entry(Tool::Clone, Icon::Stamp, noop("Clone stamp"), "S"),
+        entry(Tool::Heal, Icon::Heal, noop("Healing"), "J"),
     ],
     &[],
     &[
-        entry(Tool::Gradient, Icon::Gradient, "Gradient", "G"),
+        entry(Tool::Gradient, Icon::Gradient, noop("Gradient"), "G"),
         entry(
             Tool::PaintBucket,
             Icon::PaintBucket,
-            "Paint bucket",
+            noop("Paint bucket"),
             "Shift+G",
         ),
     ],
     &[
-        entry(Tool::Eyedropper, Icon::Eyedropper, "Eyedropper", "I"),
-        entry(Tool::Measure, Icon::Measure, "Measure", "Shift+I"),
+        entry(Tool::Eyedropper, Icon::Eyedropper, noop("Eyedropper"), "I"),
+        entry(Tool::Measure, Icon::Measure, noop("Measure"), "Shift+I"),
     ],
-    &[entry(Tool::Hand, Icon::Hand, "Hand", "H, or hold Space")],
-    &[entry(Tool::Zoom, Icon::Zoom, "Zoom", "Z")],
+    &[entry(
+        Tool::Hand,
+        Icon::Hand,
+        noop("Hand"),
+        noop("H, or hold Space"),
+    )],
+    &[entry(Tool::Zoom, Icon::Zoom, noop("Zoom"), "Z")],
 ];
 
 /// How long a press takes to open the other tools of a button, in seconds.
@@ -124,7 +140,7 @@ pub(super) fn tools() -> impl Iterator<Item = (Tool, &'static str, &'static str)
 }
 
 fn keys(ctx: &egui::Context, entry: &Entry) -> String {
-    let keys = crate::keymap::shown_for(ctx, entry.keys, &Found::Tool(entry.tool));
+    let keys = crate::keymap::shown_for(ctx, tr(entry.keys), &Found::Tool(entry.tool));
     if cfg!(target_os = "macos") {
         keys.replace("Ctrl", "Cmd")
     } else {
@@ -157,31 +173,31 @@ fn pick(editor: &mut Editor, actions: &mut Vec<Action>, tool: Tool) {
 /// What Photoshop or Illustrator call a tool that has another name here.
 fn elsewhere(tool: Tool) -> Option<&'static str> {
     match tool {
-        Tool::Node => Some("Direct Selection"),
-        Tool::Format => Some("Artboard"),
-        Tool::Area => Some("Marquee, Lasso and Magic Wand"),
+        Tool::Node => Some(noop("Direct Selection")),
+        Tool::Format => Some(noop("Artboard")),
+        Tool::Area => Some(noop("Marquee, Lasso and Magic Wand")),
         _ => None,
     }
 }
 
 /// What hovering a button says: the tool, its keys and what else is under it.
 fn tip(ctx: &egui::Context, slot: &[Entry], entry: &Entry) -> String {
-    let mut tip = entry.name.to_string();
+    let mut tip = tr(entry.name).to_string();
     let shown = keys(ctx, entry);
     if !shown.is_empty() {
-        tip = format!("{tip} ({shown})");
+        tip = trf!("{tip} ({shown})", tip, shown);
     }
     if let Some(name) = elsewhere(entry.tool) {
-        tip = format!("{tip}\nAdobe's {name}");
+        tip = trf!("{tip}\nAdobe's {name}", tip, name = tr(name));
     }
     let others: Vec<&str> = slot
         .iter()
         .filter(|e| e.tool != entry.tool)
-        .map(|e| e.name)
+        .map(|e| tr(e.name))
         .collect();
     if !others.is_empty() {
         let others = others.join(", ");
-        tip = format!("{tip}\nHold or right-click for {others}");
+        tip = trf!("{tip}\nHold or right-click for {others}", tip, others);
     }
     tip
 }
@@ -189,8 +205,8 @@ fn tip(ctx: &egui::Context, slot: &[Entry], entry: &Entry) -> String {
 /// What Photoshop does on a double click of this tool's button.
 fn double_click(tool: Tool) -> Option<(&'static str, Action)> {
     match tool {
-        Tool::Hand => Some(("fit all", Action::FitAll)),
-        Tool::Zoom => Some(("actual size", Action::Zoom100)),
+        Tool::Hand => Some((noop("fit all"), Action::FitAll)),
+        Tool::Zoom => Some((noop("actual size"), Action::Zoom100)),
         _ => None,
     }
 }
@@ -207,7 +223,7 @@ fn choice(ui: &mut egui::Ui, icons: &mut Icons, entry: &Entry, on: bool) -> bool
     ui.painter().text(
         rect.left_center() + vec2(34.0, 0.0),
         Align2::LEFT_CENTER,
-        entry.name,
+        tr(entry.name),
         FontId::proportional(12.5),
         theme::TEXT,
     );
@@ -252,7 +268,7 @@ pub fn tool_rail(
                     let mut tip = tip(ui.ctx(), slot, entry);
                     let view = double_click(entry.tool);
                     if let Some((what, _)) = &view {
-                        tip = format!("{tip}\nDouble-click: {what}");
+                        tip = trf!("{tip}\nDouble-click: {what}", tip, what = tr(what));
                     }
                     let response = icons.button(ui, entry.icon, size, selected, &tip);
                     if !more {

@@ -3,6 +3,7 @@
 use eframe::egui::{self, CursorIcon, Modifiers, PointerButton, Pos2, Rect};
 use tandem_core::presets::story_safe_area;
 use tandem_core::{Command, FormatId, LayerId, LayerKind, Props, Rect as DocRect, turn};
+use tandem_i18n::{tr, trf};
 
 use crate::editor::{Editor, Tool};
 use crate::image_edits::AreaShape;
@@ -698,7 +699,7 @@ impl Canvas {
                 } else {
                     (size.x.abs().max(16.0), size.y.abs().max(16.0))
                 };
-                let name = format!("Format {}", editor.doc.formats.len() + 1);
+                let name = trf!("Format {formats}", formats = editor.doc.formats.len() + 1);
                 let made = editor.run_step([Command::AddFormat {
                     name,
                     width: w.round() as u32,
@@ -791,7 +792,7 @@ impl Canvas {
             Tool::Text => (
                 LayerKind::Text,
                 Props {
-                    text: "Your text".into(),
+                    text: tr("Your text").into(),
                     fill: editor.ink_for(rect),
                     font_size: (64.0 * unit).round(),
                     ..Props::default()

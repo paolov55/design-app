@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
+use tandem_i18n::{tr, trf};
 
 use design_export::{
     Artboard, ColorProfile, Control, ExportReport, ExportRequest, ImageFormat, ImageSettings,
@@ -403,7 +404,7 @@ pub(super) fn run_export(
                 .with_renderer(move |size| {
                     let pixels = text
                         .with(|text| render_format(doc, format.id, text, size.scale))
-                        .ok_or("too large to draw")?;
+                        .ok_or(tr("too large to draw"))?;
                     let (w, h) = (pixels.width(), pixels.height());
                     Raster::from_premultiplied_rgba8(w, h, pixels.take()).map_err(|e| e.to_string())
                 });
@@ -446,15 +447,15 @@ pub(crate) fn export_for_ai(
         && (0.0..=25.0).contains(&options.pdf_bleed_mm)
         && (16..=10_000).contains(&options.slide_width);
     if !within {
-        return Err(
+        return Err(tr(
             "quality is 1 to 100, limit_kb 10 to 100000, pdf_dpi and tiff_dpi 36 to 1200, \
-             pdf_bleed_mm 0 to 25 and slide_width 16 to 10000."
-                .into(),
-        );
+             pdf_bleed_mm 0 to 25 and slide_width 16 to 10000.",
+        )
+        .into());
     }
     let request = options.request(name);
     if request.outputs.is_empty() {
-        return Err("No file type and size is chosen.".into());
+        return Err(tr("No file type and size is chosen.").into());
     }
     let finished = run_export(doc, request, folder, Control::default())?;
     let mut exported = Exported {
@@ -464,20 +465,27 @@ pub(crate) fn export_for_ai(
     for file in &finished.report.files {
         match &file.outcome {
             Outcome::Written { .. } => exported.files.push(file.file.path.clone()),
-            Outcome::Failed(why) => exported.notes.push(format!("{}: {why}", file.file.path)),
+            Outcome::Failed(why) => {
+                exported
+                    .notes
+                    .push(trf!("{path}: {why}", path = file.file.path, why))
+            }
             Outcome::Skipped | Outcome::Cancelled => {}
         }
     }
     for (note, paths) in finished.report.summary() {
         let layer = note.layer.map(|l| format!("{l}: ")).unwrap_or_default();
-        exported
-            .notes
-            .push(format!("{layer}{} ({})", note.message, paths.join(", ")));
+        exported.notes.push(trf!(
+            "{layer}{message} ({join})",
+            layer,
+            message = note.message,
+            join = paths.join(", ")
+        ));
     }
     if !finished.changed.is_empty() {
-        exported.notes.push(format!(
-            "Text saved as shapes in PDF or SVG: {}.",
-            finished.changed.join(", ")
+        exported.notes.push(trf!(
+            "Text saved as shapes in PDF or SVG: {join}.",
+            join = finished.changed.join(", ")
         ));
     }
     Ok(exported)
@@ -486,14 +494,14 @@ pub(crate) fn export_for_ai(
 fn section(ui: &mut egui::Ui, title: &str) {
     ui.add_space(6.0);
     ui.label(
-        RichText::new(title)
+        RichText::new(tr(title))
             .font(theme::semibold(11.0))
             .color(theme::DIM),
     );
 }
 
 fn dim(ui: &mut egui::Ui, text: impl Into<String>) {
-    ui.label(RichText::new(text).color(theme::DIM).size(11.0));
+    ui.label(RichText::new(tr(&text.into())).color(theme::DIM).size(11.0));
 }
 
 /// Picking, saving and deleting presets.
@@ -506,14 +514,14 @@ fn preset_row(
     section(ui, "PRESET");
     let names: Vec<String> = presets.offered().map(String::from).collect();
     ui.horizontal(|ui| {
-        let shown = row.picked.as_deref().unwrap_or("Choose…");
+        let shown = row.picked.as_deref().unwrap_or(tr("Choose…"));
         egui::ComboBox::from_id_salt("export-preset")
             .width(220.0)
-            .selected_text(shown)
+            .selected_text(tr(shown))
             .show_ui(ui, |ui| {
                 for name in &names {
                     let on = row.picked.as_deref() == Some(name.as_str());
-                    if ui.selectable_label(on, name).clicked()
+                    if ui.selectable_label(on, tr(name)).clicked()
                         && let Some(saved) = presets.options(name, o)
                     {
                         *o = saved;
@@ -529,7 +537,7 @@ fn preset_row(
             });
         if let Some(picked) = row.picked.clone()
             && presets.has(&picked)
-            && ui.button("Delete").clicked()
+            && ui.button(tr("Delete")).clicked()
         {
             presets.remove(&picked);
             row.picked = None;
@@ -539,15 +547,15 @@ fn preset_row(
         let field = ui.add(
             egui::TextEdit::singleline(&mut row.name)
                 .id(preset_name())
-                .hint_text("Name these settings")
+                .hint_text(tr("Name these settings"))
                 .desired_width(220.0),
         );
         let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let name = export_presets::clean(&row.name);
         let label = if presets.has(&name) {
-            "Replace"
+            tr("Replace")
         } else {
-            "Save"
+            tr("Save")
         };
         let pressed = ui
             .add_enabled(!name.is_empty(), egui::Button::new(label))
@@ -585,7 +593,7 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut o.png, "PNG");
         ui.checkbox(&mut o.jpg, "JPG");
-        ui.checkbox(&mut o.webp, "WebP");
+        ui.checkbox(&mut o.webp, tr("WebP"));
         ui.checkbox(&mut o.tiff, "TIFF");
         ui.checkbox(&mut o.gif, "GIF");
         ui.checkbox(&mut o.avif, "AVIF");
@@ -597,20 +605,20 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
     if o.images() || o.psd {
         section(ui, "IMAGES");
         ui.horizontal(|ui| {
-            ui.label("Size");
+            ui.label(tr("Size"));
             ui.checkbox(&mut o.half_size, "0.5x");
             ui.checkbox(&mut o.full_size, "1x");
             ui.checkbox(&mut o.double_size, "2x");
         });
         if o.webp {
-            ui.checkbox(&mut o.webp_lossless, "Lossless WebP");
+            ui.checkbox(&mut o.webp_lossless, tr("Lossless WebP"));
         }
         if o.jpg || (o.webp && !o.webp_lossless) {
-            ui.add(egui::Slider::new(&mut o.quality, 1..=100).text("Quality"));
+            ui.add(egui::Slider::new(&mut o.quality, 1..=100).text(tr("Quality")));
         }
         if o.tiff {
             ui.horizontal(|ui| {
-                ui.label("TIFF print resolution");
+                ui.label(tr("TIFF print resolution"));
                 ui.add(
                     crate::sums::drag(&mut o.tiff_dpi)
                         .range(36.0..=1200.0)
@@ -619,30 +627,33 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
             });
         }
         if o.psd {
-            ui.checkbox(&mut o.psd_editable_text, "Editable text in PSD");
+            ui.checkbox(&mut o.psd_editable_text, tr("Editable text in PSD"));
             ui.checkbox(
                 &mut o.psd_editable_adjustments,
-                "Editable adjustment layers in PSD",
+                tr("Editable adjustment layers in PSD"),
             )
-            .on_hover_text(
+            .on_hover_text(tr(
                 "Photoshop computes some adjustments its own way, so colors can differ a little. \
                  Ones it doesn't have become pictures.",
-            );
-            ui.checkbox(&mut o.psd_editable_effects, "Editable layer effects in PSD")
-                .on_hover_text(
-                    "Shadows, glows, strokes and overlays become Photoshop layer styles. It \
+            ));
+            ui.checkbox(
+                &mut o.psd_editable_effects,
+                tr("Editable layer effects in PSD"),
+            )
+            .on_hover_text(tr(
+                "Shadows, glows, strokes and overlays become Photoshop layer styles. It \
                      draws them its own way, so they can look a little different.",
-                );
-            ui.checkbox(&mut o.psd_editable_shapes, "Editable shapes in PSD")
-                .on_hover_text(
+            ));
+            ui.checkbox(&mut o.psd_editable_shapes, tr("Editable shapes in PSD"))
+                .on_hover_text(tr(
                     "Rectangles, ellipses and paths with a plain color become shape layers. \
                      Gradients, patterns, arrows and see-through fills stay pixels.",
-                );
+                ));
         }
         // A size limit is for pictures; a PSD keeps every layer as it is.
         if o.images() {
             ui.horizontal(|ui| {
-                ui.checkbox(&mut o.limit_size, "Keep each file under");
+                ui.checkbox(&mut o.limit_size, tr("Keep each file under"));
                 ui.add_enabled(
                     o.limit_size,
                     crate::sums::drag(&mut o.limit_kb)
@@ -651,7 +662,10 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
                 );
             });
             if o.limit_size {
-                ui.checkbox(&mut o.allow_smaller, "Make the picture smaller if needed");
+                ui.checkbox(
+                    &mut o.allow_smaller,
+                    tr("Make the picture smaller if needed"),
+                );
             }
         }
     }
@@ -665,7 +679,7 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
         section(ui, "COLOR PROFILE");
         let current = match &o.color {
             ColorProfile::Srgb => "sRGB",
-            ColorProfile::Untagged => "None",
+            ColorProfile::Untagged => tr("None"),
             ColorProfile::DisplayP3 => "Display P3",
             ColorProfile::AdobeRgb => "Adobe RGB (1998)",
             ColorProfile::Custom { name, .. } => name,
@@ -679,15 +693,15 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
                     (ColorProfile::Srgb, "sRGB"),
                     (ColorProfile::DisplayP3, "Display P3"),
                     (ColorProfile::AdobeRgb, "Adobe RGB (1998)"),
-                    (ColorProfile::Untagged, "None"),
+                    (ColorProfile::Untagged, tr("None")),
                 ] {
                     ui.selectable_value(&mut o.color, value, label);
                 }
-                load = ui.selectable_label(false, "ICC file…").clicked();
+                load = ui.selectable_label(false, tr("ICC file…")).clicked();
             });
         if load
             && let Some(path) = rfd::FileDialog::new()
-                .add_filter("ICC profiles", &["icc", "icm"])
+                .add_filter(tr("ICC profiles"), &["icc", "icm"])
                 .pick_file()
             && let Ok(icc) = std::fs::read(&path)
         {
@@ -697,16 +711,19 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
             };
         }
         if is_cmyk(&o.color) && (o.png || o.webp) {
-            ui.label(RichText::new("PNG and WebP can't store CMYK.").color(theme::LOCAL));
+            ui.label(RichText::new(tr("PNG and WebP can't store CMYK.")).color(theme::LOCAL));
         }
     }
 
     if o.pdf {
         section(ui, "PDF");
-        ui.checkbox(&mut o.pdf_single_file, "One file with a page per format");
-        ui.checkbox(&mut o.pdf_outlines, "Turn text into shapes");
+        ui.checkbox(
+            &mut o.pdf_single_file,
+            tr("One file with a page per format"),
+        );
+        ui.checkbox(&mut o.pdf_outlines, tr("Turn text into shapes"));
         ui.horizontal(|ui| {
-            ui.label("Resolution");
+            ui.label(tr("Resolution"));
             ui.add(
                 crate::sums::drag(&mut o.pdf_dpi)
                     .range(36.0..=1200.0)
@@ -714,7 +731,7 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
             );
         });
         ui.horizontal(|ui| {
-            ui.label("Bleed");
+            ui.label(tr("Bleed"));
             ui.add(
                 crate::sums::drag(&mut o.pdf_bleed_mm)
                     .range(0.0..=25.0)
@@ -722,14 +739,14 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
                     .suffix(" mm"),
             );
         });
-        ui.checkbox(&mut o.pdf_crop_marks, "Crop marks");
+        ui.checkbox(&mut o.pdf_crop_marks, tr("Crop marks"));
     }
     if o.svg {
         section(ui, "SVG");
-        ui.checkbox(&mut o.svg_outlines, "Turn text into shapes");
+        ui.checkbox(&mut o.svg_outlines, tr("Turn text into shapes"));
         ui.add_enabled(
             !o.svg_outlines,
-            egui::Checkbox::new(&mut o.svg_embed_fonts, "Put the fonts inside the file"),
+            egui::Checkbox::new(&mut o.svg_embed_fonts, tr("Put the fonts inside the file")),
         );
     }
 
@@ -740,23 +757,23 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
         "{name} {format} {w} {h} {at_scale} {n} {date}, and / for folders",
     );
     ui.horizontal(|ui| {
-        ui.label("If a file exists");
+        ui.label(tr("If a file exists"));
         egui::ComboBox::from_id_salt("export-existing")
             .selected_text(match o.on_existing {
-                OnExisting::KeepBoth => "Keep both",
-                OnExisting::Replace => "Replace it",
-                OnExisting::Skip => "Skip it",
+                OnExisting::KeepBoth => tr("Keep both"),
+                OnExisting::Replace => tr("Replace it"),
+                OnExisting::Skip => tr("Skip it"),
             })
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut o.on_existing, OnExisting::KeepBoth, "Keep both");
-                ui.selectable_value(&mut o.on_existing, OnExisting::Replace, "Replace it");
-                ui.selectable_value(&mut o.on_existing, OnExisting::Skip, "Skip it");
+                ui.selectable_value(&mut o.on_existing, OnExisting::KeepBoth, tr("Keep both"));
+                ui.selectable_value(&mut o.on_existing, OnExisting::Replace, tr("Replace it"));
+                ui.selectable_value(&mut o.on_existing, OnExisting::Skip, tr("Skip it"));
             });
     });
 
     section(ui, "SAVE TO");
     ui.horizontal(|ui| {
-        if ui.button("Choose folder…").clicked()
+        if ui.button(tr("Choose folder…")).clicked()
             && let Some(folder) = pick_folder(o.folder.as_deref())
         {
             o.folder = Some(folder);
@@ -769,7 +786,7 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
 }
 
 fn pick_folder(start: Option<&Path>) -> Option<PathBuf> {
-    let dialog = rfd::FileDialog::new().set_title("Export to");
+    let dialog = rfd::FileDialog::new().set_title(tr("Export to"));
     match start {
         Some(start) => dialog.set_directory(start),
         None => dialog,
@@ -782,7 +799,7 @@ fn limits(ui: &mut egui::Ui, doc: &Document, o: &ExportOptions) {
     let mut line = |on: bool, kind: &str, text: &str| {
         if on {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(kind).font(theme::semibold(11.0)));
+                ui.label(RichText::new(tr(kind)).font(theme::semibold(11.0)));
                 dim(ui, text);
             });
         }
@@ -790,33 +807,37 @@ fn limits(ui: &mut egui::Ui, doc: &Document, o: &ExportOptions) {
     line(
         o.png,
         "PNG",
-        "one flat picture: no layers or editable text.",
+        tr("one flat picture: no layers or editable text."),
     );
     line(
         o.jpg,
         "JPG",
-        "one flat picture: no layers, editable text or transparency.",
+        tr("one flat picture: no layers, editable text or transparency."),
     );
     line(
         o.webp,
-        "WebP",
-        "one flat picture: no layers or editable text.",
+        tr("WebP"),
+        tr("one flat picture: no layers or editable text."),
     );
     line(
         o.tiff,
         "TIFF",
-        "one flat picture: no layers or editable text.",
+        tr("one flat picture: no layers or editable text."),
     );
-    line(o.gif, "GIF", "256 colors, and no partial transparency.");
-    line(o.avif, "AVIF", "slow to make, and some apps can't open it.");
-    line(o.pdf, "PDF", "layer names are not kept.");
+    line(o.gif, "GIF", tr("256 colors, and no partial transparency."));
+    line(
+        o.avif,
+        "AVIF",
+        tr("slow to make, and some apps can't open it."),
+    );
+    line(o.pdf, "PDF", tr("layer names are not kept."));
     line(
         o.psd,
         "PSD",
         if o.psd_editable_text {
-            "plain text stays editable if Photoshop has the fonts; styled text becomes pixels."
+            tr("plain text stays editable if Photoshop has the fonts; styled text becomes pixels.")
         } else {
-            "keeps layers, blend modes and masks; text and shapes become pixels."
+            tr("keeps layers, blend modes and masks; text and shapes become pixels.")
         },
     );
     let blended = doc.layers.iter().any(|l| l.shared.blend != Blend::Normal);
@@ -824,10 +845,12 @@ fn limits(ui: &mut egui::Ui, doc: &Document, o: &ExportOptions) {
         o.svg,
         "SVG",
         match (blended, o.svg_embed_fonts || o.svg_outlines) {
-            (true, true) => "some design apps ignore its blend modes.",
-            (true, false) => "needs your fonts installed; some design apps ignore its blend modes.",
-            (false, false) => "needs your fonts installed to show the text as designed.",
-            (false, true) => "keeps layers, shapes and text.",
+            (true, true) => tr("some design apps ignore its blend modes."),
+            (true, false) => {
+                tr("needs your fonts installed; some design apps ignore its blend modes.")
+            }
+            (false, false) => tr("needs your fonts installed to show the text as designed."),
+            (false, true) => tr("keeps layers, shapes and text."),
         },
     );
 }
@@ -835,12 +858,12 @@ fn limits(ui: &mut egui::Ui, doc: &Document, o: &ExportOptions) {
 /// The choice to cut wide formats into slides, and which ones that cuts.
 fn carousel(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &[FormatId]) {
     ui.horizontal(|ui| {
-        ui.checkbox(&mut o.slides, "Cut into carousel slides");
+        ui.checkbox(&mut o.slides, tr("Cut into carousel slides"));
         ui.add_enabled(
             o.slides,
             crate::sums::drag(&mut o.slide_width)
                 .range(16..=10_000)
-                .suffix(" px wide"),
+                .suffix(tr(" px wide")),
         );
     });
     if !o.slides {
@@ -852,16 +875,16 @@ fn carousel(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &
         .filter(|f| !skipped.contains(&f.id))
         .filter_map(|f| {
             let count = slide_count(f.width, o.slide_width);
-            (count > 1).then(|| format!("{}: {count} slides", f.name))
+            (count > 1).then(|| trf!("{name}: {count} slides", name = f.name, count))
         })
         .collect();
     if cuts.is_empty() {
         dim(
             ui,
-            format!(
-                "Nothing to cut: no format is {} or {} px wide, or more.",
-                o.slide_width * 2,
-                o.slide_width * 3
+            trf!(
+                "Nothing to cut: no format is {slide_width} or {slide_width2} px wide, or more.",
+                slide_width = o.slide_width * 2,
+                slide_width2 = o.slide_width * 3
             ),
         );
     } else {
@@ -896,7 +919,13 @@ fn warning_list(ui: &mut egui::Ui, warnings: &[String]) {
         ui.label(RichText::new(line).size(11.0).color(theme::LOCAL));
     }
     if warnings.len() > WARNINGS_SHOWN {
-        dim(ui, format!("and {} more", warnings.len() - WARNINGS_SHOWN));
+        dim(
+            ui,
+            trf!(
+                "and {warnings} more",
+                warnings = warnings.len() - WARNINGS_SHOWN
+            ),
+        );
     }
 }
 
@@ -904,17 +933,17 @@ fn warning_list(ui: &mut egui::Ui, warnings: &[String]) {
 fn file_size(ui: &mut egui::Ui, sizes: &Sizes, path: &str) {
     let Some(size) = sizes.of(path) else {
         if sizes.working() {
-            dim(ui, "sizing…");
+            dim(ui, tr("sizing…"));
         }
         return;
     };
     let mut text = human_size(size.bytes);
     if let Some(quality) = size.quality {
-        text += &format!(" at quality {quality}");
+        text += &trf!(" at quality {quality}", quality);
     }
     if size.over_limit {
         ui.label(
-            RichText::new(format!("{text}, over the limit"))
+            RichText::new(trf!("{text}, over the limit", text))
                 .size(11.0)
                 .color(DANGER),
         );
@@ -937,13 +966,16 @@ fn results(ui: &mut egui::Ui, finished: &Finished) {
         .filter(|f| matches!(f.outcome, Outcome::Cancelled))
         .count();
     let written = report.written();
-    let plural = if written == 1 { "" } else { "s" };
-    let mut headline = format!("{written} file{plural} saved");
+    let mut headline = if written == 1 {
+        tr("1 file saved").to_string()
+    } else {
+        trf!("{written} files saved", written)
+    };
     if skipped > 0 {
-        headline += &format!(", {skipped} skipped");
+        headline += &trf!(", {skipped} skipped", skipped);
     }
     if cancelled > 0 {
-        headline += &format!(", {cancelled} cancelled");
+        headline += &trf!(", {cancelled} cancelled", cancelled);
     }
     ui.label(RichText::new(headline).font(theme::semibold(13.0)));
     dim(ui, finished.folder.display().to_string());
@@ -954,7 +986,10 @@ fn results(ui: &mut egui::Ui, finished: &Finished) {
         .show(ui, |ui| {
             for file in report.failures() {
                 if let Outcome::Failed(why) = &file.outcome {
-                    ui.label(RichText::new(format!("{}: {why}", file.file.path)).color(DANGER));
+                    ui.label(
+                        RichText::new(trf!("{path}: {why}", path = file.file.path, why))
+                            .color(DANGER),
+                    );
                 }
             }
             let summary = report.summary();
@@ -963,23 +998,27 @@ fn results(ui: &mut egui::Ui, finished: &Finished) {
             }
             for (note, paths) in summary {
                 let (color, word) = match note.severity {
-                    Severity::Lost => (DANGER, "Lost"),
-                    Severity::Changed => (theme::LOCAL, "Changed"),
-                    Severity::Info => (theme::DIM, "Note"),
+                    Severity::Lost => (DANGER, tr("Lost")),
+                    Severity::Changed => (theme::LOCAL, tr("Changed")),
+                    Severity::Info => (theme::DIM, tr("Note")),
                 };
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(word).font(theme::semibold(11.0)).color(color));
                     let layer = note.layer.map(|l| format!("{l}: ")).unwrap_or_default();
                     ui.label(format!("{layer}{}", note.message));
                     let count = paths.len();
-                    let files = if count == 1 { "file" } else { "files" };
-                    dim(ui, format!("({count} {files})"))
+                    let files = if count == 1 {
+                        tr("(1 file)").to_string()
+                    } else {
+                        trf!("({count} files)", count)
+                    };
+                    dim(ui, files)
                 });
             }
             for change in &finished.changed {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
-                        RichText::new("Changed")
+                        RichText::new(tr("Changed"))
                             .font(theme::semibold(11.0))
                             .color(theme::LOCAL),
                     );
@@ -1116,7 +1155,7 @@ impl TandemApp {
             Stage::Running(job) if job.thread.is_finished() => Stage::Done(
                 job.thread
                     .join()
-                    .unwrap_or_else(|_| Err("The export stopped unexpectedly.".into())),
+                    .unwrap_or_else(|_| Err(tr("The export stopped unexpectedly.").into())),
             ),
             stage => stage,
         };
@@ -1142,7 +1181,7 @@ impl TandemApp {
         let naming = ctx.memory(|m| m.has_focus(preset_name()));
         let enter = super::default_button::entered(ctx, "export") && !naming;
         let modal = egui::Modal::new(egui::Id::unique("export")).show(ctx, |ui| {
-            ui.label(RichText::new("Export").font(theme::semibold(14.0)));
+            ui.label(RichText::new(tr("Export")).font(theme::semibold(14.0)));
             match &window.stage {
                 Stage::Choosing => {
                     ui.set_width(760.0);
@@ -1172,9 +1211,9 @@ impl TandemApp {
                                 .retain(|f| !window.skipped.contains(&f.id));
                             let request = chosen.request(&stem);
                             let files = if chosen_doc.formats.is_empty() {
-                                Err("Choose at least one format.".to_string())
+                                Err(tr("Choose at least one format.").to_string())
                             } else if request.outputs.is_empty() {
-                                Err("Choose a file type and a size.".to_string())
+                                Err(tr("Choose a file type and a size.").to_string())
                             } else {
                                 plan(&outlines_of(&chosen_doc), &request).map_err(|e| e.to_string())
                             };
@@ -1200,7 +1239,7 @@ impl TandemApp {
                                         None => String::new(),
                                     };
                                     warning_list(ui, &window.warnings);
-                                    section(ui, &format!("FILES ({count}{total})"));
+                                    section(ui, &trf!("FILES ({count}{total})", count, total));
                                     egui::ScrollArea::vertical()
                                         .id_salt("export-files")
                                         .max_height(
@@ -1221,7 +1260,7 @@ impl TandemApp {
                                                         });
                                                     if exists {
                                                         ui.label(
-                                                            RichText::new("already there")
+                                                            RichText::new(tr("already there"))
                                                                 .size(11.0)
                                                                 .color(theme::LOCAL),
                                                         );
@@ -1241,27 +1280,38 @@ impl TandemApp {
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        let plural = if count == 1 { "" } else { "s" };
+                        let label = if count == 1 {
+                            tr("Export 1 file").to_string()
+                        } else {
+                            trf!("Export {count} files", count)
+                        };
                         let button = egui::Button::new(
-                            RichText::new(format!("Export {count} file{plural}"))
+                            RichText::new(label)
                                 .color(theme::ON_ACCENT)
                                 .font(theme::semibold(12.5)),
                         )
                         .fill(theme::SHARED)
                         .min_size(vec2(140.0, 28.0));
                         start = ui.add_enabled(count > 0, button).clicked() || (enter && count > 0);
-                        close = ui.button("Cancel").clicked();
+                        close = ui.button(tr("Cancel")).clicked();
                     });
                 }
                 Stage::Running(job) => {
                     ui.set_width(420.0);
                     let done = job.done.load(Ordering::Relaxed);
                     ui.add(
-                        egui::ProgressBar::new(done as f32 / job.total.max(1) as f32)
-                            .text(format!("{done} of {}", job.total)),
+                        egui::ProgressBar::new(done as f32 / job.total.max(1) as f32).text(trf!(
+                            "{done} of {total}",
+                            done,
+                            total = job.total
+                        )),
                     );
                     let stopping = job.cancel.load(Ordering::Relaxed);
-                    let label = if stopping { "Stopping…" } else { "Cancel" };
+                    let label = if stopping {
+                        tr("Stopping…")
+                    } else {
+                        tr("Cancel")
+                    };
                     if ui
                         .add_enabled(!stopping, egui::Button::new(label))
                         .clicked()
@@ -1284,25 +1334,31 @@ impl TandemApp {
                     match &window.zipped {
                         Some(Ok(path)) => {
                             let name = path.file_name().unwrap_or_default();
-                            dim(ui, format!("Packed into {}", name.to_string_lossy()));
+                            dim(
+                                ui,
+                                trf!(
+                                    "Packed into {to_string_lossy}",
+                                    to_string_lossy = name.to_string_lossy()
+                                ),
+                            );
                         }
                         Some(Err(why)) => {
-                            let why = format!("The ZIP could not be made: {why}");
+                            let why = trf!("The ZIP could not be made: {why}", why);
                             ui.label(RichText::new(why).color(DANGER));
                         }
                         None => {}
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        close = ui.button("Done").clicked() || enter;
+                        close = ui.button(tr("Done")).clicked() || enter;
                         if let Ok(finished) = finished {
-                            if ui.button("Show folder").clicked() {
+                            if ui.button(tr("Show folder")).clicked() {
                                 show_folder(&finished.folder);
                             }
                             let made = matches!(window.zipped, Some(Ok(_)));
                             if finished.report.written() > 1
                                 && ui
-                                    .add_enabled(!made, egui::Button::new("Save as ZIP"))
+                                    .add_enabled(!made, egui::Button::new(tr("Save as ZIP")))
                                     .clicked()
                             {
                                 window.zipped = Some(zip_of(finished, &stem));
@@ -1366,7 +1422,7 @@ fn start_export(
             cancel,
             thread,
         }),
-        Err(e) => Stage::Done(Err(format!("Could not start the export: {e}"))),
+        Err(e) => Stage::Done(Err(trf!("Could not start the export: {e}", e))),
     }
 }
 

@@ -6,6 +6,7 @@ use eframe::egui::Pos2;
 use tandem_core::vector_tools::edit::{self, AnchorRef};
 use tandem_core::vector_tools::{Path, Point};
 use tandem_core::{Command, FormatId, LayerId, LayerKind, turn};
+use tandem_i18n::tr;
 
 use crate::editor::Editor;
 
@@ -31,7 +32,7 @@ fn cut_near(path: &mut Path, at: Point, reach: f64) -> Option<Result<(), String>
         ),
         None => edit::cut_at_point(path, near.subpath, near.segment, near.t),
     };
-    Some(cut.map_err(|_| "The path already ends at that point.".to_string()))
+    Some(cut.map_err(|_| tr("The path already ends at that point.").to_string()))
 }
 
 impl Canvas {
@@ -83,9 +84,9 @@ impl Canvas {
             editor.commit();
             editor.selection = vec![id];
             editor.say(if parts > 1 {
-                "Cut. Object > Release compound path separates the parts."
+                tr("Cut. Object > Release compound path separates the parts.")
             } else {
-                "Cut. Edit points (A) pulls the ends apart."
+                tr("Cut. Edit points (A) pulls the ends apart.")
             });
             return;
         }

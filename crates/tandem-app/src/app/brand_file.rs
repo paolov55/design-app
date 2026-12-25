@@ -7,6 +7,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use tandem_i18n::{tr, trf};
 
 use eframe::egui::{self, RichText};
 use serde::{Deserialize, Serialize};
@@ -93,7 +94,7 @@ impl BrandFile {
         let mut elements = Vec::new();
         for element in library.own_elements(brand.as_deref()) {
             let clip = library.open(&element).ok_or_else(|| {
-                (library.problem.clone()).unwrap_or_else(|| "An element is unreadable.".into())
+                (library.problem.clone()).unwrap_or_else(|| tr("An element is unreadable.").into())
             })?;
             elements.push(Shared {
                 name: element.name,
@@ -124,16 +125,16 @@ impl BrandFile {
             kinwell_brand: u32,
         }
         let header: Header =
-            serde_json::from_slice(&bytes).map_err(|_| "it is not a brand file".to_string())?;
+            serde_json::from_slice(&bytes).map_err(|_| tr("it is not a brand file").to_string())?;
         if header.kinwell_brand > VERSION {
-            return Err("a newer version of the app saved it".into());
+            return Err(tr("a newer version of the app saved it").into());
         }
         let mut file: BrandFile = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         file.brand = file.brand.map(|b| cleaned(&b)).filter(|b| !b.is_empty());
         for element in &mut file.elements {
             element.name = cleaned(&element.name);
             if element.name.is_empty() {
-                element.name = "Element".into();
+                element.name = tr("Element").into();
             }
         }
         Ok(file)
@@ -181,21 +182,21 @@ impl BrandFile {
             let mut coming = self.swatches.iter().filter(clash).peekable();
             let same = |s: &Swatch| s.color == old.color && s.name == old.name;
             if coming.peek().is_some() && !coming.any(same) {
-                names.push(format!("colour {}", old.name));
+                names.push(trf!("colour {name}", name = old.name));
             }
         }
         for old in &kept.text_styles {
             let coming = (self.text_styles.iter()).find(|s| same_name(&s.name, &old.name));
             if coming.is_some_and(|s| look(s) != look(old)) {
-                names.push(format!("text style {}", old.name));
+                names.push(trf!("text style {name}", name = old.name));
             }
         }
         for old in self.replaced_elements(library) {
-            names.push(format!("element {}", old.name));
+            names.push(trf!("element {name}", name = old.name));
         }
         let (here, coming) = (notes_here.trim(), self.notes.trim());
         if !here.is_empty() && !coming.is_empty() && here != coming {
-            names.push("the notes for the assistant".into());
+            names.push(tr("the notes for the assistant").into());
         }
         names
     }
@@ -250,24 +251,30 @@ impl BrandFile {
                 let more = names.len().saturating_sub(SHOWN);
                 let mut list = names[..names.len() - more].join(", ");
                 if more > 0 {
-                    list = format!("{list} and {more} more");
+                    list = trf!("{list} and {more} more", list, more);
                 }
-                format!("{what} ({}): {list}", names.len())
+                trf!("{what} ({names}): {list}", what, names = names.len(), list)
             })
         };
         let mut lines: Vec<String> = [
-            line("Colours", self.swatches.iter().map(|s| &*s.name).collect()),
             line(
-                "Text styles",
+                tr("Colours"),
+                self.swatches.iter().map(|s| &*s.name).collect(),
+            ),
+            line(
+                tr("Text styles"),
                 self.text_styles.iter().map(|s| &*s.name).collect(),
             ),
-            line("Elements", self.elements.iter().map(|s| &*s.name).collect()),
+            line(
+                tr("Elements"),
+                self.elements.iter().map(|s| &*s.name).collect(),
+            ),
         ]
         .into_iter()
         .flatten()
         .collect();
         if !self.notes.trim().is_empty() {
-            lines.push("Notes for the assistant".into());
+            lines.push(tr("Notes for the assistant").into());
         }
         lines
     }
@@ -289,14 +296,14 @@ impl TandemApp {
             Ok(file) => self.sharing = Some(Sharing::Save(file)),
             Err(e) => self
                 .editor
-                .say(format!("The brand could not be saved: {e}")),
+                .say(trf!("The brand could not be saved: {e}", e)),
         }
     }
 
     /// File > Open brand.
     pub(super) fn pick_brand_file(&mut self) {
         let picked = rfd::FileDialog::new()
-            .add_filter("Brand", &[EXTENSION])
+            .add_filter(tr("Brand"), &[EXTENSION])
             .pick_file();
         if let Some(path) = picked {
             self.open_brand(&path);
@@ -309,8 +316,11 @@ impl TandemApp {
             Ok(file) => file,
             Err(e) => {
                 let name = path.file_name().unwrap_or(path.as_os_str());
-                self.editor
-                    .say(format!("Could not open {}: {e}.", name.to_string_lossy()));
+                self.editor.say(trf!(
+                    "Could not open {to_string_lossy}: {e}.",
+                    to_string_lossy = name.to_string_lossy(),
+                    e
+                ));
                 return;
             }
         };
@@ -329,23 +339,25 @@ impl TandemApp {
     }
 
     fn write_brand(&mut self, file: &BrandFile) {
-        let name = file.brand.as_deref().unwrap_or("Shared brand");
+        let name = file.brand.as_deref().unwrap_or(tr("Shared brand"));
         // Characters that a file name cannot hold on every system.
         let name = name.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "-");
         let picked = rfd::FileDialog::new()
-            .add_filter("Brand", &[EXTENSION])
+            .add_filter(tr("Brand"), &[EXTENSION])
             .set_file_name(format!("{name}.{EXTENSION}"))
             .save_file();
         let Some(path) = picked else {
             return;
         };
         match file.write(&path) {
-            Ok(()) => self.editor.say(format!(
-                "Saved. On another computer, use File > Open brand on {name}.{EXTENSION}."
+            Ok(()) => self.editor.say(trf!(
+                "Saved. On another computer, use File > Open brand on {name}.{extension}.",
+                name,
+                extension = EXTENSION
             )),
             Err(e) => self
                 .editor
-                .say(format!("The brand could not be saved: {e}")),
+                .say(trf!("The brand could not be saved: {e}", e)),
         }
     }
 
@@ -367,8 +379,8 @@ impl TandemApp {
             }]);
         }
         self.editor.say(match brand {
-            Some(name) => format!("{name} is now on this computer."),
-            None => "The colours, styles and elements are now on this computer.".into(),
+            Some(name) => trf!("{name} is now on this computer.", name),
+            None => tr("The colours, styles and elements are now on this computer.").into(),
         });
     }
 
@@ -397,21 +409,21 @@ impl TandemApp {
             let go = match sharing {
                 Sharing::Save(file) => {
                     match &file.brand {
-                        Some(name) => heading(ui, format!("Share the brand {name}")),
+                        Some(name) => heading(ui, trf!("Share the brand {name}", name)),
                         None => heading(ui, "Share colours, styles and elements".into()),
                     }
                     lines(ui, file);
                     if file.brand.is_none() {
                         ui.add_space(6.0);
                         ui.label(
-                            RichText::new(
+                            RichText::new(tr(
                                 "This design has no brand, so the file holds what is for every \
                                  design.",
-                            )
+                            ))
                             .color(theme::DIM),
                         );
                     }
-                    "Save…"
+                    tr("Save…")
                 }
                 Sharing::Open {
                     file,
@@ -419,7 +431,7 @@ impl TandemApp {
                     use_it,
                 } => {
                     match &file.brand {
-                        Some(name) => heading(ui, format!("Add the brand {name}")),
+                        Some(name) => heading(ui, trf!("Add the brand {name}", name)),
                         None => heading(ui, "Add shared colours, styles and elements".into()),
                     }
                     lines(ui, file);
@@ -427,16 +439,20 @@ impl TandemApp {
                         ui.add_space(6.0);
                         let names = replaced.join(", ");
                         ui.label(
-                            RichText::new(format!("Replaces yours: {names}.")).color(theme::LOCAL),
+                            RichText::new(trf!("Replaces yours: {names}.", names))
+                                .color(theme::LOCAL),
                         );
                     }
                     if let Some(name) = &file.brand
                         && !design_brand.as_ref().is_some_and(|d| same_name(d, name))
                     {
                         ui.add_space(6.0);
-                        ui.add_enabled(!busy, egui::Checkbox::new(use_it, "Use it in this design"));
+                        ui.add_enabled(
+                            !busy,
+                            egui::Checkbox::new(use_it, tr("Use it in this design")),
+                        );
                     }
-                    "Add to this computer"
+                    tr("Add to this computer")
                 }
             };
             ui.add_space(8.0);
@@ -444,7 +460,7 @@ impl TandemApp {
                 if ui.button(go).clicked() {
                     choice = Some(true);
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button(tr("Cancel")).clicked() {
                     choice = Some(false);
                 }
             });

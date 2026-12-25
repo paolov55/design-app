@@ -101,4 +101,26 @@ mod tests {
         assert!(x('P') < x('N') && x('N') < x('G') && x('G') < x('1'));
         assert!(x('1') < x('0') && x('0') < x('\u{638}'));
     }
+
+    /// Names that other crates hold and the app translates as it draws them. The
+    /// check in `tandem-i18n` reads only the app's source, so it cannot see these.
+    #[test]
+    fn every_name_from_the_other_crates_is_translated() {
+        let mut names = Vec::new();
+        for tool in tandem_core::raster_tools::catalog() {
+            names.extend([tool.label, tool.category]);
+            names.extend(tool.params.iter().map(|p| p.label));
+        }
+        for info in tandem_templates::Library::new().list() {
+            names.extend([info.title, info.about]);
+        }
+        names.extend(tandem_core::presets::PRESETS.iter().map(|p| p.0));
+        for lang in Lang::ALL.into_iter().filter(|l| *l != Lang::English) {
+            let missing: Vec<_> = names
+                .iter()
+                .filter(|n| !lang.texts().contains_key(**n))
+                .collect();
+            assert!(missing.is_empty(), "{}: {missing:?}", lang.code());
+        }
+    }
 }

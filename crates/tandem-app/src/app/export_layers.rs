@@ -12,6 +12,7 @@ use tandem_core::{
     Blend, Cap, Document, FillStyle, Format, Join, Layer, LayerKind, LineProfile, Prop, Props,
     StrokeAlign, TextAlign, TextEngine,
 };
+use tandem_i18n::{tr, trf};
 
 /// The same mode as Photoshop names it.
 fn psd_blend(blend: Blend) -> PsdBlend {
@@ -226,7 +227,7 @@ fn applied(name: &str, pixels: Option<(Raster, i32, i32)>) -> PsdLayer {
         None => (None, 0, 0),
     };
     PsdLayer {
-        name: format!("{name} (applied)"),
+        name: trf!("{name} (applied)", name),
         pixels,
         left,
         top,
@@ -512,7 +513,7 @@ pub(super) fn layered(
     keep: &PsdSettings,
 ) -> Result<LayeredImage, String> {
     let editable_adjustments = keep.editable_adjustments;
-    let too_large = "too large to draw";
+    let too_large = tr("too large to draw");
     let composite = render_format(doc, format.id, text, scale).ok_or(too_large)?;
     let (width, height) = (composite.width(), composite.height());
     let raster = |data: Vec<u8>| {
@@ -524,7 +525,7 @@ pub(super) fn layered(
     if a > 0 {
         let pixels = [r, g, b, a].repeat((width * height) as usize);
         layers.push(PsdLayer {
-            name: "Background".into(),
+            name: tr("Background").into(),
             pixels: Some(Raster::from_rgba8(width, height, pixels).map_err(|e| e.to_string())?),
             left: 0,
             top: 0,
