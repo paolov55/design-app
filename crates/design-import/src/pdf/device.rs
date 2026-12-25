@@ -22,6 +22,7 @@ use crate::types::{
     BlendMode, Clip, ClipShape, Color, FillRule, Geometry, Group, Layer, LayerKind, LineCap,
     LineJoin, Paint, Raster, Rect, Shape, SoftMask as DrawnMask, Stroke, StrokeAlign, Transform,
 };
+use hayro_interpret::pattern::{Pattern, TilingPattern};
 
 /// State that runs across pages.
 pub(super) struct Shared<'o> {
@@ -51,6 +52,33 @@ impl<'o> Shared<'o> {
     pub fn next_id(&mut self) -> u32 {
         self.last_id += 1;
         self.last_id
+    }
+}
+
+/// One cell of a tiling pattern.
+struct Tile {
+    /// In the cell's own units, from (0, 0).
+    layers: Vec<Layer>,
+    /// The distance from one cell to the next.
+    width: f64,
+    height: f64,
+    /// Maps the cell to the document.
+    place: Affine,
+}
+
+/// The picture that is all a tile draws, looking through the groups around it.
+fn only_picture(layers: &[Layer]) -> Option<(&Layer, &Raster)> {
+    let [layer] = layers else {
+        return None;
+    };
+    let plain = layer.blend_mode == BlendMode::Normal
+        && layer.mask.is_none()
+        && layer.soft_mask.is_none()
+        && layer.clip.is_none();
+    match &layer.kind {
+        LayerKind::Image(raster) if plain => Some((layer, raster)),
+        LayerKind::Group(group) if plain && layer.opacity >= 1.0 => only_picture(&group.children),
+        _ => None,
     }
 }
 
@@ -362,7 +390,37 @@ impl<'b, 'o> Builder<'b, 'o> {
         } else {
             place.inverse()
         };
-        let converted = paint::convert(&props.paint, inverse);
+        let mut tile = None;
+        if fill.is_some()
+            && stroke.is_none()
+            && let PdfPaint::Pattern(pattern) = &props.paint
+            && let Pattern::Tiling(tiling) = pattern.as_ref()
+        {
+            tile = self.read_tile(tiling);
+        }
+        if let Some(tile) = &tile {
+            let outline = ClipShape {
+                geometry: paint::geometry(&local),
+                transform: transform(place),
+                fill_rule: fill.map_or(FillRule::NonZero, rule),
+            };
+            let area = place.transform_rect_bbox(local.bounding_box());
+            if self.pictured(tile, outline, area, blend(props.blend_mode)) {
+                return;
+            }
+        }
+        let converted = match tile {
+            Some(tile) => paint::Converted {
+                paint: Paint::Pattern {
+                    layers: tile.layers,
+                    width: tile.width,
+                    height: tile.height,
+                    transform: transform(inverse * tile.place),
+                },
+                lost: None,
+            },
+            None => paint::convert(&props.paint, inverse),
+        };
         if let Some(lost) = converted.lost {
             self.report.approximated("pdf.paint", None, lost);
         }
@@ -439,6 +497,66 @@ impl<'b, 'o> Builder<'b, 'o> {
             layer.blend_mode = mode;
             self.push(path, layer);
         }
+    }
+
+    /// The tile of a tiling pattern, and how it lies in the document. `None`
+    /// if its content cannot all be said with layers.
+    fn read_tile<'a>(&mut self, pattern: &TilingPattern<'a>) -> Option<Tile> {
+        let cell = pattern.bbox;
+        let width = f64::from(pattern.x_step).abs();
+        let height = f64::from(pattern.y_step).abs();
+        if !(width.is_finite() && height.is_finite() && cell.x0.is_finite() && cell.y0.is_finite())
+        {
+            return None;
+        }
+        let mut report = Report::default();
+        // The cell plays the page, so that its own outline cuts nothing.
+        let page = KRect::new(0.0, 0.0, cell.width(), cell.height());
+        let mut inside = Builder::new(&mut *self.shared, &mut report, page);
+        pattern.interpret(&mut inside, Affine::translate((-cell.x0, -cell.y0)))?;
+        let mut layers = inside.finish();
+        if report.losses() > 0 || layers.is_empty() {
+            return None;
+        }
+        for layer in &mut layers {
+            layer.opacity *= pattern.opacity;
+        }
+        Some(Tile {
+            layers,
+            width,
+            height,
+            place: pattern.matrix * Affine::translate((cell.x0, cell.y0)),
+        })
+    }
+
+    /// Some programs paint a photo as a pattern that shows it once. It comes
+    /// in as a picture clipped to the shape, not as a fill.
+    fn pictured(&mut self, tile: &Tile, shape: ClipShape, area: KRect, mode: BlendMode) -> bool {
+        let Some((picture, raster)) = only_picture(&tile.layers) else {
+            return false;
+        };
+        let place = transform(tile.place).then_inner(&picture.transform);
+        let size = Rect::new(0.0, 0.0, f64::from(raster.width), f64::from(raster.height));
+        let shown = size.transformed(&place);
+        // Rounding in exported matrices leaves sub-pixel gaps.
+        if shown.x > area.x0 + 0.5
+            || shown.y > area.y0 + 0.5
+            || shown.x + shown.width < area.x1 - 0.5
+            || shown.y + shown.height < area.y1 - 0.5
+        {
+            return false;
+        }
+        let path = self.active.clone();
+        let kind = LayerKind::Image(raster.clone());
+        if let Some(mut layer) = self.layer("Image", kind, place, rect_of(area)) {
+            layer.opacity = picture.opacity;
+            layer.blend_mode = mode;
+            layer.clip = Some(Clip {
+                shapes: vec![shape],
+            });
+            self.push(path, layer);
+        }
+        true
     }
 
     fn masked_shape(
