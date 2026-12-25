@@ -22,6 +22,31 @@ fn busy_cards_adapt_without_problems() {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
+/// The other layouts offered for a format break nothing the automatic one
+/// keeps.
+#[test]
+fn every_offered_layout_is_as_sound_as_the_automatic_one() {
+    let mut text = TextEngine::bundled_only();
+    let mut found = Vec::new();
+    for name in cards::NAMES {
+        let (card, ids) = cards::adapted(name);
+        for id in ids {
+            let format = card.doc.format(id).expect("format").name.clone();
+            let known = cards::problems(&card.doc, &mut text, card.feed, id);
+            for option in card.doc.layout_options(id).into_iter().skip(1) {
+                let mut doc = card.doc.clone();
+                doc.arrange_format(id, option);
+                for problem in cards::problems(&doc, &mut text, card.feed, id) {
+                    if !known.contains(&problem) {
+                        found.push(format!("{name} {format} {option:?}: {problem}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
 #[test]
 fn a_hand_placed_layer_stays_where_it_is() {
     let (card, ids) = cards::adapted("event");
