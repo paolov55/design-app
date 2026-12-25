@@ -270,6 +270,8 @@ pub struct Editor {
     pub fuzziness: f32,
     /// The picture whose mask the brush and eraser paint, instead of the picture.
     pub masking: Option<LayerId>,
+    /// The picture whose corners are being dragged, to distort it.
+    pub distorting: Option<LayerId>,
     pub brush: BrushSettings,
     /// Where the clone stamp and healing brush copy from.
     pub clone_from: Option<CloneSource>,
@@ -331,6 +333,7 @@ impl Editor {
             contiguous: true,
             fuzziness: 40.0,
             masking: None,
+            distorting: None,
             brush: BrushSettings::default(),
             clone_from: None,
             copied: None,

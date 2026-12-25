@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::blend::hash_noise;
 use crate::blur;
+use crate::geom::Point;
 use crate::image::{Image, finite, luma, to_u8};
+use crate::transform;
 
 fn one() -> f32 {
     1.0
@@ -27,6 +29,11 @@ fn hundred() -> f32 {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Filter {
+    /// Free distort: the whole picture pinned to four `corners` (top-left,
+    /// top-right, bottom-right, bottom-left), each a fraction of its width and height.
+    Perspective {
+        corners: [[f32; 2]; 4],
+    },
     GaussianBlur {
         #[serde(default = "five")]
         radius: f32,
@@ -320,6 +327,9 @@ fn pixelate(image: &Image, size: u32) -> Image {
 }
 
 impl Filter {
+    /// The corners of a picture nobody has distorted, flattened.
+    const WHOLE: [f32; 8] = [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0];
+
     /// A copy with every number in its working range; NaN and infinity become the default.
     fn sanitized(&self) -> Filter {
         let mut f = self.clone();
@@ -373,6 +383,11 @@ impl Filter {
             }
             Filter::Clarity { amount } => *amount = finite(*amount, -100.0, 100.0, 0.0),
             Filter::Pixelate { .. } | Filter::FindEdges => {}
+            Filter::Perspective { corners } => {
+                for (v, whole) in corners.as_flattened_mut().iter_mut().zip(Self::WHOLE) {
+                    *v = finite(*v, 0.0, 1.0, whole);
+                }
+            }
         }
         f
     }
@@ -381,6 +396,12 @@ impl Filter {
     pub fn apply(&self, image: &Image, scale: f32) -> Image {
         let scale = finite(scale, 1e-3, 64.0, 1.0);
         match self.sanitized() {
+            Filter::Perspective { corners } => {
+                let (w, h) = (image.width, image.height);
+                let at = corners.map(|[x, y]| Point::new(x * w as f32, y * h as f32));
+                // Corners in a line show nothing to draw: the picture stays.
+                transform::warp_perspective(image, at, w, h).unwrap_or_else(|| image.clone())
+            }
             Filter::GaussianBlur { radius } => blur::gaussian(image, radius * scale),
             Filter::BoxBlur { radius } => {
                 blur::boxed(image, (radius * scale).round().max(0.0) as u32)

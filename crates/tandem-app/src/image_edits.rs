@@ -231,6 +231,62 @@ impl Editor {
             .collect()
     }
 
+    /// Image > Distort corners: the selected picture's corners can be dragged.
+    pub fn distort_picture(&mut self) -> bool {
+        let Some(&(id, ..)) = self.selected_images().first() else {
+            return false;
+        };
+        self.deselect_area();
+        self.selection = vec![id];
+        self.tool = Tool::Move;
+        self.distorting = Some(id);
+        self.say("Drag the corners of the picture. Press Enter when done.");
+        true
+    }
+
+    /// Where the corners of picture `id` are pinned, as fractions of it.
+    pub fn corners(&self, id: LayerId) -> [[f32; 2]; 4] {
+        let steps = self.doc.layer(id).map(|l| l.props(self.active).edits.steps);
+        steps
+            .iter()
+            .flatten()
+            .find_map(|s| match s.op {
+                Op::Filter(Filter::Perspective { corners }) => Some(corners),
+                _ => None,
+            })
+            .unwrap_or(WHOLE)
+    }
+
+    /// Pins corner `index` of picture `id` somewhere else, as part of the edit
+    /// in progress.
+    pub fn move_corner(&mut self, id: LayerId, index: usize, to: [f32; 2]) {
+        let mut corners = self.corners(id);
+        corners[index] = to.map(|v| v.clamp(0.0, 1.0));
+        let op = Op::Filter(Filter::Perspective { corners });
+        let Some(layer) = self.doc.layer(id) else {
+            return;
+        };
+        let steps = layer.props(self.active).edits.steps;
+        let old = steps
+            .iter()
+            .find(|s| matches!(s.op, Op::Filter(Filter::Perspective { .. })));
+        let command = match old {
+            Some(old) => Command::UpdateEdit {
+                id,
+                step: Box::new(Step {
+                    op,
+                    enabled: true,
+                    ..(**old).clone()
+                }),
+            },
+            None => Command::AddEdit {
+                id,
+                step: Box::new(Step::new(op)),
+            },
+        };
+        self.run(command);
+    }
+
     /// Sets the panel's edit of one tool on every selected image. `None` removes it,
     /// which is what a control does when it is back at its neutral value.
     pub fn set_adjustment(&mut self, tool: &Op, value: Option<Op>) {
@@ -887,8 +943,14 @@ pub fn black_and_white() -> Adjustment {
     }
 }
 
+/// The corners of a picture that has not been distorted.
+const WHOLE: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+
 /// What an edit is called in the list of edits.
 pub fn edit_name(op: &Op) -> String {
+    if matches!(op, Op::Filter(Filter::Perspective { .. })) {
+        return "Distort".to_string();
+    }
     let (kind, fallback) = match op {
         Op::Adjust(a) => (serde_kind(a), "Adjustment"),
         Op::Filter(f) => (serde_kind(f), "Filter"),

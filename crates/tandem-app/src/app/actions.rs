@@ -102,6 +102,11 @@ impl TandemApp {
                     self.editor.say("Select the part to keep first.");
                 }
             }
+            Action::DistortPicture => {
+                if !self.editor.distort_picture() {
+                    self.editor.say("Select a picture first.");
+                }
+            }
             Action::SelectSubject => {
                 if !self.editor.select_subject() {
                     self.editor.say("Select a picture first.");

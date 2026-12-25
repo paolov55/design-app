@@ -520,6 +520,7 @@ pub fn menu_bar(
                 let part = editor.area.as_ref();
                 let part = part.is_some_and(|a| editor.selection.contains(&a.layer));
                 act(ui, "Crop to selection", "", part, Action::CropToSelection);
+                act(ui, "Distort corners", "", on, Action::DistortPicture);
                 ui.separator();
                 for (label, keys, op) in [
                     ("Auto tone", "", ImageOp::AutoTone),

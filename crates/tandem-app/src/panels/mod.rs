@@ -117,6 +117,8 @@ pub enum Action {
     SelectSubject,
     /// Crops the picture to what is selected of it.
     CropToSelection,
+    /// Lets the selected picture's corners be dragged.
+    DistortPicture,
     SelectSame(crate::editor::Same),
     Deselect,
     Forward,

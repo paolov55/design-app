@@ -39,6 +39,7 @@ const ALSO: &[(&str, &str)] = &[
     ("Move", "selection tool"),
     ("Edit points", "direct selection tool anchor"),
     ("Subject", "select subject object"),
+    ("Distort corners", "perspective free transform mockup"),
     ("Format", "artboard"),
     (
         "Select part of a picture",
