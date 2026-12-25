@@ -27,7 +27,8 @@ Each layer has shared content and style, and a placement in every format. \
 An edit with scope \"all\" (the default) reaches every format but keeps what was set for one format \
 alone; scope \"one\" changes only the format you name. Coordinates are pixels from the top left of \
 the named format. Send all the changes of one request in a single edit_design call, so the person \
-can undo them in one step. get_design lists under `problems` text that runs outside a format, \
+can undo them in one step. When a call only rewrites texts, as a translation does, longer ones \
+are given room in every format: what is under them moves down, or they get smaller. get_design lists under `problems` text that runs outside a format, \
 reaches what the platform covers, breaks a word or overlaps other text, and edit_design notes \
 the problems an edit caused. After editing, call render_design and check every format for what \
 that cannot see, such as poor contrast or text lost against a picture, and in tall story formats \
