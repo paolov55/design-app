@@ -5779,6 +5779,7 @@ dependencies = [
  "layout-adapt",
  "qrcodegen",
  "raster-tools",
+ "roxmltree",
  "rqrr",
  "schemars",
  "serde",
@@ -5788,6 +5789,7 @@ dependencies = [
  "unicode-linebreak",
  "unicode-segmentation",
  "vector-tools",
+ "zip",
 ]
 
 [[package]]

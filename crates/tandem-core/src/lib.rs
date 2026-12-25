@@ -43,6 +43,7 @@ mod textshape;
 pub mod textwrap;
 pub mod threed;
 pub mod trace;
+mod xlsx;
 
 pub use adapt::LayoutOption;
 pub use align::{AlignTo, AlignX, AlignY, Alignment, Spread};

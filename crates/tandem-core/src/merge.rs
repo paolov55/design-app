@@ -1,5 +1,5 @@
-//! Many versions of one design from a spreadsheet: each row of a CSV file fills
-//! the design once, in every format.
+//! Many versions of one design from a spreadsheet: each row of a CSV or Excel
+//! file fills the design once, in every format.
 //!
 //! A column fills every `{{column}}` written in a text, and every layer named
 //! like the column: a text takes the words, a picture layer takes the file the
@@ -14,6 +14,7 @@ use crate::model::{Document, FormatId, Layer, LayerId, LayerKind, Scope};
 use crate::props::{Prop, Rgba, Value};
 use crate::runs;
 use crate::text::TextEngine;
+use crate::xlsx;
 
 /// More rows than this is more files than anyone wants at once.
 pub const MAX_ROWS: usize = 1000;
@@ -125,9 +126,22 @@ fn key(name: &str) -> String {
 }
 
 impl Table {
+    /// Reads an `.xlsx` workbook, or else text with separated cells.
     pub fn parse(bytes: &[u8]) -> Result<Table, String> {
-        let text = decode(bytes);
-        let mut records = records(&text, separator(&text)).into_iter();
+        let records = match bytes {
+            [b'P', b'K', 3, 4, ..] => xlsx::records(bytes, tandem_i18n::current(), MAX_ROWS + 1)?,
+            // The old `.xls`, and any workbook locked with a password.
+            [0xd0, 0xcf, 0x11, 0xe0, ..] => {
+                return Err(
+                    tr("Save this spreadsheet as .xlsx or CSV, without a password.").into(),
+                );
+            }
+            _ => {
+                let text = decode(bytes);
+                records(&text, separator(&text))
+            }
+        };
+        let mut records = records.into_iter();
         let columns: Vec<String> = (records.next().unwrap_or_default().iter())
             .map(|c| c.trim().to_string())
             .collect();
