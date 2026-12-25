@@ -14,7 +14,8 @@ use crate::geom::Rect;
 use crate::model::{Document, FormatId, Layer, LayerKind, Placement};
 use crate::photo;
 use crate::props::{
-    Blend, Cap, FillStyle, Gradient, GradientKind, Join, LineStyle, PatternFill, Props, Rgba,
+    Blend, Cap, FillStyle, Freeform, Gradient, GradientKind, Join, LineStyle, PatternFill, Props,
+    Rgba,
 };
 use crate::text::TextEngine;
 use raster_tools::blend::blend_at;
@@ -130,6 +131,72 @@ fn image_paint(pixels: &Pixmap, place: Transform, opacity: f32, mode: BlendMode)
         blend_mode: mode,
         ..Paint::default()
     }
+}
+
+/// Pixels a side that the colours of a freeform gradient are worked out at.
+/// They change slowly, so a small picture stretched over the box shows them.
+const BLEND: u32 = 96;
+
+/// The colours of a freeform gradient over a box of the shape of `area`.
+fn freeform_colours(fill: &Freeform, area: Rect) -> Option<Pixmap> {
+    if fill.points.is_empty() {
+        return None;
+    }
+    // Distances are measured on the box as it is, not squared up.
+    let longest = area.w.max(area.h).max(0.001);
+    let (sx, sy) = (area.w / longest, area.h / longest);
+    let points = &fill.points[..fill.points.len().min(Freeform::POINTS)];
+    let mut colours = Pixmap::new(BLEND, BLEND)?;
+    for (i, pixel) in colours.data_mut().chunks_exact_mut(4).enumerate() {
+        let at = |n: usize| (n as f32 + 0.5) / BLEND as f32;
+        let (x, y) = (at(i % BLEND as usize), at(i / BLEND as usize));
+        let (mut sum, mut all) = ([0.0_f32; 4], 0.0);
+        for p in points {
+            let (dx, dy) = ((x - p.x) * sx, (y - p.y) * sy);
+            let near = (dx * dx + dy * dy + 1e-4).powf(-1.25);
+            let [r, g, b, a] = p.color.0.map(f32::from);
+            // Premultiplied, so a see-through point lends no colour.
+            for (total, part) in sum.iter_mut().zip([r * a, g * a, b * a, a * 255.0]) {
+                *total += part / 255.0 * near;
+            }
+            all += near;
+        }
+        for (to, total) in pixel.iter_mut().zip(sum) {
+            *to = (total / all).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    Some(colours)
+}
+
+/// `colours` stretched over `area`.
+fn freeform_paint(colours: &Pixmap, area: Rect, opacity: f32, blend: BlendMode) -> Paint<'_> {
+    let place = Transform::from_translate(area.x, area.y)
+        .pre_scale(area.w / BLEND as f32, area.h / BLEND as f32);
+    Paint {
+        shader: Pattern::new(
+            colours.as_ref(),
+            SpreadMode::Pad,
+            FilterQuality::Bilinear,
+            opacity.clamp(0.0, 1.0),
+            place,
+        ),
+        anti_alias: true,
+        blend_mode: blend,
+        ..Paint::default()
+    }
+}
+
+/// A freeform gradient over all of `area`, at `factor` pixels to one of the
+/// format's, for an exporter that clips it to the shape itself.
+pub fn freeform_picture(fill: &Freeform, area: Rect, factor: f32) -> Option<Pixmap> {
+    let side = |length: f32| (length * factor).round().max(1.0) as u32;
+    let mut pixels = Pixmap::new(side(area.w), side(area.h))?;
+    let view = Transform::from_scale(factor, factor).pre_translate(-area.x, -area.y);
+    let colours = freeform_colours(fill, area)?;
+    let paint = freeform_paint(&colours, area, 1.0, BlendMode::SourceOver);
+    let all = SkRect::from_xywh(area.x, area.y, area.w, area.h)?;
+    pixels.as_mut().fill_rect(all, &paint, view, None);
+    Some(pixels)
 }
 
 /// The paint that tiles a picture of the design, starting at the top left
@@ -626,11 +693,21 @@ fn draw_own(
     // A gradient or pattern is laid over the layer's box; text is drawn from
     // its corner.
     let area = if kind == LayerKind::Text && !props.is_on_path() {
-        Rect::new(0.0, 0.0, rect.w, rect.h)
+        // Over all the lines, which may run past the box as it was drawn.
+        let height = match props.fill_style {
+            FillStyle::Solid => rect.h,
+            _ => text.height(props, props.font_size * scale, rect.w),
+        };
+        Rect::new(0.0, 0.0, rect.w, height)
     } else {
         rect
     };
+    let colours;
     let styled = match &props.fill_style {
+        FillStyle::Freeform(fill) => {
+            colours = freeform_colours(fill, area);
+            (colours.as_ref()).map(|c| freeform_paint(c, area, props.opacity, mode))
+        }
         FillStyle::Gradient(g) => gradient_paint(g, area, props.opacity, mode),
         FillStyle::Pattern(tile) => {
             pattern_paint(doc, tile, area, scale, view, props.opacity, mode)
@@ -799,6 +876,32 @@ mod tests {
         let mut png = std::io::Cursor::new(Vec::new());
         img.write_to(&mut png, image::ImageFormat::Png).unwrap();
         Asset::decode("two.png", png.into_inner()).unwrap()
+    }
+
+    #[test]
+    fn a_freeform_gradient_colours_each_part_after_its_points() {
+        use crate::props::{Color, ColorPoint, Freeform};
+        let point = |x, color| ColorPoint {
+            x,
+            y: 0.5,
+            color: Color(color),
+        };
+        let fill = Freeform {
+            points: vec![point(0.0, [255, 0, 0, 255]), point(1.0, [0, 0, 255, 255])],
+        };
+        let area = Rect::new(20.0, 10.0, 200.0, 100.0);
+        let drawn = freeform_picture(&fill, area, 1.0).unwrap();
+        let at = |x| drawn.pixel(x, 50).unwrap();
+        assert!(at(2).red() > 240 && at(2).blue() < 15);
+        assert!(at(197).blue() > 240 && at(197).red() < 15);
+        let middle = at(100);
+        assert!(middle.red().abs_diff(middle.blue()) < 12, "{middle:?}");
+
+        // No file or assistant gets points that are nowhere, or too many.
+        let many = vec![r#"{"x":0.5,"y":9,"color":[0,0,0,255]}"#; 40].join(",");
+        let read: Freeform = serde_json::from_str(&format!(r#"{{"points":[{many}]}}"#)).unwrap();
+        assert_eq!(read.points.len(), Freeform::POINTS);
+        assert!(read.points.iter().all(|p| p.y == 2.0));
     }
 
     #[test]

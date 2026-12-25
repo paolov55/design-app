@@ -17,12 +17,14 @@ use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::vector_tools::paint::Color;
 use tandem_core::vector_tools::{self, Affine, Point};
 use tandem_core::{
-    Asset, Clip, Command, Document, FillStyle, FormatId, Gradient, GradientKind, GroupId, History,
-    LayerId, LayerKind, PathOp, Pattern, PatternFill, Props, Rect, Rgba, Scope, Target, TextEngine,
-    Trace, Value, Warp, WarpStyle, command, io, steps, turn, wrap_degrees,
+    Asset, Clip, Command, Document, FillStyle, FormatId, Freeform, Gradient, GradientKind, GroupId,
+    History, LayerId, LayerKind, LetterCase, PathOp, Pattern, PatternFill, Props, Rect, Rgba,
+    Scope, Target, TextEngine, Trace, Value, Warp, WarpStyle, command, io, steps, turn,
+    wrap_degrees,
 };
 
 use crate::image_edits::{Area, AreaShape, BrushSettings, CloneSource};
+use crate::panels::Feature;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -105,6 +107,30 @@ pub enum Align {
     Bottom,
 }
 
+/// Where `p`, in format pixels, is in a layer's box: 0 to 1 across and down,
+/// as the box was before it was turned.
+pub fn box_unit(rect: Rect, rotation: f32, p: (f32, f32)) -> (f32, f32) {
+    let (x, y) = turn(p, rect.center(), -rotation);
+    (
+        (x - rect.x) / rect.w.max(0.001),
+        (y - rect.y) / rect.h.max(0.001),
+    )
+}
+
+/// The other way round from `box_unit`.
+pub fn box_point(rect: Rect, rotation: f32, (x, y): (f32, f32)) -> (f32, f32) {
+    let p = (rect.x + x * rect.w, rect.y + y * rect.h);
+    turn(p, rect.center(), rotation)
+}
+
+/// A selected layer filled with a freeform gradient, as one format has it.
+pub struct Freeformed {
+    pub id: LayerId,
+    pub rect: Rect,
+    pub rotation: f32,
+    pub fill: Freeform,
+}
+
 /// The layer's gradient laid from `from` to `to` in format pixels. Gradients
 /// are kept in units of the layer's box, so every format shows the same one.
 fn gradient_along(
@@ -115,17 +141,13 @@ fn gradient_along(
     to: (f32, f32),
 ) -> Gradient {
     let unit = |p: (f32, f32)| {
-        // Into the box as it was before it was turned.
-        let (x, y) = turn(p, rect.center(), -rotation);
-        Point::new(
-            f64::from((x - rect.x) / rect.w.max(0.001)),
-            f64::from((y - rect.y) / rect.h.max(0.001)),
-        )
+        let (x, y) = box_unit(rect, rotation, p);
+        Point::new(f64::from(x), f64::from(y))
     };
     let (from, to) = (unit(from), unit(to));
     let mut gradient = match &props.fill_style {
         FillStyle::Gradient(gradient) => gradient.clone(),
-        FillStyle::Solid | FillStyle::Pattern(_) => {
+        FillStyle::Solid | FillStyle::Pattern(_) | FillStyle::Freeform(_) => {
             let [r, g, b, a] = props.fill;
             // Towards white, or towards black from a light colour.
             let light = u32::from(r) * 3 + u32::from(g) * 6 + u32::from(b) > 2000;
@@ -533,6 +555,8 @@ impl Editor {
     }
 
     fn touched(&mut self) {
+        // Commands do this themselves; this is for whatever else moves things.
+        tandem_core::textwrap::refresh(&mut self.doc);
         self.dirty = true;
         self.revision += 1;
     }
@@ -850,6 +874,7 @@ impl Editor {
                     match &props.fill_style {
                         FillStyle::Solid => add(props.fill),
                         FillStyle::Gradient(g) => g.stops.iter().for_each(|s| add(s.color.0)),
+                        FillStyle::Freeform(f) => f.points.iter().for_each(|p| add(p.color.0)),
                         FillStyle::Pattern(_) => {}
                     }
                 }
@@ -1667,6 +1692,71 @@ impl Editor {
         }
     }
 
+    /// Switches an OpenType feature of the selected texts, all of them to the
+    /// opposite of what the first one has.
+    pub fn toggle_feature(&mut self, feature: Feature) {
+        let format = self.active;
+        let Some(mut features) = self.selection.iter().find_map(|id| {
+            let layer = self.doc.layer(*id)?;
+            (layer.kind == LayerKind::Text).then(|| layer.props(format).features)
+        }) else {
+            return;
+        };
+        match feature {
+            Feature::SmallCaps => features.small_caps = !features.small_caps,
+            Feature::Alternates => features.alternates = !features.alternates,
+            Feature::Ligatures => features.no_ligatures = !features.no_ligatures,
+        }
+        self.set_selected(Value::Features(features));
+        self.commit();
+    }
+
+    /// Turns text wrap on or off for the selected objects.
+    pub fn set_text_wrap(&mut self, on: bool) {
+        let format = self.active;
+        let commands: Vec<Command> = self
+            .selection
+            .iter()
+            .filter_map(|&id| {
+                let layer = self.doc.layer(id)?;
+                let takes = !matches!(layer.kind, LayerKind::Text | LayerKind::Adjustment);
+                let mut wrap = layer.props(format).wrap;
+                wrap.on = on;
+                takes.then_some(Command::Set {
+                    id,
+                    value: Value::Wrap(wrap),
+                })
+            })
+            .collect();
+        if commands.is_empty() {
+            return self.say(tr("Select a shape or a picture first."));
+        }
+        self.run_step(commands);
+    }
+
+    /// Rewrites the selected texts, or the characters selected while typing,
+    /// in `case`.
+    pub fn change_case(&mut self, case: LetterCase) {
+        let range = self.selected_characters();
+        let commands: Vec<Command> = self
+            .selection
+            .iter()
+            .filter(|id| {
+                self.doc
+                    .layer(**id)
+                    .is_some_and(|l| l.kind == LayerKind::Text)
+            })
+            .map(|&id| Command::ChangeCase {
+                id,
+                case,
+                range: range.as_ref().map(|(_, r)| [r.start, r.end]),
+            })
+            .collect();
+        if !commands.is_empty() {
+            self.run_step(commands);
+        }
+    }
+
     /// The characters selected on the canvas, when they are in the one layer
     /// that is selected.
     fn selected_characters(&self) -> Option<(LayerId, Range<usize>)> {
@@ -1782,6 +1872,30 @@ impl Editor {
         Ok(())
     }
 
+    /// The first selected layer that a freeform gradient fills in `format`.
+    pub fn freeform(&mut self, format: FormatId) -> Option<Freeformed> {
+        self.unlocked_selection().into_iter().find_map(|id| {
+            let layer = self.doc.layer(id)?;
+            let placed = layer.placements.get(&format)?;
+            let rect = layer_rect(&mut self.text, layer, format)?;
+            match layer.props(format).fill_style {
+                FillStyle::Freeform(fill) if layer.kind != LayerKind::Image => Some(Freeformed {
+                    id,
+                    rect,
+                    rotation: placed.rotation,
+                    fill,
+                }),
+                _ => None,
+            }
+        })
+    }
+
+    /// Changes a freeform gradient as part of the edit in progress.
+    pub fn set_freeform(&mut self, id: LayerId, fill: Freeform) {
+        let value = Value::FillStyle(FillStyle::Freeform(fill));
+        self.run(Command::Set { id, value });
+    }
+
     /// The Gradient tool: runs the selected layers' gradients from `from` to
     /// `to`, both in pixels of the active format, as part of the edit in
     /// progress. A layer without one gets one from its colour.
@@ -1798,7 +1912,11 @@ impl Editor {
                 continue;
             }
             let props = layer.props(format);
-            let gradient = gradient_along(&props, placed.rect, placed.rotation, from, to);
+            let rotation = placed.rotation;
+            let Some(rect) = layer_rect(&mut self.text, layer, format) else {
+                continue;
+            };
+            let gradient = gradient_along(&props, rect, rotation, from, to);
             let value = Value::FillStyle(FillStyle::Gradient(gradient));
             self.run(Command::Set { id, value });
         }

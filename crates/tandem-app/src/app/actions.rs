@@ -129,6 +129,13 @@ impl TandemApp {
             Action::Reselect => self.editor.reselect_area(),
             Action::SelectInverse => self.editor.invert_area(),
             Action::SelectStep { up } => self.editor.step_selection(up),
+            Action::TextList(list) => {
+                self.editor.set_selected(Value::List(list));
+                self.editor.commit();
+            }
+            Action::ToggleFeature(feature) => self.editor.toggle_feature(feature),
+            Action::TextWrap(on) => self.editor.set_text_wrap(on),
+            Action::ChangeCase(case) => self.editor.change_case(case),
             Action::TextStyle(style) => self.toggle_style(match style {
                 TextStyle::Bold => Value::Bold,
                 TextStyle::Italic => Value::Italic,

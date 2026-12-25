@@ -4,7 +4,8 @@ use eframe::egui::{self, Color32};
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::{
-    Document, FormatId, GroupId, LayerId, PathOp, Pattern, Rgba, Scope, Trace, Warp,
+    Document, FormatId, GroupId, LayerId, LetterCase, ListStyle, PathOp, Pattern, Rgba, Scope,
+    Trace, Warp,
 };
 use tandem_i18n::noop;
 
@@ -59,6 +60,14 @@ pub enum SelectionFile {
     /// A transparent picture, this many times the size of the design.
     Png(u8),
     Svg,
+}
+
+/// One of the OpenType switches of a text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feature {
+    SmallCaps,
+    Alternates,
+    Ligatures,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,6 +219,11 @@ pub enum Action {
     Shortcuts,
     /// Turns bold, italic or a line on the selected text on or off.
     TextStyle(TextStyle),
+    ChangeCase(LetterCase),
+    TextList(ListStyle),
+    ToggleFeature(Feature),
+    /// Makes texts flow round the selected objects, or stops them.
+    TextWrap(bool),
     /// Makes the selected text larger or smaller by this many points.
     TextSize(f32),
     TextAlign(tandem_core::TextAlign),
@@ -250,6 +264,8 @@ pub struct PanelState {
     pub(super) swatch_drag: Option<(u64, Box<Document>)>,
     /// The saved elements, read the first time they are asked for.
     pub(super) library: inspector::Shelf,
+    /// The pictures of the layouts a format can be given.
+    layouts: inspector::Layouts,
 }
 
 impl PanelState {

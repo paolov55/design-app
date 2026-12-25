@@ -7,10 +7,12 @@ use cosmic_text::LayoutGlyph;
 use unicode_linebreak::linebreaks;
 use vector_tools::kurbo::{self, BezPath, ParamCurve, PathEl, PathSeg, Point};
 
+use super::list::{Indent, items_before};
 use super::{Run, TextEngine};
 use crate::geom::Rect;
-use crate::props::{AreaText, Props};
+use crate::props::{AreaText, ListStyle, Props};
 use crate::runs;
+use crate::textwrap;
 
 /// The straight sides of a shape stretched over a box.
 struct Shape(Vec<(Point, Point)>);
@@ -61,9 +63,8 @@ impl Shape {
         at.chunks_exact(2).map(|p| (p[0], p[1])).collect()
     }
 
-    /// The widest stretch that is inside all the way down a line of type, kept
-    /// `inset` away from the sides.
-    fn room(&self, top: f32, height: f32, inset: f32) -> Option<(f32, f32)> {
+    /// The stretches that are inside all the way down a line of type.
+    fn down(&self, top: f32, height: f32) -> Vec<(f32, f32)> {
         let mut free: Option<Vec<(f64, f64)>> = None;
         for share in [0.1, 0.3, 0.5, 0.7, 0.9] {
             let here = self.across(f64::from(top + height * share));
@@ -79,11 +80,10 @@ impl Shape {
                     .collect(),
             });
         }
-        free?
+        free.unwrap_or_default()
             .into_iter()
-            .map(|(a, b)| (a as f32 + inset, b as f32 - inset))
-            .filter(|(a, b)| b > a)
-            .max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)))
+            .map(|(a, b)| (a as f32, b as f32))
+            .collect()
     }
 }
 
@@ -102,7 +102,10 @@ impl Flow {
 
 struct Task<'a> {
     props: &'a Props,
-    shape: Shape,
+    /// None for a text that only keeps clear of objects: its box, with no
+    /// bottom to it.
+    shape: Option<Shape>,
+    width: f32,
     size: f32,
     height: f32,
     inset: f32,
@@ -110,13 +113,37 @@ struct Task<'a> {
     line: f32,
     /// The longest line that fits anywhere in the shape.
     widest: f32,
+    indent: Indent,
+}
+
+impl Task<'_> {
+    /// The widest stretch of a line at `top` that the shape and the objects
+    /// beside it leave, kept `inset` away from the sides of the shape.
+    fn room(&self, top: f32) -> Option<(f32, f32)> {
+        let free = match &self.shape {
+            Some(shape) => shape.down(top, self.line),
+            None => vec![(0.0, self.width)],
+        };
+        let inside = free
+            .into_iter()
+            .map(|(a, b)| (a + self.inset, b - self.inset))
+            .filter(|(a, b)| b > a)
+            .collect();
+        textwrap::clear(inside, &self.props.around, top, self.line)
+            .into_iter()
+            .max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)))
+    }
 }
 
 impl TextEngine {
     pub(super) fn flow(&mut self, props: &Props, size: f32, width: f32) -> Flow {
         let size = size.clamp(1.0, 4000.0);
         let width = width.max(1.0);
-        let height = width * props.area.ratio();
+        let area = props.is_in_area();
+        let height = match area {
+            true => width * props.area.ratio(),
+            false => 1.0e6,
+        };
         let largest = props
             .runs
             .iter()
@@ -125,21 +152,29 @@ impl TextEngine {
             .clamp(0.05, 20.0);
         let mut task = Task {
             props,
-            shape: Shape::new(&props.area, width, height),
+            shape: area.then(|| Shape::new(&props.area, width, height)),
+            width,
             size,
             height,
-            inset: (props.area.inset * size / props.font_size.max(1.0)).max(0.0),
+            inset: match area {
+                true => (props.area.inset * size / props.font_size.max(1.0)).max(0.0),
+                false => 0.0,
+            },
             line: (size * largest * props.line_height.clamp(0.5, 4.0)).max(1.0),
             widest: 0.0,
+            indent: self.indent(props, size),
         };
         let steps = ((height / task.line * 4.0) as usize).clamp(1, 2000);
-        task.widest = (0..=steps)
-            .map(|i| (height - task.line).max(0.0) * i as f32 / steps as f32)
-            .filter_map(|y| task.shape.room(y, task.line, task.inset))
-            .map(|(a, b)| b - a)
-            .fold(0.0, f32::max);
+        task.widest = match area {
+            true => (0..=steps)
+                .map(|i| (height - task.line).max(0.0) * i as f32 / steps as f32)
+                .filter_map(|y| task.room(y))
+                .map(|(a, b)| b - a - task.indent.width)
+                .fold(0.0, f32::max),
+            false => width - task.indent.width,
+        };
         let mut flow = self.pour_words(&task, task.inset);
-        if props.area.top {
+        if !area || props.area.top {
             return flow;
         }
         // Move the block to the middle. Its lines change length as it moves,
@@ -205,6 +240,8 @@ impl TextEngine {
                     line_top: y,
                     line_y: y + task.line * 0.8,
                     line_height: task.line,
+                    indent: task.indent.width,
+                    marker: false,
                 });
                 y += task.line;
                 if end == text.len() {
@@ -215,8 +252,14 @@ impl TextEngine {
                 at = end + 1;
                 continue;
             }
-            let room = task.shape.room(y, task.line, task.inset);
-            let Some((left, right)) = room.filter(|(a, b)| b - a >= task.size) else {
+            let room = task.room(y);
+            let room = room.map(|(a, b)| (a + task.indent.width, b));
+            // A box narrower than a letter still shows its words.
+            let least = match task.shape {
+                Some(_) => task.size,
+                None => task.size.min(task.width - task.indent.width),
+            };
+            let Some((left, right)) = room.filter(|(a, b)| b - a >= least) else {
                 y += task.line * 0.25;
                 continue;
             };
@@ -232,6 +275,7 @@ impl TextEngine {
             let head = &rest[..cut];
             let mut part = task.props.clone();
             part.area = AreaText::default();
+            part.list = ListStyle::Off;
             part.runs = runs::slice(&task.props.runs, chars, head.chars().count());
             part.text = head.to_string();
             let buffer = self.layout(&part, task.size, right - left);
@@ -251,6 +295,10 @@ impl TextEngine {
                 y += task.line * 0.25;
                 continue;
             }
+            // Words read from the right leave the marker's room on that side.
+            let rtl = task.props.list != ListStyle::Off
+                && first.glyphs.first().is_some_and(|g| g.level.is_rtl());
+            let left = if rtl { left - task.indent.width } else { left };
             let glyphs: Vec<LayoutGlyph> = first
                 .glyphs
                 .iter()
@@ -260,14 +308,22 @@ impl TextEngine {
                     glyph
                 })
                 .collect();
-            runs.push(Run {
+            let run = Run {
                 glyphs,
                 text: Arc::from(head),
                 base: at,
                 line_top: y,
                 line_y: y + (first.line_y - first.line_top),
                 line_height: first.line_height,
-            });
+                indent: task.indent.width,
+                marker: false,
+            };
+            let starts = at == 0 || text[..at].ends_with('\n');
+            if task.props.list != ListStyle::Off && starts {
+                let item = (chars, items_before(text, at) + 1);
+                runs.push(self.marker_beside(task.props, task.size, &task.indent, &run, item));
+            }
+            runs.push(run);
             y += first.line_height;
             match next.filter(|&n| n > 0) {
                 Some(n) => {

@@ -13,10 +13,11 @@ base64.workspace = true
 tiny-skia.workspace = true
 cosmic-text.workspace = true
 image.workspace = true
-layout-adapt = { path = "../layout-adapt", default-features = false }
+layout-adapt = { path = "../layout-adapt", default-features = false, features = ["serde"] }
 vector-tools = { path = "../vector-tools" }
 raster-tools = { path = "../raster-tools" }
+tandem-i18n = { path = "../tandem-i18n" }
 
 [features]
 # JSON schema of the commands, so AI clients can use any of them.
-schema = ["dep:schemars", "vector-tools/schema"]
+schema = ["dep:schemars", "vector-tools/schema", "layout-adapt/schema"]

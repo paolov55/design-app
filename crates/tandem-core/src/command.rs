@@ -8,6 +8,7 @@ use std::sync::Arc;
 use raster_tools::{Op, Step};
 use serde::{Deserialize, Serialize};
 
+use crate::adapt::LayoutOption;
 use crate::align::{AlignTo, AlignX, AlignY, Alignment, Spread};
 use crate::asset::Asset;
 use crate::find;
@@ -73,6 +74,15 @@ pub enum Command {
         match_case: bool,
         #[serde(default)]
         whole_words: bool,
+    },
+    /// Rewrites the letters of a text in capitals, small letters, or with
+    /// capitals at the start of words or sentences. Words keep their style.
+    /// `range` is the first and the one past the last character to change.
+    ChangeCase {
+        id: LayerId,
+        case: crate::case::LetterCase,
+        #[serde(default)]
+        range: Option<[usize; 2]>,
     },
     /// Removes the layers, or hides them in the target format only.
     Delete {
@@ -377,6 +387,12 @@ pub enum Command {
         id: FormatId,
         width: u32,
         height: u32,
+    },
+    /// Arranges a format again in one of the ways `Document::layout_options`
+    /// offers. Not for the format the design was made in.
+    ArrangeFormat {
+        id: FormatId,
+        option: LayoutOption,
     },
     /// Which brand the design is made for, for every format. The person's to
     /// choose, so it cannot be sent in as data.
@@ -687,6 +703,12 @@ impl Command {
                         }
                     }
                 }
+                Vec::new()
+            }
+            Command::ChangeCase { id, case, range } => {
+                need(doc, *id)?;
+                let range = range.map(|[from, to]| (from, to));
+                doc.change_case(*id, *case, range, format, scope)?;
                 Vec::new()
             }
             Command::ReplaceText {
@@ -1021,6 +1043,11 @@ impl Command {
                 doc.resize_format(*id, *width, *height);
                 Vec::new()
             }
+            Command::ArrangeFormat { id, option } => {
+                need_format(doc, *id)?;
+                doc.arrange_format(*id, *option);
+                Vec::new()
+            }
             Command::ReplaceColor { from, to } => {
                 doc.replace_color(*from, *to, format, scope);
                 Vec::new()
@@ -1209,6 +1236,7 @@ impl Command {
         };
         // Whatever changed the stack, groups stay whole.
         doc.tidy_groups();
+        crate::textwrap::refresh(doc);
         Ok(created)
     }
 }

@@ -38,6 +38,7 @@ const MOST_CUT: f32 = 1.6;
 /// How much longer than in the source the lines of a paragraph may get.
 const LONGEST_LINE: f32 = 1.3;
 
+#[derive(Clone)]
 struct Block {
     members: Vec<usize>,
     /// Where the block counts as being when rows and gaps are worked out.
@@ -1418,6 +1419,28 @@ fn unfold(ctx: &Ctx<'_>, blocks: &mut [Block], src: Rect) -> Option<Rect> {
     Some(Rect::new(a.x, a.y, a.w.max(b.w), a.h + gap + b.h))
 }
 
+/// Puts the rows that hold pictures above the others, or below, keeping the
+/// gaps between rows as they were.
+fn reorder(blocks: &mut [Block], first: bool) {
+    let all: Vec<&Block> = blocks.iter().collect();
+    let found = rows(&all);
+    let gaps: Vec<f32> = found.windows(2).map(|w| w[1].top - w[0].bottom).collect();
+    let Some(mut y) = found.first().map(|r| r.top) else {
+        return;
+    };
+    let pictured = |row: &Row| row.items.iter().any(|&i| all[i].visual);
+    let mut order: Vec<&Row> = found.iter().collect();
+    order.sort_by_key(|row| pictured(row) != first);
+    let mut moves = Vec::new();
+    for (n, row) in order.iter().enumerate() {
+        moves.extend(row.items.iter().map(|&i| (i, y - row.top)));
+        y += row.bottom - row.top + gaps.get(n).copied().unwrap_or_default();
+    }
+    for (i, dy) in moves {
+        blocks[i].bounds.y += dy;
+    }
+}
+
 /// Alignment of the largest text, which the rest of a column follows.
 fn headline_align(ctx: &Ctx<'_>, blocks: &[&Block]) -> Option<TextAlign> {
     blocks
@@ -1453,16 +1476,25 @@ pub(crate) fn run(
     // Room taken by a logo or fine print must not make a square count as wide.
     let landscape = ctx.target.width > 1.15 * ctx.target.height;
     let wide = landscape && shape > 1.25 && shape > 1.35 * (src.w / src.h);
-    let split = wide && !visual.is_empty() && !other.is_empty();
+    let two_up = wide && ctx.variant != Variant::OneColumn;
+    let split = two_up && !visual.is_empty() && !other.is_empty();
     // A low or high card over a photo moves aside instead of covering it.
     let height = ctx.design.format.height;
     let card = input
         .backdrop
-        .filter(|_| wide && visual.is_empty())
+        .filter(|_| two_up && visual.is_empty())
         .zip(blocks.iter().map(|b| b.bounds).reduce(|a, b| a.union(&b)))
         .filter(|(_, u)| u.h < 0.65 * height && !(0.4 * height..=0.6 * height).contains(&u.cy()));
     let across = (input.region.x, input.region.w);
-    let pair = columns(ctx, &blocks, src).filter(|_| wide && visual.is_empty() && card.is_none());
+    let pair = columns(ctx, &blocks, src)
+        .filter(|_| two_up && visual.is_empty() && card.is_none())
+        .map(|(left, right)| {
+            if ctx.variant == Variant::Swapped {
+                (right, left)
+            } else {
+                (left, right)
+            }
+        });
     let split = split || pair.is_some();
 
     let ok = if let Some((left, right)) = pair {
@@ -1520,7 +1552,7 @@ pub(crate) fn run(
             false
         } else {
             vb.cx() <= ob.cx()
-        };
+        } != (ctx.variant == Variant::Swapped);
         let open = input.open;
         let gutter = 0.04 * open.w;
         let media_w = (vb.w / vb.h * open.h).clamp(0.35 * open.w, 0.55 * open.w);
@@ -1581,7 +1613,7 @@ pub(crate) fn run(
     } else if let Some((focal, u)) = card {
         let open = input.open;
         let w = (u.w * ctx.base).clamp(0.4 * open.w, 0.46 * open.w);
-        let x = if focal > 0.55 {
+        let x = if (focal > 0.55) != (ctx.variant == Variant::Swapped) {
             open.x
         } else {
             open.right() - w
@@ -1601,6 +1633,12 @@ pub(crate) fn run(
         };
         solve(ctx, &region, slots)
     } else {
+        let mut blocks = blocks.clone();
+        match ctx.variant {
+            Variant::PictureFirst => reorder(&mut blocks, true),
+            Variant::PictureLast => reorder(&mut blocks, false),
+            _ => {}
+        }
         let region = Region {
             blocks: blocks.iter().collect(),
             src,

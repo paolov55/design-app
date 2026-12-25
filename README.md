@@ -37,6 +37,11 @@ is the same in every format.
 Unsaved work is copied aside every few seconds. If the app stops without closing,
 it offers that copy at the next start. Your own file is only written when you save.
 
+A format other than the one the design was made in can be arranged in more than one way.
+With nothing selected, **Layout** in the panel on the right shows each as a small picture,
+such as the two sides swapped, a single column or larger type. The format keeps the one
+picked, and later changes to the design follow it.
+
 To start from designs made elsewhere, open a Photoshop, Illustrator, PDF or SVG file.
 Pick or drop several at once, such as a feed and a story version of one card, and they become
 one design with a format for each, sharing the layers they have in common.

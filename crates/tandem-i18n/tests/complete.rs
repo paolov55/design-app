@@ -248,6 +248,8 @@ fn root() -> PathBuf {
 fn literals() -> Vec<Found> {
     let mut files = Vec::new();
     rust_files(&root().join("crates/tandem-app/src"), &mut files);
+    // Outside the app, the files whose texts a person reads.
+    files.push(root().join("crates/tandem-core/src/steps.rs"));
     files.sort();
     let mut found = Vec::new();
     for file in files {

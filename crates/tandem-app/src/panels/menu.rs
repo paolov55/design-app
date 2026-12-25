@@ -8,7 +8,7 @@ use eframe::egui::{self, vec2};
 use tandem_core::raster_tools::catalog;
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
-use tandem_core::{PathOp, TextAlign};
+use tandem_core::{LetterCase, ListStyle, PathOp, TextAlign};
 
 use crate::canvas::Canvas;
 use crate::editor::{Editor, Same};
@@ -122,6 +122,15 @@ fn separator(ui: &mut egui::Ui) {
         }
     }
 }
+
+/// The kinds of list, as the menu and the text panel name them.
+pub(super) const LISTS_MENU: [(ListStyle, &str); 5] = [
+    (ListStyle::Off, noop("No list")),
+    (ListStyle::Bullets, noop("Bulleted list")),
+    (ListStyle::Dashes, noop("Dashed list")),
+    (ListStyle::Numbers, noop("Numbered list")),
+    (ListStyle::Letters, noop("Lettered list")),
+];
 
 /// A menu inside a menu. Use this rather than `menu_button`, so that the
 /// search finds what is in it.
@@ -383,6 +392,11 @@ pub fn menu_bar(
                 });
                 let blend = editor.blend_ends().is_some();
                 act(ui, "Blend", "", blend, Action::Blend);
+                submenu(ui, "Text wrap", |ui| {
+                    act(ui, "Make text wrap", "", selected, Action::TextWrap(true));
+                    let release = Action::TextWrap(false);
+                    act(ui, "Release text wrap", "", selected, release);
+                });
                 submenu(ui, "Image trace", |ui| {
                     let on = !editor.selected_images().is_empty();
                     let count = editor.trace_colors;
@@ -504,6 +518,30 @@ pub fn menu_bar(
                 ] {
                     act(ui, label, keys, text, Action::TextStyle(style));
                 }
+                submenu(ui, noop("Bullets and numbering"), |ui| {
+                    for (list, label) in LISTS_MENU {
+                        act(ui, label, "", text, Action::TextList(list));
+                    }
+                });
+                submenu(ui, "OpenType", |ui| {
+                    for (label, feature) in [
+                        (noop("Small caps"), Feature::SmallCaps),
+                        (noop("Stylistic alternates"), Feature::Alternates),
+                        (noop("Ligatures on or off"), Feature::Ligatures),
+                    ] {
+                        act(ui, label, "", text, Action::ToggleFeature(feature));
+                    }
+                });
+                submenu(ui, noop("Change case"), |ui| {
+                    for (label, case) in [
+                        (noop("UPPERCASE"), LetterCase::Upper),
+                        (noop("lowercase"), LetterCase::Lower),
+                        (noop("Title Case"), LetterCase::Title),
+                        (noop("Sentence case"), LetterCase::Sentence),
+                    ] {
+                        act(ui, label, "", text, Action::ChangeCase(case));
+                    }
+                });
                 separator(ui);
                 let bigger = Action::TextSize(2.0);
                 act(ui, "Increase size", "Ctrl+Shift+>", text, bigger);

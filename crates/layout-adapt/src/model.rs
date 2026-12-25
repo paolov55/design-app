@@ -253,3 +253,39 @@ pub enum VConstraint {
     Stretch,
     Scale,
 }
+
+/// One of the ways to arrange a design in a format. Each is what the engine
+/// does on its own with one choice made differently, so some come out the same
+/// for a given design and format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum Variant {
+    #[default]
+    Automatic,
+    /// Pictures, photo panels and text columns change sides.
+    Swapped,
+    /// One column, where the engine would set two side by side.
+    OneColumn,
+    /// Pictures above the rest of a column.
+    PictureFirst,
+    /// Pictures below the rest of a column.
+    PictureLast,
+    /// Type and everything else a size up.
+    Larger,
+    /// Everything a size down, with more room around it.
+    Airy,
+}
+
+impl Variant {
+    pub const ALL: [Variant; 7] = [
+        Variant::Automatic,
+        Variant::Swapped,
+        Variant::OneColumn,
+        Variant::PictureFirst,
+        Variant::PictureLast,
+        Variant::Larger,
+        Variant::Airy,
+    ];
+}

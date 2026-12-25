@@ -30,7 +30,7 @@ mod output;
 mod overrides;
 pub mod presets;
 
-pub use engine::{Options, adapt, adapt_with};
+pub use engine::{Options, adapt, adapt_with, alternatives};
 pub use geom::{Insets, Rect};
 pub use measure::{ApproxMeasurer, TextMeasurer};
 pub use model::*;
