@@ -15,6 +15,7 @@ serde = { version = "1", features = ["derive"], optional = true }
 simplecss = "0.2"
 svgtypes = "0.16"
 thiserror = "2"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 zune-core = "0.5"
 zune-jpeg = "0.5"
 

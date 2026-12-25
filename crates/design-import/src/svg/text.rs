@@ -465,6 +465,7 @@ impl<'a> Importer<'a> {
             frame: TextFrame::Point,
             line_height,
             warp: None,
+            anchor: Default::default(),
             gradient: self.fill_of_all(lines, ctx, at),
             path: None,
         }

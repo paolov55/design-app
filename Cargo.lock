@@ -1342,6 +1342,7 @@ dependencies = [
  "simplecss",
  "svgtypes",
  "thiserror 2.0.24",
+ "zip",
  "zune-core",
  "zune-jpeg",
 ]

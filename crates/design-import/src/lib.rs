@@ -8,7 +8,7 @@
 //! # Ok::<(), design_import::ImportError>(())
 //! ```
 //!
-//! Supported: SVG (and `.svgz`), PSD and PSB, PNG, JPEG, GIF, WebP, TIFF, BMP.
+//! Supported: SVG (and `.svgz`), PSD and PSB, PowerPoint (`.pptx`), PNG, JPEG, GIF, WebP, TIFF, BMP.
 //! Nothing is dropped silently: whatever cannot be carried over exactly is
 //! listed in [`ImportedDocument::warnings`].
 
@@ -17,6 +17,7 @@ mod error;
 mod fonts;
 mod palette;
 mod pdf;
+mod pptx;
 mod psd;
 mod raster;
 mod report;
@@ -63,7 +64,7 @@ impl Default for ImportOptions {
 /// File extensions worth offering in an "open" or "import" dialog.
 pub const EXTENSIONS: &[&str] = &[
     "svg", "svgz", "psd", "psb", "pdf", "ai", "png", "jpg", "jpeg", "gif", "webp", "tif", "tiff",
-    "bmp",
+    "bmp", "pptx",
 ];
 
 /// Recognises the format from the file's contents.
@@ -91,6 +92,7 @@ pub fn detect_format(data: &[u8]) -> Option<SourceFormat> {
         ] => Some(SourceFormat::WebP),
         [b'I', b'I', 42, 0, ..] | [b'M', b'M', 0, 42, ..] => Some(SourceFormat::Tiff),
         [b'B', b'M', ..] => Some(SourceFormat::Bmp),
+        [b'P', b'K', 3, 4, ..] => pptx::looks_like_pptx(data).then_some(SourceFormat::Pptx),
         // gzip: the only compressed format accepted is SVGZ.
         [0x1F, 0x8B, ..] => Some(SourceFormat::Svg),
         _ => svg::looks_like_svg(data).then_some(SourceFormat::Svg),
@@ -135,6 +137,7 @@ pub fn import_bytes(
         SourceFormat::Svg => svg::import(data, options),
         SourceFormat::Psd => psd::import(data, options),
         SourceFormat::Pdf | SourceFormat::Ai => pdf::import(data, options),
+        SourceFormat::Pptx => pptx::import(data, options),
         format => raster::import(data, format, name, options),
     }
 }

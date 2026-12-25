@@ -63,7 +63,7 @@ fn decode_text(data: &[u8]) -> Cow<'_, str> {
 
 /// Rough upper bound on element nesting. The XML parser recurses once per
 /// level, so a hostile file could otherwise overflow the stack.
-fn xml_depth(text: &str) -> usize {
+pub(crate) fn xml_depth(text: &str) -> usize {
     let b = text.as_bytes();
     let (mut depth, mut max, mut i) = (0usize, 0usize, 0usize);
     let find =
