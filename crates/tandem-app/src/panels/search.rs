@@ -48,6 +48,10 @@ const ALSO: &[(&str, &str)] = &[
         noop("Export from spreadsheet…"),
         noop("data merge variables data sets bulk create csv"),
     ),
+    (
+        noop("Package…"),
+        noop("collect for output fonts links hand off share folder"),
+    ),
     (noop("Format"), "artboard"),
     (
         noop("Select part of a picture"),
