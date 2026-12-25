@@ -1,6 +1,9 @@
 {
   " at quality {quality}": "，品质 {quality}",
   " px wide": " 像素宽",
+  "\"{layer}\" is a text with nothing in it.": "“{layer}”是一个没有内容的文字图层。",
+  "\"{layer}\" is enlarged up to {percent}% in {formats} and may look blurry.": "“{layer}”在 {formats} 中最多放大到 {percent}%，可能会显得模糊。",
+  "\"{layer}\" still says {text}.": "“{layer}”中仍然写着 {text}。",
   "\"{layer}\" still takes more room than in the design: {formats}": "“{layer}”占用的空间仍比设计中多：{formats}",
   "\"{layer}\": {cell} is not a colour like #1A7F4B": "“{layer}”：{cell} 不是像 #1A7F4B 这样的颜色",
   "(1 file)": "（1 个文件）",
@@ -1445,6 +1448,7 @@
   "{family}, on {used} text layers": "{family}，用于 {used} 个文字图层",
   "{family}, on {used} text layer{plural}": "{family}，用于 {used} 个文字图层{plural}",
   "{file} came in with some differences": "{file} 导入后存在一些差异",
+  "{font} isn't on this computer, so another font takes its place.": "这台电脑上没有 {font}，将用其他字体代替。",
   "{h} px  {angle}°\nW {abs}  H {abs2}": "{h} px  {angle}°\n宽 {abs}  高 {abs2}",
   "{join} only for {format}.": "{join}仅用于 {format}。",
   "{label} {number}": "{label} {number}",
