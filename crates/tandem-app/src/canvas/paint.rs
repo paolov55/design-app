@@ -171,7 +171,9 @@ impl Canvas {
             })
             .collect();
         self.paint_guides(painter, editor);
-        for (format, board) in self.boards(&editor.doc) {
+        let boards = self.boards(&editor.doc);
+        let lefts: Vec<f32> = boards.iter().map(|b| self.to_screen(b.1.min).x).collect();
+        for (format, board) in boards {
             let Some((_, name, w, h, custom)) = formats.iter().find(|f| f.0 == format) else {
                 continue;
             };
@@ -188,30 +190,46 @@ impl Canvas {
                 (true, Scope::All) if active => theme::SHARED,
                 (true, Scope::All) => theme::TEXT,
             };
-            let named = painter.text(
-                screen.left_top() - vec2(0.0, 8.0),
-                Align2::LEFT_BOTTOM,
-                name,
-                theme::semibold(13.0),
-                color,
-            );
-            let sized = painter.text(
-                pos2(named.right() + 8.0, named.bottom() - 1.0),
-                Align2::LEFT_BOTTOM,
+            // The label stops short of the next format and of the canvas edge.
+            let next = lefts.iter().copied().filter(|x| *x > screen.left() + 1.0);
+            let room = next.fold(self.area.right(), f32::min) - screen.left() - 8.0;
+            let title = painter.layout_no_wrap(name.clone(), theme::semibold(13.0), color);
+            let size = painter.layout_no_wrap(
                 trf!("{w} × {h}", w, h),
                 FontId::monospace(11.0),
                 theme::DIM,
             );
-            if *custom > 0 {
-                let number = painter.layout_no_wrap(
-                    custom.to_string(),
-                    FontId::monospace(11.0),
-                    theme::LOCAL,
+            let number = (*custom > 0).then(|| {
+                painter.layout_no_wrap(custom.to_string(), FontId::monospace(11.0), theme::LOCAL)
+            });
+            let mark = number.as_ref().map_or(0.0, |n| n.size().x + 14.0);
+            let (sized, name_width) = fit_label(room, title.size().x, size.size().x, mark);
+            let title = if name_width < title.size().x {
+                let mut job = egui::text::LayoutJob::simple_singleline(
+                    name.clone(),
+                    theme::semibold(13.0),
+                    color,
                 );
-                let x = (screen.right() - number.size().x).max(sized.right() + 14.0);
-                let bar = Rect::from_center_size(pos2(x - 6.0, sized.center().y), vec2(4.0, 11.0));
+                job.wrap = egui::text::TextWrapping::truncate_at_width(name_width);
+                painter.layout_job(job)
+            } else {
+                title
+            };
+            let bottom = screen.top() - 8.0;
+            let middle = bottom - title.size().y / 2.0;
+            let mut end = screen.left() + title.size().x;
+            let at = pos2(screen.left(), bottom - title.size().y);
+            painter.galley(at, title, color);
+            if sized {
+                let at = pos2(end + 8.0, bottom - 1.0 - size.size().y);
+                end += 8.0 + size.size().x;
+                painter.galley(at, size, theme::DIM);
+            }
+            if let Some(number) = number {
+                let x = (screen.right() - number.size().x).max(end + 14.0);
+                let bar = Rect::from_center_size(pos2(x - 6.0, middle), vec2(4.0, 11.0));
                 painter.rect_filled(bar, 2.0, theme::LOCAL);
-                let y = sized.center().y - number.size().y / 2.0;
+                let y = middle - number.size().y / 2.0;
                 painter.galley(pos2(x, y), number, theme::LOCAL);
             }
             if self.show_safe_zones
@@ -441,6 +459,17 @@ fn slide_cuts(width: u32, height: u32) -> impl Iterator<Item = f32> {
     (1..slides).map(move |i| i as f32 / slides as f32)
 }
 
+/// What of a format's label fits in `room`, from the widths of its name, its
+/// size and its count of own changes: whether the size is shown, and how wide
+/// the name may be. The size goes first, then the end of the name.
+fn fit_label(room: f32, name: f32, size: f32, mark: f32) -> (bool, f32) {
+    if name + 8.0 + size + mark <= room {
+        (true, name)
+    } else {
+        (false, name.min((room - mark).max(0.0)))
+    }
+}
+
 /// A dashed line down the board, light and dark so it shows on any color.
 fn cut_line(painter: &egui::Painter, x: f32, board: Rect) {
     for (dx, color) in [
@@ -497,6 +526,14 @@ mod tests {
     use tandem_core::{Document, TextEngine};
 
     use super::*;
+
+    #[test]
+    fn a_narrow_format_drops_its_size_and_then_shortens_its_name() {
+        assert_eq!(fit_label(200.0, 80.0, 70.0, 20.0), (true, 80.0));
+        assert_eq!(fit_label(120.0, 80.0, 70.0, 20.0), (false, 80.0));
+        assert_eq!(fit_label(70.0, 80.0, 70.0, 20.0), (false, 50.0));
+        assert_eq!(fit_label(-5.0, 80.0, 70.0, 0.0), (false, 0.0));
+    }
 
     #[test]
     fn a_change_redraws_the_active_format_first_and_the_others_in_turn() {
