@@ -1338,5 +1338,7 @@
   "{written} file{plural} saved": "Guardado: {written} archivo{plural}",
   "{w} × {h}": "{w} × {h}",
   "“{name}” is not on this computer, so nothing about it is sent.": "«{name}» no está en este equipo, así que no se envía nada sobre ella.",
-  "• {text}": "• {text}"
+  "• {text}": "• {text}",
+  "Language": "Idioma",
+  "Same as the computer": "La misma del equipo"
 }

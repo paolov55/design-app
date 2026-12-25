@@ -1295,7 +1295,7 @@
   "{matches} matches": "{matches} مماثلتیں",
   "{menu} › {name}": "{menu} › {name}",
   "{names} and {more} more": "{names} اور {more} مزید",
-  "{name}   {w} × {h}": "{name}   {w} × {h}",
+  "{name}   {w} × {h}": "{name}   ‎{w} × {h}",
   "{name} (applied)": "{name} (لاگو شدہ)",
   "{name} (changed)": "{name} (تبدیل شدہ)",
   "{name} could not be deleted: {e}": "{name} حذف نہیں ہو سکا: {e}",
@@ -1320,7 +1320,7 @@
   "{path}: {why}": "{path}: {why}",
   "{place}: no matches.": "{place}: کوئی مماثلت نہیں۔",
   "{place}: {found} in {inside}.": "{place}: {inside} میں {found}۔",
-  "{preset}   {w} × {h}": "{preset}   {w} × {h}",
+  "{preset}   {w} × {h}": "{preset}   ‎{w} × {h}",
   "{row} / {name}": "{row} / {name}",
   "{stem} selection": "{stem} سلیکشن",
   "{stem} {n}.zip": "{stem} {n}.zip",
@@ -1338,5 +1338,7 @@
   "{written} file{plural} saved": "{written} فائل{plural} محفوظ",
   "{w} × {h}": "{w} × {h}",
   "“{name}” is not on this computer, so nothing about it is sent.": "“{name}” اس کمپیوٹر پر نہیں ہے، اس لیے اس کے بارے میں کچھ نہیں بھیجا جاتا۔",
-  "• {text}": "• {text}"
+  "• {text}": "• {text}",
+  "Language": "زبان",
+  "Same as the computer": "کمپیوٹر کے مطابق"
 }

@@ -1338,5 +1338,7 @@
   "{written} file{plural} saved": "{written} फ़ाइल{plural} सेव हुईं",
   "{w} × {h}": "{w} × {h}",
   "“{name}” is not on this computer, so nothing about it is sent.": "“{name}” इस कंप्यूटर पर नहीं है, इसलिए उसके बारे में कुछ नहीं भेजा जाता।",
-  "• {text}": "• {text}"
+  "• {text}": "• {text}",
+  "Language": "भाषा",
+  "Same as the computer": "कंप्यूटर के अनुसार"
 }

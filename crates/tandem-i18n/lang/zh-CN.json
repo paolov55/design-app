@@ -1338,5 +1338,7 @@
   "{written} file{plural} saved": "已存储 {written} 个文件{plural}",
   "{w} × {h}": "{w} × {h}",
   "“{name}” is not on this computer, so nothing about it is sent.": "本机上没有“{name}”，因此不会发送与它有关的任何内容。",
-  "• {text}": "• {text}"
+  "• {text}": "• {text}",
+  "Language": "语言",
+  "Same as the computer": "跟随电脑设置"
 }

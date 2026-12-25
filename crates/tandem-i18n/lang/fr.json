@@ -1338,5 +1338,7 @@
   "{written} file{plural} saved": "Enregistré : {written} fichier{plural}",
   "{w} × {h}": "{w} × {h}",
   "“{name}” is not on this computer, so nothing about it is sent.": "« {name} » n’est pas sur cet ordinateur, aucune information à son sujet n’est donc envoyée.",
-  "• {text}": "• {text}"
+  "• {text}": "• {text}",
+  "Language": "Langue",
+  "Same as the computer": "Comme l’ordinateur"
 }

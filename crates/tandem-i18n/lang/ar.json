@@ -1295,7 +1295,7 @@
   "{matches} matches": "النتائج: {matches}",
   "{menu} › {name}": "{menu} › {name}",
   "{names} and {more} more": "{names} و{more} أخرى",
-  "{name}   {w} × {h}": "{name}   {w} × {h}",
+  "{name}   {w} × {h}": "{name}   ‎{w} × {h}",
   "{name} (applied)": "{name} (مطبق)",
   "{name} (changed)": "{name} (تم تغييره)",
   "{name} could not be deleted: {e}": "تعذر حذف {name}: {e}",
@@ -1320,7 +1320,7 @@
   "{path}: {why}": "{path}: {why}",
   "{place}: no matches.": "{place}: لا توجد نتائج مطابقة.",
   "{place}: {found} in {inside}.": "{place}: {found} في {inside}.",
-  "{preset}   {w} × {h}": "{preset}   {w} × {h}",
+  "{preset}   {w} × {h}": "{preset}   ‎{w} × {h}",
   "{row} / {name}": "{row} / {name}",
   "{stem} selection": "تحديد {stem}",
   "{stem} {n}.zip": "{stem} {n}.zip",
@@ -1338,5 +1338,7 @@
   "{written} file{plural} saved": "تم حفظ {written} ملف{plural}",
   "{w} × {h}": "{w} × {h}",
   "“{name}” is not on this computer, so nothing about it is sent.": "«{name}» غير موجودة على هذا الكمبيوتر، لذا لا يرسل أي شيء عنها.",
-  "• {text}": "• {text}"
+  "• {text}": "• {text}",
+  "Language": "اللغة",
+  "Same as the computer": "مثل لغة الكمبيوتر"
 }

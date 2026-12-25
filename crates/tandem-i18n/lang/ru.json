@@ -1338,5 +1338,7 @@
   "{written} file{plural} saved": "Сохранено файлов: {written}{plural}",
   "{w} × {h}": "{w} × {h}",
   "“{name}” is not on this computer, so nothing about it is sent.": "«{name}» нет на этом компьютере, поэтому сведения о нём не отправляются.",
-  "• {text}": "• {text}"
+  "• {text}": "• {text}",
+  "Language": "Язык",
+  "Same as the computer": "Как на компьютере"
 }

@@ -1338,5 +1338,7 @@
   "{written} file{plural} saved": "{written} file{plural} disimpan",
   "{w} × {h}": "{w} × {h}",
   "“{name}” is not on this computer, so nothing about it is sent.": "“{name}” tidak ada di komputer ini, jadi tidak ada info tentangnya yang dikirim.",
-  "• {text}": "• {text}"
+  "• {text}": "• {text}",
+  "Language": "Bahasa",
+  "Same as the computer": "Sama seperti komputer"
 }

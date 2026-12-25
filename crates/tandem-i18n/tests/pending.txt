@@ -22,5 +22,7 @@ crates/tandem-app/src/ai/guard.rs
 crates/tandem-app/src/ai/host.rs
 crates/tandem-app/src/ai/photo.rs
 crates/tandem-app/src/app/export_cli.rs
+# The logo, a name.
+crates/tandem-app/src/icons.rs
 crates/tandem-app/src/language_fonts.rs
 crates/tandem-app/src/sample.rs
