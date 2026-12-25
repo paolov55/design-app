@@ -12,10 +12,9 @@ const REACH: f32 = 9.0;
 
 impl Canvas {
     /// Where the points of the selected freeform gradient are on screen.
-    fn freeform_handles(&self, editor: &Editor, format: FormatId) -> Vec<(Pos2, ColorPoint)> {
-        let (Some(filled), Some(board)) =
-            (editor.freeform(format), self.board(&editor.doc, format))
-        else {
+    fn freeform_handles(&self, editor: &mut Editor, format: FormatId) -> Vec<(Pos2, ColorPoint)> {
+        let filled = editor.freeform(format);
+        let (Some(filled), Some(board)) = (filled, self.board(&editor.doc, format)) else {
             return Vec::new();
         };
         (filled.fill.points.iter())
@@ -94,8 +93,14 @@ impl Canvas {
         }
     }
 
-    pub(super) fn paint_freeform(&self, painter: &egui::Painter, editor: &Editor, accent: Color32) {
-        for (at, point) in self.freeform_handles(editor, editor.active) {
+    pub(super) fn paint_freeform(
+        &self,
+        painter: &egui::Painter,
+        editor: &mut Editor,
+        accent: Color32,
+    ) {
+        let format = editor.active;
+        for (at, point) in self.freeform_handles(editor, format) {
             let [r, g, b, a] = point.color.0;
             painter.circle(at, 7.0, Color32::WHITE, Stroke::new(1.5, accent));
             painter.circle_filled(at, 4.5, Color32::from_rgba_unmultiplied(r, g, b, a));
