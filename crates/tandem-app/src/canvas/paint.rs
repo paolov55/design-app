@@ -269,6 +269,16 @@ impl Canvas {
                     continue;
                 };
                 let r = self.screen_rect(board, r);
+                // The shape that text flows in shows inside its box.
+                if let Some(shape) = editor.area_outline(id, format) {
+                    let line = Stroke::new(1.0, accent);
+                    for segment in shape.to_bez().segments() {
+                        self.paint_segment(painter, board, segment, line);
+                    }
+                }
+                if editor.text_overflows(id, format) {
+                    mark_overflow(painter, Self::quad(r, editor.rotation(id, format))[2]);
+                }
                 // The node tool shows the path itself instead of its box.
                 if active && editor.tool == Tool::Node && editor.placed_path(id, format).is_some() {
                     continue;
@@ -412,6 +422,16 @@ const SLIDE_WIDTH: u32 = 1080;
 /// Where a format that holds several carousel slides side by side would be cut
 /// apart, as fractions of its width. Taller ones than a story are left alone,
 /// as those are more likely print sizes than carousels.
+/// The boxed plus at the corner of a shape whose words do not all fit.
+fn mark_overflow(painter: &egui::Painter, corner: Pos2) {
+    let square = Rect::from_center_size(corner - vec2(12.0, 0.0), vec2(11.0, 11.0));
+    painter.rect_filled(square, 1.0, theme::LOCAL);
+    let stroke = Stroke::new(1.5, theme::ON_ACCENT);
+    let (x, y) = (square.center().x, square.center().y);
+    painter.line_segment([pos2(x - 3.0, y), pos2(x + 3.0, y)], stroke);
+    painter.line_segment([pos2(x, y - 3.0), pos2(x, y + 3.0)], stroke);
+}
+
 fn slide_cuts(width: u32, height: u32) -> impl Iterator<Item = f32> {
     let slides = if width.is_multiple_of(SLIDE_WIDTH) && height <= 1920 {
         width / SLIDE_WIDTH

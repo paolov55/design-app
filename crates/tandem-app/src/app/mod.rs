@@ -161,8 +161,9 @@ impl TandemApp {
                 editor.say(error);
             }
         }
-        // The design it starts with gives way to the first one opened.
-        editor.blank = !show_sample;
+        if !show_sample {
+            editor.start_blank();
+        }
         let autosave = recovery::Autosave::start(&mut editor);
         let recalled = export_presets::last_path().and_then(|path| export_presets::recall(&path));
         let last_export = recalled

@@ -173,6 +173,8 @@ impl TandemApp {
             Action::Repeat(pattern) => self.editor.repeat_selected(pattern),
             Action::TextOnPath => self.editor.put_text_on_path(),
             Action::ReleaseTextPath => self.editor.release_text_from_path(),
+            Action::TextInShape => self.editor.put_text_in_shape(),
+            Action::ReleaseTextShape => self.editor.release_text_from_shape(),
             Action::ClipMask => self.editor.set_clipped(true),
             Action::ReleaseMask => self.editor.set_clipped(false),
             Action::ToggleMask => self.editor.toggle_clipped(),

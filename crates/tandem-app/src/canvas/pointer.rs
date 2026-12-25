@@ -481,7 +481,11 @@ impl Canvas {
                 let (dx, dy) = turn((delta.x, delta.y), (0.0, 0.0), -degrees);
                 let delta = vec2(dx, dy).round();
                 let layer = editor.doc.layer(*id);
-                let on_path = layer.is_some_and(|l| l.props(*format).is_on_path());
+                // Text on a path or in a shape resizes like a shape.
+                let on_path = layer.is_some_and(|l| {
+                    let props = l.props(*format);
+                    props.is_on_path() || props.is_in_area()
+                });
                 let kind = layer.map(|l| l.kind);
                 let text = kind == Some(LayerKind::Text) && !on_path;
                 let keeps = text || kind == Some(LayerKind::Image);

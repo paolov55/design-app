@@ -16,10 +16,10 @@ pub const OLD_EXTENSION: &str = "tandem";
 /// Every extension a design of this app can have, the current one first.
 pub const EXTENSIONS: [&str; 2] = [EXTENSION, OLD_EXTENSION];
 // 2 added image edits, which older builds would silently drop. 3 added line
-// widths set by hand, and 4 extra fills and lines, which older builds would
-// drop. A design is saved with the lowest version that holds what is in it, so
+// widths set by hand, 4 extra fills and lines, and 5 text in a shape, which
+// older builds would drop. A design is saved with the lowest version that holds what is in it, so
 // that older builds can still open the rest.
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 
 fn version_of(doc: &Document) -> u32 {
     let custom = |line: LineStyle| matches!(line.profile, LineProfile::Custom(_));
@@ -39,10 +39,20 @@ fn version_of(doc: &Document) -> u32 {
                     .is_some_and(|a| !a.is_empty())
             })
     });
-    match (needs_4, needs_3) {
-        (true, _) => 4,
-        (false, true) => 3,
-        (false, false) => 2,
+    let needs_5 = doc.layers.iter().any(|layer| {
+        layer.shared.is_in_area()
+            || layer.placements.values().any(|p| {
+                p.overrides
+                    .area
+                    .as_ref()
+                    .is_some_and(|a| !a.path.is_empty())
+            })
+    });
+    match (needs_5, needs_4, needs_3) {
+        (true, ..) => 5,
+        (false, true, _) => 4,
+        (false, false, true) => 3,
+        (false, false, false) => 2,
     }
 }
 
