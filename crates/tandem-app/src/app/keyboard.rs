@@ -1,6 +1,7 @@
 //! Keyboard shortcuts.
 
 use std::time::Instant;
+use tandem_i18n::tr;
 
 use eframe::egui::{self, Event, Key, Modifiers};
 use tandem_core::{LayerKind, TextAlign, Value};
@@ -324,7 +325,7 @@ impl TandemApp {
             if key(command, Key::T) {
                 self.editor.tool = Tool::Move;
                 if !self.editor.selection.is_empty() {
-                    let how = "Drag a handle to resize, or just outside a corner to rotate.";
+                    let how = tr("Drag a handle to resize, or just outside a corner to rotate.");
                     self.editor.say(how);
                 }
             }
@@ -407,8 +408,8 @@ impl TandemApp {
                 tiny_skia::Pixmap::from_vec(pixels, size)
             })
             .and_then(|pixmap| pixmap.encode_png().ok())
-            .ok_or_else(|| "the copied picture could not be read".to_string());
-        self.place_image("Pasted picture", png, None);
+            .ok_or_else(|| tr("the copied picture could not be read").to_string());
+        self.place_image(tr("Pasted picture"), png, None);
     }
 
     /// Text copied from elsewhere becomes a text layer.

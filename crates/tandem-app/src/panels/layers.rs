@@ -1,6 +1,7 @@
 //! The list of layers.
 
 use std::collections::HashMap;
+use tandem_i18n::tr;
 
 use eframe::egui::{self, Color32, Rect, RichText, Sense, Stroke, pos2, vec2};
 use tandem_core::{Command, GroupId, LayerId, LayerKind, Scope, Value};
@@ -195,7 +196,7 @@ pub(super) fn layers(
     heading(ui, "Layers");
     let list = lines(editor, state);
     if list.is_empty() {
-        ui.label(RichText::new("No layers yet").color(theme::DIM));
+        ui.label(RichText::new(tr("No layers yet")).color(theme::DIM));
         return;
     }
     let mut rows: Vec<Rect> = Vec::new();
@@ -310,7 +311,7 @@ pub(super) fn layers(
                             editor.selection = vec![id];
                         }
                         response.context_menu(|ui| {
-                            if ui.button("Rename").clicked() {
+                            if ui.button(tr("Rename")).clicked() {
                                 state.renaming = Some((Renamed::Layer(id), name.clone(), true));
                                 ui.close();
                             }
@@ -406,7 +407,7 @@ pub(super) fn layers(
                             editor.selection = members.clone();
                         }
                         response.context_menu(|ui| {
-                            if ui.button("Rename").clicked() {
+                            if ui.button(tr("Rename")).clicked() {
                                 state.renaming = Some((Renamed::Group(id), name.clone(), true));
                                 ui.close();
                             }

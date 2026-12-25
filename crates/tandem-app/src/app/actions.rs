@@ -3,6 +3,7 @@
 use eframe::egui::{self};
 use tandem_core::render::render_format;
 use tandem_core::{Command, Scope, Value};
+use tandem_i18n::{tr, trf};
 
 use crate::editor::Editor;
 use crate::panels::{Action, TextStyle};
@@ -210,7 +211,7 @@ impl TandemApp {
             Action::Assistant => self.ai.open = !self.ai.open,
             Action::CustomFormat => {
                 self.custom_format = Some(CustomFormat {
-                    name: "Custom".into(),
+                    name: tr("Custom").into(),
                     width: 1080,
                     height: 1080,
                 });
@@ -227,9 +228,14 @@ impl TandemApp {
             Some((name, picture)) => {
                 let [width, height] = picture.resolution();
                 ctx.copy_image(picture);
-                format!("Copied {name} as a picture, {width} × {height}")
+                trf!(
+                    "Copied {name} as a picture, {width} × {height}",
+                    name,
+                    width,
+                    height
+                )
             }
-            None => "This format is too large to copy.".into(),
+            None => tr("This format is too large to copy.").into(),
         };
         self.editor.say(message);
     }

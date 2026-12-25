@@ -3,6 +3,7 @@
 use eframe::egui::{self, Align, Color32, FontId, Layout, Rect, Stroke, StrokeKind, pos2, vec2};
 use tandem_core::presets::PRESETS;
 use tandem_core::{Command, FormatId};
+use tandem_i18n::{tr, trf};
 
 use crate::canvas::Canvas;
 use crate::editor::Editor;
@@ -22,10 +23,10 @@ pub(super) fn formats(
     ui.horizontal(|ui| {
         heading(ui, "Formats");
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let plus = icons.button(ui, Icon::Plus, 22.0, false, "Add a format");
+            let plus = icons.button(ui, Icon::Plus, 22.0, false, tr("Add a format"));
             egui::Popup::menu(&plus).show(|ui| {
                 for (name, w, h) in PRESETS {
-                    if ui.button(format!("{name}   {w} × {h}")).clicked() {
+                    if ui.button(trf!("{name}   {w} × {h}", name, w, h)).clicked() {
                         let made = editor.run_step([Command::AddFormat {
                             name: (*name).into(),
                             width: *w,
@@ -39,7 +40,7 @@ pub(super) fn formats(
                     }
                 }
                 ui.separator();
-                if ui.button("Custom size…").clicked() {
+                if ui.button(tr("Custom size…")).clicked() {
                     actions.push(Action::CustomFormat);
                     ui.close();
                 }
@@ -139,18 +140,21 @@ pub(super) fn formats(
                     state.renaming = Some((Renamed::Format(id), name.clone(), true));
                 }
                 response.context_menu(|ui| {
-                    if ui.button("Rename").clicked() {
+                    if ui.button(tr("Rename")).clicked() {
                         state.renaming = Some((Renamed::Format(id), name.clone(), true));
                         ui.close();
                     }
-                    if ui.button("Duplicate").clicked() {
+                    if ui.button(tr("Duplicate")).clicked() {
                         editor.run_step([Command::DuplicateFormat { id }]);
                         canvas.fit_requested = true;
                         ui.close();
                     }
-                    ui.menu_button("Change size", |ui| {
+                    ui.menu_button(tr("Change size"), |ui| {
                         for (preset, w, h) in PRESETS {
-                            if ui.button(format!("{preset}   {w} × {h}")).clicked() {
+                            if ui
+                                .button(trf!("{preset}   {w} × {h}", preset = tr(preset), w, h))
+                                .clicked()
+                            {
                                 editor.run_step([Command::ResizeFormat {
                                     id,
                                     width: *w,
@@ -161,13 +165,13 @@ pub(super) fn formats(
                             }
                         }
                     });
-                    if ui.button("Export this format…").clicked() {
+                    if ui.button(tr("Export this format…")).clicked() {
                         actions.push(Action::ExportFormat(id));
                         ui.close();
                     }
                     ui.separator();
                     if ui
-                        .add_enabled(!only, egui::Button::new("Delete format"))
+                        .add_enabled(!only, egui::Button::new(tr("Delete format")))
                         .clicked()
                     {
                         editor.run_step([Command::RemoveFormat { id }]);

@@ -3,6 +3,8 @@
 use eframe::egui::{self, Align2, Color32, RichText, vec2};
 use tandem_core::{Command, Scope, find};
 
+use tandem_i18n::{tr, trf};
+
 use super::default_button::entered;
 use super::*;
 use crate::{panels, theme};
@@ -31,8 +33,11 @@ impl TandemApp {
         let enter = entered(ctx, "find-replace");
         let scope = self.editor.scope;
         let place = match scope {
-            Scope::All => "In every format".to_string(),
-            Scope::Format => format!("Only in {}", self.editor.format_name(self.editor.active)),
+            Scope::All => tr("In every format").to_string(),
+            Scope::Format => {
+                let name = self.editor.format_name(self.editor.active);
+                trf!("Only in {name}", name)
+            }
         };
         let mut go = false;
         let mut close = false;
@@ -43,21 +48,23 @@ impl TandemApp {
             .backdrop_color(Color32::TRANSPARENT)
             .show(ctx, |ui| {
                 ui.set_width(260.0);
-                let title = RichText::new("Find and replace text").font(theme::semibold(14.0));
+                let title = RichText::new(tr("Find and replace text")).font(theme::semibold(14.0));
                 ui.label(title);
                 ui.add_space(8.0);
                 let before = (dialog.find.clone(), dialog.match_case, dialog.whole_words);
                 let find = ui.add(
                     egui::TextEdit::singleline(&mut dialog.find)
                         .id(field)
-                        .hint_text("Find"),
+                        .hint_text(tr("Find")),
                 );
                 if opened {
                     find.request_focus();
                 }
-                ui.add(egui::TextEdit::singleline(&mut dialog.replace).hint_text("Replace with"));
-                ui.checkbox(&mut dialog.match_case, "Match case");
-                ui.checkbox(&mut dialog.whole_words, "Whole words only");
+                ui.add(
+                    egui::TextEdit::singleline(&mut dialog.replace).hint_text(tr("Replace with")),
+                );
+                ui.checkbox(&mut dialog.match_case, tr("Match case"));
+                ui.checkbox(&mut dialog.whole_words, tr("Whole words only"));
                 if before != (dialog.find.clone(), dialog.match_case, dialog.whole_words) {
                     dialog.done = None;
                 }
@@ -69,21 +76,27 @@ impl TandemApp {
                 let (matches, layers) =
                     find::count(&self.editor.doc, search, self.editor.active, scope);
                 let status = match dialog.done {
-                    Some(done) => format!("Replaced {done}."),
+                    Some(done) => trf!("Replaced {done}.", done),
                     None if dialog.find.is_empty() => place.clone(),
-                    None if matches == 0 => format!("{place}: no matches."),
+                    None if matches == 0 => trf!("{place}: no matches.", place),
                     None => {
-                        let s = if matches == 1 { "" } else { "es" };
-                        let l = if layers == 1 { "" } else { "s" };
-                        format!("{place}: {matches} match{s} in {layers} layer{l}.")
+                        let found = match matches {
+                            1 => tr("1 match").to_string(),
+                            _ => trf!("{matches} matches", matches),
+                        };
+                        let inside = match layers {
+                            1 => tr("1 layer").to_string(),
+                            count => trf!("{count} layers", count),
+                        };
+                        trf!("{place}: {found} in {inside}.", place, found, inside)
                     }
                 };
                 ui.label(RichText::new(status).color(theme::DIM));
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    let button = egui::Button::new("Replace all");
+                    let button = egui::Button::new(tr("Replace all"));
                     go = ui.add_enabled(matches > 0, button).clicked() || (enter && matches > 0);
-                    close = ui.button("Close").clicked();
+                    close = ui.button(tr("Close")).clicked();
                 });
                 if go {
                     dialog.done = Some(matches);

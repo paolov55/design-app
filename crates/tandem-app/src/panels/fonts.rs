@@ -1,6 +1,7 @@
 //! The font list, with a sample of each font beside its name.
 
 use std::collections::HashMap;
+use tandem_i18n::tr;
 
 use eframe::egui::{
     self, Color32, Key, Modifiers, Rect, TextureHandle, TextureOptions, pos2, vec2,
@@ -51,8 +52,9 @@ impl Fonts {
                         pressed(Key::Enter),
                     )
                 });
-                let field =
-                    ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Search fonts"));
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut self.filter).hint_text(tr("Search fonts")),
+                );
                 self.focus |= opened;
                 if self.focus && !ui.is_sizing_pass() {
                     field.request_focus();

@@ -2,6 +2,7 @@
 
 use eframe::egui::{self, Align2, Color32, vec2};
 use tandem_core::{LayerId, PathOp};
+use tandem_i18n::{noop, tr};
 
 use crate::theme;
 
@@ -50,7 +51,7 @@ impl TandemApp {
             .show(ctx, |ui| {
                 ui.set_width(240.0);
                 let title = title(&dialog.op);
-                ui.label(egui::RichText::new(title).font(theme::semibold(14.0)));
+                ui.label(egui::RichText::new(tr(title)).font(theme::semibold(14.0)));
                 ui.add_space(8.0);
                 settings(ui, &mut dialog.op);
                 ui.add_space(8.0);
@@ -58,7 +59,7 @@ impl TandemApp {
                     if ui.button("OK").clicked() {
                         choice = Some(true);
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.button(tr("Cancel")).clicked() {
                         choice = Some(false);
                     }
                 });
@@ -82,14 +83,14 @@ impl TandemApp {
 
 fn title(op: &PathOp) -> &'static str {
     match op {
-        PathOp::ZigZag { smooth: true, .. } => "Wave",
-        PathOp::ZigZag { .. } => "Zig-zag",
-        PathOp::Roughen { .. } => "Roughen",
-        PathOp::PuckerBloat { .. } => "Pucker and bloat",
-        PathOp::Twirl { .. } => "Twirl",
-        PathOp::Skew { .. } => "Skew",
-        PathOp::Perspective { .. } => "Perspective",
-        _ => "Effect",
+        PathOp::ZigZag { smooth: true, .. } => noop("Wave"),
+        PathOp::ZigZag { .. } => noop("Zig-zag"),
+        PathOp::Roughen { .. } => noop("Roughen"),
+        PathOp::PuckerBloat { .. } => noop("Pucker and bloat"),
+        PathOp::Twirl { .. } => noop("Twirl"),
+        PathOp::Skew { .. } => noop("Skew"),
+        PathOp::Perspective { .. } => noop("Perspective"),
+        _ => noop("Effect"),
     }
 }
 
@@ -100,14 +101,14 @@ fn settings(ui: &mut egui::Ui, op: &mut PathOp) {
             ridges,
             smooth,
         } => {
-            ui.add(egui::Slider::new(size, 0.0..=100.0).text("Size"));
-            ui.add(egui::Slider::new(ridges, 1..=30).text("Ridges"));
-            ui.checkbox(smooth, "Smooth");
+            ui.add(egui::Slider::new(size, 0.0..=100.0).text(tr("Size")));
+            ui.add(egui::Slider::new(ridges, 1..=30).text(tr("Ridges")));
+            ui.checkbox(smooth, tr("Smooth"));
         }
         PathOp::Roughen { size, detail, seed } => {
-            ui.add(egui::Slider::new(size, 0.0..=50.0).text("Size"));
-            ui.add(egui::Slider::new(detail, 1.0..=50.0).text("Detail"));
-            if ui.button("Shuffle").clicked() {
+            ui.add(egui::Slider::new(size, 0.0..=50.0).text(tr("Size")));
+            ui.add(egui::Slider::new(detail, 1.0..=50.0).text(tr("Detail")));
+            if ui.button(tr("Shuffle")).clicked() {
                 *seed = seed.wrapping_add(1);
             }
         }
@@ -119,13 +120,13 @@ fn settings(ui: &mut egui::Ui, op: &mut PathOp) {
             if changed {
                 *amount = percent / 100.0;
             }
-            ui.label("Left pulls the points out, right pushes the sides out.");
+            ui.label(tr("Left pulls the points out, right pushes the sides out."));
         }
         PathOp::Twirl { degrees } => {
             ui.add(
                 egui::Slider::new(degrees, -360.0..=360.0)
                     .suffix("°")
-                    .text("Angle"),
+                    .text(tr("Angle")),
             );
         }
         PathOp::Skew {
@@ -136,12 +137,12 @@ fn settings(ui: &mut egui::Ui, op: &mut PathOp) {
             ui.add(
                 egui::Slider::new(horizontal, angle.clone())
                     .suffix("°")
-                    .text("Across"),
+                    .text(tr("Across")),
             );
             ui.add(
                 egui::Slider::new(vertical, angle)
                     .suffix("°")
-                    .text("Up and down"),
+                    .text(tr("Up and down")),
             );
         }
         PathOp::Perspective {
@@ -149,8 +150,8 @@ fn settings(ui: &mut egui::Ui, op: &mut PathOp) {
             vertical,
         } => {
             let side = -0.9..=0.9;
-            ui.add(egui::Slider::new(vertical, side.clone()).text("Top or bottom"));
-            ui.add(egui::Slider::new(horizontal, side).text("Left or right"));
+            ui.add(egui::Slider::new(vertical, side.clone()).text(tr("Top or bottom")));
+            ui.add(egui::Slider::new(horizontal, side).text(tr("Left or right")));
         }
         _ => {}
     }

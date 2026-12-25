@@ -1,6 +1,7 @@
 //! The inspector's controls for pictures: crop and transform, then adjustments.
 
 use std::sync::Arc;
+use tandem_i18n::{noop, tr};
 
 use eframe::egui::{self, RichText};
 use serde_json::json;
@@ -25,31 +26,31 @@ use super::*;
 
 /// Adjustments that have no slider of their own in the panel.
 pub(super) const MORE_ADJUSTMENTS: [(&str, &str); 7] = [
-    ("Color Balance", "color_balance"),
-    ("Photo Filter", "photo_filter"),
-    ("Channel Mixer", "channel_mixer"),
-    ("Gradient Map", "gradient_map"),
-    ("Black & White mix", "black_and_white"),
-    ("Posterize", "posterize"),
-    ("Threshold", "threshold"),
+    (noop("Color Balance"), "color_balance"),
+    (noop("Photo Filter"), "photo_filter"),
+    (noop("Channel Mixer"), "channel_mixer"),
+    (noop("Gradient Map"), "gradient_map"),
+    (noop("Black & White mix"), "black_and_white"),
+    (noop("Posterize"), "posterize"),
+    (noop("Threshold"), "threshold"),
 ];
 
 /// Every adjustment an adjustment layer can be made with.
 pub(super) const ADJUSTMENT_LAYERS: [(&str, &str); 14] = [
-    ("Brightness/Contrast", "brightness_contrast"),
-    ("Levels", "levels"),
-    ("Curves", "curves"),
-    ("Exposure", "exposure"),
-    ("Vibrance", "vibrance"),
-    ("Hue/Saturation", "hue_saturation"),
-    ("Color Balance", "color_balance"),
-    ("Black & White", "black_and_white"),
-    ("Photo Filter", "photo_filter"),
-    ("Channel Mixer", "channel_mixer"),
-    ("Invert", "invert"),
-    ("Posterize", "posterize"),
-    ("Threshold", "threshold"),
-    ("Gradient Map", "gradient_map"),
+    (noop("Brightness/Contrast"), "brightness_contrast"),
+    (noop("Levels"), "levels"),
+    (noop("Curves"), "curves"),
+    (noop("Exposure"), "exposure"),
+    (noop("Vibrance"), "vibrance"),
+    (noop("Hue/Saturation"), "hue_saturation"),
+    (noop("Color Balance"), "color_balance"),
+    (noop("Black & White"), "black_and_white"),
+    (noop("Photo Filter"), "photo_filter"),
+    (noop("Channel Mixer"), "channel_mixer"),
+    (noop("Invert"), "invert"),
+    (noop("Posterize"), "posterize"),
+    (noop("Threshold"), "threshold"),
+    (noop("Gradient Map"), "gradient_map"),
 ];
 
 /// The panel for an adjustment layer: where it applies and what it does.
@@ -63,15 +64,18 @@ pub(super) fn adjustment_layer_section(
 ) {
     ui.separator();
     heading(ui, "Adjustment");
-    ui.label(RichText::new("Changes everything below this layer, inside its box.").small());
+    ui.label(RichText::new(tr("Changes everything below this layer, inside its box.")).small());
     ui.label(
-        RichText::new(
+        RichText::new(tr(
             "The eraser (E) keeps it off what you brush over, the brush (B) brings it back.",
-        )
+        ))
         .small(),
     );
     let mut clipped = editor.doc.layer(id).is_some_and(|l| l.clipped);
-    if ui.checkbox(&mut clipped, "Only the layer below").changed() {
+    if ui
+        .checkbox(&mut clipped, tr("Only the layer below"))
+        .changed()
+    {
         actions.push(if clipped {
             Action::ClipMask
         } else {
@@ -79,20 +83,20 @@ pub(super) fn adjustment_layer_section(
         });
     }
     ui.horizontal_wrapped(|ui| {
-        for (label, to) in [("Fade bottom", 1.0), ("Fade top", 0.0)] {
+        for (label, to) in [(tr("Fade bottom"), 1.0), (tr("Fade top"), 0.0)] {
             if ui.button(label).clicked() {
                 editor.set_mask(id, Some(fade_box(to)));
                 editor.commit();
             }
         }
         if let Some(mask) = &props.mask {
-            if ui.button("Invert mask").clicked() {
+            if ui.button(tr("Invert mask")).clicked() {
                 let mut mask = (**mask).clone();
                 mask.invert = !mask.invert;
                 editor.set_mask(id, Some(mask));
                 editor.commit();
             }
-            let remove = ui.button("No mask");
+            let remove = ui.button(tr("No mask"));
             dot(ui, &remove, overridden(Prop::Mask));
             if remove.clicked() {
                 editor.set_mask(id, None);
@@ -115,9 +119,9 @@ pub(super) fn adjustment_layer_section(
             .clone()
             .unwrap_or_else(|| Arc::new(histogram(&Image::new(1, 1))))
     });
-    ui.menu_button("Add adjustment", |ui| {
+    ui.menu_button(tr("Add adjustment"), |ui| {
         for (label, tool) in ADJUSTMENT_LAYERS {
-            if ui.button(label).clicked() {
+            if ui.button(tr(label)).clicked() {
                 if let Ok(step) = create_step(tool, &starting_settings(tool)) {
                     let step = Box::new(step);
                     editor.run_step([Command::AddEdit { id, step }]);
@@ -128,11 +132,11 @@ pub(super) fn adjustment_layer_section(
     });
 }
 
-const HAIR: &str = "The edge follows hair, fur and other fine outlines of the picture";
+const HAIR: &str = noop("The edge follows hair, fur and other fine outlines of the picture");
 
 fn refine_slider(value: &mut f32) -> egui::Slider<'_> {
     egui::Slider::new(value, 0.0..=60.0)
-        .text("Refine edge")
+        .text(tr("Refine edge"))
         .max_decimals(0)
 }
 
@@ -202,18 +206,26 @@ pub(super) fn image_section(
     ui.horizontal_wrapped(|ui| {
         let cropping = editor.tool == Tool::Crop;
         if ui
-            .add(egui::Button::new("Crop").selected(cropping))
-            .on_hover_text("Drag over the picture (C)")
+            .add(egui::Button::new(tr("Crop")).selected(cropping))
+            .on_hover_text(tr("Drag over the picture (C)"))
             .clicked()
         {
             editor.tool = if cropping { Tool::Move } else { Tool::Crop };
         }
         for (label, tip, op) in [
-            ("⟲", "Rotate 90° left", ImageOp::RotateLeft),
-            ("⟳", "Rotate 90° right", ImageOp::RotateRight),
-            ("Flip H", "Flip horizontally", ImageOp::FlipHorizontal),
-            ("Flip V", "Flip vertically", ImageOp::FlipVertical),
-            ("Reset", "Show the whole picture again", ImageOp::ResetCrop),
+            ("⟲", tr("Rotate 90° left"), ImageOp::RotateLeft),
+            ("⟳", tr("Rotate 90° right"), ImageOp::RotateRight),
+            (
+                tr("Flip H"),
+                tr("Flip horizontally"),
+                ImageOp::FlipHorizontal,
+            ),
+            (tr("Flip V"), tr("Flip vertically"), ImageOp::FlipVertical),
+            (
+                tr("Reset"),
+                tr("Show the whole picture again"),
+                ImageOp::ResetCrop,
+            ),
         ] {
             if ui.button(label).on_hover_text(tip).clicked() {
                 actions.push(Action::Image(op));
@@ -226,7 +238,7 @@ pub(super) fn image_section(
     if ui
         .add(
             egui::Slider::new(&mut straighten, -45.0..=45.0)
-                .text("Straighten")
+                .text(tr("Straighten"))
                 .suffix("°")
                 .max_decimals(1),
         )
@@ -243,7 +255,7 @@ pub(super) fn image_section(
     }
     let mut focus = [props.focus[0] * 100.0, props.focus[1] * 100.0];
     let mut moved = false;
-    for (value, label) in focus.iter_mut().zip(["Position X", "Position Y"]) {
+    for (value, label) in focus.iter_mut().zip([tr("Position X"), tr("Position Y")]) {
         moved |= ui
             .add(
                 egui::Slider::new(value, 0.0..=100.0)
@@ -257,15 +269,17 @@ pub(super) fn image_section(
         editor.set_focus(id, [focus[0] / 100.0, focus[1] / 100.0]);
     }
     if ui
-        .button("Centre on subject")
-        .on_hover_text("Keep what looks like the subject in every format")
+        .button(tr("Centre on subject"))
+        .on_hover_text(tr("Keep what looks like the subject in every format"))
         .clicked()
     {
         editor.focus_on_subject();
     }
     if ui
-        .button("Remove background")
-        .on_hover_text("For a picture on a plain background. The mask below fine-tunes it.")
+        .button(tr("Remove background"))
+        .on_hover_text(tr(
+            "For a picture on a plain background. The mask below fine-tunes it.",
+        ))
         .clicked()
     {
         actions.push(Action::Image(ImageOp::RemoveBackground));
@@ -274,25 +288,25 @@ pub(super) fn image_section(
     ui.separator();
     subheading(ui, "Adjust", overridden(Prop::Edits));
     ui.horizontal(|ui| {
-        if ui.button("Auto tone").clicked() {
+        if ui.button(tr("Auto tone")).clicked() {
             actions.push(Action::Image(ImageOp::AutoTone));
         }
-        if ui.button("Auto contrast").clicked() {
+        if ui.button(tr("Auto contrast")).clicked() {
             actions.push(Action::Image(ImageOp::AutoContrast));
         }
     });
     ui.horizontal(|ui| {
         for (label, tool, tip) in [
-            ("Levels", "levels", "Ctrl+L"),
-            ("Curves", "curves", "Ctrl+M"),
+            (tr("Levels"), "levels", "Ctrl+L"),
+            (tr("Curves"), "curves", "Ctrl+M"),
         ] {
             if ui.button(label).on_hover_text(tip).clicked() {
                 actions.push(Action::Filter(tool));
             }
         }
-        ui.menu_button("More", |ui| {
+        ui.menu_button(tr("More"), |ui| {
             for (label, tool) in MORE_ADJUSTMENTS {
-                if ui.button(label).clicked() {
+                if ui.button(tr(label)).clicked() {
                     actions.push(Action::Filter(tool));
                     ui.close();
                 }
@@ -303,11 +317,15 @@ pub(super) fn image_section(
     ui.horizontal(|ui| {
         for (label, tool, op) in [
             (
-                "Black & White",
+                tr("Black & White"),
                 Op::Adjust(black_and_white()),
                 ImageOp::BlackAndWhite,
             ),
-            ("Invert", Op::Adjust(Adjustment::Invert), ImageOp::Invert),
+            (
+                tr("Invert"),
+                Op::Adjust(Adjustment::Invert),
+                ImageOp::Invert,
+            ),
         ] {
             let on = panel_step(&props.edits, &tool, editor.area_of(id)).is_some();
             if ui.add(egui::Button::new(label).selected(on)).clicked() {
@@ -320,7 +338,7 @@ pub(super) fn image_section(
         ui.separator();
         subheading(ui, "Applied edits", overridden(Prop::Edits));
         edit_list(ui, editor, id, props, &|ui| tone::histogram_of(ui, &asset));
-        if ui.button("Remove all").clicked() {
+        if ui.button(tr("Remove all")).clicked() {
             actions.push(Action::Image(ImageOp::ResetAdjustments));
         }
     }
@@ -369,7 +387,7 @@ pub(super) fn edit_list(
                     .collect();
                 editor.run_step(commands);
             }
-            if ui.small_button("✖").on_hover_text("Remove").clicked() {
+            if ui.small_button("✖").on_hover_text(tr("Remove")).clicked() {
                 editor.run_step(row.iter().map(|s| Command::RemoveEdit { id, step: s.id }));
             }
         });
@@ -383,7 +401,7 @@ pub(super) fn edit_list(
                 editor.reveal = None;
                 ui.data_mut(|d| d.insert_temp(scrolling, true));
             }
-            let section = egui::CollapsingHeader::new("Settings")
+            let section = egui::CollapsingHeader::new(tr("Settings"))
                 .id_salt(("edit", step.id))
                 .default_open(open)
                 .open(reveal.then_some(true))
@@ -432,50 +450,50 @@ fn selection_section(
     ui.separator();
     subheading(ui, "Selection and mask", overridden);
     if editor.area_of(id).is_some() {
-        ui.label(RichText::new("Adjustments and filters apply inside the selection.").small());
+        ui.label(RichText::new(tr("Adjustments and filters apply inside the selection.")).small());
         ui.horizontal_wrapped(|ui| {
             if ui
-                .button("Content-aware fill")
-                .on_hover_text("Replace what is selected with what surrounds it")
+                .button(tr("Content-aware fill"))
+                .on_hover_text(tr("Replace what is selected with what surrounds it"))
                 .clicked()
             {
                 editor.content_aware_fill();
             }
             if ui
-                .button("Mask to selection")
-                .on_hover_text("Hide the rest of the picture, without deleting it")
+                .button(tr("Mask to selection"))
+                .on_hover_text(tr("Hide the rest of the picture, without deleting it"))
                 .clicked()
             {
                 editor.mask_to_area();
             }
             if ui
-                .button("Copy to new layer")
+                .button(tr("Copy to new layer"))
                 .on_hover_text("Ctrl+J")
                 .clicked()
             {
                 editor.copy_selection_to_layer();
             }
             if ui
-                .button("Cut to new layer")
+                .button(tr("Cut to new layer"))
                 .on_hover_text("Ctrl+Shift+J")
                 .clicked()
             {
                 editor.cut_selection_to_layer();
             }
             ui.color_edit_button_srgb(&mut editor.brush.color)
-                .on_hover_text("The brush's colour");
-            if ui.button("Fill").on_hover_text("Alt+Delete").clicked() {
+                .on_hover_text(tr("The brush's colour"));
+            if ui.button(tr("Fill")).on_hover_text("Alt+Delete").clicked() {
                 editor.fill_selection();
             }
             if ui
-                .button("Invert selection")
+                .button(tr("Invert selection"))
                 .on_hover_text("Ctrl+Shift+I")
                 .clicked()
             {
                 editor.invert_area();
             }
             if ui
-                .button("Deselect")
+                .button(tr("Deselect"))
                 .on_hover_text("Ctrl+D or Esc")
                 .clicked()
             {
@@ -485,11 +503,11 @@ fn selection_section(
         if let Some(area) = editor.area.as_mut().filter(|a| a.layer == id) {
             let (mut grow, mut feather) = (area.mask.grow, area.mask.feather);
             let expanded = ui
-                .add(edge_slider(&mut grow, -300.0, "Expand"))
-                .on_hover_text("Below zero contracts the selection")
+                .add(edge_slider(&mut grow, -300.0, tr("Expand")))
+                .on_hover_text(tr("Below zero contracts the selection"))
                 .changed();
             let softened = ui
-                .add(edge_slider(&mut feather, 0.0, "Soft edge"))
+                .add(edge_slider(&mut feather, 0.0, tr("Soft edge")))
                 .changed();
             let mut refine = area.mask.refine;
             let refined = ui.add(refine_slider(&mut refine)).on_hover_text(HAIR);
@@ -498,14 +516,14 @@ fn selection_section(
                 (mask.grow, mask.feather, mask.refine) = (grow, feather, refine);
             }
         }
-    } else if ui.button("Select part…").on_hover_text("W").clicked() {
+    } else if ui.button(tr("Select part…")).on_hover_text("W").clicked() {
         editor.tool = Tool::Area;
     }
     ui.horizontal(|ui| {
-        if ui.button("Fade bottom").clicked() {
+        if ui.button(tr("Fade bottom")).clicked() {
             editor.fade(true);
         }
-        if ui.button("Fade top").clicked() {
+        if ui.button(tr("Fade top")).clicked() {
             editor.fade(false);
         }
     });
@@ -514,8 +532,8 @@ fn selection_section(
     };
     let mut brushing = editor.masking == Some(id);
     if ui
-        .toggle_value(&mut brushing, "Brush the mask")
-        .on_hover_text("Fix by hand what the mask hides")
+        .toggle_value(&mut brushing, tr("Brush the mask"))
+        .on_hover_text(tr("Fix by hand what the mask hides"))
         .changed()
     {
         editor.masking = brushing.then_some(id);
@@ -525,14 +543,16 @@ fn selection_section(
     }
     if brushing {
         ui.label(
-            RichText::new("The brush (B) shows what you paint over, the eraser (E) hides it.")
-                .small(),
+            RichText::new(tr(
+                "The brush (B) shows what you paint over, the eraser (E) hides it.",
+            ))
+            .small(),
         );
     }
     let mut changed = None;
     let mut feather = mask.feather;
     let slider = egui::Slider::new(&mut feather, 0.0..=300.0)
-        .text("Feather")
+        .text(tr("Feather"))
         .logarithmic(true)
         .max_decimals(0);
     if ui.add(slider).changed() {
@@ -542,7 +562,10 @@ fn selection_section(
         });
     }
     let mut grow = mask.grow;
-    if ui.add(edge_slider(&mut grow, -300.0, "Expand")).changed() {
+    if ui
+        .add(edge_slider(&mut grow, -300.0, tr("Expand")))
+        .changed()
+    {
         changed = Some(MaskSpec {
             grow,
             ..mask.clone()
@@ -561,7 +584,7 @@ fn selection_section(
     }
     let mut density = mask.density * 100.0;
     let slider = egui::Slider::new(&mut density, 0.0..=100.0)
-        .text("Mask strength")
+        .text(tr("Mask strength"))
         .suffix("%")
         .max_decimals(0);
     if ui.add(slider).changed() {
@@ -577,8 +600,10 @@ fn selection_section(
     if let Some(index) = background
         && let MaskShape::NotBackground { mut tolerance } = mask.parts[index].shape
         && ui
-            .add(egui::Slider::new(&mut tolerance, 0..=128).text("Background range"))
-            .on_hover_text("Higher takes away more of what is close to the background's colour")
+            .add(egui::Slider::new(&mut tolerance, 0..=128).text(tr("Background range")))
+            .on_hover_text(tr(
+                "Higher takes away more of what is close to the background's colour",
+            ))
             .changed()
     {
         let mut with = mask.clone();
@@ -586,7 +611,7 @@ fn selection_section(
         changed = Some(with);
     }
     let mut invert = mask.invert;
-    if ui.checkbox(&mut invert, "Invert mask").changed() {
+    if ui.checkbox(&mut invert, tr("Invert mask")).changed() {
         changed = Some(MaskSpec {
             invert,
             ..mask.clone()
@@ -595,7 +620,7 @@ fn selection_section(
     if let Some(mask) = changed {
         editor.set_mask(id, Some(mask));
     }
-    if ui.button("Remove mask").clicked() {
+    if ui.button(tr("Remove mask")).clicked() {
         editor.set_mask(id, None);
     }
 }
@@ -623,14 +648,14 @@ fn edit_settings(
             Kind::Number { min, max, default } => {
                 let mut v = value.as_f64().unwrap_or(f64::from(default)) as f32;
                 let slider = egui::Slider::new(&mut v, min..=max)
-                    .text(param.label)
+                    .text(tr(param.label))
                     .logarithmic(min >= 0.0 && max > 150.0)
                     .max_decimals(if max <= 20.0 { 1 } else { 0 });
                 ui.add(slider).changed().then(|| json!(v))
             }
             Kind::Toggle { default } => {
                 let mut on = value.as_bool().unwrap_or(default);
-                ui.checkbox(&mut on, param.label)
+                ui.checkbox(&mut on, tr(param.label))
                     .changed()
                     .then(|| json!(on))
             }
@@ -638,7 +663,7 @@ fn edit_settings(
                 let mut color = serde_json::from_value(value).unwrap_or(default);
                 ui.horizontal(|ui| {
                     let response = ui.color_edit_button_srgb(&mut color);
-                    ui.label(param.label);
+                    ui.label(tr(param.label));
                     response.changed()
                 })
                 .inner
@@ -652,7 +677,7 @@ fn edit_settings(
     }
     let mut opacity = step.opacity * 100.0;
     let slider = egui::Slider::new(&mut opacity, 0.0..=100.0)
-        .text("Strength")
+        .text(tr("Strength"))
         .suffix("%")
         .max_decimals(0);
     if ui.add(slider).changed() {
@@ -677,7 +702,7 @@ fn subheading(ui: &mut egui::Ui, title: &str, overridden: bool) {
 fn slider(ui: &mut egui::Ui, label: &str, value: &mut f32, min: f32, max: f32) -> bool {
     let response = ui.add(
         egui::Slider::new(value, min..=max)
-            .text(label)
+            .text(tr(label))
             .max_decimals(if max <= 5.0 { 2 } else { 0 }),
     );
     if response.double_clicked() {

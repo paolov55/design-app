@@ -2,6 +2,7 @@
 //! a button to use somewhere else, as pixels (PNG) or shapes (SVG).
 
 use std::collections::BTreeSet;
+use tandem_i18n::{tr, trf};
 
 use design_export::{ImageSettings, Raster, SvgSettings, TextMode, encode_image, to_svg};
 use eframe::egui;
@@ -75,7 +76,10 @@ fn alone(
 /// The same as shapes. Text becomes outlines, so that a logo looks right on a
 /// computer without its font.
 fn svg(alone: &Alone, format: FormatId, text: &mut TextEngine) -> Result<String, String> {
-    let format = alone.doc.format(format).ok_or("there is no such format")?;
+    let format = alone
+        .doc
+        .format(format)
+        .ok_or(tr("there is no such format"))?;
     let mut scene = SceneBuilder::default().scene(&alone.doc, format, text);
     scene.width = alone.pixels.width() as f32;
     scene.height = alone.pixels.height() as f32;
@@ -100,7 +104,7 @@ fn file_name(doc: &Document, selection: &[LayerId], stem: &str, file: SelectionF
         _ => None,
     };
     let name: String = name
-        .unwrap_or_else(|| format!("{stem} selection"))
+        .unwrap_or_else(|| trf!("{stem} selection", stem))
         .chars()
         .map(|c| match c {
             '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
@@ -127,11 +131,11 @@ impl TandemApp {
         let (id, format) = (format.id, format.name.clone());
         let selection = editor.selection.clone();
         let (factor, kind, extension) = match file {
-            SelectionFile::Png(times) => (f32::from(times), "PNG picture", "png"),
-            SelectionFile::Svg => (1.0, "SVG drawing", "svg"),
+            SelectionFile::Png(times) => (f32::from(times), tr("PNG picture"), "png"),
+            SelectionFile::Svg => (1.0, tr("SVG drawing"), "svg"),
         };
         let Some(alone) = alone(&editor.doc, id, &selection, &mut editor.text, factor) else {
-            editor.say(format!("Nothing of the selection shows in {format}."));
+            editor.say(trf!("Nothing of the selection shows in {format}.", format));
             return;
         };
         let name = file_name(&editor.doc, &selection, &editor.stem(), file);
@@ -151,12 +155,12 @@ impl TandemApp {
         let written =
             bytes.and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string()));
         self.editor.say(match written {
-            Ok(()) => format!(
-                "Saved the selection, {} × {}.",
-                alone.pixels.width(),
-                alone.pixels.height()
+            Ok(()) => trf!(
+                "Saved the selection, {width} × {height}.",
+                width = alone.pixels.width(),
+                height = alone.pixels.height()
             ),
-            Err(why) => format!("Could not save the selection: {why}"),
+            Err(why) => trf!("Could not save the selection: {why}", why),
         });
         ctx.request_repaint();
     }

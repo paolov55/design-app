@@ -6,6 +6,7 @@ use eframe::egui::{self, Color32, Stroke};
 use tandem_core::vector_tools::brush::{erase_along, smooth_along};
 use tandem_core::vector_tools::{Path, Point};
 use tandem_core::{Command, FormatId, LayerId, LayerKind, turn};
+use tandem_i18n::tr;
 
 use crate::editor::{Editor, Tool};
 
@@ -111,9 +112,9 @@ impl Canvas {
         editor.commit();
         if changed.is_empty() {
             editor.say(if selected {
-                "Drag along the selected outline, or click away to pick another."
+                tr("Drag along the selected outline, or click away to pick another.")
             } else {
-                "Drag along the outline of a shape or path."
+                tr("Drag along the outline of a shape or path.")
             });
         } else if !selected {
             changed.retain(|id| editor.doc.layer(*id).is_some());

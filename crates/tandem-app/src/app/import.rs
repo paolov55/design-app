@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use tandem_i18n::{tr, trf};
 
 use eframe::egui::{self};
 use tandem_core::{FormatId, TextEngine};
@@ -62,7 +63,7 @@ impl TandemApp {
             self.recent.add(path);
         }
         let count = paths.len();
-        let file = format!("{count} files");
+        let file = trf!("{count} files", count);
         self.read_in_background(ctx, file, None, move |text| {
             tandem_import::open_together(&paths, text)
                 .map(|opened| Imported::Together(opened, count))
@@ -84,8 +85,9 @@ impl TandemApp {
     /// Adds SVG markup from the clipboard, as design tools copy it, to the
     /// active format as editable layers.
     pub(super) fn paste_svg(&mut self, ctx: &egui::Context, markup: String) {
-        self.read_in_background(ctx, "Pasted SVG".into(), None, move |text| {
-            tandem_import::open_bytes(markup.as_bytes(), "Pasted SVG", text).map(Imported::Pasted)
+        self.read_in_background(ctx, tr("Pasted SVG").into(), None, move |text| {
+            tandem_import::open_bytes(markup.as_bytes(), tr("Pasted SVG"), text)
+                .map(Imported::Pasted)
         });
     }
 
@@ -125,7 +127,7 @@ impl TandemApp {
         let outcome = match importing.result.try_recv() {
             Ok(outcome) => outcome,
             Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Err("the file could not be read".into()),
+            Err(TryRecvError::Disconnected) => Err(tr("the file could not be read").into()),
         };
         let Some(Importing { file, at, .. }) = self.importing.take() else {
             return;
@@ -146,8 +148,9 @@ impl TandemApp {
                 self.editor.replace_document(opened.document, None);
                 self.canvas.reset();
                 self.check_fonts();
-                self.editor.say(format!(
-                    "Opened {count} files as one design. Layers they share change together."
+                self.editor.say(trf!(
+                    "Opened {count} files as one design. Layers they share change together.",
+                    count
                 ));
                 without_font_notes(opened.notes)
             }
@@ -174,14 +177,16 @@ impl TandemApp {
                     }
                 };
                 if let Err(error) = placed {
-                    self.editor.say(format!("Could not place {file}: {error}"));
+                    self.editor
+                        .say(trf!("Could not place {file}: {error}", file, error));
                     return;
                 }
                 self.editor.tool = Tool::Move;
                 picture.notes
             }
             Err(error) => {
-                self.editor.say(format!("Could not read {file}: {error}"));
+                self.editor
+                    .say(trf!("Could not read {file}: {error}", file, error));
                 return;
             }
         };
@@ -196,10 +201,10 @@ impl TandemApp {
                 ui.set_width(300.0);
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(format!("Reading {}…", importing.file));
+                    ui.label(trf!("Reading {file}…", file = importing.file));
                 });
                 ui.add_space(8.0);
-                ui.button("Cancel").clicked()
+                ui.button(tr("Cancel")).clicked()
             });
             if modal.inner || modal.should_close() {
                 self.importing = None;
@@ -213,8 +218,11 @@ impl TandemApp {
         let modal = egui::Modal::new(egui::Id::unique("import-notes")).show(ctx, |ui| {
             ui.set_width(440.0);
             ui.label(
-                egui::RichText::new(format!("{} came in with some differences", report.file))
-                    .font(theme::semibold(14.0)),
+                egui::RichText::new(trf!(
+                    "{file} came in with some differences",
+                    file = report.file
+                ))
+                .font(theme::semibold(14.0)),
             );
             ui.add_space(8.0);
             egui::ScrollArea::vertical()
@@ -254,6 +262,6 @@ fn layer_list(layers: &[String]) -> String {
     let names = layers[..layers.len().min(SHOWN)].join(", ");
     match layers.len().saturating_sub(SHOWN) {
         0 => names,
-        more => format!("{names} and {more} more"),
+        more => trf!("{names} and {more} more", names, more),
     }
 }

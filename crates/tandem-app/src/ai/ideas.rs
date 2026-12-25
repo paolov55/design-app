@@ -1,6 +1,7 @@
 //! Ready-made requests for common jobs, to start from and change.
 
 use eframe::egui;
+use tandem_i18n::{tr, trf};
 
 pub struct Idea {
     pub label: &'static str,
@@ -15,37 +16,42 @@ pub fn ideas(format: &str) -> Vec<Idea> {
     };
     vec![
         idea(
-            "Fix what doesn't fit",
-            "Check every format and fix anything that does not fit: text that runs off, \
+            tr("Fix what doesn't fit"),
+            tr(
+                "Check every format and fix anything that does not fit: text that runs off, \
              overlaps or is covered by the platform's buttons. Keep the design the same \
              otherwise.",
-        ),
-        idea(
-            "Rearrange this format",
-            &format!(
-                "Rearrange the {format} version so it suits its shape, and leave the other \
-                 formats as they are."
             ),
         ),
         idea(
-            "Stronger headline",
-            "Make the headline stand out more in every format.",
+            tr("Rearrange this format"),
+            &trf!(
+                "Rearrange the {format} version so it suits its shape, and leave the other \
+                 formats as they are.",
+                format
+            ),
         ),
         idea(
-            "New colours",
-            "Apply a different colour scheme that keeps the text easy to read.",
+            tr("Stronger headline"),
+            tr("Make the headline stand out more in every format."),
         ),
         idea(
-            "Add a square format",
-            "Add a 1080 × 1080 square format and arrange the design to suit it.",
+            tr("New colours"),
+            tr("Apply a different colour scheme that keeps the text easy to read."),
         ),
         idea(
-            "Improve the photos",
-            "Improve the exposure, contrast and colour of the photos without making them \
+            tr("Add a square format"),
+            tr("Add a 1080 × 1080 square format and arrange the design to suit it."),
+        ),
+        idea(
+            tr("Improve the photos"),
+            tr(
+                "Improve the exposure, contrast and colour of the photos without making them \
              look edited.",
+            ),
         ),
         // Left unfinished for the person to complete.
-        idea("Translate", "Translate all the text into "),
+        idea(tr("Translate"), tr("Translate all the text into ")),
     ]
 }
 

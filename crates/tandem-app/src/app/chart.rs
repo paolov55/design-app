@@ -3,6 +3,7 @@
 use eframe::egui;
 use tandem_core::props::Rgba;
 use tandem_core::{Chart, ChartKind, Command, GroupId, Rect};
+use tandem_i18n::{noop, tr};
 
 use crate::theme;
 
@@ -38,18 +39,18 @@ impl Default for ChartForm {
 }
 
 const KINDS: [(&str, ChartKind); 5] = [
-    ("Column", ChartKind::Column),
-    ("Bar", ChartKind::Bar),
-    ("Line", ChartKind::Line),
-    ("Pie", ChartKind::Pie),
-    ("Donut", ChartKind::Donut),
+    (noop("Column"), ChartKind::Column),
+    (noop("Bar"), ChartKind::Bar),
+    (noop("Line"), ChartKind::Line),
+    (noop("Pie"), ChartKind::Pie),
+    (noop("Donut"), ChartKind::Donut),
 ];
 
 impl crate::editor::Editor {
     /// Draws a chart in the middle of the active format and selects it.
     pub(crate) fn add_chart(&mut self, chart: Chart) -> Result<(), String> {
         let Some(format) = self.doc.format(self.active) else {
-            return Err("There is no format to draw in.".into());
+            return Err(tr("There is no format to draw in.").into());
         };
         let (width, height) = format.size();
         let w = width * 0.8;
@@ -120,40 +121,42 @@ impl TandemApp {
         let modal = egui::Modal::new(egui::Id::unique("chart")).show(ctx, |ui| {
             ui.set_width(320.0);
             let title = match form.editing {
-                Some(_) => "Edit chart",
-                None => "Chart",
+                Some(_) => tr("Edit chart"),
+                None => tr("Chart"),
             };
             ui.label(egui::RichText::new(title).font(theme::semibold(14.0)));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 for (name, kind) in KINDS {
-                    ui.selectable_value(&mut form.kind, kind, name);
+                    ui.selectable_value(&mut form.kind, kind, tr(name));
                 }
             });
             ui.add_space(8.0);
-            ui.label("One name and number on each line, or paste two columns.");
+            ui.label(tr(
+                "One name and number on each line, or paste two columns.",
+            ));
             egui::ScrollArea::vertical()
                 .max_height(220.0)
                 .show(ui, |ui| {
                     ui.add(
                         egui::TextEdit::multiline(&mut form.numbers)
-                            .hint_text("Jan 12\nFeb 30\nMar 18")
+                            .hint_text(tr("Jan 12\nFeb 30\nMar 18"))
                             .desired_rows(7)
                             .desired_width(f32::INFINITY),
                     );
                 });
-            ui.checkbox(&mut form.show_values, "Write the numbers");
+            ui.checkbox(&mut form.show_values, tr("Write the numbers"));
             if !form.error.is_empty() {
                 ui.colored_label(ui.visuals().error_fg_color, &form.error);
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let label = match form.editing {
-                    Some(_) => "Update",
-                    None => "Add chart",
+                    Some(_) => tr("Update"),
+                    None => tr("Add chart"),
                 };
                 add = ui.button(label).clicked() || enter;
-                close = ui.button("Cancel").clicked();
+                close = ui.button(tr("Cancel")).clicked();
             });
         });
         if add {

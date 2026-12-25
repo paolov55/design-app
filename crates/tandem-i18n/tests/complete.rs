@@ -13,12 +13,27 @@ use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use tandem_i18n::Lang;
 
 /// Calls that take a text to translate, with the places of the text among the
-/// arguments. `act`, `menu` and the like translate what they draw.
-const KEY_ARGUMENTS: [(&str, &[usize]); 4] = [
+/// arguments. The helpers after `translate` translate what they draw.
+const KEY_ARGUMENTS: [(&str, &[usize]); 19] = [
     ("tr", &[0]),
     ("noop", &[0]),
     ("trf", &[0]),
     ("translate", &[0]),
+    ("act", &[1]),
+    ("item", &[1]),
+    ("menu", &[1]),
+    ("submenu", &[1]),
+    ("heading", &[1]),
+    ("field", &[1]),
+    ("color_row", &[1]),
+    ("swatches", &[1, 3]),
+    ("subheading", &[1]),
+    ("slider", &[1]),
+    ("percent", &[1]),
+    ("section", &[1]),
+    ("dim", &[1]),
+    ("say", &[0]),
+    ("note_shared_only", &[0]),
 ];
 
 /// Calls whose texts are for developers, or are not texts at all.
@@ -51,7 +66,12 @@ fn reads_as_text(text: &str) -> bool {
     if letters < 2 {
         return false;
     }
-    if is_keys(text) {
+    // File names, such as "Inter-Regular.ttf".
+    let file = words == 1
+        && text.rsplit_once('.').is_some_and(|(_, end)| {
+            ["ttf", "json", "png", "svg", "tandem", "txt", "zip"].contains(&end)
+        });
+    if file || is_keys(text) {
         return false;
     }
     let capital = text.starts_with(|c: char| c.is_uppercase());
@@ -63,6 +83,10 @@ fn reads_as_text(text: &str) -> bool {
 
 /// Whether a text is only key names, such as "Ctrl+Z, Ctrl+Shift+Z".
 fn is_keys(text: &str) -> bool {
+    // A lone word such as "Delete" or "Space" is a button, not a key.
+    if !text.contains(['+', ',', ' ']) && text.chars().count() > 1 {
+        return false;
+    }
     text.split([' ', ','])
         .filter(|word| !word.is_empty() && *word != "or")
         .all(|word| {
@@ -164,7 +188,8 @@ fn walk(
                     let hidden = hidden
                         || name.as_deref().is_some_and(|n| NOT_SHOWN.contains(&n))
                         || (name.as_deref() == Some("unique")
-                            || name.as_deref() == Some("id_salt"));
+                            || name.as_deref() == Some("id_salt")
+                            || name.as_deref() == Some("from_id_salt"));
                     match &name {
                         Some(name) => {
                             walk(group.stream(), Some((name, 0)), hidden, file, found);
@@ -251,7 +276,6 @@ fn list(name: &str) -> BTreeSet<String> {
 }
 
 #[test]
-#[ignore = "turned on with the first files converted"]
 fn every_text_of_the_app_goes_through_the_translations() {
     let pending = list("pending.txt");
     let as_is = list("untranslated.txt");

@@ -281,7 +281,7 @@ impl Document {
             };
             let laid = runs
                 .entry(source)
-                .or_insert_with(|| layout(self, source, &format, None))
+                .or_insert_with(|| layout(self, source, &format, &[]))
                 .get(&self.layers[i].id)
                 .copied();
             // Layers hidden in their source still need a place.
@@ -405,25 +405,31 @@ impl Document {
         let id = self.add_layer_here(kind, home, rect, props);
         for format in self.formats.clone() {
             if format.id != home {
-                self.make_room(id, home, &format);
+                self.make_room(&[id], home, &format);
             }
         }
         id
     }
 
-    fn make_room(&mut self, new: LayerId, home: FormatId, format: &Format) {
+    /// Places new layers in `format`, laying that format out again around
+    /// them if it was still as automatic layout left it. Says whether it was.
+    pub(crate) fn make_room(&mut self, new: &[LayerId], home: FormatId, format: &Format) -> bool {
         let followers: Vec<LayerId> = self
             .layers
             .iter()
-            .filter(|l| l.id != new && l.home == home && l.props(home).visible)
+            .filter(|l| !new.contains(&l.id) && l.home == home && l.props(home).visible)
             .filter(|l| l.placements.get(&format.id).is_some_and(|p| !p.custom))
             .map(|l| l.id)
             .collect();
-        let with_new = layout(self, home, format, None);
-        let Some(mut placed) = with_new.get(&new).copied() else {
-            return;
-        };
-        let before = layout(self, home, format, Some(new));
+        let with_new = layout(self, home, format, &[]);
+        let mut placed: Vec<(LayerId, Laid)> = new
+            .iter()
+            .filter_map(|&id| Some((id, with_new.get(&id).copied()?)))
+            .collect();
+        if placed.is_empty() {
+            return false;
+        }
+        let before = layout(self, home, format, new);
         let untouched = followers.iter().all(|id| {
             let now = self.layer(*id).and_then(|l| l.placements.get(&format.id));
             now.zip(before.get(id)).is_some_and(|(p, b)| {
@@ -446,12 +452,21 @@ impl Document {
                     p.scale = laid.scale;
                 }
             }
-        } else if let Some(beside) = self.next_to_its_partner(new, home, format.id) {
-            placed = beside;
+        } else if let [(id, laid)] = &mut placed[..]
+            && let Some(beside) = self.next_to_its_partner(*id, home, format.id)
+        {
+            *laid = beside;
         }
-        if let Some(layer) = self.layer_mut(new) {
-            layer.placements.insert(format.id, placed.placement());
+        // Several new layers are one drawing: in a format arranged by hand
+        // they stay as they were put.
+        if untouched || new.len() == 1 {
+            for (id, laid) in placed {
+                if let Some(layer) = self.layer_mut(id) {
+                    layer.placements.insert(format.id, laid.placement());
+                }
+            }
         }
+        untouched
     }
 
     /// For a layer drawn on top of another one (a label on a button): the spot
@@ -1231,7 +1246,7 @@ impl Document {
         };
         let laid = self.source_of(index, Some(format)).and_then(|source| {
             let target = self.format(format)?;
-            layout(self, source, target, None).get(&id).copied()
+            layout(self, source, target, &[]).get(&id).copied()
         });
         let placement = laid
             .map(Laid::placement)

@@ -3,6 +3,7 @@
 
 use tandem_core::appearance::MAX_EXTRAS;
 use tandem_core::{ExtraPaint, PaintKind, Value};
+use tandem_i18n::tr;
 
 use super::*;
 
@@ -56,11 +57,11 @@ pub(super) fn section(
             ui.horizontal(|ui| {
                 ui.color_edit_button_srgba_unmultiplied(&mut extra.color);
                 ui.label(match extra.kind {
-                    PaintKind::Line => "Line",
-                    PaintKind::Fill => "Fill",
+                    PaintKind::Line => tr("Line"),
+                    PaintKind::Fill => tr("Fill"),
                 });
-                ui.checkbox(&mut extra.behind, "Behind");
-                if ui.button("✖").on_hover_text("Remove").clicked() {
+                ui.checkbox(&mut extra.behind, tr("Behind"));
+                if ui.button("✖").on_hover_text(tr("Remove")).clicked() {
                     removed = Some(i);
                 }
             });
@@ -87,8 +88,10 @@ pub(super) fn section(
     let response = ui
         .horizontal(|ui| {
             ui.add_enabled_ui(extras.len() < MAX_EXTRAS, |ui| {
-                for (label, kind) in [("Add line", PaintKind::Line), ("Add fill", PaintKind::Fill)]
-                {
+                for (label, kind) in [
+                    (tr("Add line"), PaintKind::Line),
+                    (tr("Add fill"), PaintKind::Fill),
+                ] {
                     if ui.button(label).clicked() {
                         // Under the others, where a wider one still shows.
                         extras.insert(0, added(kind, &extras, props.fill));

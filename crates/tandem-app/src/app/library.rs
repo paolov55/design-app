@@ -9,6 +9,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
+use tandem_i18n::{tr, trf};
 
 use serde::{Deserialize, Serialize};
 use tandem_core::{Clip, Swatch, TextStyle};
@@ -123,8 +124,9 @@ impl Library {
                 true
             }
             Err(e) => {
-                self.problem = Some(format!(
-                    "Your kept colours and styles could not be read: {e}"
+                self.problem = Some(trf!(
+                    "Your kept colours and styles could not be read: {e}",
+                    e
                 ));
                 false
             }
@@ -179,7 +181,7 @@ impl Library {
         }
         edit(&mut self.kits);
         let Some(folder) = &self.folder else {
-            self.problem = Some("This computer has no folder to keep them in.".into());
+            self.problem = Some(tr("This computer has no folder to keep them in.").into());
             return;
         };
         let file = folder.join(KITS);
@@ -191,7 +193,7 @@ impl Library {
         };
         self.problem = write()
             .err()
-            .map(|e: std::io::Error| format!("They could not be kept: {e}"));
+            .map(|e: std::io::Error| trf!("They could not be kept: {e}", e));
     }
 
     /// Keeps a design's colours and styles for the other designs of its brand.
@@ -263,7 +265,7 @@ impl Library {
                     name: h.name,
                     brand: h.brand,
                 }),
-                None => self.problem = Some("Some saved elements could not be read.".into()),
+                None => self.problem = Some(tr("Some saved elements could not be read.").into()),
             }
         }
         self.elements
@@ -282,13 +284,13 @@ impl Library {
         };
         self.problem = write()
             .err()
-            .map(|e: std::io::Error| format!("The element could not be saved: {e}"));
+            .map(|e: std::io::Error| trf!("The element could not be saved: {e}", e));
     }
 
     /// Saves layers under a name, for the designs of `brand` or for all of them.
     pub fn add(&mut self, name: &str, brand: Option<&str>, clip: &Clip) {
         let Some(folder) = &self.folder else {
-            self.problem = Some("This computer has no folder to save the element in.".into());
+            self.problem = Some(tr("This computer has no folder to save the element in.").into());
             return;
         };
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -302,7 +304,7 @@ impl Library {
         let name = cleaned(name);
         let stored = Stored {
             name: if name.is_empty() {
-                "Element".to_string()
+                tr("Element").to_string()
             } else {
                 name
             },
@@ -328,7 +330,11 @@ impl Library {
                 Some(stored.clip)
             }
             Err(e) => {
-                self.problem = Some(format!("{} could not be read: {e}", element.name));
+                self.problem = Some(trf!(
+                    "{name} could not be read: {e}",
+                    name = element.name,
+                    e
+                ));
                 None
             }
         }
@@ -356,7 +362,7 @@ impl Library {
     pub fn remove(&mut self, element: &Element) {
         self.problem = fs::remove_file(&element.file)
             .err()
-            .map(|e| format!("{} could not be deleted: {e}", element.name));
+            .map(|e| trf!("{name} could not be deleted: {e}", name = element.name, e));
         let problem = self.problem.take();
         self.reload();
         self.problem = problem.or(self.problem.take());
