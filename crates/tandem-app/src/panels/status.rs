@@ -2,6 +2,7 @@
 
 use eframe::egui::{self, Align, Color32, Layout, RichText};
 use tandem_core::Scope;
+use tandem_i18n::{tr, trf};
 
 use crate::canvas::Canvas;
 use crate::editor::Editor;
@@ -33,17 +34,17 @@ pub fn status_bar(
         if tandem_core::photo::busy() {
             ui.add_space(8.0);
             ui.spinner();
-            ui.label(RichText::new("Working on the picture").color(theme::DIM));
+            ui.label(RichText::new(tr("Working on the picture")).color(theme::DIM));
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let zoom = RichText::new(format!("{:.0}%", canvas.zoom * 100.0)).monospace();
             ui.menu_button(zoom, |ui| {
                 for (label, action) in [
-                    ("Zoom in", Action::ZoomIn),
-                    ("Zoom out", Action::ZoomOut),
-                    ("Actual size", Action::Zoom100),
-                    ("Fit all formats", Action::FitAll),
-                    ("Fit selection", Action::FitSelection),
+                    (tr("Zoom in"), Action::ZoomIn),
+                    (tr("Zoom out"), Action::ZoomOut),
+                    (tr("Actual size"), Action::Zoom100),
+                    (tr("Fit all formats"), Action::FitAll),
+                    (tr("Fit selection"), Action::FitSelection),
                 ] {
                     if ui.button(label).clicked() {
                         actions.push(action);
@@ -51,10 +52,10 @@ pub fn status_bar(
                     }
                 }
             });
-            if switch(ui, "Snapping", canvas.snapping) {
+            if switch(ui, tr("Snapping"), canvas.snapping) {
                 actions.push(Action::ToggleSnapping);
             }
-            if switch(ui, "Safe zones", canvas.show_safe_zones) {
+            if switch(ui, tr("Safe zones"), canvas.show_safe_zones) {
                 actions.push(Action::ToggleSafeZones);
             }
         });
@@ -75,19 +76,30 @@ fn switch(ui: &mut egui::Ui, label: &str, on: bool) -> bool {
         .selected(false);
     let response = ui.add(button);
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, label));
-    let state = if on { "on" } else { "off" };
-    response
-        .on_hover_text(format!("{label}: {state}"))
-        .clicked()
+    let state = if on {
+        trf!("{label}: on", label)
+    } else {
+        trf!("{label}: off", label)
+    };
+    response.on_hover_text(state).clicked()
 }
 
 /// Says which formats a change will reach.
 fn scope_sentence(scope: Scope, formats: usize, active: &str) -> String {
     match scope {
         // With one format there is nothing to choose between.
-        _ if formats == 1 => format!("Editing {active}. Add a format to design two at once."),
-        Scope::All => format!("Editing all {formats} formats. Press Q to edit one."),
-        Scope::Format => format!("Editing {active} only. Press Q to edit all formats."),
+        _ if formats == 1 => trf!(
+            "Editing {active}. Add a format to design two at once.",
+            active
+        ),
+        Scope::All => trf!(
+            "Editing all {formats} formats. Press Q to edit one.",
+            formats
+        ),
+        Scope::Format => trf!(
+            "Editing {active} only. Press Q to edit all formats.",
+            active
+        ),
     }
 }
 

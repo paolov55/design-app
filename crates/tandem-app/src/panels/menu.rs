@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use tandem_i18n::{noop, tr, trf};
 
 use eframe::egui::{self, vec2};
 use tandem_core::raster_tools::catalog;
@@ -22,7 +23,7 @@ pub(super) fn item(ui: &mut egui::Ui, label: &str, keys: &str, enabled: bool) ->
     } else {
         "Ctrl"
     };
-    let button = egui::Button::new(label)
+    let button = egui::Button::new(tr(label))
         .shortcut_text(keys.replace("Ctrl", command))
         .min_size(vec2(220.0, 0.0));
     let clicked = ui.add_enabled(enabled, button).clicked();
@@ -107,7 +108,7 @@ fn submenu(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui)) 
     match gathering(ui) {
         Some(found) => read_through(ui, &found, title, content),
         None => {
-            ui.menu_button(title, content);
+            ui.menu_button(tr(title), content);
         }
     }
 }
@@ -119,7 +120,7 @@ fn menu(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui)) {
         read_through(ui, &found, title, content);
         return;
     }
-    ui.menu_button(title, |ui| {
+    ui.menu_button(tr(title), |ui| {
         let room = ui.ctx().content_rect().height() - AROUND_A_MENU;
         ui.spacing_mut().scroll.floating_allocated_width = 10.0;
         // A popup offers its first pass little height; ask for all there is.
@@ -229,7 +230,7 @@ pub fn menu_bar(
                     submenu(ui, "Export selection", |ui| {
                         for (label, file) in [
                             ("PNG…", SelectionFile::Png(1)),
-                            ("PNG at 2x…", SelectionFile::Png(2)),
+                            (noop("PNG at 2x…"), SelectionFile::Png(2)),
                             ("SVG…", SelectionFile::Svg),
                         ] {
                             act(ui, label, "", true, Action::ExportSelection(file));
@@ -267,7 +268,7 @@ pub fn menu_bar(
                 act(ui, "Paste in front", "Ctrl+F", true, Action::PasteFront);
                 act(ui, "Paste in back", "Ctrl+B", true, Action::PasteBack);
                 act(ui, "Duplicate", "Ctrl+D", selected, Action::Duplicate);
-                act(ui, "Delete", "Del", selected, Action::Delete);
+                act(ui, "Delete", noop("Del"), selected, Action::Delete);
                 ui.separator();
                 let find = Action::FindReplace;
                 act(ui, "Find and replace text…", "", true, find);
@@ -331,15 +332,18 @@ pub fn menu_bar(
                 );
                 // Designers know the text version of this by its own name.
                 let label = if editor.has_text_selected() {
-                    "Create outlines"
+                    noop("Create outlines")
                 } else {
-                    "Convert to path"
+                    noop("Convert to path")
                 };
                 act(ui, label, "Ctrl+Shift+O", selected, Action::ConvertToPath);
                 let combine = editor.can_combine();
                 submenu(ui, "Layer style", |ui| {
                     for (which, name) in EFFECTS.into_iter().enumerate() {
-                        let off = format!("Remove {}", name.to_lowercase());
+                        let off = trf!(
+                            "Remove {to_lowercase}",
+                            to_lowercase = tr(name).to_lowercase()
+                        );
                         let has = has_effect(editor, which);
                         let label = if has { off.as_str() } else { name };
                         act(ui, label, "", selected, Action::Effect(which));
@@ -347,10 +351,10 @@ pub fn menu_bar(
                 });
                 submenu(ui, "Pathfinder", |ui| {
                     for (label, op) in [
-                        ("Unite", BooleanOp::Unite),
-                        ("Subtract front", BooleanOp::Subtract),
-                        ("Intersect", BooleanOp::Intersect),
-                        ("Exclude overlap", BooleanOp::Exclude),
+                        (noop("Unite"), BooleanOp::Unite),
+                        (noop("Subtract front"), BooleanOp::Subtract),
+                        (noop("Intersect"), BooleanOp::Intersect),
+                        (noop("Exclude overlap"), BooleanOp::Exclude),
                     ] {
                         act(ui, label, "", combine, Action::Combine(op));
                     }
@@ -385,14 +389,14 @@ pub fn menu_bar(
                     ui.separator();
                     let offset = editor.offset;
                     for (label, op) in [
-                        ("Offset outward", PathOp::Offset { distance: offset }),
-                        ("Offset inward", PathOp::Offset { distance: -offset }),
-                        ("Outline stroke", PathOp::OutlineStroke),
-                        ("Simplify", PathOp::Simplify { tolerance: 2.0 }),
-                        ("Smooth", PathOp::Smooth),
-                        ("Add points", PathOp::AddPoints),
+                        (noop("Offset outward"), PathOp::Offset { distance: offset }),
+                        (noop("Offset inward"), PathOp::Offset { distance: -offset }),
+                        (noop("Outline stroke"), PathOp::OutlineStroke),
+                        (noop("Simplify"), PathOp::Simplify { tolerance: 2.0 }),
+                        (noop("Smooth"), PathOp::Smooth),
+                        (noop("Add points"), PathOp::AddPoints),
                         (
-                            "Round corners",
+                            noop("Round corners"),
                             PathOp::RoundCorners {
                                 radius: editor.round,
                             },
@@ -413,21 +417,21 @@ pub fn menu_bar(
                         seed: 1,
                     };
                     for (label, op) in [
-                        ("Zig-zag…", zig(false)),
-                        ("Wave…", zig(true)),
-                        ("Roughen…", rough),
-                        ("Pucker…", PathOp::PuckerBloat { amount: -0.3 }),
-                        ("Bloat…", PathOp::PuckerBloat { amount: 0.3 }),
-                        ("Twirl…", PathOp::Twirl { degrees: 45.0 }),
+                        (noop("Zig-zag…"), zig(false)),
+                        (noop("Wave…"), zig(true)),
+                        (noop("Roughen…"), rough),
+                        (noop("Pucker…"), PathOp::PuckerBloat { amount: -0.3 }),
+                        (noop("Bloat…"), PathOp::PuckerBloat { amount: 0.3 }),
+                        (noop("Twirl…"), PathOp::Twirl { degrees: 45.0 }),
                         (
-                            "Skew…",
+                            noop("Skew…"),
                             PathOp::Skew {
                                 horizontal: 15.0,
                                 vertical: 0.0,
                             },
                         ),
                         (
-                            "Perspective…",
+                            noop("Perspective…"),
                             PathOp::Perspective {
                                 horizontal: 0.0,
                                 vertical: 0.3,
@@ -447,13 +451,16 @@ pub fn menu_bar(
                         act(ui, label, "", selected, Action::Reshape(op));
                     }
                 });
-                for (label, horizontal) in [("Flip horizontal", true), ("Flip vertical", false)] {
+                for (label, horizontal) in [
+                    (noop("Flip horizontal"), true),
+                    (noop("Flip vertical"), false),
+                ] {
                     act(ui, label, "", selected, Action::Flip { horizontal });
                 }
                 let several = editor.selection.len() > 2;
                 for (label, axis) in [
-                    ("Distribute horizontally", Axis::Horizontal),
-                    ("Distribute vertically", Axis::Vertical),
+                    (noop("Distribute horizontally"), Axis::Horizontal),
+                    (noop("Distribute vertically"), Axis::Vertical),
                 ] {
                     act(ui, label, "", several, Action::Distribute(axis));
                 }
@@ -464,10 +471,14 @@ pub fn menu_bar(
             menu(ui, "Type", |ui| {
                 let text = editor.has_text_selected();
                 for (label, keys, style) in [
-                    ("Bold", "Ctrl+B", TextStyle::Bold),
-                    ("Italic", "Ctrl+I", TextStyle::Italic),
-                    ("Underline", "Ctrl+Shift+U", TextStyle::Underline),
-                    ("Strikethrough", "Ctrl+Shift+/", TextStyle::Strikethrough),
+                    (noop("Bold"), "Ctrl+B", TextStyle::Bold),
+                    (noop("Italic"), "Ctrl+I", TextStyle::Italic),
+                    (noop("Underline"), "Ctrl+Shift+U", TextStyle::Underline),
+                    (
+                        noop("Strikethrough"),
+                        "Ctrl+Shift+/",
+                        TextStyle::Strikethrough,
+                    ),
                 ] {
                     act(ui, label, keys, text, Action::TextStyle(style));
                 }
@@ -477,9 +488,9 @@ pub fn menu_bar(
                 let smaller = Action::TextSize(-2.0);
                 act(ui, "Decrease size", "Ctrl+Shift+<", text, smaller);
                 for (label, align) in [
-                    ("Align text left", TextAlign::Left),
-                    ("Centre text", TextAlign::Center),
-                    ("Align text right", TextAlign::Right),
+                    (noop("Align text left"), TextAlign::Left),
+                    (noop("Centre text"), TextAlign::Center),
+                    (noop("Align text right"), TextAlign::Right),
                 ] {
                     act(ui, label, "", text, Action::TextAlign(align));
                 }
@@ -498,7 +509,7 @@ pub fn menu_bar(
                 act(ui, "Select all", "Ctrl+A", true, Action::SelectAll);
                 let picture = !editor.selected_images().is_empty();
                 act(ui, "Subject", "", picture, Action::SelectSubject);
-                act(ui, "Deselect", "Esc", selected, Action::Deselect);
+                act(ui, "Deselect", noop("Esc"), selected, Action::Deselect);
                 let gone = editor.area.is_none() && editor.last_area.is_some();
                 act(ui, "Reselect", "Ctrl+Shift+D", gone, Action::Reselect);
                 let part = editor.area.as_ref();
@@ -513,11 +524,11 @@ pub fn menu_bar(
                 ui.separator();
                 submenu(ui, "Select same", |ui| {
                     for (label, what) in [
-                        ("Fill", Same::Fill),
-                        ("Line colour", Same::LineColour),
-                        ("Line width", Same::LineWidth),
-                        ("Appearance", Same::Appearance),
-                        ("Font", Same::Font),
+                        (noop("Fill"), Same::Fill),
+                        (noop("Line colour"), Same::LineColour),
+                        (noop("Line width"), Same::LineWidth),
+                        (noop("Appearance"), Same::Appearance),
+                        (noop("Font"), Same::Font),
                     ] {
                         act(ui, label, "", selected, Action::SelectSame(what));
                     }
@@ -526,11 +537,11 @@ pub fn menu_bar(
             menu(ui, "Image", |ui| {
                 let on = !editor.selected_images().is_empty();
                 for (label, op) in [
-                    ("Rotate 90° left", ImageOp::RotateLeft),
-                    ("Rotate 90° right", ImageOp::RotateRight),
-                    ("Flip horizontally", ImageOp::FlipHorizontal),
-                    ("Flip vertically", ImageOp::FlipVertical),
-                    ("Reset crop", ImageOp::ResetCrop),
+                    (noop("Rotate 90° left"), ImageOp::RotateLeft),
+                    (noop("Rotate 90° right"), ImageOp::RotateRight),
+                    (noop("Flip horizontally"), ImageOp::FlipHorizontal),
+                    (noop("Flip vertically"), ImageOp::FlipVertical),
+                    (noop("Reset crop"), ImageOp::ResetCrop),
                 ] {
                     act(ui, label, "", on, Action::Image(op));
                 }
@@ -540,12 +551,20 @@ pub fn menu_bar(
                 act(ui, "Distort corners", "", on, Action::DistortPicture);
                 ui.separator();
                 for (label, keys, op) in [
-                    ("Auto tone", "", ImageOp::AutoTone),
-                    ("Auto contrast", "", ImageOp::AutoContrast),
-                    ("Black & White", "Ctrl+Shift+U", ImageOp::BlackAndWhite),
-                    ("Invert", "Ctrl+I", ImageOp::Invert),
-                    ("Remove all adjustments", "", ImageOp::ResetAdjustments),
-                    ("Remove background", "", ImageOp::RemoveBackground),
+                    (noop("Auto tone"), "", ImageOp::AutoTone),
+                    (noop("Auto contrast"), "", ImageOp::AutoContrast),
+                    (
+                        noop("Black & White"),
+                        "Ctrl+Shift+U",
+                        ImageOp::BlackAndWhite,
+                    ),
+                    (noop("Invert"), "Ctrl+I", ImageOp::Invert),
+                    (
+                        noop("Remove all adjustments"),
+                        "",
+                        ImageOp::ResetAdjustments,
+                    ),
+                    (noop("Remove background"), "", ImageOp::RemoveBackground),
                 ] {
                     act(ui, label, keys, on, Action::Image(op));
                 }
@@ -570,7 +589,13 @@ pub fn menu_bar(
             menu(ui, "Filter", |ui| {
                 let on = !editor.selected_images().is_empty();
                 let filters: Vec<_> = catalog().into_iter().filter(|t| t.op == "filter").collect();
-                for category in ["Blur", "Sharpen", "Noise", "Light", "Stylize"] {
+                for category in [
+                    noop("Blur"),
+                    noop("Sharpen"),
+                    noop("Noise"),
+                    noop("Light"),
+                    noop("Stylize"),
+                ] {
                     submenu(ui, category, |ui| {
                         for tool in filters.iter().filter(|t| t.category == category) {
                             act(ui, tool.label, "", on, Action::Filter(tool.id));
@@ -592,32 +617,36 @@ pub fn menu_bar(
                 );
                 ui.separator();
                 let safe = if canvas.show_safe_zones {
-                    "Hide safe zones"
+                    noop("Hide safe zones")
                 } else {
-                    "Show safe zones"
+                    noop("Show safe zones")
                 };
                 act(ui, safe, "", true, Action::ToggleSafeZones);
                 let snap = if canvas.snapping {
-                    "Turn snapping off"
+                    noop("Turn snapping off")
                 } else {
-                    "Turn snapping on"
+                    noop("Turn snapping on")
                 };
                 act(ui, snap, "", true, Action::ToggleSnapping);
                 ui.separator();
                 let pick = |on: bool, hide, show| if on { hide } else { show };
-                let rulers = pick(canvas.show_rulers, "Hide rulers", "Show rulers");
+                let rulers = pick(canvas.show_rulers, noop("Hide rulers"), noop("Show rulers"));
                 act(ui, rulers, "Ctrl+R", true, Action::ToggleRulers);
-                let guides = pick(canvas.show_guides, "Hide guides", "Show guides");
+                let guides = pick(canvas.show_guides, noop("Hide guides"), noop("Show guides"));
                 act(ui, guides, "Ctrl+;", true, Action::ToggleGuides);
-                let lock = pick(canvas.lock_guides, "Unlock guides", "Lock guides");
+                let lock = pick(
+                    canvas.lock_guides,
+                    noop("Unlock guides"),
+                    noop("Lock guides"),
+                );
                 act(ui, lock, "", true, Action::LockGuides);
                 let any = !editor.doc.guides.is_empty();
                 act(ui, "Clear guides", "", any, Action::ClearGuides);
                 let gridded = canvas.show_grid && editor.doc.grid.is_some();
-                let grid = pick(gridded, "Hide grid", "Show grid");
+                let grid = pick(gridded, noop("Hide grid"), noop("Show grid"));
                 act(ui, grid, "Ctrl+'", true, Action::ToggleGrid);
                 act(ui, "Layout grid...", "", true, Action::GridSettings);
-                let outlines = pick(canvas.outline_view, "Preview", "Outline view");
+                let outlines = pick(canvas.outline_view, noop("Preview"), noop("Outline view"));
                 act(
                     ui,
                     outlines,
@@ -630,7 +659,13 @@ pub fn menu_bar(
                 act(ui, "Next design", "Ctrl+Tab", true, Action::NextTab);
                 let back = Action::PreviousTab;
                 act(ui, "Previous design", "Ctrl+Shift+Tab", true, back);
-                act(ui, "Show or hide panels", "Tab", true, Action::TogglePanels);
+                act(
+                    ui,
+                    "Show or hide panels",
+                    noop("Tab"),
+                    true,
+                    Action::TogglePanels,
+                );
                 act(ui, "AI assistant", "", true, Action::Assistant);
                 ui.separator();
                 submenu(ui, "Language", |ui| {
