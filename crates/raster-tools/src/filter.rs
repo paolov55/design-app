@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::blend::hash_noise;
 use crate::blur;
 use crate::geom::Point;
-use crate::image::{Image, finite, luma, to_u8};
+use crate::image::{Image, Mask, finite, luma, to_u8};
 use crate::transform;
 
 fn one() -> f32 {
@@ -390,6 +390,22 @@ impl Filter {
             }
         }
         f
+    }
+
+    /// The filter's effect on where a mask lies: its values are moved as the
+    /// pixels of a picture would be.
+    pub(crate) fn apply_mask(&self, mask: &Mask, scale: f32) -> Mask {
+        let white = Image {
+            width: mask.width,
+            height: mask.height,
+            data: mask.data.iter().flat_map(|&a| [255, 255, 255, a]).collect(),
+        };
+        let out = self.apply(&white, scale);
+        Mask {
+            width: mask.width,
+            height: mask.height,
+            data: out.data.chunks_exact(4).map(|p| p[3]).collect(),
+        }
     }
 
     /// Applies the filter to `image`, which is the source scaled by `scale`.

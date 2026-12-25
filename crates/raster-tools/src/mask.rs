@@ -5,6 +5,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::{Deserialize, Serialize};
 
+use crate::filter::Filter;
 use crate::geom::{Point, Rect};
 use crate::image::{Image, Mask};
 use crate::paint::Stroke;
@@ -322,6 +323,38 @@ impl MaskSpec {
     }
 
     pub fn render(&self, reference: &Image, scale: f32) -> Mask {
+        self.combined(reference, scale, &|shape| shape.render(reference, scale))
+    }
+
+    /// The mask of a picture that `distortion` has reshaped from `stored` into
+    /// `shown`. What is found from the picture as a whole, such as a removed
+    /// background, is found on the stored pixels and reshaped like them. What was
+    /// pointed out or drawn was done on the picture as shown, and stays there.
+    pub fn render_distorted(
+        &self,
+        stored: &Image,
+        shown: &Image,
+        scale: f32,
+        distortion: &Filter,
+    ) -> Mask {
+        self.combined(shown, scale, &|shape| match shape {
+            MaskShape::Subject
+            | MaskShape::NotBackground { .. }
+            | MaskShape::ColorRange { .. }
+            | MaskShape::Luminosity { .. } => {
+                distortion.apply_mask(&shape.render(stored, scale), scale)
+            }
+            MaskShape::Nested { mask } => mask.render_distorted(stored, shown, scale, distortion),
+            _ => shape.render(shown, scale),
+        })
+    }
+
+    fn combined(
+        &self,
+        reference: &Image,
+        scale: f32,
+        part_of: &dyn Fn(&MaskShape) -> Mask,
+    ) -> Mask {
         // A mask that starts by removing something starts from "everything".
         let full = self
             .parts
@@ -333,11 +366,7 @@ impl MaskSpec {
             if full { 255 } else { 0 },
         );
         for part in &self.parts {
-            select::combine(
-                &mut mask,
-                &part.shape.render(reference, scale),
-                part.combine,
-            );
+            select::combine(&mut mask, &part_of(&part.shape), part.combine);
         }
         if self.refine > 0.0 {
             mask = select::refine(&mask, reference, self.refine * scale);

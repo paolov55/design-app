@@ -886,3 +886,32 @@ fn distorting_pins_the_whole_picture_to_four_corners() {
     let same = Filter::Perspective { corners: flat }.apply(&picture, 1.0);
     assert_eq!(same.pixel(5, 5)[3], 255);
 }
+
+#[test]
+fn a_distorted_picture_takes_its_cut_out_with_it() {
+    // A dark square on white, pushed into the left half.
+    let mut stored = Image::filled(100, 100, [255, 255, 255, 255]);
+    stored.for_each_pixel(|x, y, p| {
+        if (20..80).contains(&x) && (20..80).contains(&y) {
+            p.copy_from_slice(&[0, 0, 0, 255]);
+        }
+    });
+    let half = Filter::Perspective {
+        corners: [[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [0.0, 1.0]],
+    };
+    let shown = half.apply(&stored, 1.0);
+    let dark = MaskShape::Luminosity {
+        low: 0.0,
+        high: 0.5,
+        softness: 0.0,
+    };
+    let mask = MaskSpec::new(dark).render_distorted(&stored, &shown, 1.0, &half);
+    // Found on the stored square, then squeezed like the picture.
+    assert_eq!((mask.get(25, 50), mask.get(60, 50)), (255, 0));
+    // What was drawn on the picture as shown stays where it was drawn.
+    let drawn = MaskShape::Rect {
+        rect: Rect::new(60.0, 0.0, 20.0, 100.0),
+    };
+    let mask = MaskSpec::new(drawn).render_distorted(&stored, &shown, 1.0, &half);
+    assert_eq!((mask.get(70, 50), mask.get(30, 50)), (255, 0));
+}
