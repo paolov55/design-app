@@ -144,7 +144,7 @@ pub fn busy() -> bool {
     shared.working || !shared.queue.is_empty()
 }
 
-pub(super) fn is_deferred() -> bool {
+pub(crate) fn is_deferred() -> bool {
     DEFERRED.get()
 }
 

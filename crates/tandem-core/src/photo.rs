@@ -17,6 +17,7 @@ use crate::asset::Asset;
 use crate::props::Props;
 
 mod background;
+pub(crate) use background::is_deferred;
 
 pub use background::{busy, deferred, generation, on_ready};
 

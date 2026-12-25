@@ -20,6 +20,7 @@ mod context_menu;
 mod fonts;
 mod formats;
 mod header;
+mod history;
 mod image;
 mod inspector;
 mod layers;
@@ -36,6 +37,7 @@ mod widgets;
 pub(crate) use widgets::was_shown;
 
 use formats::formats;
+use history::history;
 use layers::layers;
 use widgets::*;
 
@@ -93,6 +95,7 @@ pub enum Action {
     PlaceImage,
     SaveBrand,
     ExportSpreadsheet,
+    Package,
     OpenBrand,
     /// An empty layer to paint on.
     NewPaintLayer,
@@ -224,6 +227,8 @@ pub enum Action {
     ToggleFeature(Feature),
     /// Makes texts flow round the selected objects, or stops them.
     TextWrap(bool),
+    /// Makes the selected texts and shapes 3D, or flat again.
+    ThreeD(bool),
     /// Makes the selected text larger or smaller by this many points.
     TextSize(f32),
     TextAlign(tandem_core::TextAlign),
@@ -257,6 +262,7 @@ pub struct PanelState {
     solo: Option<(LayerId, Vec<LayerId>)>,
     /// Groups shown closed in the layers panel.
     pub(super) collapsed: std::collections::HashSet<GroupId>,
+    history: history::HistoryList,
     fonts: fonts::Fonts,
     /// The colour being changed everywhere, while its picker is open.
     pub(super) recolour: Option<Recolour>,
@@ -279,6 +285,12 @@ impl PanelState {
         self.collapsed.clear();
         self.recolour = None;
         self.swatch_drag = None;
+        self.history.forget();
+    }
+
+    /// Shows or hides the history list under the layers.
+    pub(crate) fn toggle_history(&mut self) {
+        self.history.hidden = !self.history.hidden;
     }
 }
 
@@ -323,6 +335,18 @@ pub fn left_panel(
     state: &mut PanelState,
     actions: &mut Vec<Action>,
 ) {
+    if !state.history.hidden {
+        let tall = ui.available_height();
+        egui::Panel::bottom("history")
+            .resizable(true)
+            .default_size((tall * 0.25).clamp(90.0, 220.0))
+            .size_range(60.0..=(tall * 0.6).max(60.0))
+            .frame(egui::Frame::new().inner_margin(egui::Margin {
+                top: 8,
+                ..Default::default()
+            }))
+            .show(ui, |ui| history(ui, editor, canvas, &mut state.history));
+    }
     formats(ui, editor, canvas, icons, state, actions);
     ui.separator();
     layers(ui, editor, icons, state, actions);

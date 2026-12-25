@@ -32,6 +32,23 @@ lto = "thin"
 codegen-units = 4
 strip = true
 
+# The network runtime is mostly code for operations the model does not use, so it
+# is built for size; its arithmetic (tract-linalg) stays built for speed.
+[profile.release.package.tract-core]
+opt-level = "s"
+[profile.release.package.tract-data]
+opt-level = "s"
+[profile.release.package.tract-hir]
+opt-level = "s"
+[profile.release.package.tract-nnef]
+opt-level = "s"
+[profile.release.package.tract-onnx]
+opt-level = "s"
+[profile.release.package.tract-onnx-opl]
+opt-level = "s"
+[profile.release.package.tract-extra]
+opt-level = "s"
+
 # egui lays text out from left to right only. This copy adds right-to-left text
 # (see vendor/epaint/README-PATCH.md); drop it once egui does so itself.
 [patch.crates-io]

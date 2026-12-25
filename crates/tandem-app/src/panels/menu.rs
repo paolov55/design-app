@@ -257,6 +257,7 @@ pub fn menu_bar(
                     true,
                     Action::ExportSpreadsheet,
                 );
+                act(ui, "Package…", "", true, Action::Package);
                 ui.add_enabled_ui(!editor.selection.is_empty(), |ui| {
                     submenu(ui, "Export selection", |ui| {
                         for (label, file) in [
@@ -392,6 +393,10 @@ pub fn menu_bar(
                 });
                 let blend = editor.blend_ends().is_some();
                 act(ui, "Blend", "", blend, Action::Blend);
+                submenu(ui, "3D", |ui| {
+                    act(ui, "Make 3D", "", selected, Action::ThreeD(true));
+                    act(ui, "Flatten 3D", "", selected, Action::ThreeD(false));
+                });
                 submenu(ui, "Text wrap", |ui| {
                     act(ui, "Make text wrap", "", selected, Action::TextWrap(true));
                     let release = Action::TextWrap(false);
