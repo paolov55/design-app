@@ -1,6 +1,9 @@
 {
   " at quality {quality}": " بجودة {quality}",
   " px wide": " px عرضا",
+  "\"{layer}\" is a text with nothing in it.": "\"{layer}\" نص لا يحتوي على شيء.",
+  "\"{layer}\" is enlarged up to {percent}% in {formats} and may look blurry.": "تم تكبير \"{layer}\" حتى {percent}% في {formats} وقد تبدو ضبابية.",
+  "\"{layer}\" still says {text}.": "لا تزال \"{layer}\" تحتوي على {text}.",
   "\"{layer}\" still takes more room than in the design: {formats}": "لا يزال \"{layer}\" يشغل مساحة أكبر مما في التصميم: {formats}",
   "\"{layer}\": {cell} is not a colour like #1A7F4B": "\"{layer}\": {cell} ليس لونًا مثل #1A7F4B",
   "(1 file)": "(ملف واحد)",
@@ -1435,6 +1438,7 @@
   "{family}, on {used} text layers": "{family}، عدد طبقات النص: {used}",
   "{family}, on {used} text layer{plural}": "{family}، في {used} طبقة نص{plural}",
   "{file} came in with some differences": "تم استيراد {file} مع بعض الاختلافات",
+  "{font} isn't on this computer, so another font takes its place.": "الخط {font} غير موجود على هذا الكمبيوتر، لذا يحل محله خط آخر.",
   "{h} px  {angle}°\nW {abs}  H {abs2}": "{h} px  {angle}°\nW {abs}  H {abs2}",
   "{join} only for {format}.": "{join} لمقاس {format} فقط.",
   "{label} {number}": "{label} {number}",

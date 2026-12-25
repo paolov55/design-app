@@ -1,6 +1,9 @@
 {
   " at quality {quality}": " при качестве {quality}",
   " px wide": " px в ширину",
+  "\"{layer}\" is a text with nothing in it.": "«{layer}» — пустой текст.",
+  "\"{layer}\" is enlarged up to {percent}% in {formats} and may look blurry.": "«{layer}» увеличено до {percent}% в форматах {formats} и может выглядеть размытым.",
+  "\"{layer}\" still says {text}.": "В «{layer}» всё ещё написано {text}.",
   "\"{layer}\" still takes more room than in the design: {formats}": "«{layer}» всё ещё занимает больше места, чем в макете: {formats}",
   "\"{layer}\": {cell} is not a colour like #1A7F4B": "«{layer}»: {cell} — это не цвет вида #1A7F4B",
   "(1 file)": "(1 файл)",
@@ -1435,6 +1438,7 @@
   "{family}, on {used} text layers": "{family}, текстовых слоёв: {used}",
   "{family}, on {used} text layer{plural}": "{family}, текстовых слоёв: {used}{plural}",
   "{file} came in with some differences": "{file} открыт с некоторыми отличиями",
+  "{font} isn't on this computer, so another font takes its place.": "Шрифта {font} нет на этом компьютере, вместо него используется другой.",
   "{h} px  {angle}°\nW {abs}  H {abs2}": "{h} px  {angle}°\nШ {abs}  В {abs2}",
   "{join} only for {format}.": "{join} — только для {format}.",
   "{label} {number}": "{label} {number}",
