@@ -9,6 +9,7 @@ use crate::error::ExportError;
 use crate::image_export::{ImageSettings, encode_image};
 use crate::naming::{self, NameValues, Taken};
 use crate::pdf::{Page, PdfSettings, pages_to_pdf};
+use crate::pptx::pages_to_pptx;
 use crate::psd::{LayeredImage, PsdSettings, to_psd};
 use crate::raster::{Raster, check_size};
 use crate::report::{Note, NoteKind, Notes, Severity};
@@ -45,6 +46,9 @@ pub struct Artboard<'a> {
     pub pixels: Option<PixelSource<'a>>,
     /// The vector description, for PDF and SVG.
     pub scene: Option<Arc<Scene>>,
+    /// A description of its own for PowerPoint, which can say less than the
+    /// other two; `scene` is used without it.
+    pub slides: Option<Arc<Scene>>,
     /// Draws the layers one by one, for PSD.
     pub layers: Option<Arc<LayerRenderer<'a>>>,
 }
@@ -57,6 +61,7 @@ impl<'a> Artboard<'a> {
             height,
             pixels: None,
             scene: None,
+            slides: None,
             layers: None,
         }
     }
@@ -79,6 +84,11 @@ impl<'a> Artboard<'a> {
         render: impl Fn(RenderSize) -> Result<LayeredImage, String> + Send + Sync + 'a,
     ) -> Self {
         self.layers = Some(Arc::new(render));
+        self
+    }
+
+    pub fn with_slides(mut self, scene: Scene) -> Self {
+        self.slides = Some(Arc::new(scene));
         self
     }
 
@@ -136,6 +146,8 @@ pub enum Output {
     Pdf(PdfSettings),
     Svg(SvgSettings),
     Psd(PsdSettings),
+    /// PowerPoint, with a slide for each carousel slide of a format.
+    Pptx,
 }
 
 impl Output {
@@ -145,6 +157,7 @@ impl Output {
             Self::Pdf(_) => "pdf",
             Self::Svg(_) => "svg",
             Self::Psd(_) => "psd",
+            Self::Pptx => "pptx",
         }
     }
 }
@@ -344,7 +357,9 @@ fn plan_in(
                 let size = scale.size_for(board.width, board.height)?;
                 for index in 0..count {
                     let (left, mut right) = slide_edges(size.width, index, count);
-                    if let Output::Pdf(_) = spec.output {
+                    // A PDF or PowerPoint file holds all the slides of its
+                    // format, and is as wide as one.
+                    if let Output::Pdf(_) | Output::Pptx = spec.output {
                         right = page_width(board);
                     }
                     let slide = (count > 1).then_some(Slide {
@@ -588,6 +603,29 @@ fn make(
                 bytes: psd.bytes,
                 quality: None,
                 notes: psd.notes,
+            })
+        }
+        Output::Pptx => {
+            let scene = match &board.slides {
+                Some(scene) => scene.clone(),
+                None => scene_of(board)?,
+            };
+            let count = request
+                .slide_width
+                .map_or(1, |s| slide_count(board.width, s));
+            let width = scene.width / count as f32;
+            let pages: Vec<Page<'_>> = (0..count)
+                .map(|slide| Page {
+                    scene: scene.as_ref(),
+                    left: slide as f32 * width,
+                    width,
+                })
+                .collect();
+            let pptx = pages_to_pptx(&pages)?;
+            Ok(Made {
+                bytes: pptx.bytes,
+                quality: None,
+                notes: pptx.notes,
             })
         }
         Output::Svg(settings) => {

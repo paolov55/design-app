@@ -1335,6 +1335,7 @@ dependencies = [
  "tiff",
  "unicode-bidi",
  "unicode-script",
+ "zip",
  "zune-jpeg",
 ]
 
