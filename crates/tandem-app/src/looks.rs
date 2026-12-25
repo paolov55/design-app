@@ -419,7 +419,10 @@ mod tests {
         let temperature = create_step("temperature", &json!({"temperature": -40})).unwrap();
         let blur = create_step("gaussian_blur", &json!({})).unwrap();
         // The source's blur stays with it, and each picture keeps its own.
-        assert_eq!(steps(&editor, others[0]), [temperature.op.clone()]);
+        assert_eq!(
+            steps(&editor, others[0]),
+            std::slice::from_ref(&temperature.op)
+        );
         assert_eq!(steps(&editor, others[1]), [blur.op, temperature.op]);
         editor.undo();
         assert_ne!(steps(&editor, others[0]), steps(&editor, source)[..1]);
