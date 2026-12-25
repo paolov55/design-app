@@ -49,6 +49,9 @@ pub(crate) struct ExportOptions {
     pub(super) avif: bool,
     pub(super) pdf: bool,
     pub(super) svg: bool,
+    /// PowerPoint files with editable text, pictures and shapes, one a format.
+    /// Canva and Google Slides open them too.
+    pub(super) pptx: bool,
     /// Photoshop files with separate layers, at the chosen sizes.
     pub(super) psd: bool,
     /// Keep plain text editable in PSD files; Photoshop needs the same fonts.
@@ -115,6 +118,7 @@ impl Default for ExportOptions {
             avif: false,
             pdf: false,
             svg: false,
+            pptx: false,
             psd: false,
             psd_editable_text: false,
             psd_editable_adjustments: false,
@@ -235,6 +239,9 @@ impl ExportOptions {
                 embed_fonts: self.svg_embed_fonts,
             })));
         }
+        if self.pptx {
+            outputs.push(OutputSpec::new(Output::Pptx));
+        }
         if self.psd && !scales.is_empty() {
             outputs.push(OutputSpec {
                 output: Output::Psd(PsdSettings {
@@ -262,7 +269,7 @@ impl ExportOptions {
 
     /// The width pictures are cut at, if they are.
     pub(super) fn cut_width(&self) -> Option<u32> {
-        (self.slides && (self.images() || self.pdf)).then_some(self.slide_width)
+        (self.slides && (self.images() || self.pdf || self.pptx)).then_some(self.slide_width)
     }
 }
 
@@ -414,6 +421,22 @@ pub(super) fn run_export(
         .iter()
         .map(|f| vector.then(|| builder.scene(&doc, f, &mut text)))
         .collect();
+    // PowerPoint can say less, so it has scenes of its own.
+    let powerpoint = request
+        .outputs
+        .iter()
+        .any(|o| matches!(o.output, Output::Pptx));
+    let mut office = SceneBuilder::for_powerpoint();
+    let slides: Vec<_> = doc
+        .formats
+        .iter()
+        .map(|f| powerpoint.then(|| office.scene(&doc, f, &mut text)))
+        .collect();
+    for note in office.changed {
+        if !builder.changed.contains(&note) {
+            builder.changed.push(note);
+        }
+    }
     let layers = request.outputs.iter().find_map(|o| match &o.output {
         Output::Psd(psd) => Some(psd.clone()),
         _ => None,
@@ -424,8 +447,8 @@ pub(super) fn run_export(
     let boards: Vec<Artboard<'_>> = doc
         .formats
         .iter()
-        .zip(scenes)
-        .map(|(format, scene)| {
+        .zip(scenes.into_iter().zip(slides))
+        .map(|(format, (scene, slides))| {
             let board = Artboard::new(format.name.clone(), format.width, format.height)
                 .with_renderer(move |size| {
                     let pixels = text
@@ -437,6 +460,10 @@ pub(super) fn run_export(
             let board = board.with_layers(move |size| {
                 text.with(|text| export_layers::layered(doc, format, text, size.scale, layers))
             });
+            let board = match slides {
+                Some(slides) => board.with_slides(slides),
+                None => board,
+            };
             match scene {
                 Some(scene) => board.with_scene(scene),
                 None => board,
@@ -516,7 +543,7 @@ pub(crate) fn export_for_ai(
     }
     if !finished.changed.is_empty() {
         exported.notes.push(trf!(
-            "Text saved as shapes in PDF or SVG: {join}.",
+            "Text saved as shapes in PDF, SVG or PowerPoint: {join}.",
             join = tandem_i18n::join(&finished.changed)
         ));
     }
@@ -636,6 +663,7 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
         ui.checkbox(&mut o.pdf, "PDF");
         ui.checkbox(&mut o.svg, "SVG");
         ui.checkbox(&mut o.psd, "PSD");
+        ui.checkbox(&mut o.pptx, "PowerPoint");
     });
 
     if o.images() || o.psd {
@@ -723,7 +751,7 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
         }
     }
 
-    if o.images() || o.pdf {
+    if o.images() || o.pdf || o.pptx {
         section(ui, "CAROUSEL");
         carousel(ui, doc, o, skipped);
     }
@@ -906,13 +934,21 @@ fn limits(ui: &mut egui::Ui, doc: &Document, o: &ExportOptions) {
             (false, true) => tr("keeps layers, shapes and text."),
         },
     );
+    line(
+        o.pptx,
+        "PowerPoint",
+        tr(
+            "text, pictures and shapes stay editable, in Canva and Google Slides too. Blending, clipping and effects can turn layers into pictures, and fonts are not put inside.",
+        ),
+    );
     let in_3d = doc.layers.iter().any(|l| {
         (doc.formats.iter()).any(|f| tandem_core::threed::shows(l.props(f.id).three_d, l.kind))
     });
-    if in_3d && (o.pdf || o.psd || o.svg) {
+    if in_3d && (o.pdf || o.psd || o.svg || o.pptx) {
         dim(
             ui,
-            tr("3D text and shapes go out as pictures in PSD, SVG and PDF.").to_string(),
+            tr("3D text and shapes go out as pictures in PSD, SVG, PDF and PowerPoint.")
+                .to_string(),
         );
     }
 }
@@ -954,6 +990,12 @@ fn carousel(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &
     }
     if o.pdf {
         dim(ui, "In PDF, each slide is a page.".to_string());
+    }
+    if o.pptx {
+        dim(
+            ui,
+            "A PowerPoint file has all the slides of its format.".to_string(),
+        );
     }
     if o.svg || o.psd {
         dim(ui, "SVG and PSD files keep the whole format.".to_string());
@@ -1497,6 +1539,7 @@ mod tests {
             pdf: true,
             svg: true,
             psd: true,
+            pptx: true,
             tiff: true,
             gif: true,
             avif: true,
@@ -1514,8 +1557,9 @@ mod tests {
             Control::default(),
         )
         .unwrap();
-        // Six image types and PSD at two sizes, one SVG per format and one PDF.
-        assert_eq!(finished.report.written(), formats * 15 + 1);
+        // Six image types and PSD at two sizes, one SVG and one PowerPoint file
+        // per format, and one PDF.
+        assert_eq!(finished.report.written(), formats * 16 + 1);
         assert!(!finished.report.lost_anything());
         std::fs::remove_dir_all(folder).unwrap();
     }

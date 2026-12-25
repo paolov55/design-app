@@ -25,6 +25,7 @@ ravif = { version = "0.13", default-features = false, features = ["threading"] }
 rgb = "0.8"
 tiff = { version = "0.11", default-features = false, features = ["deflate"] }
 base64.workspace = true
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 raster-tools = { path = "../raster-tools" }
 tandem-i18n = { path = "../tandem-i18n" }
 serde = { workspace = true, optional = true }

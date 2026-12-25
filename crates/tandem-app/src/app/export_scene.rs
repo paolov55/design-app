@@ -1,5 +1,5 @@
-//! Describes a format as shapes, text and images for PDF and SVG, following
-//! what `tandem_core::render` draws on the canvas.
+//! Describes a format as shapes, text and images for PDF, SVG and PowerPoint,
+//! following what `tandem_core::render` draws on the canvas.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -17,7 +17,7 @@ use tandem_core::render::{
 };
 use tandem_core::text::{FAKE_ITALIC_DEGREES, FontId, TextPiece};
 use tandem_core::textpath::{coloured_on_path, glyphs_on_path};
-use tandem_core::vector_tools::{Path as VectorPath, PathEl};
+use tandem_core::vector_tools::{BezPath, Path as VectorPath, PathEl, boolean};
 use tandem_core::{
     Asset, Blend, Brush, Cap, Document, FillStyle, Format, Freeform, Gradient, GradientKind, Join,
     Layer, LayerKind, LineProfile, LineStyle, PatternFill, Props, Rect, Rgba, StrokeAlign,
@@ -31,6 +31,8 @@ pub(super) struct SceneBuilder {
     images: HashMap<u64, ImageData>,
     /// What had to be drawn differently to look as on screen, by layer.
     pub changed: Vec<String>,
+    /// For PowerPoint, which has no blending and clips nothing but pictures.
+    powerpoint: bool,
 }
 
 /// What paints the inside of a layer.
@@ -481,6 +483,61 @@ fn path_commands(path: &tiny_skia::Path, dx: f32, dy: f32) -> Vec<PathCmd> {
         .collect()
 }
 
+/// Whether a node is a picture as its layer holds it, upright and cut to
+/// nothing but its own square box.
+fn plain_picture(node: &Node) -> bool {
+    matches!(node.content, Content::Image(_))
+        && node.transform.is_identity()
+        && node.blend == SceneBlend::Normal
+        && matches!(node.clip, None | Some(Shape::Rect { radius: 0.0, .. }))
+}
+
+/// PowerPoint leaves a hole where the pieces of one outline overlap, so they
+/// are joined into one.
+fn unite_shapes(nodes: &mut [Node]) {
+    for node in nodes {
+        match &mut node.content {
+            Content::Group(children) => unite_shapes(children),
+            Content::Shape {
+                shape: Shape::Path(commands),
+                even_odd: false,
+                ..
+            } => {
+                if let Some(joined) = united(commands) {
+                    *commands = joined;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// An outline of several pieces as one without overlaps.
+fn united(commands: &[PathCmd]) -> Option<Vec<PathCmd>> {
+    let pieces = commands
+        .iter()
+        .filter(|c| matches!(c, PathCmd::MoveTo(..)))
+        .count();
+    if pieces < 2 {
+        return None;
+    }
+    let point = |x: f32, y: f32| (f64::from(x), f64::from(y));
+    let mut path = BezPath::new();
+    for command in commands {
+        match *command {
+            PathCmd::MoveTo(x, y) => path.move_to(point(x, y)),
+            PathCmd::LineTo(x, y) => path.line_to(point(x, y)),
+            PathCmd::QuadTo(a, b, x, y) => path.quad_to(point(a, b), point(x, y)),
+            PathCmd::CubicTo(a, b, c, d, x, y) => {
+                path.curve_to(point(a, b), point(c, d), point(x, y));
+            }
+            PathCmd::Close => path.close_path(),
+        }
+    }
+    let joined = boolean::unite(&[VectorPath::from_bez(&path)]).ok()?;
+    Some(vector_commands(&joined))
+}
+
 /// The layers clipped to one mask. Layers that blend keep their own group, so
 /// that they still blend with what is under the mask.
 fn clipped(name: String, inside: Vec<Node>, clip: Shape, opacity: f32) -> Vec<Node> {
@@ -557,6 +614,13 @@ fn picture_node(name: &str, pixels: &tiny_skia::Pixmap) -> Option<Node> {
 }
 
 impl SceneBuilder {
+    pub fn for_powerpoint() -> Self {
+        SceneBuilder {
+            powerpoint: true,
+            ..SceneBuilder::default()
+        }
+    }
+
     pub fn scene(&mut self, doc: &Document, format: &Format, text: &mut TextEngine) -> Scene {
         let (width, height) = format.size();
         let mut scene = Scene {
@@ -580,15 +644,19 @@ impl SceneBuilder {
                 continue;
             }
             // An adjustment changes what is already there, so from here down
-            // the file holds one picture of it.
-            let adjusts = |l: &Layer| l.kind == LayerKind::Adjustment && shows(l, format);
+            // the file holds one picture of it. So does a blend mode where the
+            // file has none.
+            let adjusts = |l: &Layer| {
+                let blends = self.powerpoint && l.props(format.id).blend != Blend::Normal;
+                (l.kind == LayerKind::Adjustment || blends) && shows(l, format)
+            };
             if adjusts(base) || run.iter().any(adjusts) {
                 if let Some(picture) = flattened(doc, format, index, &base.name, text) {
                     scene.background = None;
                     scene.nodes = vec![picture];
                     self.note(
                         &base.name,
-                        tr("everything under it became one picture in PDF and SVG"),
+                        tr("everything under it became one picture in PDF, SVG and PowerPoint"),
                     );
                 }
                 continue;
@@ -601,6 +669,28 @@ impl SceneBuilder {
             }
             match mask_of(doc, format, base, text) {
                 Mask::Nothing => {}
+                // PowerPoint cuts one picture to a shape, and nothing else.
+                Mask::Shape { outline, opacity } if self.powerpoint => {
+                    let only = match run[..] {
+                        [layer] => self
+                            .layer_node(doc, format, layer, text, &mut scene.fonts, &mut used)
+                            .filter(plain_picture),
+                        _ => None,
+                    };
+                    match only {
+                        Some(mut node) => {
+                            node.clip = Some(Shape::Path(outline));
+                            node.opacity *= opacity;
+                            scene.nodes.push(node);
+                        }
+                        None => {
+                            for layer in run {
+                                let node = self.masked_picture(doc, format, base, layer, text);
+                                scene.nodes.extend(node);
+                            }
+                        }
+                    }
+                }
                 Mask::Shape { outline, opacity } => {
                     let inside: Vec<Node> = run
                         .iter()
@@ -615,7 +705,7 @@ impl SceneBuilder {
                     {
                         self.note(
                             &base.name,
-                            tr("what is clipped to it may look a little different in PDF and SVG"),
+                            tr("what is clipped to it may look a little different in PDF, SVG and PowerPoint"),
                         );
                     }
                     let name = trf!("Clipped to {name}", name = base.name);
@@ -629,6 +719,9 @@ impl SceneBuilder {
                     }
                 }
             }
+        }
+        if self.powerpoint {
+            unite_shapes(&mut scene.nodes);
         }
         scene
     }
@@ -731,13 +824,13 @@ impl SceneBuilder {
         );
         let mut node = picture_node(&layer.name, &pixels);
         let why = if layer.kind == LayerKind::Text && reshaped(props, text) {
-            tr("its letter width or weight made it a picture in PDF and SVG")
+            tr("its letter width or weight made it a picture in PDF, SVG and PowerPoint")
         } else if tandem_core::threed::shows(props.three_d, layer.kind) {
-            tr("its 3D made it a picture in PDF and SVG")
+            tr("its 3D made it a picture in PDF, SVG and PowerPoint")
         } else if freeform_of(props).is_some() {
-            tr("its freeform gradient made it a picture in PDF and SVG")
+            tr("its freeform gradient made it a picture in PDF, SVG and PowerPoint")
         } else {
-            tr("its pattern fill made it a picture in PDF and SVG")
+            tr("its pattern fill made it a picture in PDF, SVG and PowerPoint")
         };
         self.note(&layer.name, why);
         if !props.effects.is_empty() {
@@ -761,7 +854,10 @@ impl SceneBuilder {
         if groups.is_empty() {
             return None;
         }
-        self.note(name, tr("its text on a path became shapes in PDF and SVG"));
+        self.note(
+            name,
+            tr("its text on a path became shapes in PDF, SVG and PowerPoint"),
+        );
         let mut nodes = Vec::new();
         // The outline goes behind the fill, twice as wide, as for other text.
         let width = props.stroke_width * scale;
@@ -851,7 +947,7 @@ impl SceneBuilder {
         let mut node = picture_node(&layer.name, &picture)?;
         self.note(
             &layer.name,
-            tr("became a picture in PDF and SVG, to clip it as on screen"),
+            tr("became a picture in PDF, SVG and PowerPoint, to clip it as on screen"),
         );
         self.set_blend(&mut node, &layer.name, layer.props(format.id).blend);
         Some(node)
@@ -896,13 +992,13 @@ impl SceneBuilder {
         if !behind {
             self.note(
                 &layer.name,
-                tr("its effects made it a picture in PDF and SVG"),
+                tr("its effects made it a picture in PDF, SVG and PowerPoint"),
             );
             return Some(picture);
         }
         self.note(
             &layer.name,
-            tr("its shadow or glow is a picture in PDF and SVG"),
+            tr("its shadow or glow is a picture in PDF, SVG and PowerPoint"),
         );
         match node {
             Some(node) => Some(Node::new(
@@ -979,7 +1075,10 @@ impl SceneBuilder {
                 }
             } else {
                 if let Some(expanded) = line.area(path, width, scale) {
-                    self.note(name, tr("its line became a shape in PDF and SVG"));
+                    self.note(
+                        name,
+                        tr("its line became a shape in PDF, SVG and PowerPoint"),
+                    );
                     let expanded = VectorPath::from_bez(&expanded);
                     return Some(Node::new(
                         trf!("{name} line", name),
@@ -1183,7 +1282,10 @@ impl SceneBuilder {
                 radius,
                 stops,
             })) => {
-                self.note(name, tr("its radial gradient is round in PDF and SVG"));
+                self.note(
+                    name,
+                    tr("its radial gradient is round in PDF, SVG and PowerPoint"),
+                );
                 Paint::Radial {
                     center: (area.x + center.0 * area.w, area.y + center.1 * area.h),
                     radius: radius * (area.w * area.h).sqrt(),
@@ -1224,9 +1326,9 @@ impl SceneBuilder {
                 };
                 if let Some(path) = &piece.outline {
                     let why = if props.is_warped() {
-                        tr("its warped text became shapes in PDF and SVG")
+                        tr("its warped text became shapes in PDF, SVG and PowerPoint")
                     } else {
-                        tr("its variable font became shapes in PDF and SVG")
+                        tr("its variable font became shapes in PDF, SVG and PowerPoint")
                     };
                     self.note(name, why);
                     nodes.push(Node::new(
@@ -1516,7 +1618,7 @@ mod tests {
         }
         assert_eq!(
             builder.changed,
-            ["Handle: its line became a shape in PDF and SVG"]
+            ["Handle: its line became a shape in PDF, SVG and PowerPoint"]
         );
     }
 
@@ -1572,8 +1674,8 @@ mod tests {
         assert_eq!(
             builder.changed,
             [
-                "Headline: its text on a path became shapes in PDF and SVG",
-                "Button label: became a picture in PDF and SVG, to clip it as on screen",
+                "Headline: its text on a path became shapes in PDF, SVG and PowerPoint",
+                "Button label: became a picture in PDF, SVG and PowerPoint, to clip it as on screen",
             ]
         );
     }
