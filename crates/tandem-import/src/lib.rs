@@ -15,6 +15,7 @@ mod text;
 mod tiles;
 
 use std::path::{Path, PathBuf};
+use tandem_i18n::tr;
 
 use design_import::{ImportOptions, ImportedDocument, import_bytes, import_path};
 use tandem_core::{Document, TextEngine};
@@ -27,13 +28,15 @@ pub use design_import::{EXTENSIONS, PALETTE_EXTENSIONS, PaletteColor, read_palet
 pub struct Note {
     pub message: String,
     pub layers: Vec<String>,
+    /// A font is not installed. The app asks about these on their own.
+    pub missing_font: bool,
 }
 
 #[derive(Default)]
 pub(crate) struct Notes(Vec<Note>);
 
 impl Notes {
-    fn add(&mut self, message: &str, layer: &str) {
+    fn add(&mut self, message: &str, layer: &str) -> &mut Note {
         let at = self
             .0
             .iter()
@@ -42,13 +45,15 @@ impl Notes {
                 self.0.push(Note {
                     message: message.to_string(),
                     layers: Vec::new(),
+                    missing_font: false,
                 });
                 self.0.len() - 1
             });
-        let layers = &mut self.0[at].layers;
-        if !layer.is_empty() && !layers.iter().any(|l| l == layer) {
-            layers.push(layer.to_string());
+        let note = &mut self.0[at];
+        if !layer.is_empty() && !note.layers.iter().any(|l| l == layer) {
+            note.layers.push(layer.to_string());
         }
+        note
     }
 
     fn from_import(doc: &ImportedDocument) -> Notes {
@@ -215,14 +220,15 @@ pub fn flatten_document(
         .min(MAX_SIDE / longest);
     let size = |length: f64| (length * scale).ceil().max(1.0) as u32;
     let mut pixmap = tiny_skia::Pixmap::new(size(doc.width), size(doc.height))
-        .ok_or("The file is too large to place.")?;
+        .ok_or(tr("The file is too large to place."))?;
     let view = paint::View {
         x: 0.0,
         y: 0.0,
         scale,
     };
     paint::Painter { text }.layers(&doc.layers, &mut pixmap, view);
-    let (png, area) = convert::trim(&pixmap, (0.0, 0.0)).ok_or("There is nothing to see in it.")?;
+    let (png, area) =
+        convert::trim(&pixmap, (0.0, 0.0)).ok_or(tr("There is nothing to see in it."))?;
     Ok(Flattened {
         name,
         png,

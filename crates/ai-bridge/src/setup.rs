@@ -2,6 +2,7 @@
 //! Desktop, and tidying a pasted API key.
 
 use std::path::{Path, PathBuf};
+use tandem_i18n::{fill, noop, tr, trf};
 
 use serde_json::{Map, Value, json};
 
@@ -48,42 +49,49 @@ fn windows_folders(roaming: Option<&Path>, local: Option<&Path>) -> Vec<PathBuf>
 /// settings. The person has to restart Claude Desktop afterwards.
 pub fn add_to_claude_desktop(connection: &Connection) -> Result<(), String> {
     let settings: Value = serde_json::from_str(&connection.claude_desktop)
-        .map_err(|_| "The connection settings could not be read.".to_string())?;
+        .map_err(|_| tr("The connection settings could not be read.").to_string())?;
     let entry = &settings["mcpServers"][NAME];
     let program = entry["command"].as_str().unwrap_or_default();
     // macOS runs a freshly downloaded app from a temporary place.
     if program.contains("/AppTranslocation/") || program.starts_with("/Volumes/") {
-        return Err(
+        return Err(tr(
             "Move Kinwell Design to the Applications folder, open it from there and try \
-                    again."
-                .into(),
-        );
+             again.",
+        )
+        .into());
     }
     let folders = claude_desktop_folders();
     if folders.is_empty() {
-        return Err(
+        return Err(tr(
             "Claude Desktop was not found on this computer. Install it, open it \
-                    once and try again."
-                .into(),
-        );
+             once and try again.",
+        )
+        .into());
     }
     folders.iter().try_for_each(|folder| add(folder, entry))
 }
 
 fn add(folder: &Path, entry: &Value) -> Result<(), String> {
     let path = folder.join(CONFIG);
-    let failed =
-        |what: &str, e: std::io::Error| format!("Could not {what} {}: {e}", path.display());
-    std::fs::create_dir_all(folder).map_err(|e| failed("create the folder of", e))?;
+    // Each a whole sentence, with `{path}` and `{error}`.
+    let failed = |text: &str, e: std::io::Error| {
+        let values = [
+            ("path", path.display().to_string()),
+            ("error", e.to_string()),
+        ];
+        fill(tr(text), &values)
+    };
+    std::fs::create_dir_all(folder)
+        .map_err(|e| failed(noop("Could not create the folder of {path}: {error}"), e))?;
     let old = match std::fs::read_to_string(&path) {
         Ok(text) => Some(text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(failed("read", e)),
+        Err(e) => return Err(failed(noop("Could not read {path}: {error}"), e)),
     };
     let broken = || {
-        format!(
-            "Claude Desktop's settings file has a mistake in it, so nothing was changed: {}",
-            path.display()
+        trf!(
+            "Claude Desktop's settings file has a mistake in it, so nothing was changed: {path}",
+            path = path.display()
         )
     };
     let text = old.as_deref().unwrap_or("").trim_start_matches('\u{feff}');
@@ -107,13 +115,16 @@ fn add(folder: &Path, entry: &Value) -> Result<(), String> {
 
     let backup = folder.join(BACKUP);
     if old.is_some() && !backup.exists() {
-        std::fs::copy(&path, &backup).map_err(|e| failed("back up", e))?;
+        std::fs::copy(&path, &backup)
+            .map_err(|e| failed(noop("Could not back up {path}: {error}"), e))?;
     }
     let new = serde_json::to_string_pretty(&settings).map_err(|_| broken())?;
     // Written beside the file and moved over it, so it is never left half written.
     let partial = folder.join(format!("{CONFIG}.kinwell-new"));
-    std::fs::write(&partial, new).map_err(|e| failed("write", e))?;
-    std::fs::rename(&partial, &path).map_err(|e| failed("replace", e))
+    std::fs::write(&partial, new)
+        .map_err(|e| failed(noop("Could not write {path}: {error}"), e))?;
+    std::fs::rename(&partial, &path)
+        .map_err(|e| failed(noop("Could not replace {path}: {error}"), e))
 }
 
 /// The key in what the person pasted, which may carry quotes or the line it was
@@ -126,7 +137,7 @@ pub fn clean_api_key(pasted: &str) -> Result<String, String> {
     if key.starts_with("sk-ant-") && !key.contains(char::is_whitespace) {
         Ok(key.to_string())
     } else {
-        Err("That is not an Anthropic API key. A key starts with sk-ant-.".into())
+        Err(tr("That is not an Anthropic API key. A key starts with sk-ant-.").into())
     }
 }
 

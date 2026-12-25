@@ -1,6 +1,7 @@
 //! Shaping, outlines and embedding rights for scene fonts.
 
 use rustybuzz::ttf_parser::{self, GlyphId, OutlineBuilder};
+use tandem_i18n::trf;
 use unicode_script::{Script, UnicodeScript};
 
 use crate::report::{NoteKind, Notes};
@@ -264,9 +265,10 @@ pub(crate) fn report_missing(notes: &mut Notes, layer: &str, font: &FontFace, mi
         notes.lost(
             NoteKind::Glyphs,
             Some(layer),
-            format!(
-                "{} has no glyph for \"{visible}\"; those characters show as boxes or blanks",
-                font.family
+            trf!(
+                "{family} has no glyph for \"{characters}\"; those characters show as boxes or blanks",
+                family = font.family,
+                characters = visible
             ),
         );
     }

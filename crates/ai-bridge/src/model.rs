@@ -155,6 +155,10 @@ pub struct Style {
     pub font_family: String,
     pub font_size: f32,
     pub bold: bool,
+    /// From 100 to 900; 0 goes by `bold`.
+    pub weight: u16,
+    /// How wide the letters are against their own shape; 1 is as designed.
+    pub width: f32,
     pub italic: bool,
     pub underline: bool,
     pub strikethrough: bool,
@@ -174,6 +178,8 @@ impl Default for Style {
             font_family: "Inter".into(),
             font_size: 48.0,
             bold: false,
+            weight: 0,
+            width: 1.0,
             italic: false,
             underline: false,
             strikethrough: false,
@@ -208,6 +214,12 @@ pub struct StylePatch {
     pub font_size: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bold: Option<bool>,
+    /// From 100 (thin) to 900 (black); 0 goes by `bold`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<u16>,
+    /// How wide the letters are against their own shape, from 0.5 to 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub italic: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -233,6 +245,8 @@ macro_rules! each_style_field {
             font_family,
             font_size,
             bold,
+            weight,
+            width,
             italic,
             underline,
             strikethrough,

@@ -376,6 +376,6 @@ impl Ai {
         MODELS
             .iter()
             .find(|(id, _)| *id == self.settings.model)
-            .map_or(tr("Model"), |(_, name)| name)
+            .map_or(tr("Model"), |(_, name)| tr(name))
     }
 }

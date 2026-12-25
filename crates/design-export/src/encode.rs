@@ -1,6 +1,7 @@
 //! The bytes of each image format.
 
 use std::borrow::Cow;
+use tandem_i18n::tr;
 
 use crate::error::ExportError;
 use crate::raster::Raster;
@@ -195,7 +196,7 @@ pub(crate) fn gif(
     let size = u16::try_from(width).and_then(|w| Ok((w, u16::try_from(height)?)));
     let Ok((w, h)) = size else {
         return Err(ExportError::Invalid(
-            "GIF can't be larger than 65535 pixels on a side".into(),
+            tr("GIF can't be larger than 65535 pixels on a side").into(),
         ));
     };
     // A GIF pixel is either solid or not there at all.
@@ -335,7 +336,7 @@ pub(crate) fn jpeg(
         (Ok(w), Ok(h)) => (w, h),
         _ => {
             return Err(ExportError::Invalid(
-                "JPG can't be wider or taller than 65535 px".into(),
+                tr("JPG can't be wider or taller than 65535 px").into(),
             ));
         }
     };
@@ -442,10 +443,10 @@ pub(crate) fn webp(
 ) -> Result<Vec<u8>, ExportError> {
     if raster.width() > WEBP_MAX_SIDE || raster.height() > WEBP_MAX_SIDE {
         return Err(ExportError::Invalid(
-            "WebP can't be wider or taller than 16383 px".into(),
+            tr("WebP can't be wider or taller than 16383 px").into(),
         ));
     }
-    let failed = || ExportError::Encode("WebP encoder failed".into());
+    let failed = || ExportError::Encode(tr("WebP encoder failed").into());
     let mut config = libwebp_sys::WebPConfig::new().map_err(|()| failed())?;
     config.quality = f32::from(quality.min(100));
     config.method = 4;
@@ -495,7 +496,7 @@ pub(crate) fn webp(
 fn webp_with_icc(file: &[u8], icc: &[u8], width: u32, height: u32) -> Result<Vec<u8>, ExportError> {
     const ICC_FLAG: u8 = 0x20;
     const ALPHA_FLAG: u8 = 0x10;
-    let malformed = || ExportError::Encode("unexpected WebP layout".into());
+    let malformed = || ExportError::Encode(tr("unexpected WebP layout").into());
     let body = file.get(12..).ok_or_else(malformed)?;
     let (vp8x, rest) = if body.starts_with(b"VP8X") {
         let mut chunk: [u8; 18] = body.get(..18).ok_or_else(malformed)?.try_into().unwrap();

@@ -2,6 +2,7 @@
 
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
+use tandem_i18n::{tr, trf};
 
 use krilla::blend::BlendMode;
 use krilla::color::{cmyk, rgb};
@@ -101,13 +102,15 @@ pub(crate) fn pages_to_pdf(
     settings: &PdfSettings,
 ) -> Result<Pdf, ExportError> {
     if pages.is_empty() {
-        return Err(ExportError::Invalid("there is nothing to export".into()));
+        return Err(ExportError::Invalid(
+            tr("there is nothing to export").into(),
+        ));
     }
     if !(settings.dpi.is_finite() && settings.dpi >= 1.0) {
-        return Err(ExportError::Invalid("DPI must be at least 1".into()));
+        return Err(ExportError::Invalid(tr("DPI must be at least 1").into()));
     }
     if !(settings.bleed_mm.is_finite() && (0.0..=100.0).contains(&settings.bleed_mm)) {
-        return Err(ExportError::Invalid("bleed is 0 to 100 mm".into()));
+        return Err(ExportError::Invalid(tr("bleed is 0 to 100 mm").into()));
     }
     let mut notes = Notes::default();
     let mut serialize = SerializeSettings {
@@ -126,15 +129,18 @@ pub(crate) fn pages_to_pdf(
             let icc = target.icc.as_deref().unwrap_or_default();
             serialize.cmyk_profile = krilla::icc::ICCProfile::new(icc);
             if serialize.cmyk_profile.is_none() {
-                return Err(ExportError::Invalid(format!(
-                    "color profile \"{}\" can't be used in a PDF",
-                    target.name
+                return Err(ExportError::Invalid(trf!(
+                    "color profile \"{name}\" can't be used in a PDF",
+                    name = target.name
                 )));
             }
             notes.info(
                 NoteKind::Color,
                 None,
-                format!("colors converted to CMYK with \"{}\"", target.name),
+                trf!(
+                    "colors converted to CMYK with \"{profile}\"",
+                    profile = target.name
+                ),
             );
             Some(target.cmyk_converter()?)
         }
@@ -142,9 +148,9 @@ pub(crate) fn pages_to_pdf(
             notes.changed(
                 NoteKind::Color,
                 None,
-                format!(
-                    "PDF colors are written as sRGB; the {} setting applies to images only",
-                    target.name
+                trf!(
+                    "PDF colors are written as sRGB; the {profile} setting applies to images only",
+                    profile = target.name
                 ),
             );
             None
@@ -169,15 +175,17 @@ pub(crate) fn pages_to_pdf(
         notes.info(
             NoteKind::Layers,
             None,
-            "the bleed is filled by the background and whatever reaches past the edges; \
-             pictures that stop at the edge need to be made larger",
+            tr(
+                "the bleed is filled by the background and whatever reaches past the edges; \
+                 pictures that stop at the edge need to be made larger",
+            ),
         );
     }
 
     for &Page { scene, left, width } in pages {
         vector::check_scene(scene)?;
         let (trim_w, trim_h) = (width * points, scene.height * points);
-        let invalid = || ExportError::Invalid("the page size is not valid".into());
+        let invalid = || ExportError::Invalid(tr("the page size is not valid").into());
         let mut size = PageSettings::from_wh(trim_w + 2.0 * margin, trim_h + 2.0 * margin)
             .ok_or_else(invalid)?;
         if margin > 0.0 {
@@ -265,10 +273,10 @@ pub(crate) fn pages_to_pdf(
         notes.info(
             NoteKind::Editability,
             None,
-            "text stays editable line by line; typing new characters needs the font installed",
+            tr("text stays editable line by line; typing new characters needs the font installed"),
         );
     }
-    notes.info(NoteKind::Layers, None, "PDF does not keep layer names");
+    notes.info(NoteKind::Layers, None, tr("PDF does not keep layer names"));
     Ok(Pdf {
         bytes,
         notes: notes.0,
@@ -527,7 +535,7 @@ impl<'a> Writer<'a, '_> {
     }
 
     fn image(&mut self, data: &ImageData) -> Result<Image, ExportError> {
-        let bad = |e: String| ExportError::Invalid(format!("unreadable image: {e}"));
+        let bad = |e: String| ExportError::Invalid(trf!("unreadable image: {error}", error = e));
         if let Some(converter) = self.cmyk {
             let raster = vector::decode(data)?;
             let ink = converter.convert(&raster.rgb())?;
@@ -585,16 +593,19 @@ impl<'a> Writer<'a, '_> {
             match &node.fallback {
                 Some(fallback) => {
                     let replaces = fallback.mode == FallbackMode::Replace;
-                    let how = if replaces {
-                        "so this layer is a picture"
+                    let message = if replaces {
+                        trf!(
+                            "PDF can't hold a {what} as a vector, so this layer is a picture",
+                            what
+                        )
                     } else {
-                        "so it is a picture behind the layer"
+                        trf!(
+                            "PDF can't hold a {what} as a vector, so it is a picture behind the layer",
+                            what
+                        )
                     };
-                    self.notes.changed(
-                        NoteKind::Effect,
-                        Some(&node.name),
-                        format!("PDF can't hold a {what} as a vector, {how}"),
-                    );
+                    self.notes
+                        .changed(NoteKind::Effect, Some(&node.name), message);
                     let data = ImageData::Pixels(fallback.image.clone());
                     self.draw_bitmap(
                         surface, &data, fallback.x, fallback.y, fallback.w, fallback.h,
@@ -610,7 +621,7 @@ impl<'a> Writer<'a, '_> {
                     self.notes.lost(
                         NoteKind::Effect,
                         Some(&node.name),
-                        format!("the {what} is not in the PDF"),
+                        trf!("the {what} is not in the PDF", what),
                     );
                 }
             }
@@ -673,9 +684,9 @@ impl<'a> Writer<'a, '_> {
                 self.notes.lost(
                     NoteKind::Font,
                     Some(layer),
-                    format!(
-                        "the font {} could not be read, so its text is missing",
-                        source.family
+                    trf!(
+                        "the font {family} could not be read, so its text is missing",
+                        family = source.family
                     ),
                 );
                 continue;
@@ -691,9 +702,9 @@ impl<'a> Writer<'a, '_> {
                     self.notes.changed(
                         NoteKind::Font,
                         Some(layer),
-                        format!(
-                            "the license of {} forbids embedding, so its text became shapes",
-                            source.family
+                        trf!(
+                            "the license of {family} forbids embedding, so its text became shapes",
+                            family = source.family
                         ),
                     );
                 } else {
@@ -702,9 +713,9 @@ impl<'a> Writer<'a, '_> {
                         self.notes.changed(
                             NoteKind::Font,
                             Some(layer),
-                            format!(
-                                "{} can't be embedded, so its text became shapes",
-                                source.family
+                            trf!(
+                                "{family} can't be embedded, so its text became shapes",
+                                family = source.family
                             ),
                         );
                     }
@@ -769,10 +780,14 @@ pub(crate) fn describe_effects(effects: &[Effect]) -> String {
     let mut names: Vec<&str> = effects
         .iter()
         .map(|e| match e {
-            Effect::DropShadow { .. } => "drop shadow",
-            Effect::Blur { .. } => "blur",
+            Effect::DropShadow { .. } => tr("drop shadow"),
+            Effect::Blur { .. } => tr("blur"),
         })
         .collect();
     names.dedup();
-    names.join(" and ")
+    names
+        .into_iter()
+        .map(str::to_owned)
+        .reduce(|first, second| trf!("{first} and {second}", first, second))
+        .unwrap_or_default()
 }

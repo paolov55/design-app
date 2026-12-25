@@ -140,8 +140,10 @@ Each change made by the AI is one undo step.
 
 The interface speaks English, Chinese, Hindi, Spanish, Arabic, French,
 Bengali, Portuguese (Brazil), Indonesian, Urdu and Russian. It follows the
-computer's language; View > Language chooses another. Messages that come from
-the other crates, such as import and export notes, are still in English.
+computer's language; View > Language chooses another. Import and export notes,
+error messages and the Windows installer are translated too (the installer has
+no Bengali or Urdu). What AI tools are told and answer stays in English, as do
+the names that new layers get.
 
 Write interface texts in English and pass them through `tandem-i18n`:
 
@@ -153,7 +155,10 @@ const SHAPES: [&str; 2] = [noop("Round"), noop("Square")]; // tr() where drawn
 
 Then add the English text as a key, with its translation, to every file in
 `crates/tandem-i18n/lang`. `cargo test -p tandem-i18n` fails and lists what is
-missing. It also fails when a text in the app's source skips `tr`. Texts that no
+missing. It also fails when a text in the app's source skips `tr`. In
+`design-export`, `design-import`, `tandem-core`, `tandem-import` and
+`ai-bridge` it asks only for texts of two words or more, so wrap a one-word
+message there yourself. Texts that no
 translation should change (paths, key names) go in
 `crates/tandem-i18n/tests/untranslated.txt`. A helper that translates what it is
 given goes in `KEY_ARGUMENTS` in `tests/complete.rs`. The files that are not

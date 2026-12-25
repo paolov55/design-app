@@ -115,6 +115,11 @@ mod tests {
             names.extend([info.title, info.about]);
         }
         names.extend(tandem_core::presets::PRESETS.iter().map(|p| p.0));
+        names.extend(
+            tandem_core::raster_tools::BlendMode::ALL
+                .iter()
+                .map(|mode| mode.label()),
+        );
         for lang in Lang::ALL.into_iter().filter(|l| *l != Lang::English) {
             let missing: Vec<_> = names
                 .iter()
