@@ -14,6 +14,7 @@ use crate::paint::{Painter, View};
 use crate::shapes::{self, Frame, affine, gradient_of, local};
 use crate::styles;
 use crate::text::{Block, along, gradient_over, has_family, holds_all_styles, split_styles};
+use crate::tiles;
 use tandem_core::raster_tools::{Adjustment, EditStack, Filter, Step};
 
 /// Largest side of an image the app accepts.
@@ -727,6 +728,14 @@ impl Converter<'_> {
                         effects: item.props.effects,
                         ..found.props
                     };
+                    if let (Some(to_box), Some(paint)) = (found.tiles, &shape.fill) {
+                        let mut painter = Painter { text: self.text };
+                        let Some((fill, png)) = tiles::fill(&mut painter, paint, to_box) else {
+                            return self.rasterize(layer, area, inherited, out);
+                        };
+                        item.props.fill_style = FillStyle::Pattern(fill);
+                        item.image = Some(Arc::new(png));
+                    }
                     out.push(item);
                 }
                 _ => self.rasterize(layer, area, inherited, out),

@@ -414,6 +414,7 @@ pub(super) fn stroke(d: &Descriptor, bounds: Rect, dpi: f64) -> (Option<Stroke>,
                 stop.color = stop.color.with_opacity(opacity);
             }
         }
+        Paint::Pattern { .. } => {}
     }
     let ends = |key: &str, suffix: &str| d.enumeration(key).is_some_and(|v| v.ends_with(suffix));
     // Dash lengths are multiples of the line width.
