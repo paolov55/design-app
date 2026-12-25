@@ -12,6 +12,7 @@ mod shapes;
 mod soft;
 mod styles;
 mod text;
+mod tiles;
 
 use std::path::{Path, PathBuf};
 

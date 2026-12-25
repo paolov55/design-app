@@ -297,6 +297,13 @@ fn area_settings(ui: &mut egui::Ui, editor: &mut Editor) {
         ui.checkbox(&mut editor.contiguous, "Connected only")
             .on_hover_text("Off selects the colour everywhere in the picture");
     }
+    if ui
+        .button("Select subject")
+        .on_hover_text("What stands out from a softer backdrop")
+        .clicked()
+    {
+        editor.select_subject();
+    }
     ui.label(RichText::new("Shift adds, Alt removes").color(theme::DIM));
     ui.separator();
 }

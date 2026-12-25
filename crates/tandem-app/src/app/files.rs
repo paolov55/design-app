@@ -109,6 +109,10 @@ impl TandemApp {
     }
 
     pub(super) fn open_path(&mut self, ctx: &egui::Context, path: &Path) {
+        if extension(path) == brand_file::EXTENSION {
+            self.open_brand(path);
+            return;
+        }
         if can_import(path) {
             self.import_design(ctx, path.to_path_buf());
             return;
@@ -252,7 +256,9 @@ impl TandemApp {
             let extension = extension(&path);
             let at = pointer.and_then(|p| self.canvas.drop_target(&self.editor.doc, p));
             let layered = matches!(extension.as_str(), "psd" | "psb");
-            if io::EXTENSIONS.contains(&extension.as_str()) || layered {
+            if extension == brand_file::EXTENSION {
+                self.open_brand(&path);
+            } else if io::EXTENSIONS.contains(&extension.as_str()) || layered {
                 self.request_leave(ctx, Leaving::OpenPath(path));
             } else if IMAGE_TYPES.contains(&extension.as_str()) {
                 if let Some((format, ..)) = at {

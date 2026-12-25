@@ -2,7 +2,8 @@
 //!
 //! A shortcut is known by the key it ships with. Changing one does not touch
 //! the code that reads keys: a press of the new key is turned into a press of
-//! the old one before anything sees it.
+//! the old one before anything sees it. A command that ships without a key is
+//! known by `id` instead, and the app runs it when its key is pressed.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -205,11 +206,51 @@ pub const PRESETS: [Preset; 4] = [
     },
 ];
 
+/// What a key stops doing when something else takes it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Lost {
+    /// What shipped on this key.
+    Shipped(Chord),
+    /// The command with this id.
+    Command(String),
+}
+
+/// A command's name in the saved keys, the same in every language. The
+/// numbers a command carries as settings, such as how many colours, are left
+/// out, so that changing one does not lose the key.
+pub fn id_of(command: &impl fmt::Debug) -> String {
+    let mut id = String::new();
+    let mut setting = false;
+    for c in format!("{command:?}").chars() {
+        if setting && (c.is_ascii_digit() || c == '.') {
+            continue;
+        }
+        // A minus sign stays: it tells inward from outward.
+        setting = setting && c == '-' || c == ' ' && id.ends_with(':');
+        id.push(c);
+    }
+    id
+}
+
+/// Something whose key can be changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// What ships on this key.
+    Key(Chord),
+    /// The command with this id, which ships without a key.
+    Command(String),
+}
+
+/// Marks a command's id among the saved keys.
+const RUN: &str = "run:";
+
 /// What each changed key does: the shipped key it stands for, or nothing
-/// when its command was moved away from it.
+/// when its command was moved away from it, or a command given a key.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Keymap {
     keys: Vec<(Chord, Option<Chord>)>,
+    /// These come before `keys`, which take over again when one is removed.
+    commands: Vec<(Chord, String)>,
 }
 
 impl Keymap {
@@ -223,29 +264,94 @@ impl Keymap {
         map
     }
 
-    /// Whether these are the keys of `preset`, in whatever order.
+    /// Whether the shipped keys are changed as `preset` changes them, in
+    /// whatever order.
     pub fn is(&self, preset: &Preset) -> bool {
-        self.written() == Keymap::preset(preset).written()
+        let shipped = |map: &Keymap| {
+            let mut written = map.written();
+            written.retain(|press, _| !press.starts_with(RUN));
+            written
+        };
+        shipped(self) == shipped(&Keymap::preset(preset))
+    }
+
+    /// Takes the keys of `preset`. Commands keep the keys given to them,
+    /// except where the set needs one.
+    pub fn switch_to(&mut self, preset: &Preset) {
+        let mut map = Keymap::preset(preset);
+        map.commands = std::mem::take(&mut self.commands);
+        let keys = &map.keys;
+        map.commands.retain(|c| keys.iter().all(|k| k.0 != c.0));
+        *self = map;
+    }
+
+    /// The keys that now run `target`.
+    pub fn keys_of(&self, target: &Target) -> Vec<Chord> {
+        match target {
+            Target::Key(shipped) => self.current(*shipped),
+            Target::Command(id) => self.command_key(id).into_iter().collect(),
+        }
+    }
+
+    /// Moves `target` to `press`.
+    pub fn give(&mut self, target: &Target, press: Chord) -> Option<Lost> {
+        match target {
+            Target::Key(shipped) => self.assign(*shipped, press),
+            Target::Command(id) => self.assign_command(id, press),
+        }
+    }
+
+    /// Puts `target` back as it shipped.
+    pub fn restore(&mut self, target: &Target) {
+        match target {
+            Target::Key(shipped) => {
+                self.reset(*shipped);
+            }
+            Target::Command(id) => self.reset_command(id),
+        }
+    }
+
+    pub fn differs(&self, target: &Target) -> bool {
+        match target {
+            Target::Key(shipped) => self.changed(*shipped),
+            Target::Command(id) => self.command_key(id).is_some(),
+        }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.keys.is_empty()
+        self.keys.is_empty() && self.commands.is_empty()
     }
 
     fn entry(&self, press: Chord) -> Option<Option<Chord>> {
         self.keys.iter().find(|k| k.0 == press).map(|k| k.1)
     }
 
+    /// The command that pressing `press` was given to run.
+    fn command_on(&self, press: Chord) -> Option<&str> {
+        let found = self.commands.iter().find(|c| c.0 == press);
+        found.map(|c| c.1.as_str())
+    }
+
     /// The shipped key that pressing `press` stands for.
     pub fn does(&self, press: Chord) -> Option<Chord> {
+        if self.command_on(press).is_some() {
+            return None;
+        }
         self.entry(press).unwrap_or(Some(press))
+    }
+
+    /// The key given to the command with this id.
+    pub fn command_key(&self, id: &str) -> Option<Chord> {
+        self.commands.iter().find(|c| c.1 == id).map(|c| c.0)
     }
 
     /// The keys that now run what shipped on `shipped`.
     pub fn current(&self, shipped: Chord) -> Vec<Chord> {
         let own = self.entry(shipped).is_none().then_some(shipped);
         let added = self.keys.iter().filter(|k| k.1 == Some(shipped));
-        own.into_iter().chain(added.map(|k| k.0)).collect()
+        let mut keys: Vec<Chord> = own.into_iter().chain(added.map(|k| k.0)).collect();
+        keys.retain(|k| self.command_on(*k).is_none());
+        keys
     }
 
     fn set(&mut self, press: Chord, does: Option<Chord>) {
@@ -257,11 +363,30 @@ impl Keymap {
 
     /// Moves what shipped on `shipped` to `press` alone. Returns the shipped
     /// key of whatever had `press` before and has lost it.
-    pub fn assign(&mut self, shipped: Chord, press: Chord) -> Option<Chord> {
-        let lost = self.does(press).filter(|d| *d != shipped);
+    pub fn assign(&mut self, shipped: Chord, press: Chord) -> Option<Lost> {
+        let command = self.command_on(press).map(|id| Lost::Command(id.into()));
+        let other = self.does(press).filter(|d| *d != shipped);
+        let lost = command.or(other.map(Lost::Shipped));
+        self.commands.retain(|c| c.0 != press);
         self.clear(shipped);
         self.set(press, Some(shipped));
         lost
+    }
+
+    /// Gives the command with this id the key `press` alone.
+    pub fn assign_command(&mut self, id: &str, press: Chord) -> Option<Lost> {
+        let lost = match self.command_on(press) {
+            Some(other) if other != id => Some(Lost::Command(other.into())),
+            _ => self.does(press).map(Lost::Shipped),
+        };
+        self.commands.retain(|c| c.0 != press && c.1 != id);
+        self.commands.push((press, id.into()));
+        lost
+    }
+
+    /// Takes the command's key away, giving it back to whatever had it.
+    pub fn reset_command(&mut self, id: &str) {
+        self.commands.retain(|c| c.1 != id);
     }
 
     /// Leaves what shipped on `shipped` without a key.
@@ -273,7 +398,7 @@ impl Keymap {
     }
 
     /// Gives what shipped on `shipped` its own key back, and only that.
-    pub fn reset(&mut self, shipped: Chord) -> Option<Chord> {
+    pub fn reset(&mut self, shipped: Chord) -> Option<Lost> {
         self.assign(shipped, shipped)
     }
 
@@ -308,15 +433,24 @@ impl Keymap {
     }
 
     /// Turns presses of changed keys into presses of the shipped ones.
-    /// `frame` is the modifiers held, which the shortcuts also read.
-    pub fn translate(&self, events: &mut Vec<Event>, frame: &mut Modifiers, typing: bool) {
+    /// `frame` is the modifiers held, which the shortcuts also read. Returns
+    /// the ids of the commands whose keys were pressed.
+    #[must_use]
+    pub fn translate(
+        &self,
+        events: &mut Vec<Event>,
+        frame: &mut Modifiers,
+        typing: bool,
+    ) -> Vec<String> {
+        let mut run = Vec::new();
         if self.is_empty() {
-            return;
+            return run;
         }
         events.retain_mut(|event| {
             let Event::Key {
                 key,
                 pressed,
+                repeat,
                 modifiers,
                 ..
             } = event
@@ -335,6 +469,12 @@ impl Keymap {
                 }
                 return true;
             }
+            if let Some(id) = self.command_on(press) {
+                if !*repeat {
+                    run.push(id.to_string());
+                }
+                return false;
+            }
             match self.entry(press) {
                 Some(Some(shipped)) => {
                     *key = shipped.key;
@@ -346,17 +486,27 @@ impl Keymap {
                 None => true,
             }
         });
+        run
     }
 
     fn written(&self) -> BTreeMap<String, Option<String>> {
         let keys = self.keys.iter();
-        keys.map(|(press, does)| (press.to_string(), does.map(|d| d.to_string())))
-            .collect()
+        let keys = keys.map(|(press, does)| (press.to_string(), does.map(|d| d.to_string())));
+        let commands = self.commands.iter();
+        let commands = commands.map(|(press, id)| (format!("{RUN}{id}"), Some(press.to_string())));
+        keys.chain(commands).collect()
     }
 
     fn read(written: BTreeMap<String, Option<String>>) -> Keymap {
         let mut map = Keymap::default();
         for (press, does) in written {
+            if let Some(id) = press.strip_prefix(RUN) {
+                let key = does.as_deref().and_then(Chord::parse);
+                if let Some(key) = key.filter(|k| !k.reserved()) {
+                    map.commands.push((key, id.to_string()));
+                }
+                continue;
+            }
             let Some(press) = Chord::parse(&press).filter(|p| !p.reserved()) else {
                 continue;
             };
@@ -409,12 +559,26 @@ pub fn publish(ctx: &egui::Context, map: &Keymap) {
     ctx.data_mut(|d| d.insert_temp(id(), Arc::new(map.clone())));
 }
 
+fn published(ctx: &egui::Context) -> Option<Arc<Keymap>> {
+    ctx.data(|d| d.get_temp::<Arc<Keymap>>(id()))
+}
+
 /// A shortcut's text as it should be shown now.
 pub fn shown(ctx: &egui::Context, text: &str) -> String {
-    match ctx.data(|d| d.get_temp::<Arc<Keymap>>(id())) {
+    match published(ctx) {
         Some(map) => map.shown(text),
         None => text.to_string(),
     }
+}
+
+/// The same for a command, which may have been given a key of its own when
+/// `text` is empty.
+pub fn shown_for(ctx: &egui::Context, text: &str, command: &impl fmt::Debug) -> String {
+    if !text.is_empty() {
+        return shown(ctx, text);
+    }
+    let key = published(ctx).and_then(|map| map.command_key(&id_of(command)));
+    key.map_or_else(String::new, |k| k.to_string())
 }
 
 #[cfg(test)]
@@ -453,18 +617,24 @@ mod tests {
     fn a_taken_key_leaves_its_old_command_without_one_until_reset() {
         let mut map = Keymap::default();
         // Text onto R, which the rectangle has.
-        assert_eq!(map.assign(chord("T"), chord("R")), Some(chord("R")));
+        assert_eq!(
+            map.assign(chord("T"), chord("R")),
+            Some(Lost::Shipped(chord("R")))
+        );
         assert_eq!(map.current(chord("T")), [chord("R")]);
         assert_eq!(map.current(chord("R")), []);
         assert_eq!(map.does(chord("T")), None);
         assert_eq!(map.shown("R or M"), "— or M");
         assert_eq!(map.shown("T"), "R");
         // Moving again gives the rectangle its key back.
-        assert_eq!(map.assign(chord("T"), chord("Y")), Some(chord("Y")));
+        assert_eq!(
+            map.assign(chord("T"), chord("Y")),
+            Some(Lost::Shipped(chord("Y")))
+        );
         assert_eq!(map.does(chord("R")), Some(chord("R")));
         // Resetting the rectangle takes R back and leaves text without a key.
         map.assign(chord("T"), chord("R"));
-        assert_eq!(map.reset(chord("R")), Some(chord("T")));
+        assert_eq!(map.reset(chord("R")), Some(Lost::Shipped(chord("T"))));
         assert_eq!(map.current(chord("R")), [chord("R")]);
         assert_eq!(map.current(chord("T")), []);
         map.reset(chord("T"));
@@ -484,7 +654,7 @@ mod tests {
         let turned = |event: Event, typing: bool| {
             let mut events = vec![event];
             let mut frame = Modifiers::NONE;
-            map.translate(&mut events, &mut frame, typing);
+            assert!(map.translate(&mut events, &mut frame, typing).is_empty());
             events.first().map(|e| match e {
                 Event::Key { key, modifiers, .. } => (*key, modifiers.shift, frame.shift),
                 _ => unreachable!(),
@@ -502,8 +672,61 @@ mod tests {
         let mut map = Keymap::default();
         map.assign(chord("Ctrl+K"), chord("Ctrl+P"));
         let mut events = vec![press(Key::K, Modifiers::COMMAND)];
-        map.translate(&mut events, &mut Modifiers::NONE.clone(), false);
+        assert!(
+            map.translate(&mut events, &mut Modifiers::NONE.clone(), false)
+                .is_empty()
+        );
         assert!(events.is_empty());
+    }
+
+    #[test]
+    fn a_command_without_a_key_can_be_given_one() {
+        #[derive(Debug)]
+        #[allow(dead_code)]
+        enum Command {
+            Join,
+            Trace { colors: u8 },
+        }
+        assert_eq!(id_of(&Command::Join), "Join");
+        assert_eq!(id_of(&Command::Trace { colors: 6 }), "Trace { colors:  }");
+        // Effects are told apart by their number; inward from outward by sign.
+        assert_eq!(id_of(&Some(3)), "Some(3)");
+        #[derive(Debug)]
+        #[allow(dead_code)]
+        struct Offset {
+            distance: f32,
+        }
+        assert_eq!(id_of(&Offset { distance: -2.5 }), "Offset { distance: - }");
+
+        let mut map = Keymap::default();
+        // T belongs to Text until the command takes it, and again after.
+        assert_eq!(
+            map.assign_command("Join", chord("T")),
+            Some(Lost::Shipped(chord("T")))
+        );
+        assert_eq!(map.command_key("Join"), Some(chord("T")));
+        assert_eq!(map.current(chord("T")), []);
+        let mut events = vec![Event::Key {
+            key: Key::T,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }];
+        let run = map.translate(&mut events, &mut Modifiers::NONE.clone(), false);
+        assert_eq!(run, ["Join"]);
+        assert!(events.is_empty());
+        assert_eq!(Keymap::read(map.written()), map);
+        // A shipped shortcut moved onto its key takes it from the command.
+        assert_eq!(
+            map.assign(chord("V"), chord("T")),
+            Some(Lost::Command("Join".into()))
+        );
+        assert_eq!(map.command_key("Join"), None);
+        map.reset(chord("V"));
+        map.assign_command("Join", chord("Ctrl+Alt+J"));
+        map.reset_command("Join");
+        assert_eq!(map.current(chord("T")), [chord("T")]);
     }
 
     #[test]

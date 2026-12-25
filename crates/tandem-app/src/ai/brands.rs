@@ -49,7 +49,7 @@ impl Brands {
         Some(recovery.parent()?.join("brands.json"))
     }
 
-    fn reload(&mut self) -> bool {
+    pub fn reload(&mut self) -> bool {
         let Some(path) = &self.path else {
             return true;
         };
