@@ -29,6 +29,8 @@ impl TandemApp {
                 self.save(true);
             }
             Action::PlaceImage => self.pick_and_place(ctx),
+            Action::SaveBrand => self.save_brand(),
+            Action::OpenBrand => self.pick_brand_file(),
             Action::ReplaceImage => self.replace_image(),
             Action::PatternPicture => {
                 if let Some((name, data)) = self.pick_image()

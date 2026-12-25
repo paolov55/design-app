@@ -231,6 +231,9 @@ pub fn menu_bar(
                     });
                 });
                 ui.separator();
+                act(ui, "Save brand…", "", true, Action::SaveBrand);
+                act(ui, "Open brand…", "", true, Action::OpenBrand);
+                ui.separator();
                 act(ui, "Quit", "", true, Action::Quit);
             });
             menu(ui, "Edit", |ui| {
