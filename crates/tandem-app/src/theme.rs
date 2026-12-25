@@ -2,50 +2,72 @@
 
 use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke};
 
-pub const CANVAS: Color32 = Color32::from_rgb(0x1E, 0x1F, 0x22);
-pub const PANEL: Color32 = Color32::from_rgb(0x2B, 0x2D, 0x31);
-pub const FIELD: Color32 = Color32::from_rgb(0x1E, 0x1F, 0x22);
-pub const BORDER: Color32 = Color32::from_rgb(0x3A, 0x3D, 0x42);
-pub const ROW_ACTIVE: Color32 = Color32::from_rgb(0x3A, 0x3D, 0x44);
-pub const TEXT: Color32 = Color32::from_rgb(0xE6, 0xE7, 0xEA);
-pub const DIM: Color32 = Color32::from_rgb(0x9A, 0x9D, 0xA5);
-pub const SHARED: Color32 = Color32::from_rgb(0x4C, 0x8D, 0xFF);
-pub const LOCAL: Color32 = Color32::from_rgb(0xFF, 0x9F, 0x43);
-pub const ON_ACCENT: Color32 = Color32::from_rgb(0x11, 0x11, 0x11);
-pub const SELECTED_ALL: Color32 = Color32::from_rgb(0x2C, 0x42, 0x66);
-pub const SELECTED_THIS: Color32 = Color32::from_rgb(0x4A, 0x3A, 0x2A);
+pub const CANVAS: Color32 = Color32::from_rgb(0x15, 0x17, 0x19);
+pub const PANEL: Color32 = Color32::from_rgb(0x1C, 0x1F, 0x22);
+pub const FIELD: Color32 = Color32::from_rgb(0x15, 0x17, 0x19);
+/// Lines between panels: white at 8% over `PANEL`.
+pub const BORDER: Color32 = Color32::from_rgb(0x2D, 0x30, 0x33);
+/// The outline of a button or field: white at 14% over `PANEL`.
+pub const OUTLINE: Color32 = Color32::from_rgb(0x3A, 0x3D, 0x40);
+pub const ROW_ACTIVE: Color32 = Color32::from_rgb(0x2B, 0x30, 0x36);
+pub const TEXT: Color32 = Color32::from_rgb(0xF5, 0xF6, 0xF7);
+/// Text and icons that are there to be used but not to stand out.
+pub const SOFT: Color32 = Color32::from_rgb(0xC9, 0xCE, 0xD3);
+pub const DIM: Color32 = Color32::from_rgb(0xA3, 0xAA, 0xB1);
+/// Kinwell teal: an edit reaches every format.
+pub const SHARED: Color32 = Color32::from_rgb(0x08, 0xB8, 0xBF);
+/// Kinwell orange: an edit stays in one format.
+pub const LOCAL: Color32 = Color32::from_rgb(0xF2, 0x8A, 0x38);
+pub const ON_ACCENT: Color32 = Color32::from_rgb(0x15, 0x17, 0x19);
+pub const SELECTED_ALL: Color32 = Color32::from_rgb(0x17, 0x3A, 0x3D);
+pub const SELECTED_THIS: Color32 = Color32::from_rgb(0x40, 0x30, 0x24);
 pub const GUIDE: Color32 = Color32::from_rgb(0xFF, 0x4F, 0xA3);
 
-pub fn apply(ctx: &egui::Context) {
+/// Urbanist for the interface and JetBrains Mono for figures. Inter stays
+/// behind both for the letters they lack, such as Cyrillic and Greek.
+fn fonts() -> FontDefinitions {
+    macro_rules! font {
+        ($file:literal) => {
+            include_bytes!(concat!("../../../assets/fonts/", $file)).as_slice()
+        };
+    }
     let mut fonts = FontDefinitions::default();
     for (name, data) in [
-        (
-            "inter",
-            include_bytes!("../../../assets/fonts/Inter-Regular.ttf").as_slice(),
-        ),
-        (
-            "inter-semibold",
-            include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf").as_slice(),
-        ),
+        ("urbanist", font!("Urbanist-Medium.ttf")),
+        ("urbanist-bold", font!("Urbanist-Bold.ttf")),
+        ("jetbrains-mono", font!("JetBrainsMono-Regular.ttf")),
+        ("inter", font!("Inter-Regular.ttf")),
+        ("inter-semibold", font!("Inter-SemiBold.ttf")),
     ] {
         fonts.font_data.insert(
             name.into(),
             std::sync::Arc::new(FontData::from_static(data)),
         );
     }
+    let fallbacks = fonts.families[&FontFamily::Proportional].clone();
+    let family = |first: &[&str]| -> Vec<String> {
+        let first = first.iter().map(|name| name.to_string());
+        first.chain(fallbacks.iter().cloned()).collect()
+    };
+    let proportional = family(&["urbanist", "inter"]);
+    let semibold = family(&["urbanist-bold", "inter-semibold"]);
     fonts
         .families
-        .entry(FontFamily::Proportional)
+        .insert(FontFamily::Proportional, proportional);
+    fonts
+        .families
+        .insert(FontFamily::Name("semibold".into()), semibold);
+    fonts
+        .families
+        .entry(FontFamily::Monospace)
         .or_default()
-        .insert(0, "inter".into());
-    // Headings use the semibold face, with the same fallbacks.
-    let mut strong = fonts.families[&FontFamily::Proportional].clone();
-    strong.insert(0, "inter-semibold".into());
-    fonts
-        .families
-        .insert(FontFamily::Name("semibold".into()), strong);
+        .insert(0, "jetbrains-mono".into());
     crate::language_fonts::add(&mut fonts);
-    ctx.set_fonts(fonts);
+    fonts
+}
+
+pub fn apply(ctx: &egui::Context) {
+    ctx.set_fonts(fonts());
 
     ctx.set_theme(egui::Theme::Dark);
     ctx.all_styles_mut(|style| {
@@ -53,10 +75,12 @@ pub fn apply(ctx: &egui::Context) {
         v.dark_mode = true;
         v.panel_fill = PANEL;
         v.window_fill = PANEL;
-        v.window_stroke = Stroke::new(1.0, BORDER);
+        v.window_stroke = Stroke::new(1.0, OUTLINE);
+        v.window_corner_radius = CornerRadius::same(16);
+        v.menu_corner_radius = CornerRadius::same(12);
         v.extreme_bg_color = FIELD;
         v.text_edit_bg_color = Some(FIELD);
-        v.selection.bg_fill = SHARED.linear_multiply(0.45);
+        v.selection.bg_fill = SHARED.linear_multiply(0.35);
         v.selection.stroke = Stroke::new(1.0, TEXT);
         v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
         v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
@@ -66,24 +90,25 @@ pub fn apply(ctx: &egui::Context) {
             &mut v.widgets.active,
             &mut v.widgets.open,
         ] {
-            w.corner_radius = CornerRadius::same(5);
+            w.corner_radius = CornerRadius::same(9);
             w.fg_stroke.color = TEXT;
         }
-        v.widgets.inactive.bg_fill = FIELD;
-        v.widgets.inactive.weak_bg_fill = FIELD;
-        v.widgets.hovered.bg_fill = ROW_ACTIVE;
-        v.widgets.hovered.weak_bg_fill = ROW_ACTIVE;
-        v.widgets.active.bg_fill = ROW_ACTIVE;
-        v.widgets.active.weak_bg_fill = ROW_ACTIVE;
+        v.widgets.inactive.bg_fill = OUTLINE;
+        v.widgets.inactive.weak_bg_fill = ROW_ACTIVE;
+        for w in [&mut v.widgets.hovered, &mut v.widgets.active] {
+            w.bg_fill = OUTLINE;
+            w.weak_bg_fill = OUTLINE;
+            w.bg_stroke = Stroke::new(1.0, OUTLINE);
+        }
         style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-        style.spacing.button_padding = egui::vec2(8.0, 4.0);
+        style.spacing.button_padding = egui::vec2(9.0, 4.0);
         style.spacing.interact_size.y = 24.0;
         for (text_style, size) in [
-            (egui::TextStyle::Body, 12.5),
-            (egui::TextStyle::Button, 12.5),
-            (egui::TextStyle::Small, 11.0),
+            (egui::TextStyle::Body, 13.0),
+            (egui::TextStyle::Button, 13.0),
+            (egui::TextStyle::Small, 11.5),
             (egui::TextStyle::Monospace, 12.0),
-            (egui::TextStyle::Heading, 14.0),
+            (egui::TextStyle::Heading, 16.0),
         ] {
             if let Some(font) = style.text_styles.get_mut(&text_style) {
                 font.size = size;

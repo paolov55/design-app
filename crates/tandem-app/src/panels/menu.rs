@@ -142,8 +142,6 @@ pub fn menu_bar(
 ) {
     let selected = !editor.selection.is_empty();
     ui.horizontal_centered(|ui| {
-        ui.label(RichText::new("Tandem").font(theme::semibold(13.0)));
-        ui.add_space(8.0);
         egui::MenuBar::new().ui(ui, |ui| {
             let mut act = |ui: &mut egui::Ui, label: &str, keys: &str, on: bool, action: Action| {
                 if let Some(found) = gathering(ui) {
@@ -364,6 +362,7 @@ pub fn menu_bar(
                     let ring = Pattern::Radial { count, radius };
                     act(ui, "Radial", "", selected, Action::Repeat(ring));
                 });
+                act(ui, "Chart…", "", true, Action::Chart);
                 let keys = "Ctrl+Alt+Shift+D";
                 act(ui, "Transform each…", keys, selected, Action::TransformEach);
                 submenu(ui, "Path", |ui| {

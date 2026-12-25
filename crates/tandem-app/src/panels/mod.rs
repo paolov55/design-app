@@ -27,6 +27,7 @@ mod thumbs;
 mod tone;
 mod tool_rail;
 mod widgets;
+pub(crate) use widgets::was_shown;
 
 use formats::formats;
 use layers::layers;
@@ -137,6 +138,8 @@ pub enum Action {
     Distort(PathOp),
     /// Opens Transform Each on the selection.
     TransformEach,
+    /// Opens the Chart window.
+    Chart,
     Blend,
     Trace(Trace),
     Join,
