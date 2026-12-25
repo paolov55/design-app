@@ -7,7 +7,9 @@
 //! The app implements [`host::DesignHost`] and pumps a [`host::HostPump`] on its UI thread.
 //! See README.md for the integration steps.
 
+mod activity;
 pub mod agent;
+mod check;
 pub mod commands;
 pub mod host;
 mod index;
@@ -22,6 +24,8 @@ pub mod stdio;
 pub mod stub;
 pub mod tools;
 
+pub use activity::Seen;
+pub use check::Probe;
 pub use commands::{EditCommand, Scope};
 pub use host::{
     ApplyReport, DesignHost, Exported, HostError, HostHandle, HostPump, Rendered, TemplateInfo,

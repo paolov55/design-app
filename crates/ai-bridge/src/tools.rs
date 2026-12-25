@@ -91,6 +91,14 @@ impl ToolOutput {
 /// Something that can carry out a tool call: the open app, directly or over the local port.
 pub trait ToolRunner: Send + Sync + 'static {
     fn run(&self, name: &str, arguments: Value) -> impl Future<Output = ToolOutput> + Send;
+
+    /// An assistant that calls itself `client` has connected.
+    fn connected(&self, _client: String) -> impl Future<Output = ()> + Send {
+        async {}
+    }
+
+    /// Someone without the right access token was turned away.
+    fn refused(&self) {}
 }
 
 pub struct ToolSpec {

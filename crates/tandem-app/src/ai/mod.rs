@@ -16,6 +16,7 @@ use shares::Shares;
 
 mod brands;
 pub(crate) mod checks;
+mod connect;
 mod guard;
 mod host;
 mod ideas;
@@ -55,6 +56,9 @@ pub struct Ai {
     connection_problem: Option<String>,
     /// How adding Tandem to Claude Desktop went.
     desktop_note: Option<Result<(), String>>,
+    guide: connect::Guide,
+    /// Open the section about connecting an assistant.
+    show_connections: bool,
     shares: Shares,
     brands: brands::Brands,
     /// The brand the open design names, kept here for the window to show.
@@ -133,6 +137,8 @@ impl Ai {
             connection: None,
             connection_problem: None,
             desktop_note: None,
+            guide: connect::Guide::default(),
+            show_connections: false,
             shares: Shares::default(),
             brands: brands::Brands::load(brands::Brands::default_path()),
             design_brand: None,
@@ -227,6 +233,7 @@ impl Ai {
         }
         for event in service.poll() {
             match event {
+                ServiceEvent::Checked(probe) => self.guide.checked(probe),
                 ServiceEvent::Progress(PromptEvent::Waiting) => {}
                 ServiceEvent::Progress(PromptEvent::Working(step)) => {
                     self.lines.push(Line::Step(step));
@@ -294,6 +301,7 @@ impl Ai {
         };
         self.connection_problem = None;
         self.desktop_note = None;
+        self.guide.reset();
         if !allow {
             service.stop_connections();
             self.connection = None;
@@ -309,6 +317,8 @@ impl Ai {
         let Some(service) = &mut self.service else {
             return;
         };
+        self.guide.reset();
+        self.desktop_note = None;
         match service.reset_token() {
             Ok(connection) => self.connection = connection,
             Err(problem) => {

@@ -120,6 +120,9 @@ gradient overlays, and bevel. Their sizes follow each format's scale.
 * **Allow AI connections** lets an assistant on the same computer, such as Claude, edit
   the open design over MCP. It is off each time the app starts, unless the person ticks
   **Keep this on when Kinwell Design starts**.
+* Under **Connect an assistant (MCP)** are the steps for Claude Desktop, Claude Code or
+  another assistant, a line saying who has connected, and **Check the connection**, which
+  tries the link the way an assistant does and says what to fix. No API key is needed.
 
 Under **Pictures and export** the person adds pictures the AI may place and chooses a folder
 it may export to. It cannot open or write any other file.

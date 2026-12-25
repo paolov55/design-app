@@ -16,12 +16,19 @@ impl Ai {
             return;
         }
         let mut open = true;
+        // The setup steps are taller than a small screen.
+        let room = ctx.content_rect().height() - 140.0;
         egui::Window::new(tr("AI assistant"))
             .open(&mut open)
             .default_width(340.0)
-            .resizable(true)
+            .resizable([true, false])
             .anchor(Align2::RIGHT_BOTTOM, vec2(-296.0, -40.0))
-            .show(ctx, |ui| self.contents(ui, format));
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(room)
+                    .min_scrolled_height(room)
+                    .show(ui, |ui| self.contents(ui, format));
+            });
         self.open = open;
     }
 
@@ -54,9 +61,12 @@ impl Ai {
         egui::CollapsingHeader::new(tr("Pictures and export")).show(ui, |ui| {
             self.sharing(ui);
         });
-        egui::CollapsingHeader::new(tr("Connect an assistant (MCP)")).show(ui, |ui| {
-            self.connections(ui);
-        });
+        let asked = std::mem::take(&mut self.show_connections).then_some(true);
+        egui::CollapsingHeader::new(tr("Connect an assistant (MCP)"))
+            .open(asked)
+            .show(ui, |ui| {
+                self.connections(ui);
+            });
         if has_key {
             egui::CollapsingHeader::new(tr("Settings")).show(ui, |ui| {
                 egui::ComboBox::from_id_salt("ai-model")
@@ -229,6 +239,15 @@ impl Ai {
         if let Some(problem) = &self.key_problem {
             ui.colored_label(theme::LOCAL, problem);
         }
+        ui.add_space(6.0);
+        ui.label(tr(
+            "Already use an assistant such as Claude Desktop? It can edit your designs without \
+             a key.",
+        ));
+        if ui.button(tr("Set up an assistant")).clicked() {
+            self.show_connections = true;
+            ui.ctx().request_repaint();
+        }
     }
 
     fn conversation(&mut self, ui: &mut egui::Ui, format: &str) {
@@ -379,75 +398,6 @@ impl Ai {
                     self.choose_export_folder();
                 }
             }
-        }
-    }
-
-    fn connections(&mut self, ui: &mut egui::Ui) {
-        let mut allow = self.connection.is_some();
-        if ui
-            .checkbox(&mut allow, tr("Allow AI connections"))
-            .changed()
-        {
-            self.allow_connections(allow);
-            // Turned off means off, next time as well.
-            if !allow {
-                self.prefs.saved.keep_connections = false;
-                self.prefs.save();
-            }
-        }
-        if let Some(problem) = &self.connection_problem {
-            ui.colored_label(theme::LOCAL, problem);
-        }
-        let Some(connection) = &self.connection else {
-            ui.label(
-                RichText::new(tr(
-                    "Lets an assistant on this computer, such as Claude, read and edit the open \
-                     design. Off each time Kinwell Design starts, unless you ask to keep it on.",
-                ))
-                .small()
-                .color(theme::DIM),
-            );
-            return;
-        };
-        let keep = &mut self.prefs.saved.keep_connections;
-        if ui
-            .checkbox(keep, tr("Keep this on when Kinwell Design starts"))
-            .changed()
-        {
-            self.prefs.save();
-        }
-        let add = ui.button(tr("Add to Claude Desktop")).clicked();
-        match &self.desktop_note {
-            Some(Ok(())) => {
-                ui.label(tr(
-                    "Added. Quit Claude Desktop completely, open it again and ask it to change \
-                     your design. Kinwell Design has to be open with AI connections allowed.",
-                ));
-            }
-            Some(Err(problem)) => {
-                ui.colored_label(theme::LOCAL, problem);
-            }
-            None => {}
-        }
-        let mut new_token = false;
-        egui::CollapsingHeader::new(tr("Other assistants")).show(ui, |ui| {
-            ui.label(trf!("Listening on {url}", url = connection.url));
-            if ui.button(tr("Copy command for Claude Code")).clicked() {
-                ui.ctx().copy_text(connection.claude_code.clone());
-            }
-            if ui.button(tr("Copy settings for Claude Desktop")).clicked() {
-                ui.ctx().copy_text(connection.claude_desktop.clone());
-            }
-            new_token = ui
-                .button(tr("New access token"))
-                .on_hover_text(tr("Assistants set up earlier can no longer connect"))
-                .clicked();
-        });
-        if add {
-            self.add_to_claude_desktop();
-        }
-        if new_token {
-            self.reset_token();
         }
     }
 }

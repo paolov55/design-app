@@ -54,6 +54,15 @@ pub(crate) struct ToolCall {
 struct Guard {
     bearer: String,
     hosts: [String; 2],
+    /// Told of requests with a wrong or missing token.
+    refused: Box<dyn Fn() + Send + Sync>,
+}
+
+/// Body of the private `/hello` endpoint: an assistant has connected to the stdio bridge,
+/// or the app is checking that the bridge can reach it.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Hello {
+    pub client: String,
 }
 
 /// A running server. Dropping it stops it.
@@ -95,7 +104,9 @@ impl McpServer {
             config,
         );
 
+        let for_guard = runner.clone();
         let guard = Arc::new(Guard {
+            refused: Box::new(move || for_guard.refused()),
             bearer: format!("Bearer {token}"),
             hosts: [
                 format!("127.0.0.1:{}", address.port()),
@@ -104,6 +115,7 @@ impl McpServer {
         });
         let app = Router::new()
             .route("/tool", post(tool::<R>))
+            .route("/hello", post(hello::<R>))
             .with_state(runner)
             .nest_service("/mcp", mcp)
             .layer(DefaultBodyLimit::max(MAX_BODY))
@@ -166,6 +178,7 @@ async fn protect(State(guard): State<Arc<Guard>>, request: Request, next: Next) 
     }
     let authorization = headers.get(header::AUTHORIZATION).map(|v| v.as_bytes());
     if !authorization.is_some_and(|a| same_secret(a, guard.bearer.as_bytes())) {
+        (guard.refused)();
         return (StatusCode::UNAUTHORIZED, "missing or wrong access token").into_response();
     }
     next.run(request).await
@@ -176,4 +189,12 @@ async fn tool<R: ToolRunner>(
     Json(call): Json<ToolCall>,
 ) -> Json<ToolOutput> {
     Json(runner.run(&call.name, call.arguments).await)
+}
+
+async fn hello<R: ToolRunner>(
+    State(runner): State<Arc<R>>,
+    Json(hello): Json<Hello>,
+) -> StatusCode {
+    runner.connected(hello.client).await;
+    StatusCode::NO_CONTENT
 }

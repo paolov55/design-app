@@ -45,7 +45,7 @@ requests from web pages are not accepted
 unexpected Host header
 missing or wrong access token
 claude mcp add --transport http kinwell-design {url} --header "Authorization: Bearer {token}"
-usage: kinwell-design mcp-stdio [--port N]
+usage: kinwell-design mcp-stdio [--port N] [--check]
 # Licence names and the file names of a packaged design.
 open font license
 apache license
@@ -58,3 +58,7 @@ Fonts
 {kb} KB
 {}: {size}
 d/m/yyyy h:mm
+# Setting up an assistant: product names and what is copied for one.
+Claude Code
+Claude Desktop
+{}\nAuthorization: Bearer {}
