@@ -1,6 +1,7 @@
 //! Drawing the formats and everything on top of them.
 
 use std::time::Instant;
+use tandem_i18n::{tr, trf};
 
 use eframe::egui::{
     self, Align2, Color32, FontId, Rect, Shape, Stroke, StrokeKind, TextureOptions, pos2, vec2,
@@ -197,7 +198,7 @@ impl Canvas {
             let sized = painter.text(
                 pos2(named.right() + 8.0, named.bottom() - 1.0),
                 Align2::LEFT_BOTTOM,
-                format!("{w} × {h}"),
+                trf!("{w} × {h}", w, h),
                 FontId::monospace(11.0),
                 theme::DIM,
             );
@@ -394,9 +395,9 @@ impl Canvas {
                 pos2(self.area.center().x, self.area.bottom() - 24.0),
                 Align2::CENTER_CENTER,
                 if cfg!(target_os = "macos") {
-                    "Press R, O or T to draw, drop an image on a format, or press Cmd+K to find anything."
+                    tr("Press R, O or T to draw, drop an image on a format, or press Cmd+K to find anything.")
                 } else {
-                    "Press R, O or T to draw, drop an image on a format, or press Ctrl+K to find anything."
+                    tr("Press R, O or T to draw, drop an image on a format, or press Ctrl+K to find anything.")
                 },
                 FontId::proportional(12.0),
                 theme::DIM,
