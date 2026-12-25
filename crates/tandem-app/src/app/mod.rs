@@ -14,6 +14,7 @@ use crate::panels::{self, PanelState};
 use crate::{sample, theme};
 
 mod actions;
+mod default_button;
 mod dialogs;
 mod distort;
 mod export_again;

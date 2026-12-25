@@ -150,6 +150,7 @@ const SECTIONS: &[Section] = &[
 
 /// Draws the window. Returns true when it should close.
 pub(super) fn window(ctx: &egui::Context) -> bool {
+    let enter = super::default_button::entered(ctx, "shortcuts");
     let modal = egui::Modal::new(egui::Id::unique("shortcuts")).show(ctx, |ui| {
         ui.set_width(440.0);
         ui.label(egui::RichText::new("Keyboard shortcuts").font(theme::semibold(14.0)));
@@ -175,5 +176,5 @@ pub(super) fn window(ctx: &egui::Context) -> bool {
             });
         ui.button("Close").clicked()
     });
-    modal.inner || modal.should_close()
+    modal.inner || enter || modal.should_close()
 }
