@@ -34,7 +34,7 @@ const USAGE: &str = "Usage:
   kinwell-design --export FOLDER design.kinwell --preset NAME
                                                      write what an export preset says, e.g. print
   kinwell-design --export FOLDER design.kinwell --data rows.csv [--preset NAME]
-                                                     one set of files for each row of a CSV file
+                                                     one set of files for each row of a CSV or .xlsx file
   kinwell-design --package FOLDER design.kinwell     copy the design, its pictures and fonts
   kinwell-design mcp-stdio [--port N]                for AI assistants: connect to the open editor";
 

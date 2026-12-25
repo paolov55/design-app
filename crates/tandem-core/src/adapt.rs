@@ -271,10 +271,9 @@ fn keep_lockups(
     groups.retain(|&id, members| {
         // A chart, table or QR code is one thing made of parts, at any size.
         let code = |&i: &usize| doc.layer(ids[i]).is_some_and(|l| !l.shared.qr.is_empty());
-        if doc
-            .group(id)
-            .is_some_and(|g| g.chart.is_some() || g.table.is_some())
-            || members.len() == 2 && members.iter().any(code)
+        if doc.group(id).is_some_and(|g| {
+            g.chart.is_some() || g.table.is_some() || g.auto.as_ref().is_some_and(|a| a.framed)
+        }) || members.len() == 2 && members.iter().any(code)
         {
             return true;
         }
