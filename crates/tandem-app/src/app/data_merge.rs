@@ -283,7 +283,7 @@ fn lost_pictures(doc: &Document, table: &Table, beside: &Path) -> Vec<String> {
 fn some(list: &[String]) -> String {
     const SHOWN: usize = 4;
     let more = list.len().saturating_sub(SHOWN);
-    let shown = list[..list.len() - more].join(", ");
+    let shown = tandem_i18n::join(&list[..list.len() - more]);
     match more {
         0 => shown,
         more => trf!("{shown} and {more} more", shown, more),

@@ -308,7 +308,12 @@ fn restack(
         StackAlign::Center => 0.5,
         StackAlign::End => 1.0,
     };
-    let mut frame = Rect::new(old.x + (old.w - w) * share, old.y + (old.h - h) * share, w, h);
+    let mut frame = Rect::new(
+        old.x + (old.w - w) * share,
+        old.y + (old.h - h) * share,
+        w,
+        h,
+    );
     // Growing does not push what was on the canvas off it.
     if let Some((wide, high)) = doc.format(format).map(|f| f.size()) {
         let keep = |at: f32, size: f32, was: f32, had: f32, room: f32| {

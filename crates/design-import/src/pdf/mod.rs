@@ -136,7 +136,7 @@ fn read(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument> {
         interpret_page(page, &mut context, &mut builder);
         let layers = builder.finish();
         boards.push((
-            format!("Page {}", number + 1),
+            trf!("Page {number}", number = number + 1),
             Rect::new(x, 0.0, w, h),
             layers,
         ));

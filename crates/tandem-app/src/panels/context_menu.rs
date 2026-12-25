@@ -6,6 +6,7 @@ use tandem_i18n::{tr, trf};
 
 use crate::editor::Editor;
 
+use super::layers::{LABELS, label_tick};
 use super::menu::item;
 use super::*;
 
@@ -64,6 +65,14 @@ pub fn context_menu(
         act(ui, "Bring forward", "Ctrl+]", true, Action::Forward);
         act(ui, "Send backward", "Ctrl+[", true, Action::Backward);
         act(ui, "Send to back", "[", true, Action::Back);
+    });
+    ui.menu_button(tr("Layer colour"), |ui| {
+        let tick = label_tick(editor, None);
+        act(ui, "No colour", tick, true, Action::LabelColor(None));
+        for (label, name, _) in LABELS {
+            let tick = label_tick(editor, Some(label));
+            act(ui, name, tick, true, Action::LabelColor(Some(label)));
+        }
     });
     if editor.selection.len() > 1 {
         act(ui, "Group", "Ctrl+G", true, Action::Group);

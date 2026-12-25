@@ -6,8 +6,9 @@
 //! instance rewrites what the others show, while each keeps where it is, how
 //! large it is in every format, its turn and its opacity.
 
+use crate::model::numbered;
 use serde::{Deserialize, Serialize};
-use tandem_i18n::{tr, trf};
+use tandem_i18n::{noop, tr, trf};
 
 use crate::geom::Rect;
 use crate::groups::Group;
@@ -120,7 +121,7 @@ impl Document {
         }
         let name = cleaned(name);
         let name = if name.is_empty() {
-            format!("Symbol {}", self.symbols.len() + 1)
+            numbered(noop("Symbol {number}"), self.symbols.len() + 1)
         } else {
             name
         };
@@ -209,6 +210,7 @@ impl Document {
                 layer.link = s.link.map(|k| Link { instance, ..k });
                 layer.group = of.group;
                 layer.locked = of.locked;
+                layer.label = of.label;
                 layer.home = of.home;
                 if let Some(t) = kept {
                     layer.shared.opacity = t.shared.opacity;
@@ -368,6 +370,7 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::LayerColor;
     use crate::command::{Command, Target};
     use crate::model::{LayerKind, Scope};
     use crate::props::{Props, Value};
@@ -437,6 +440,12 @@ mod tests {
             doc.set_rect(l, feed, Scope::Format, r);
         }
         doc.set_prop(copy[0], feed, Scope::All, Value::Opacity(0.5));
+        // Each instance keeps its own colour in the list, as it keeps its lock.
+        let mark = Command::SetLabel {
+            ids: vec![copy[0]],
+            label: Some(LayerColor::Red),
+        };
+        run(&mut doc, feed, mark);
 
         // Change the colour and the words of the first and push the label down.
         doc.set_prop(ids[0], feed, Scope::All, Value::Fill(BLUE));
@@ -452,6 +461,7 @@ mod tests {
 
         let square = doc.layer(copy[0]).unwrap().props(feed);
         assert_eq!((square.fill, square.opacity), (BLUE, 0.5));
+        assert_eq!(doc.layer(copy[0]).unwrap().label, Some(LayerColor::Red));
         assert_eq!(doc.layer(copy[1]).unwrap().props(story).text, "Now");
         assert_eq!(
             rect(&doc, copy[0], feed),

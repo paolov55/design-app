@@ -148,7 +148,7 @@ pub fn expand(pattern: &str, values: &NameValues<'_>) -> Result<String, ExportEr
         }
     }
     if parts.is_empty() {
-        parts.push("Untitled".into());
+        parts.push(tr("Untitled").into());
     }
     Ok(parts.join("/"))
 }
