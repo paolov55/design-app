@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use tandem_i18n::{noop, tr, trf};
 
 use eframe::egui::{self, Align2, Color32, Rect, RichText, Sense, Stroke, pos2, vec2};
-use tandem_core::{Command, GroupId, LayerId, LayerKind, Scope, Value};
+use tandem_core::{Command, GroupId, LayerColor, LayerId, LayerKind, Scope, Value};
 
 use crate::editor::Editor;
 use crate::icons::{Icon, Icons};
@@ -34,6 +34,7 @@ enum Item {
         visible: bool,
         locked: bool,
         clipped: bool,
+        label: Option<LayerColor>,
     },
     Group {
         id: GroupId,
@@ -49,7 +50,129 @@ struct Line {
     path: Vec<GroupId>,
 }
 
+/// The colours a layer can be marked with, as the menus name them. Their
+/// orange and green stay away from the two hues that mean shared and own.
+pub(super) const LABELS: [(LayerColor, &str, Color32); 7] = [
+    (
+        LayerColor::Red,
+        noop("Red"),
+        Color32::from_rgb(0xE0, 0x52, 0x52),
+    ),
+    (
+        LayerColor::Orange,
+        noop("Orange"),
+        Color32::from_rgb(0xB8, 0x5C, 0x1E),
+    ),
+    (
+        LayerColor::Yellow,
+        noop("Yellow"),
+        Color32::from_rgb(0xE5, 0xC5, 0x3B),
+    ),
+    (
+        LayerColor::Green,
+        noop("Green"),
+        Color32::from_rgb(0x58, 0xA8, 0x4A),
+    ),
+    (
+        LayerColor::Blue,
+        noop("Blue"),
+        Color32::from_rgb(0x4C, 0x7F, 0xE8),
+    ),
+    (
+        LayerColor::Violet,
+        noop("Violet"),
+        Color32::from_rgb(0x9B, 0x6F, 0xE0),
+    ),
+    (
+        LayerColor::Gray,
+        noop("Gray"),
+        Color32::from_rgb(0x8A, 0x91, 0x99),
+    ),
+];
+
+/// The tick for a colour in a menu: every selected layer has it.
+pub(super) fn label_tick(editor: &Editor, label: Option<LayerColor>) -> &'static str {
+    let has = |id: &LayerId| editor.doc.layer(*id).is_some_and(|l| l.label == label);
+    let all = !editor.selection.is_empty() && editor.selection.iter().all(has);
+    if all { "✔" } else { "" }
+}
+
+fn label_color(label: LayerColor) -> Color32 {
+    let found = LABELS.iter().find(|(l, ..)| *l == label);
+    found.map_or(theme::DIM, |(.., color)| *color)
+}
+
+/// The sorts of layer the list can be narrowed to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Sort {
+    Shapes,
+    Text,
+    Pictures,
+    Paths,
+    Adjustments,
+}
+
+const SORTS: [(Sort, &str); 5] = [
+    (Sort::Shapes, noop("Shapes")),
+    (Sort::Text, noop("Text")),
+    (Sort::Pictures, noop("Pictures")),
+    (Sort::Paths, noop("Paths")),
+    (Sort::Adjustments, noop("Adjustments")),
+];
+
+impl Sort {
+    fn holds(self, kind: LayerKind) -> bool {
+        match self {
+            Sort::Shapes => matches!(kind, LayerKind::Rect | LayerKind::Ellipse),
+            Sort::Text => kind == LayerKind::Text,
+            Sort::Pictures => kind == LayerKind::Image,
+            Sort::Paths => kind == LayerKind::Path,
+            Sort::Adjustments => kind == LayerKind::Adjustment,
+        }
+    }
+}
+
+/// What the list is narrowed to.
+#[derive(Default)]
+pub(super) struct Filter {
+    /// Part of a layer's name, or of the name of a group around it.
+    name: String,
+    sort: Option<Sort>,
+    label: Option<LayerColor>,
+    /// The name box had the keyboard when it was last drawn.
+    typing: bool,
+}
+
+impl Filter {
+    /// What Escape does to the name box. egui has taken the focus from it by
+    /// the time the app reads keys, so the box says whether it had it.
+    pub(super) fn escape(&mut self) -> bool {
+        let typing = std::mem::take(&mut self.typing);
+        if typing {
+            self.name.clear();
+        }
+        typing
+    }
+
+    fn on(&self) -> bool {
+        !self.name.trim().is_empty() || self.sort.is_some() || self.label.is_some()
+    }
+
+    fn holds(&self, doc: &tandem_core::Document, layer: &tandem_core::Layer) -> bool {
+        let wanted = self.name.trim().to_lowercase();
+        let named = |name: &str| name.to_lowercase().contains(&wanted);
+        let groups = || doc.group_chain(layer.group).into_iter();
+        (wanted.is_empty()
+            || named(&layer.name)
+            || groups().any(|g| doc.group(g).is_some_and(|g| named(&g.name))))
+            && self.sort.is_none_or(|sort| sort.holds(layer.kind))
+            && self.label.is_none_or(|label| layer.label == Some(label))
+    }
+}
+
 /// The list from the top of the stack down, leaving out what closed groups hold.
+/// A filter leaves out what does not match, and opens every group to show what
+/// does.
 fn lines(editor: &Editor, state: &PanelState) -> Vec<Line> {
     let doc = &editor.doc;
     let format = editor.active;
@@ -66,9 +189,14 @@ fn lines(editor: &Editor, state: &PanelState) -> Vec<Line> {
             members.entry(*group).or_default().push(l.id);
         }
     }
+    let filtered = state.filter.on();
     for (l, path) in doc.layers.iter().zip(chains).rev() {
+        if filtered && !state.filter.holds(doc, l) {
+            continue;
+        }
         let shared = inside.iter().zip(&path).take_while(|(a, b)| a == b).count();
-        let hidden = |depth: usize| path[..depth].iter().any(|g| state.collapsed.contains(g));
+        let closed = |g: &GroupId| !filtered && state.collapsed.contains(g);
+        let hidden = |depth: usize| path[..depth].iter().any(closed);
         for depth in shared..path.len() {
             let Some(group) = doc.group(path[depth]) else {
                 continue;
@@ -79,7 +207,7 @@ fn lines(editor: &Editor, state: &PanelState) -> Vec<Line> {
                         id: group.id,
                         name: group.name.clone(),
                         members: members.get(&group.id).cloned().unwrap_or_default(),
-                        open: !state.collapsed.contains(&group.id),
+                        open: !closed(&group.id),
                     },
                     path: path[..depth].to_vec(),
                 });
@@ -94,6 +222,7 @@ fn lines(editor: &Editor, state: &PanelState) -> Vec<Line> {
                     visible: l.props(format).visible,
                     locked: l.locked,
                     clipped: l.clipped,
+                    label: l.label,
                 },
                 path: path.clone(),
             });
@@ -169,6 +298,57 @@ fn title(ui: &mut egui::Ui, editor: &Editor) {
             Sense::hover(),
         )
         .on_hover_text(&format.name);
+    }
+}
+
+/// The name to look for, and a menu to pick a sort of layer or a colour.
+fn search_row(ui: &mut egui::Ui, filter: &mut Filter) {
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let picked = filter.sort.is_some() || filter.label.is_some();
+            let text = RichText::new(tr("Filter"));
+            let text = if picked {
+                text.color(theme::SHARED)
+            } else {
+                text
+            };
+            ui.menu_button(text, |ui| filter_menu(ui, filter));
+            let field = egui::TextEdit::singleline(&mut filter.name)
+                .hint_text(tr("Search layers"))
+                .desired_width(f32::INFINITY)
+                .margin(egui::Margin::symmetric(10, 4));
+            filter.typing = ui.add(field).has_focus();
+        });
+    });
+    ui.add_space(2.0);
+}
+
+fn filter_menu(ui: &mut egui::Ui, filter: &mut Filter) {
+    if ui.radio(filter.sort.is_none(), tr("All kinds")).clicked() {
+        filter.sort = None;
+    }
+    for (sort, name) in SORTS {
+        if ui.radio(filter.sort == Some(sort), tr(name)).clicked() {
+            filter.sort = Some(sort);
+        }
+    }
+    ui.separator();
+    if ui.radio(filter.label.is_none(), tr("Any colour")).clicked() {
+        filter.label = None;
+    }
+    for (label, name, color) in LABELS {
+        ui.horizontal(|ui| {
+            if ui.radio(filter.label == Some(label), tr(name)).clicked() {
+                filter.label = Some(label);
+            }
+            let (at, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+            ui.painter().rect_filled(at, 3.0, color);
+        });
+    }
+    ui.separator();
+    if ui.button(tr("Clear filter")).clicked() {
+        *filter = Filter::default();
+        ui.close();
     }
 }
 
@@ -275,9 +455,18 @@ pub(super) fn layers(
     actions: &mut Vec<Action>,
 ) {
     title(ui, editor);
+    if editor.doc.layers.is_empty() {
+        state.filter = Filter::default();
+        ui.label(RichText::new(tr("No layers yet")).color(theme::DIM));
+        return;
+    }
+    search_row(ui, &mut state.filter);
     let list = lines(editor, state);
     if list.is_empty() {
-        ui.label(RichText::new(tr("No layers yet")).color(theme::DIM));
+        ui.label(RichText::new(tr("No layer matches")).color(theme::DIM));
+        if ui.button(tr("Clear filter")).clicked() {
+            state.filter = Filter::default();
+        }
         return;
     }
     let mut rows: Vec<Rect> = Vec::new();
@@ -308,9 +497,17 @@ pub(super) fn layers(
                         visible,
                         locked,
                         clipped,
+                        label,
                     } => {
                         let fill = fill_of(editor, editor.selection.contains(&id));
                         let (rect, response) = tall_row(ui, fill, ROW);
+                        if let Some(label) = label {
+                            let strip = Rect::from_min_size(
+                                rect.left_top() + vec2(0.0, 3.0),
+                                vec2(3.0, rect.height() - 6.0),
+                            );
+                            ui.painter().rect_filled(strip, 1.5, label_color(label));
+                        }
                         let cell = |from_right: f32| {
                             Rect::from_center_size(
                                 pos2(rect.right() - from_right, rect.center().y),
@@ -571,6 +768,12 @@ fn drop_row(
     list: &[Line],
     rows: &[Rect],
 ) {
+    // A narrowed list leaves out rows, so a place between two of them does not
+    // say where in the stack a layer would land.
+    if state.filter.on() {
+        state.dragged_layer = None;
+        state.dragged_group = None;
+    }
     if state.dragged_layer.is_none() && state.dragged_group.is_none() {
         return;
     }
@@ -750,5 +953,56 @@ mod tests {
         assert_eq!(visible(&editor), [true, false, false]);
         solo(&mut editor, &mut state, ids[0]);
         assert_eq!(visible(&editor), [true, true, false]);
+    }
+
+    #[test]
+    fn a_narrowed_list_shows_what_matches_even_in_closed_groups() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let rect = DocRect::new(10.0, 10.0, 50.0, 50.0);
+        let ids: Vec<LayerId> = [LayerKind::Rect, LayerKind::Ellipse, LayerKind::Text]
+            .into_iter()
+            .map(|kind| editor.add_layer(kind, rect, Props::default()).unwrap())
+            .collect();
+        editor.run_step([Command::Rename {
+            id: ids[0],
+            name: "Coffee cup".into(),
+        }]);
+        editor.run_step([Command::Group {
+            ids: ids[..2].to_vec(),
+        }]);
+        editor.run_step([Command::SetLabel {
+            ids: vec![ids[1], ids[2]],
+            label: Some(LayerColor::Blue),
+        }]);
+        let group = editor.doc.layer(ids[0]).unwrap().group.unwrap();
+        let mut state = PanelState::default();
+        state.collapsed.insert(group);
+        let shown = |editor: &Editor, state: &PanelState| -> Vec<LayerId> {
+            lines(editor, state)
+                .iter()
+                .filter_map(|line| match &line.item {
+                    Item::Layer { id, .. } => Some(*id),
+                    Item::Group { .. } => None,
+                })
+                .collect()
+        };
+        assert_eq!(shown(&editor, &state), [ids[2]]);
+
+        state.filter.name = " COFFEE ".into();
+        assert_eq!(shown(&editor, &state), [ids[0]]);
+        // The group around it stays in the list, open.
+        assert_eq!(lines(&editor, &state).len(), 2);
+
+        state.filter = Filter::default();
+        state.filter.label = Some(LayerColor::Blue);
+        assert_eq!(shown(&editor, &state), [ids[2], ids[1]]);
+        state.filter.sort = Some(Sort::Shapes);
+        assert_eq!(shown(&editor, &state), [ids[1]]);
+
+        // A group's name brings all it holds.
+        let name = editor.doc.group(group).unwrap().name.clone();
+        state.filter = Filter::default();
+        state.filter.name = name;
+        assert_eq!(shown(&editor, &state), [ids[1], ids[0]]);
     }
 }

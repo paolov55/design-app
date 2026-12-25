@@ -246,6 +246,12 @@ impl TandemApp {
                 self.grid_open = true;
             }
             Action::TogglePanels => self.show_panels = !self.show_panels,
+            Action::LabelColor(label) => {
+                let ids = self.editor.selection.clone();
+                if !ids.is_empty() {
+                    self.editor.run_step([Command::SetLabel { ids, label }]);
+                }
+            }
             Action::TogglePart(part) => {
                 self.workspaces.toggle(part, self.show_panels);
                 self.show_panels = true;
