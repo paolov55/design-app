@@ -2,17 +2,17 @@
 
 use eframe::egui::{self, Event, Key, RichText};
 
-use crate::keymap::{self, Chord, Keymap, PRESETS};
+use crate::keymap::{self, Chord, Keymap, Lost, PRESETS, Target};
 use crate::{panels, theme};
 
 use super::*;
 
 #[derive(Default)]
 pub(super) struct ChangeKeys {
-    /// Each shipped shortcut with what it runs, read on the first frame.
-    rows: Vec<(Chord, String)>,
-    /// The shortcut waiting for its new keys to be pressed.
-    waiting: Option<Chord>,
+    /// What can be given a key, with its name, read on the first frame.
+    rows: Vec<(Target, String)>,
+    /// The line waiting for its new keys to be pressed.
+    waiting: Option<Target>,
     find: String,
     note: String,
 }
@@ -73,10 +73,14 @@ fn take_press(ctx: &egui::Context) -> Option<Press> {
     })
 }
 
-/// What a shortcut runs, for a message.
-fn name(rows: &[(Chord, String)], shipped: Chord) -> String {
-    let row = rows.iter().find(|r| r.0 == shipped);
-    row.map_or_else(|| shipped.to_string(), |r| r.1.clone())
+/// The name of what lost its key, if it is one of the lines.
+fn name(rows: &[(Target, String)], lost: Lost) -> Option<&str> {
+    let target = match lost {
+        Lost::Shipped(chord) => Target::Key(chord),
+        Lost::Command(id) => Target::Command(id),
+    };
+    let row = rows.iter().find(|r| r.0 == target);
+    row.map(|r| r.1.as_str())
 }
 
 impl TandemApp {
@@ -89,7 +93,7 @@ impl TandemApp {
         let Some(mut window) = self.change_keys.take() else {
             return;
         };
-        if let Some(shipped) = window.waiting
+        if let Some(target) = window.waiting.clone()
             && let Some(press) = take_press(ctx)
         {
             window.waiting = None;
@@ -98,10 +102,8 @@ impl TandemApp {
                 Press::Cancel => {}
                 Press::Refused => window.note = "Those keys are used by the app itself.".into(),
                 Press::Keys(chord) => {
-                    if let Some(lost) = self.keymap.assign(shipped, chord)
-                        && window.rows.iter().any(|r| r.0 == lost)
-                    {
-                        let lost = name(&window.rows, lost);
+                    let lost = self.keymap.give(&target, chord);
+                    if let Some(lost) = lost.and_then(|l| name(&window.rows, l)) {
                         window.note = format!("{chord} was taken from {lost}.");
                     }
                     self.keep_keys(ctx);
@@ -131,7 +133,7 @@ impl TandemApp {
                         for preset in &PRESETS {
                             let on = self.keymap.is(preset);
                             if ui.selectable_label(on, preset.name).clicked() {
-                                self.keymap = Keymap::preset(preset);
+                                self.keymap.switch_to(preset);
                                 window.note.clear();
                                 changed = true;
                             }
@@ -154,7 +156,7 @@ impl TandemApp {
                         .num_columns(3)
                         .min_col_width(60.0)
                         .show(ui, |ui| {
-                            for (shipped, what) in &window.rows {
+                            for (target, what) in &window.rows {
                                 if !what.to_lowercase().contains(&find) {
                                     continue;
                                 }
@@ -163,10 +165,10 @@ impl TandemApp {
                                     ui.set_min_width(230.0);
                                     ui.add(egui::Label::new(what).truncate());
                                 });
-                                let keys = if window.waiting == Some(*shipped) {
+                                let keys = if window.waiting.as_ref() == Some(target) {
                                     "Press keys (Esc cancels)".to_string()
                                 } else {
-                                    let current = self.keymap.current(*shipped);
+                                    let current = self.keymap.keys_of(target);
                                     let keys: Vec<String> =
                                         current.iter().map(Chord::to_string).collect();
                                     if keys.is_empty() {
@@ -177,10 +179,10 @@ impl TandemApp {
                                 };
                                 let button = egui::Button::new(keys);
                                 if ui.add_sized([150.0, 20.0], button).clicked() {
-                                    window.waiting = Some(*shipped);
+                                    window.waiting = Some(target.clone());
                                 }
-                                if self.keymap.changed(*shipped) && ui.button("Reset").clicked() {
-                                    self.keymap.reset(*shipped);
+                                if self.keymap.differs(target) && ui.button("Reset").clicked() {
+                                    self.keymap.restore(target);
                                     changed = true;
                                 }
                                 ui.end_row();
