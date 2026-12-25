@@ -378,6 +378,14 @@ impl Document {
             return Vec::new();
         };
         let mut options = layout_options(self, source, target);
+        // A photo behind the words only where they miss its subject.
+        if options.contains(&LayoutOption::PictureBehind) {
+            let mut tried = self.clone();
+            tried.arrange_format(format, LayoutOption::PictureBehind);
+            if tried.covers_subject(format) {
+                options.retain(|&o| o != LayoutOption::PictureBehind);
+            }
+        }
         // The one in use is always listed.
         if !options.contains(&target.arrangement) {
             options.push(target.arrangement);

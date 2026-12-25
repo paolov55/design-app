@@ -18,6 +18,7 @@ use crate::model::{Document, Format, FormatId, LayerId, LayerKind};
 use crate::photo;
 use crate::presets::safe_insets;
 use crate::props::{ListStyle, Overrides, Props, TextAlign, TypeFeatures};
+use crate::shade::subject_of;
 use crate::text::TextEngine;
 
 /// Size of one design unit: a 1080 px short side is the reference.
@@ -300,9 +301,22 @@ pub(crate) fn layout(
     target: &Format,
     without: &[LayerId],
 ) -> BTreeMap<LayerId, Laid> {
-    let Some((ids, turns, design)) = design_of(doc, source, without) else {
+    let Some((ids, turns, mut design)) = design_of(doc, source, without) else {
         return BTreeMap::new();
     };
+    // Words laid over a photo go to the side away from its subject.
+    if target.arrangement == LayoutOption::PictureBehind {
+        for (element, &id) in design.elements.iter_mut().zip(&ids) {
+            let engine::ElementKind::Image(spec) = &mut element.kind else {
+                continue;
+            };
+            let asset = doc.layer(id).and_then(|l| l.props(source).asset);
+            if let Some(asset) = asset.and_then(|a| doc.asset(a)) {
+                let (x, y) = subject_of(asset, [spec.focal.0, spec.focal.1]).center();
+                spec.focal = (x, y);
+            }
+        }
+    }
     let options = engine::Options {
         measurer: &Shaper,
         variant: target.arrangement,

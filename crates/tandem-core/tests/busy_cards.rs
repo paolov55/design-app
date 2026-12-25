@@ -4,7 +4,7 @@
 
 mod cards;
 
-use tandem_core::props::{TextWrap, Value};
+use tandem_core::props::{Props, TextWrap, Value};
 use tandem_core::{Command, LayerKind, LayoutOption, Rect, Scope, Target, TextEngine};
 
 #[test]
@@ -102,6 +102,68 @@ fn words_over_a_photo_are_made_readable() {
 
     doc.arrange_format(story, LayoutOption::Automatic);
     assert_eq!(look(&doc, story), (gold, before.1));
+}
+
+/// A dark button would be lost on the shade, so it swaps colours with its words.
+#[test]
+fn a_dark_button_turns_light_on_the_shaded_photo() {
+    let (card, ids) = cards::adapted("recipe");
+    let story = ids[0];
+    let mut doc = card.doc;
+    let (ink, white) = ([25, 25, 30, 255], [255, 255, 255, 255]);
+    let mut add = |kind, rect, fill, text: &str| {
+        let props = Props {
+            fill,
+            text: text.into(),
+            font_size: 34.0,
+            ..Props::default()
+        };
+        doc.add_layer(kind, card.feed, rect, props)
+    };
+    let pill = Rect::new(80.0, 1220.0, 300.0, 80.0);
+    let button = add(LayerKind::Rect, pill, ink, "");
+    let label = Rect::new(130.0, 1240.0, 200.0, 34.0);
+    let words = add(LayerKind::Text, label, white, "Get tickets");
+
+    doc.arrange_format(story, LayoutOption::PictureBehind);
+    let fill = |id, format| doc.layer(id).expect("layer").props(format).fill;
+    assert_eq!((fill(button, story), fill(words, story)), (white, ink));
+    assert_eq!(
+        (fill(button, card.feed), fill(words, card.feed)),
+        (ink, white)
+    );
+}
+
+/// Laying words over what a photo is of would hide it, so that is not offered.
+#[test]
+fn a_photo_is_not_offered_behind_words_that_would_hide_its_subject() {
+    let (card, ids) = cards::adapted("recipe");
+    let story = ids[0];
+    let mut doc = card.doc;
+    let photo = doc
+        .layers
+        .iter()
+        .find(|l| l.kind == LayerKind::Image)
+        .expect("photo")
+        .id;
+    let offered = |doc: &tandem_core::Document| {
+        doc.layout_options(story)
+            .contains(&LayoutOption::PictureBehind)
+    };
+    assert!(offered(&doc));
+
+    // A focus below the middle says the subject is where the words go.
+    let target = Target {
+        format: card.feed,
+        scope: Scope::All,
+    };
+    Command::Set {
+        id: photo,
+        value: Value::Focus([0.5, 0.6]),
+    }
+    .apply(&mut doc, target)
+    .expect("focus");
+    assert!(!offered(&doc));
 }
 
 /// A photo that pushes words aside must not do so from behind them, and what a
