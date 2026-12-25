@@ -159,8 +159,8 @@ impl Filter {
     }
 
     fn holds(&self, doc: &tandem_core::Document, layer: &tandem_core::Layer) -> bool {
-        let wanted = self.name.trim().to_lowercase();
-        let named = |name: &str| name.to_lowercase().contains(&wanted);
+        let wanted = folded(self.name.trim());
+        let named = |name: &str| folded(name).contains(&wanted);
         let groups = || doc.group_chain(layer.group).into_iter();
         (wanted.is_empty()
             || named(&layer.name)
