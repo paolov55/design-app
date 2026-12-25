@@ -44,6 +44,7 @@ pub(crate) mod library;
 mod recent;
 mod recovery;
 mod shortcuts;
+mod start_screen;
 pub(crate) use recovery::bring_old_files;
 pub(crate) use recovery::default_folder as recovery_folder;
 mod templates;
@@ -91,6 +92,8 @@ pub struct TandemApp {
     transform_each: Option<transform_each::TransformEachDialog>,
     chart: chart::ChartForm,
     templates: Option<templates::Picker>,
+    /// The first screen, while it is up.
+    start: Option<start_screen::StartScreen>,
     chosen_template: Option<Document>,
     shortcuts_open: bool,
     keymap: crate::keymap::Keymap,
@@ -134,6 +137,7 @@ impl TandemApp {
             Document::new_social()
         };
         let mut editor = Editor::new(doc, TextEngine::new());
+        let start = (open.is_empty() && !show_sample).then(Default::default);
         // A file from other software is read once the window exists.
         let mut foreign = None;
         let mut together = Vec::new();
@@ -171,6 +175,7 @@ impl TandemApp {
             transform_each: None,
             chart: Default::default(),
             templates: None,
+            start,
             chosen_template: None,
             shortcuts_open: false,
             keymap,
@@ -270,6 +275,14 @@ impl eframe::App for TandemApp {
         let drag_at = files::file_drag_position(&ctx, frame);
         self.dropped_files(&ctx, drag_at);
         self.system_opened_files(&ctx);
+        let mut asked = Vec::new();
+        if self.start_screen(root, &mut asked) {
+            for action in asked {
+                self.run(&ctx, action);
+            }
+            self.windows(&ctx);
+            return;
+        }
         // Nothing can be edited while a file is being read or reported on.
         if self.importing.is_none() && self.import_notes.is_none() && self.missing_fonts.is_none() {
             self.keyboard(&ctx);
@@ -413,25 +426,33 @@ impl eframe::App for TandemApp {
         for action in actions {
             self.run(&ctx, action);
         }
-        self.history_window(&ctx);
-        self.command_search(&ctx);
-        self.template_picker(&ctx);
-        self.change_keys_window(&ctx);
-        self.dialogs(&ctx);
-        self.grid_dialog(&ctx);
-        self.distort_dialog(&ctx);
-        self.transform_each_dialog(&ctx);
-        self.chart_dialog(&ctx);
-        self.export_dialog(&ctx);
+        self.windows(&ctx);
+    }
+}
+
+impl TandemApp {
+    /// What sits over the window, whichever screen is under it, and what
+    /// every frame ends with.
+    fn windows(&mut self, ctx: &egui::Context) {
+        self.history_window(ctx);
+        self.command_search(ctx);
+        self.template_picker(ctx);
+        self.change_keys_window(ctx);
+        self.dialogs(ctx);
+        self.grid_dialog(ctx);
+        self.distort_dialog(ctx);
+        self.transform_each_dialog(ctx);
+        self.chart_dialog(ctx);
+        self.export_dialog(ctx);
         // Recovering waits for an import, which would replace what came back.
         if self.importing.is_none() && self.import_notes.is_none() && self.missing_fonts.is_none() {
-            self.recovery_dialog(&ctx);
+            self.recovery_dialog(ctx);
         }
-        self.import_dialogs(&ctx);
-        self.brand_dialog(&ctx);
-        self.missing_fonts_dialog(&ctx);
+        self.import_dialogs(ctx);
+        self.brand_dialog(ctx);
+        self.missing_fonts_dialog(ctx);
         let format = self.editor.format_name(self.editor.active);
-        self.ai.window(&ctx, &format);
+        self.ai.window(ctx, &format);
 
         // An edit becomes one undo step when the mouse and text fields let go.
         let busy = ctx.input(|i| i.pointer.any_down())

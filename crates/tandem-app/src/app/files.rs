@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use eframe::egui::{self};
-use tandem_core::{Document, io};
+use tandem_core::io;
 
 use crate::editor::Tool;
 use crate::sample;
@@ -128,10 +128,8 @@ impl TandemApp {
 
     pub(super) fn leave(&mut self, ctx: &egui::Context, leaving: Leaving) {
         match leaving {
-            Leaving::New => {
-                self.editor.replace_document(Document::new_social(), None);
-                self.canvas.reset();
-            }
+            // The design stays until another is made or opened.
+            Leaving::New => self.start = Some(Default::default()),
             Leaving::Sample => {
                 self.editor.replace_document(sample::document(), None);
                 self.canvas.reset();
