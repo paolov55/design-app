@@ -104,6 +104,23 @@ impl Table {
         self.rows.iter().map(Vec::len).max().unwrap_or(0)
     }
 
+    /// Writes `cells` over the table from `(row, column)` on, adding the rows
+    /// and columns they need, up to the most a table may have.
+    pub fn fill(&mut self, (row, column): (usize, usize), cells: &[Vec<String>]) {
+        let wide = cells.iter().map(Vec::len).max().unwrap_or(0);
+        let columns = self.columns().max((column + wide).min(MAX_COLUMNS));
+        let rows = self.rows.len().max((row + cells.len()).min(MAX_ROWS));
+        self.rows.resize(rows, Vec::new());
+        for r in &mut self.rows {
+            r.resize(columns, String::new());
+        }
+        for (into, from) in self.rows.iter_mut().skip(row).zip(cells) {
+            for (into, from) in into.iter_mut().skip(column).zip(from) {
+                into.clone_from(from);
+            }
+        }
+    }
+
     fn cell(&self, row: usize, column: usize) -> &str {
         let cell = self.rows.get(row).and_then(|r| r.get(column));
         cell.map_or("", String::as_str)
@@ -146,12 +163,58 @@ fn is_number(cell: &str) -> bool {
             .all(|c| c.is_ascii_digit() || " .,+-".contains(c))
 }
 
+/// Cells as a spreadsheet copies them: a row on each line, tabs between cells,
+/// and quotes round a cell that has a line break.
+pub fn pasted(input: &str) -> Vec<Vec<String>> {
+    let text = input.replace("\r\n", "\n").replace('\r', "\n");
+    let mut chars = text.strip_suffix('\n').unwrap_or(&text).chars().peekable();
+    let (mut rows, mut row) = (Vec::new(), Vec::new());
+    loop {
+        let mut cell = String::new();
+        // A quote that does not close at the end of the cell is just a letter.
+        if chars.peek() == Some(&'"') {
+            let mut ahead = chars.clone();
+            ahead.next();
+            let mut quoted = String::new();
+            while let Some(c) = ahead.next() {
+                if c != '"' {
+                    quoted.push(c);
+                } else if ahead.next_if_eq(&'"').is_some() {
+                    quoted.push('"');
+                } else {
+                    if matches!(ahead.peek(), None | Some('\t' | '\n')) {
+                        cell = std::mem::take(&mut quoted);
+                        chars = ahead;
+                    }
+                    break;
+                }
+            }
+        }
+        while let Some(c) = chars.next_if(|&c| c != '\t' && c != '\n') {
+            cell.push(c);
+        }
+        row.push(cell.trim().to_string());
+        match chars.next() {
+            Some('\t') => {}
+            Some(_) => rows.push(std::mem::take(&mut row)),
+            None => break,
+        }
+    }
+    rows.push(row);
+    rows
+}
+
 /// Reads rows typed one on a line, or pasted from a spreadsheet. Cells are
 /// parted by tabs, `|` or `;`, or by commas where every line has as many.
 pub fn parse(input: &str) -> Vec<Vec<String>> {
+    if input.contains('\t') {
+        let mut rows = pasted(input);
+        rows.retain(|row| row.iter().any(|cell| !cell.is_empty()));
+        return rows;
+    }
     let lines: Vec<&str> = input.lines().filter(|l| !l.trim().is_empty()).collect();
     let commas = |l: &str| l.matches(',').count();
-    let between = ['\t', '|', ';']
+    let between = ['|', ';']
         .into_iter()
         .find(|&d| lines.iter().any(|l| l.contains(d)))
         .or_else(|| {
@@ -619,6 +682,14 @@ impl Document {
             .into_iter()
             .rev()
             .find(|&g| self.group(g).is_some_and(|g| g.table.is_some()))
+    }
+
+    /// The row and column of the table cell that `layer` shows.
+    pub fn table_cell(&self, layer: LayerId) -> Option<(usize, usize)> {
+        match Key::read(self.layer(layer)?.table_part.as_deref()?)? {
+            Key::Cell(row, column) => Some((row, column)),
+            _ => None,
+        }
     }
 
     fn table_parts(&self, group: GroupId) -> Parts {
@@ -1229,6 +1300,28 @@ mod tests {
         assert_eq!(two.rows[0][1], "b\nc");
         assert_eq!(parse(&two.lines()), two.rows);
         assert!(is_number("R$ 1.500,00") && is_number("-3%") && !is_number("3 dias"));
+    }
+
+    #[test]
+    fn cells_copied_from_a_spreadsheet_are_read_and_filled_in() {
+        let copied = "Plan\tNote\r\n\r\nPro\t\"two\nlines, \"\"quoted\"\"\"\r\n\"Big\" plan\t\r\n";
+        let cells = pasted(copied);
+        assert_eq!(
+            cells,
+            [
+                vec!["Plan", "Note"],
+                vec![""],
+                vec!["Pro", "two\nlines, \"quoted\""],
+                vec!["\"Big\" plan", ""],
+            ]
+        );
+        // A blank line is left out of a table typed or pasted whole.
+        assert_eq!(parse(copied).len(), 3);
+        let mut grid = table(PRICES);
+        grid.fill((2, 1), &pasted("R$ 70\tnew\nR$ 90\tnew"));
+        assert_eq!(grid.rows.len(), 4);
+        assert_eq!(grid.rows[2], ["Pro", "R$ 70", "new"]);
+        assert_eq!(grid.rows[3], ["", "R$ 90", "new"]);
     }
 
     #[test]

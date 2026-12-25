@@ -72,6 +72,42 @@ impl crate::editor::Editor {
         self.selection.iter().find_map(|&id| self.doc.table_of(id))
     }
 
+    /// Puts cells copied from a spreadsheet on the design: over the selected
+    /// cell and those after it, in place of the selected table's words, or as
+    /// a new table. None if the text is not cells.
+    pub(crate) fn paste_cells(&mut self, text: &str) -> Option<Result<(), String>> {
+        let cells = tandem_core::table::pasted(text);
+        let cell = match self.selection[..] {
+            [one] => self.doc.table_cell(one).zip(self.doc.table_of(one)),
+            _ => None,
+        };
+        if let Some((at, group)) = cell {
+            let mut table = self.doc.table(group)?;
+            table.fill(at, &cells);
+            return Some(self.edit_table(group, table));
+        }
+        // Anything else is only taken for cells with a tab in it.
+        if !text.contains('\t') || cells.len() < 2 || cells.iter().all(|r| r.len() < 2) {
+            return None;
+        }
+        if let Some(group) = self.selected_table() {
+            let mut table = self.doc.table(group)?;
+            table.rows = cells;
+            return Some(self.edit_table(group, table));
+        }
+        let header = !cells[0]
+            .iter()
+            .any(|c| c.chars().any(|c| c.is_ascii_digit()));
+        Some(self.add_table(Table {
+            rows: tandem_core::table::parse(text),
+            header,
+            style: TableStyle::Lines,
+            fit: TableFit::Auto,
+            color: None,
+            text_color: None,
+        }))
+    }
+
     /// Lays a table out again with what the window holds, and selects it.
     pub(crate) fn edit_table(&mut self, group: GroupId, table: Table) -> Result<(), String> {
         let command = Command::EditTable { group, table };
@@ -225,5 +261,41 @@ mod tests {
         editor.undo();
         editor.undo();
         assert_eq!(editor.doc.layers.len(), before);
+    }
+
+    #[test]
+    fn cells_pasted_make_a_table_and_fill_it() {
+        let doc = tandem_core::Document::new_social();
+        let mut editor = Editor::new(doc, tandem_core::TextEngine::bundled_only());
+        editor.active = editor.doc.formats[0].id;
+        assert!(editor.paste_cells("Just a line").is_none());
+        assert!(editor.paste_cells("One\nTwo").is_none());
+
+        editor
+            .paste_cells("Plan\tPrice\nPro\t59\n")
+            .unwrap()
+            .unwrap();
+        let group = editor.selected_table().unwrap();
+        assert_eq!(editor.doc.table(group).unwrap().rows.len(), 2);
+
+        // Over the whole table.
+        editor
+            .paste_cells("Plan\tPrice\nTeam\t99")
+            .unwrap()
+            .unwrap();
+        assert_eq!(editor.doc.table(group).unwrap().rows[1][0], "Team");
+
+        // From one cell on, adding a row.
+        let cell = editor
+            .selection
+            .iter()
+            .copied()
+            .find(|&id| editor.doc.table_cell(id) == Some((1, 0)))
+            .unwrap();
+        editor.selection = vec![cell];
+        editor.paste_cells("Basic\t29\nFree\t0").unwrap().unwrap();
+        let rows = editor.doc.table(group).unwrap().rows;
+        assert_eq!(rows[1], ["Basic", "29"]);
+        assert_eq!(rows[2], ["Free", "0"]);
     }
 }
