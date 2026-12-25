@@ -50,62 +50,64 @@ pub(super) fn section(
     overridden: bool,
 ) {
     ui.separator();
-    heading(ui, "More fills and lines");
-    let mut extras = props.appearance.clone();
-    let mut removed = None;
-    for (i, extra) in extras.iter_mut().enumerate().rev() {
-        ui.push_id(("extra", i), |ui| {
-            ui.horizontal(|ui| {
-                ui.color_edit_button_srgba_unmultiplied(&mut extra.color);
-                ui.label(match extra.kind {
-                    PaintKind::Line => tr("Line##stroke"),
-                    PaintKind::Fill => tr("Fill"),
+    let used = !props.appearance.is_empty();
+    fold(ui, "More fills and lines", used, |ui| {
+        let mut extras = props.appearance.clone();
+        let mut removed = None;
+        for (i, extra) in extras.iter_mut().enumerate().rev() {
+            ui.push_id(("extra", i), |ui| {
+                ui.horizontal(|ui| {
+                    ui.color_edit_button_srgba_unmultiplied(&mut extra.color);
+                    ui.label(match extra.kind {
+                        PaintKind::Line => tr("Line##stroke"),
+                        PaintKind::Fill => tr("Fill"),
+                    });
+                    ui.checkbox(&mut extra.behind, tr("Behind"));
+                    let cross = called(ui.button("✖"), tr("Remove"));
+                    if cross.on_hover_text(tr("Remove")).clicked() {
+                        removed = Some(i);
+                    }
                 });
-                ui.checkbox(&mut extra.behind, tr("Behind"));
-                let cross = called(ui.button("✖"), tr("Remove"));
-                if cross.on_hover_text(tr("Remove")).clicked() {
-                    removed = Some(i);
-                }
-            });
-            if extra.kind == PaintKind::Line {
-                let mut width = extra.width * scale;
-                if field(ui, "Width", &mut width, 0.0..=500.0, false, "") {
-                    extra.width = width / scale;
-                }
-            }
-            let [mut x, mut y] = extra.offset.map(|v| v * scale);
-            pair(ui, |a, b| {
-                if field(a, "Right", &mut x, -500.0..=500.0, false, "") {
-                    extra.offset[0] = x / scale;
-                }
-                if field(b, "Down", &mut y, -500.0..=500.0, false, "") {
-                    extra.offset[1] = y / scale;
-                }
-            });
-        });
-    }
-    if let Some(i) = removed {
-        extras.remove(i);
-    }
-    let response = ui
-        .horizontal(|ui| {
-            ui.add_enabled_ui(extras.len() < MAX_EXTRAS, |ui| {
-                for (label, kind) in [
-                    (tr("Add line"), PaintKind::Line),
-                    (tr("Add fill"), PaintKind::Fill),
-                ] {
-                    if ui.button(label).clicked() {
-                        // Under the others, where a wider one still shows.
-                        extras.insert(0, added(kind, &extras, props.fill));
+                if extra.kind == PaintKind::Line {
+                    let mut width = extra.width * scale;
+                    if field(ui, "Width", &mut width, 0.0..=500.0, false, "") {
+                        extra.width = width / scale;
                     }
                 }
+                let [mut x, mut y] = extra.offset.map(|v| v * scale);
+                pair(ui, |a, b| {
+                    if field(a, "Right", &mut x, -500.0..=500.0, false, "") {
+                        extra.offset[0] = x / scale;
+                    }
+                    if field(b, "Down", &mut y, -500.0..=500.0, false, "") {
+                        extra.offset[1] = y / scale;
+                    }
+                });
             });
-        })
-        .response;
-    dot(ui, &response, overridden);
-    if extras != props.appearance {
-        editor.set_selected(Value::Appearance(extras));
-    }
+        }
+        if let Some(i) = removed {
+            extras.remove(i);
+        }
+        let response = ui
+            .horizontal(|ui| {
+                ui.add_enabled_ui(extras.len() < MAX_EXTRAS, |ui| {
+                    for (label, kind) in [
+                        (tr("Add line"), PaintKind::Line),
+                        (tr("Add fill"), PaintKind::Fill),
+                    ] {
+                        if ui.button(label).clicked() {
+                            // Under the others, where a wider one still shows.
+                            extras.insert(0, added(kind, &extras, props.fill));
+                        }
+                    }
+                });
+            })
+            .response;
+        dot(ui, &response, overridden);
+        if extras != props.appearance {
+            editor.set_selected(Value::Appearance(extras));
+        }
+    });
 }
 
 #[cfg(test)]

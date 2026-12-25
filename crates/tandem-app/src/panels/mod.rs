@@ -86,6 +86,13 @@ pub enum TextStyle {
 /// Something a menu or button asks the app to do.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    /// Fill the selected part of a picture from what surrounds it.
+    ContentAwareFill,
+    /// Take the selected object out of a picture with the on-device model.
+    #[cfg_attr(not(feature = "ai-remove"), allow(dead_code))]
+    RemoveObject,
+    /// Hide what is outside the selected part of a picture.
+    MaskToSelection,
     New,
     NewFromTemplate,
     Open,
