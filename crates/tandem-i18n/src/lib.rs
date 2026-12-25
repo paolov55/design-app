@@ -31,16 +31,51 @@ pub enum Lang {
 /// Each language with its code, its own name and its translations.
 const TABLE: [(Lang, &str, &str, &str); 11] = [
     (Lang::English, "en", "English", "{}"),
-    (Lang::Chinese, "zh-CN", "中文（简体）", include_str!("../lang/zh-CN.json")),
+    (
+        Lang::Chinese,
+        "zh-CN",
+        "中文（简体）",
+        include_str!("../lang/zh-CN.json"),
+    ),
     (Lang::Hindi, "hi", "हिन्दी", include_str!("../lang/hi.json")),
-    (Lang::Spanish, "es", "Español", include_str!("../lang/es.json")),
-    (Lang::Arabic, "ar", "العربية", include_str!("../lang/ar.json")),
-    (Lang::French, "fr", "Français", include_str!("../lang/fr.json")),
+    (
+        Lang::Spanish,
+        "es",
+        "Español",
+        include_str!("../lang/es.json"),
+    ),
+    (
+        Lang::Arabic,
+        "ar",
+        "العربية",
+        include_str!("../lang/ar.json"),
+    ),
+    (
+        Lang::French,
+        "fr",
+        "Français",
+        include_str!("../lang/fr.json"),
+    ),
     (Lang::Bengali, "bn", "বাংলা", include_str!("../lang/bn.json")),
-    (Lang::Portuguese, "pt-BR", "Português (Brasil)", include_str!("../lang/pt-BR.json")),
-    (Lang::Indonesian, "id", "Bahasa Indonesia", include_str!("../lang/id.json")),
+    (
+        Lang::Portuguese,
+        "pt-BR",
+        "Português (Brasil)",
+        include_str!("../lang/pt-BR.json"),
+    ),
+    (
+        Lang::Indonesian,
+        "id",
+        "Bahasa Indonesia",
+        include_str!("../lang/id.json"),
+    ),
     (Lang::Urdu, "ur", "اردو", include_str!("../lang/ur.json")),
-    (Lang::Russian, "ru", "Русский", include_str!("../lang/ru.json")),
+    (
+        Lang::Russian,
+        "ru",
+        "Русский",
+        include_str!("../lang/ru.json"),
+    ),
 ];
 
 /// Right-to-left mark: keeps a right-to-left text that starts with a Latin name

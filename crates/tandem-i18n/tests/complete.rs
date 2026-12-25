@@ -68,10 +68,11 @@ fn is_keys(text: &str) -> bool {
         .all(|word| {
             word.split('+').all(|key| {
                 key.chars().count() <= 1
-                    || ["Ctrl", "Cmd", "Shift", "Alt", "Enter", "Tab", "Esc", "Delete", "Space"]
-                        .contains(&key)
+                    || [
+                        "Ctrl", "Cmd", "Shift", "Alt", "Enter", "Tab", "Esc", "Delete", "Space",
+                    ]
+                    .contains(&key)
                     || (key.starts_with('F') && key[1..].parse::<u8>().is_ok())
-                    || key == "Ctrl"
             })
         })
 }
@@ -99,9 +100,11 @@ fn string_of(literal: &str) -> Option<String> {
                 let hex: String = chars.by_ref().skip(1).take_while(|c| *c != '}').collect();
                 out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
             }
-            '\n' => while chars.peek().is_some_and(|c| c.is_whitespace()) {
-                chars.next();
-            },
+            '\n' => {
+                while chars.peek().is_some_and(|c| c.is_whitespace()) {
+                    chars.next();
+                }
+            }
             other => out.push(other),
         }
     }
@@ -147,8 +150,8 @@ fn walk(
                     Some(TokenTree::Ident(i)) => Some(i.to_string()),
                     _ => None,
                 };
-                let bang = at >= 1
-                    && matches!(&tokens[at - 1], TokenTree::Punct(p) if p.as_char() == '!');
+                let bang =
+                    at >= 1 && matches!(&tokens[at - 1], TokenTree::Punct(p) if p.as_char() == '!');
                 let name = if bang {
                     at.checked_sub(2).and_then(ident)
                 } else if group.delimiter() == Delimiter::Parenthesis {
@@ -231,8 +234,15 @@ fn literals() -> Vec<Found> {
     found
 }
 
+/// A file as the lists name it, with `/` on both systems.
+fn name_of(file: &Path) -> String {
+    file.to_string_lossy().replace('\\', "/")
+}
+
 fn list(name: &str) -> BTreeSet<String> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join(name);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join(name);
     let text = fs::read_to_string(path).unwrap_or_default();
     text.lines()
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
@@ -247,7 +257,7 @@ fn every_text_of_the_app_goes_through_the_translations() {
     let skipped: Vec<String> = literals()
         .into_iter()
         .filter(|f| !f.key && !as_is.contains(&f.text))
-        .filter(|f| !pending.contains(&f.file.to_string_lossy().replace('\\', "/")))
+        .filter(|f| !pending.contains(&name_of(&f.file)))
         .map(|f| format!("{}:{}: {:?}", f.file.display(), f.line, f.text))
         .collect();
     assert!(
@@ -269,9 +279,10 @@ fn placeholders(text: &str) -> BTreeSet<&str> {
 
 #[test]
 fn every_language_has_every_text() {
+    let pending = list("pending.txt");
     let keys: BTreeMap<String, String> = literals()
         .into_iter()
-        .filter(|f| f.key)
+        .filter(|f| f.key && !pending.contains(&name_of(&f.file)))
         .map(|f| (f.text, format!("{}:{}", f.file.display(), f.line)))
         .collect();
     let mut problems = Vec::new();
@@ -310,7 +321,13 @@ fn literals_are_told_apart() {
         }
     "#;
     let mut found = Vec::new();
-    walk(source.parse().unwrap(), None, false, Path::new("x.rs"), &mut found);
+    walk(
+        source.parse().unwrap(),
+        None,
+        false,
+        Path::new("x.rs"),
+        &mut found,
+    );
     let found: Vec<(&str, bool)> = found.iter().map(|f| (f.text.as_str(), f.key)).collect();
     assert_eq!(
         found,

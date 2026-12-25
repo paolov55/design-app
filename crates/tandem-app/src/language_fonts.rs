@@ -65,7 +65,11 @@ mod tests {
                         .filter(|c| !c.is_control() && !f.has_glyph(&font, *c))
                         .collect()
                 });
-                assert!(missing.is_empty(), "{}: {missing:?} in {text:?}", lang.code());
+                assert!(
+                    missing.is_empty(),
+                    "{}: {missing:?} in {text:?}",
+                    lang.code()
+                );
             }
         }
     }
@@ -76,11 +80,19 @@ mod tests {
         // "حفظ PNG 10" : the Arabic word first, then a Latin one and a number.
         let text = "\u{62D}\u{641}\u{638} PNG 10";
         let galley = ctx.fonts_mut(|f| {
-            f.layout_no_wrap(text.into(), FontId::proportional(12.0), egui::Color32::WHITE)
+            f.layout_no_wrap(
+                text.into(),
+                FontId::proportional(12.0),
+                egui::Color32::WHITE,
+            )
         });
         let x = |chr: char| {
             let glyphs = &galley.rows[0].glyphs;
-            glyphs.iter().find(|g| g.chr == chr).map(|g| g.pos.x).unwrap()
+            glyphs
+                .iter()
+                .find(|g| g.chr == chr)
+                .map(|g| g.pos.x)
+                .unwrap()
         };
         assert_eq!(galley.rows[0].glyphs.len(), text.chars().count());
         // Reading from the right: the first letter is rightmost.
