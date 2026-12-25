@@ -456,7 +456,11 @@ impl Document {
             let mut shape = layer.clone();
             shape.id = self.take_id();
             shape.kind = LayerKind::Path;
-            shape.name = format!("{} trace {}", layer.name, made.len() + 1);
+            shape.name = trf!(
+                "{name} trace {number}",
+                name = layer.name,
+                number = made.len() + 1
+            );
             let first = shared.get(k).cloned().flatten();
             let spare = done.iter().find_map(|(_, o)| o.get(k).cloned().flatten());
             shape.shared = Props {

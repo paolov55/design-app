@@ -6,8 +6,9 @@
 //! instance rewrites what the others show, while each keeps where it is, how
 //! large it is in every format, its turn and its opacity.
 
+use crate::model::numbered;
 use serde::{Deserialize, Serialize};
-use tandem_i18n::{tr, trf};
+use tandem_i18n::{noop, tr, trf};
 
 use crate::geom::Rect;
 use crate::groups::Group;
@@ -120,7 +121,7 @@ impl Document {
         }
         let name = cleaned(name);
         let name = if name.is_empty() {
-            format!("Symbol {}", self.symbols.len() + 1)
+            numbered(noop("Symbol {number}"), self.symbols.len() + 1)
         } else {
             name
         };

@@ -498,7 +498,7 @@ pub(crate) fn import(data: &[u8], options: &ImportOptions) -> Result<ImportedDoc
         && let Some(image) = composite.clone()
     {
         // A flattened file: the merged image is the only content.
-        let mut layer = blank_layer(1, "Background".into());
+        let mut layer = blank_layer(1, tr("Background").into());
         layer.bounds = Some(Rect::new(
             0.0,
             0.0,
@@ -1103,10 +1103,10 @@ impl Decoder<'_> {
             let scale = f64::from(overlay.scale);
             let (tile_width, tile_height) = (f64::from(image.width), f64::from(image.height));
             self.added += 2;
-            let mut tile = blank_layer(self.added - 1, "Pattern".into());
+            let mut tile = blank_layer(self.added - 1, tr("Pattern").into());
             tile.bounds = Some(Rect::new(0.0, 0.0, tile_width, tile_height));
             tile.kind = LayerKind::Image(image);
-            let mut layer = blank_layer(self.added, format!("{} pattern", base.name));
+            let mut layer = blank_layer(self.added, trf!("{name} pattern", name = base.name));
             layer.visible = base.visible;
             layer.clipped = true;
             layer.opacity = overlay.opacity;

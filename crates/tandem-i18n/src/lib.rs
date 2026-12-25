@@ -147,11 +147,14 @@ impl Lang {
         })
     }
 
-    /// `text` in this language, or as it is if there is no translation.
+    /// `text` in this language, or as it is if there is no translation. What
+    /// follows `##` only tells apart two uses of one English text, such as
+    /// `Group` (the command) and `Group##layer` (the name), and is not shown.
     pub fn translate(self, text: &str) -> &str {
+        let english = || text.split_once("##").map_or(text, |(shown, _)| shown);
         match self {
-            Lang::English => text,
-            _ => self.texts().get(text).map_or(text, String::as_str),
+            Lang::English => english(),
+            _ => self.texts().get(text).map_or_else(english, String::as_str),
         }
     }
 }
