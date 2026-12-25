@@ -1204,7 +1204,9 @@ impl Document {
     }
 
     pub(crate) fn replace_font(&mut self, from: &str, to: &str) {
-        for layer in &mut self.layers {
+        // Only text shows a font, as `font_families` counts. Other layers are left
+        // alone, so that a locked one does not stop an assistant's replacement.
+        for layer in (self.layers.iter_mut()).filter(|l| l.kind == LayerKind::Text) {
             if layer.shared.font_family == from {
                 layer.shared.font_family = to.to_string();
             }
@@ -1909,6 +1911,16 @@ mod tests {
             Scope::Format,
             Value::FontFamily("Gone Condensed".into()),
         );
+        let shape = Props {
+            font_family: "Gone".into(),
+            ..Props::default()
+        };
+        let shape = doc.add_layer(
+            LayerKind::Rect,
+            feed,
+            Rect::new(0.0, 60.0, 100.0, 40.0),
+            shape,
+        );
         assert_eq!(
             doc.font_families().into_iter().collect::<Vec<_>>(),
             [("Gone".to_string(), 1), ("Gone Condensed".to_string(), 1)]
@@ -1919,6 +1931,7 @@ mod tests {
         let layer = doc.layer(id).unwrap();
         assert_eq!(layer.props(feed).font_family, "Inter");
         assert_eq!(layer.props(story).font_family, "Anton");
+        assert_eq!(doc.layer(shape).unwrap().shared.font_family, "Gone");
     }
 
     #[test]
