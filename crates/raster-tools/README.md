@@ -38,6 +38,10 @@ A step in JSON:
 Steps like any other (`Retouch::{CloneStamp, Healing, SpotHealing, ContentAwareFill, Smudge, RedEye}`),
 with strokes in source pixels. Content-aware fill takes up to about 1 s on 2000 px, so run it off the UI thread.
 
+`Retouch::Patch` lays pixels made elsewhere over a region, carried in the step itself. For a
+model that redraws part of a picture, `redraw_input` cuts out what it is shown and
+`Redraw::step` turns its answer into the step; the app does this with `inpaint-model`.
+
 ## Layer effects
 For any layer's pixels (text, shapes, cut-outs), not only photos. Prefer `LayerStyle::draw`, which
 blends each effect with the artwork underneath; `apply_effects` returns a padded image and offset.

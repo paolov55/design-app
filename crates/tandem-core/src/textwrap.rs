@@ -48,6 +48,16 @@ impl Around {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+
+    /// The same holes for letters set narrower by `k`, to be widened after.
+    pub(crate) fn narrowed(&self, k: f32) -> Around {
+        let narrow = |hole: &Hole| Hole {
+            left: hole.left / k,
+            right: hole.right / k,
+            ..*hole
+        };
+        Around(self.0.iter().map(narrow).collect())
+    }
 }
 
 /// What one row of an object covers, in pixels of the format.
@@ -144,7 +154,14 @@ pub fn refresh(doc: &mut Document) {
             if doc.layers[index].kind != LayerKind::Text {
                 continue;
             }
-            let around = around(doc, index, format, &outlines);
+            // The words of a table or chart sit where it puts them.
+            let layer = &doc.layers[index];
+            let placed = layer.table_part.is_some() || layer.chart_part.is_some();
+            let around = if placed {
+                Around::default()
+            } else {
+                around(doc, index, format, &outlines)
+            };
             if let Some(placement) = doc.layers[index].placements.get_mut(&format) {
                 placement.around = around;
             }
@@ -484,5 +501,59 @@ mod tests {
             clear(vec![(0.0, 100.0)], &holes, 10.0, 10.0),
             [(0.0, 100.0)]
         );
+    }
+
+    #[test]
+    fn the_words_of_a_table_stay_in_their_cells() {
+        let (mut doc, at, text, shape) = design();
+        let table = crate::table::Table {
+            rows: crate::table::parse("Torra | Média\nPreço | 42"),
+            header: false,
+            style: crate::table::TableStyle::Lines,
+            fit: crate::table::TableFit::AsTyped,
+            color: None,
+            text_color: None,
+        };
+        let rect = Rect::new(500.0, 100.0, 400.0, 200.0);
+        let add = Command::AddTable { table, rect };
+        let cells = add.apply(&mut doc, at).unwrap();
+        wrap(&mut doc, at, shape, true);
+        for id in cells {
+            let layer = doc.layer(id).unwrap();
+            assert!(layer.props(at.format).around.is_empty(), "{}", layer.name);
+        }
+        let other = doc.layer(text).unwrap().props(at.format);
+        assert!(!other.around.is_empty());
+    }
+
+    #[test]
+    fn widened_letters_still_keep_clear() {
+        let (mut doc, at, text, shape) = design();
+        // Few enough words that every line lies beside the shape, which reaches
+        // to the foot of the canvas.
+        let rect = Rect::new(500.0, 0.0, 500.0, 1000.0);
+        let tall = Command::SetRect { id: shape, rect };
+        tall.apply(&mut doc, at).unwrap();
+        let value = Value::Text("word ".repeat(15).trim().to_string());
+        Command::Set { id: text, value }
+            .apply(&mut doc, at)
+            .unwrap();
+        wrap(&mut doc, at, shape, true);
+        let props = doc.layer(text).unwrap().props(at.format);
+        assert!(!props.around.is_empty());
+        let mut engine = TextEngine::bundled_only();
+        let widest = |engine: &mut TextEngine, props: &Props| {
+            let path = engine.path(props, 40.0, 800.0).unwrap();
+            path.bounds()
+        };
+        let plain = engine.height(&props, 40.0, 800.0);
+        let wide = Props {
+            stretch: 1.5,
+            ..props.clone()
+        };
+        // Wider letters take more lines, and stop where the others do: at the
+        // shape, 400 along the box less the gap.
+        assert!(engine.height(&wide, 40.0, 800.0) > plain);
+        assert!(widest(&mut engine, &wide).right() <= 385.0);
     }
 }

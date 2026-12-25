@@ -1,0 +1,13 @@
+Object removal uses LaMa (big-lama) by Roman Suvorov, Elizaveta Logacheva, Anton Mashikhin,
+Anastasia Remizova, Arsenii Ashukha, Aleksei Silvestrov, Naejin Kong, Harshith Goka,
+Kiwoong Park and Victor Lempitsky: "Resolution-robust Large Mask Inpainting with Fourier
+Convolutions", WACV 2022. https://github.com/advimman/lama (Apache License 2.0, see LICENSE).
+
+The file the app downloads is the ONNX port of those weights published by Carve, also under
+Apache 2.0: https://huggingface.co/Carve/LaMa-ONNX, revision
+c3c0c9e468934d62e79c329e35d82dd09ff8c444, file lama_fp32.onnx.
+
+The app does not ship the weights. Each person downloads them from that address when they
+first ask for the tool, and can delete them again. The network was trained on photographs
+from the Places2 data set, whose own terms limit the photographs to non-commercial research
+and education. Whether that limits a model trained on them is not settled.

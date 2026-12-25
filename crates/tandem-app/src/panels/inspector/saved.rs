@@ -8,6 +8,7 @@ use super::{heading, swatches};
 use crate::editor::Editor;
 use crate::palette;
 use crate::panels::PanelState;
+use crate::panels::widgets::called;
 use crate::theme;
 
 /// The saved colours of the design, to rename, change or forget, and the
@@ -55,11 +56,9 @@ fn row(ui: &mut egui::Ui, editor: &mut Editor, state: &mut PanelState, swatch: &
             change(editor, state, swatch.id, [rgb[0], rgb[1], rgb[2], 255]);
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui
-                .small_button("✖")
-                .on_hover_text(tr(
-                    "Forget this colour. The design keeps it where it is used.",
-                ))
+            let what = tr("Forget this colour. The design keeps it where it is used.");
+            if called(ui.small_button("✖"), what)
+                .on_hover_text(what)
                 .clicked()
             {
                 editor.run_step([Command::DeleteSwatch { id: swatch.id }]);
@@ -106,9 +105,9 @@ fn style_list(ui: &mut egui::Ui, editor: &mut Editor) {
         ui.push_id(("style", style.id), |ui| {
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui
-                        .small_button("✖")
-                        .on_hover_text(tr("Forget this style. Text keeps its look."))
+                    let what = tr("Forget this style. Text keeps its look.");
+                    if called(ui.small_button("✖"), what)
+                        .on_hover_text(what)
                         .clicked()
                     {
                         editor.run_step([Command::DeleteTextStyle { style: style.id }]);
@@ -157,11 +156,9 @@ fn symbol_list(ui: &mut egui::Ui, editor: &mut Editor) {
                     }]);
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui
-                        .small_button("✖")
-                        .on_hover_text(tr(
-                            "Forget this symbol. Its copies stay as ordinary layers.",
-                        ))
+                    let what = tr("Forget this symbol. Its copies stay as ordinary layers.");
+                    if called(ui.small_button("✖"), what)
+                        .on_hover_text(what)
                         .clicked()
                     {
                         editor.run_step([Command::DeleteSymbol { symbol }]);

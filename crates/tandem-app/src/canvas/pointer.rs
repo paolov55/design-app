@@ -197,6 +197,7 @@ impl Canvas {
                 None => editor.say("Click a colour inside a format."),
             },
             Tool::Measure => self.begin_measure(editor, pos, under),
+            Tool::Comment => self.begin_comment(editor, pos, under),
             Tool::Rotate | Tool::Scale | Tool::Reflect => self.begin_turn(editor, pos, under),
             Tool::Scissors => {
                 let format = under.map_or(editor.active, |u| u.0);
@@ -583,6 +584,10 @@ impl Canvas {
             Drag::Corner(corner) => self.update_corner(editor, corner, pos),
             Drag::Distort(distort) => self.update_distort(editor, distort, pos),
             Drag::Measure => self.update_measure(&editor.doc, pos, modifiers),
+            // Once dragged, going back to the start is still a drag.
+            Drag::Comment { id, start, moved } => {
+                *moved = self.dragged_comment(editor, *id, *start, pos).or(*moved);
+            }
             Drag::Turn(turning) => self.update_turn(editor, turning, pos, modifiers),
             Drag::Marquee { start, keep } => {
                 let format = self
@@ -698,6 +703,7 @@ impl Canvas {
         self.drawing = None;
         self.last_pan = None;
         match drag {
+            Drag::Comment { id, moved, .. } => self.end_comment(editor, id, moved),
             Drag::Move {
                 moved: false,
                 click_selects: Some(id),

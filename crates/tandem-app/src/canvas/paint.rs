@@ -297,8 +297,11 @@ impl Canvas {
                 if editor.text_overflows(id, format) {
                     mark_overflow(painter, Self::quad(r, editor.rotation(id, format))[2]);
                 }
-                // The node tool shows the path itself instead of its box.
-                if active && editor.tool == Tool::Node && editor.placed_path(id, format).is_some() {
+                // The node and pen tools show the path itself instead of its box.
+                if active
+                    && (editor.tool == Tool::Node && editor.placed_path(id, format).is_some()
+                        || editor.tool == Tool::Pen && self.pen_shows_path(editor, format))
+                {
                     continue;
                 }
                 let [a, b, c, d] = Self::quad(r, editor.rotation(id, format));

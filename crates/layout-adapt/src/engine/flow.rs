@@ -1419,6 +1419,106 @@ fn unfold(ctx: &Ctx<'_>, blocks: &mut [Block], src: Rect) -> Option<Rect> {
     Some(Rect::new(a.x, a.y, a.w.max(b.w), a.h + gap + b.h))
 }
 
+/// The cards in a set of elements: large panels with words on them, when
+/// every element is one of them or is written on one.
+fn cards_in(ctx: &Ctx<'_>, members: &[usize]) -> Option<Vec<Vec<usize>>> {
+    let canvas = &ctx.design.format;
+    let panels: Vec<usize> = members
+        .iter()
+        .copied()
+        .filter(|&i| {
+            let r = ctx.bounds(i);
+            matches!(ctx.el(i).kind, ElementKind::Shape)
+                && r.h >= 0.25 * canvas.height
+                && r.w >= 0.15 * canvas.width
+        })
+        .collect();
+    let mut cards: Vec<Vec<usize>> = panels.iter().map(|&p| vec![p]).collect();
+    for &i in members.iter().filter(|i| !panels.contains(i)) {
+        let r = ctx.bounds(i);
+        let on = panels.iter().position(|&p| {
+            let panel = ctx.bounds(p);
+            (panel.x..=panel.right()).contains(&r.cx())
+                && (panel.y..=panel.bottom()).contains(&r.cy())
+        })?;
+        if !matches!(ctx.el(i).kind, ElementKind::Text(_) | ElementKind::Shape) {
+            return None;
+        }
+        cards[on].push(i);
+    }
+    let written = |card: &Vec<usize>| {
+        card.iter()
+            .any(|&i| matches!(ctx.el(i).kind, ElementKind::Text(_)))
+    };
+    (!cards.is_empty() && cards.iter().all(written)).then_some(cards)
+}
+
+/// Stacks a row of equal cards for a canvas much taller than the source,
+/// where side by side they would shrink to nothing. The cards take the width
+/// of whatever else is there. Returns the frame the result fills.
+fn stack_cards(ctx: &Ctx<'_>, blocks: &mut Vec<Block>, src: Rect) -> Option<Rect> {
+    // Each card on its own, also where the row was taken as one set.
+    let mut apart: Vec<Block> = Vec::new();
+    let mut cards: Vec<usize> = Vec::new();
+    for block in blocks.iter() {
+        match cards_in(ctx, &block.members) {
+            Some(found) => {
+                for members in found {
+                    cards.push(apart.len());
+                    apart.push(make_block(ctx, members, false));
+                }
+            }
+            None => apart.push(block.clone()),
+        }
+    }
+    let alike = |a: Rect, b: Rect| {
+        (a.y - b.y).abs() <= 0.05 * a.h
+            && (a.w - b.w).abs() <= 0.05 * a.w
+            && (a.h - b.h).abs() <= 0.05 * a.h
+    };
+    let mut row: Vec<usize> = cards
+        .iter()
+        .map(|&first| {
+            let like = apart[first].bounds;
+            cards
+                .iter()
+                .copied()
+                .filter(|&i| alike(like, apart[i].bounds))
+                .collect::<Vec<_>>()
+        })
+        .max_by_key(Vec::len)?;
+    row.sort_by(|&a, &b| apart[a].bounds.x.total_cmp(&apart[b].bounds.x));
+    if row.len() < 2 {
+        return None;
+    }
+    let first = apart[row[0]].bounds;
+    let last = apart[row[row.len() - 1]].bounds;
+    let gap = apart[row[1]].bounds.x - first.right();
+    if gap < 0.0 || last.right() - first.x < 0.6 * src.w {
+        return None;
+    }
+    let others = apart
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !row.contains(i))
+        .map(|(_, b)| b.bounds)
+        .reduce(|a, b| a.union(&b));
+    let (left, width) = others.map_or((first.x, first.w), |o| (o.x, o.w.max(first.w)));
+    let step = first.h + gap;
+    let added = step * (row.len() - 1) as f32;
+    for block in apart.iter_mut() {
+        if block.bounds.y >= first.bottom() {
+            block.bounds.y += added;
+        }
+    }
+    for (n, &i) in row.iter().enumerate() {
+        let b = &mut apart[i].bounds;
+        (b.x, b.y, b.w) = (left, first.y + step * n as f32, width);
+    }
+    *blocks = apart;
+    blocks.iter().map(|b| b.bounds).reduce(|a, b| a.union(&b))
+}
+
 /// Puts the rows that hold pictures above the others, or below, keeping the
 /// gaps between rows as they were.
 fn reorder(blocks: &mut [Block], first: bool) {
@@ -1467,8 +1567,13 @@ pub(crate) fn run(
         .map(|(m, joined)| make_block(ctx, m, joined))
         .collect();
     let wider = |f: &Format| f.width > 1.15 * f.height;
+    let tall = ctx.target.width < 0.85 * ctx.target.height;
     let unfolded = (wider(&ctx.design.format) && !wider(ctx.target))
-        .then(|| unfold(ctx, &mut blocks, input.src))
+        .then(|| {
+            tall.then(|| stack_cards(ctx, &mut blocks, input.src))
+                .flatten()
+                .or_else(|| unfold(ctx, &mut blocks, input.src))
+        })
         .flatten();
     let src = unfolded.unwrap_or(input.src);
     let (visual, other): (Vec<&Block>, Vec<&Block>) = blocks.iter().partition(|b| b.visual);
