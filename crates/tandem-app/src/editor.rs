@@ -17,10 +17,10 @@ use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::vector_tools::paint::Color;
 use tandem_core::vector_tools::{self, Affine, Point};
 use tandem_core::{
-    Asset, Clip, Command, Document, FillStyle, FormatId, Freeform, Gradient, GradientKind, GroupId,
-    History, LayerId, LayerKind, LetterCase, PathOp, Pattern, PatternFill, Props, Rect, Rgba,
-    Scope, Target, TextEngine, ThreeD, Trace, Value, Warp, WarpStyle, command, io, steps, turn,
-    wrap_degrees,
+    Asset, Brush, Clip, Command, Document, FillStyle, FormatId, Freeform, Gradient, GradientKind,
+    GroupId, History, LayerId, LayerKind, LetterCase, PathOp, Pattern, PatternFill, Props, Rect,
+    Rgba, Scope, Target, TextEngine, ThreeD, Trace, Value, Warp, WarpStyle, command, io, steps,
+    turn, wrap_degrees,
 };
 
 use crate::image_edits::{Area, AreaShape, BrushSettings, CloneSource};
@@ -2673,6 +2673,9 @@ fn covers(
             return true;
         }
     }
+    if brushed_at(layer, format, r, x, y) {
+        return true;
+    }
     // The walls of a 3D layer stick out of its box.
     if let Some(p) = layer.placements.get(&format) {
         let three = layer.props(format).three_d;
@@ -2769,6 +2772,27 @@ fn see_through(width: u32, height: u32) -> Result<Vec<u8>, String> {
 }
 
 /// Whether a point is on the fill or the line of a path layer.
+fn brushed_at(layer: &tandem_core::Layer, format: FormatId, rect: Rect, x: f32, y: f32) -> bool {
+    let props = layer.props(format);
+    let Some(placement) = layer.placements.get(&format) else {
+        return false;
+    };
+    let width = props.stroke_width * placement.scale;
+    if props.line.brush == Brush::None || width <= 0.0 || props.stroke[3] == 0 {
+        return false;
+    }
+    let line = match (layer.kind, &props.outline) {
+        (LayerKind::Path, Some(unit)) => outline::place(unit, rect),
+        (LayerKind::Rect | LayerKind::Ellipse, _) => {
+            outline::shape_in(layer.kind, rect, props.corner_radius * placement.scale)
+        }
+        _ => return false,
+    };
+    let at = Point::new(f64::from(x), f64::from(y));
+    let covered = tandem_core::brush::area(&line, props.line.brush, width);
+    tandem_core::vector_tools::kurbo::Shape::winding(&covered, at) != 0
+}
+
 fn path_hit(
     layer: &tandem_core::Layer,
     format: FormatId,

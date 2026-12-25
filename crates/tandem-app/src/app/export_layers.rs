@@ -9,8 +9,8 @@ use tandem_core::raster_tools::{BlendMode, Effect, Op};
 use tandem_core::render::{Part, adjustment_reach, layer_rect, render_format, render_layer};
 use tandem_core::vector_tools::FillRule;
 use tandem_core::{
-    Blend, Cap, Document, FillStyle, Format, Join, Layer, LayerKind, LineProfile, ListStyle, Prop,
-    Props, StrokeAlign, TextAlign, TextEngine, TypeFeatures,
+    Blend, Brush, Cap, Document, FillStyle, Format, Join, Layer, LayerKind, LineProfile, ListStyle,
+    Prop, Props, StrokeAlign, TextAlign, TextEngine, TypeFeatures,
 };
 use tandem_i18n::{tr, trf};
 
@@ -453,7 +453,8 @@ fn shape_layer(doc: &Document, layer: &Layer, format: &Format, scale: f32) -> Op
     if stroked
         && (line.start_arrow.is_some()
             || line.end_arrow.is_some()
-            || line.profile != LineProfile::Uniform)
+            || line.profile != LineProfile::Uniform
+            || line.brush != Brush::None)
     {
         return None;
     }
