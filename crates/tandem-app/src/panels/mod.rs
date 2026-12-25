@@ -179,6 +179,10 @@ pub enum Action {
     Table,
     /// Opens the Table window on the selected table.
     EditTable,
+    /// Opens the QR code window.
+    Qr,
+    /// Opens the QR code window on the selected code.
+    EditQr,
     /// Bends the selection into the shape on top of it.
     FitIntoShape,
     Blend,

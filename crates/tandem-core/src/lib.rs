@@ -24,6 +24,7 @@ pub mod outline;
 pub mod photo;
 pub mod presets;
 pub mod props;
+pub mod qr;
 pub mod recolour;
 pub mod render;
 pub mod repeat;

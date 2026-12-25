@@ -90,7 +90,7 @@ fn read(path: &Path) -> Result<(ImportedDocument, String), String> {
     let doc = import_path(path, &ImportOptions::default()).map_err(|e| e.to_string())?;
     let name = path
         .file_stem()
-        .map_or_else(|| "Design".into(), |n| n.to_string_lossy().into_owned());
+        .map_or_else(|| tr("Design").into(), |n| n.to_string_lossy().into_owned());
     Ok((doc, name))
 }
 

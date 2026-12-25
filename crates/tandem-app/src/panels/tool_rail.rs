@@ -208,7 +208,7 @@ fn tip(ctx: &egui::Context, slot: &[Entry], entry: &Entry) -> String {
         .map(|e| tr(e.name))
         .collect();
     if !others.is_empty() {
-        let others = others.join(", ");
+        let others = tandem_i18n::join(&others);
         tip = trf!("{tip}\nHold or right-click for {others}", tip, others);
     }
     tip

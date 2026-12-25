@@ -6,8 +6,9 @@
 //! the numbers can be changed later without losing how the parts were styled
 //! or nudged.
 
+use crate::model::numbered;
 use std::collections::BTreeMap;
-use tandem_i18n::{tr, trf};
+use tandem_i18n::{noop, tr, trf};
 
 use serde::{Deserialize, Serialize};
 use vector_tools::Shape;
@@ -442,7 +443,7 @@ impl Layout<'_> {
         let rule = (base_size * 0.08).max(1.0);
         self.push(
             Key::AXIS,
-            "Chart axis".into(),
+            tr("Chart axis").into(),
             Rect::new(0.0, foot, w, rule),
             What::Box,
             rule,
@@ -460,7 +461,7 @@ impl Layout<'_> {
             let path =
                 vector_tools::Path::new(vec![vector_tools::Subpath::polyline(points, false)]);
             let width = (base_size * 0.22).max(1.0);
-            let line = "Chart line".into();
+            let line = tr("Chart line").into();
             self.outline(Key::LINE, line, &path, width, Paint::Data(0), true);
         }
         for (i, d) in chart.data.iter().enumerate() {
@@ -472,7 +473,7 @@ impl Layout<'_> {
                 let rect = Rect::new(x + (slot - dot) / 2.0, y - dot / 2.0, dot, dot);
                 self.push(
                     Key::of(Role::Mark, i),
-                    format!("{name} point"),
+                    trf!("{name} point", name),
                     rect,
                     What::Dot,
                     dot,
@@ -483,7 +484,7 @@ impl Layout<'_> {
                 let rect = Rect::new(x + (slot - bar) / 2.0, y, bar, (foot - y).max(1.0));
                 self.push(
                     Key::of(Role::Mark, i),
-                    format!("{name} column"),
+                    trf!("{name} column", name),
                     rect,
                     What::Box,
                     bar,
@@ -493,7 +494,7 @@ impl Layout<'_> {
             if chart.show_values {
                 let above = y - value_size * 1.6;
                 self.words(
-                    (Key::of(Role::Value, i), format!("{name} value")),
+                    (Key::of(Role::Value, i), trf!("{name} value", name)),
                     &values[i],
                     (x, above),
                     slot,
@@ -502,7 +503,7 @@ impl Layout<'_> {
                 );
             }
             self.words(
-                (Key::of(Role::Name, i), format!("{name} name")),
+                (Key::of(Role::Name, i), trf!("{name} name", name)),
                 &d.label,
                 (x, foot + label_size * 0.5),
                 slot,
@@ -543,14 +544,14 @@ impl Layout<'_> {
             let rect = Rect::new(left, middle - thick / 2.0, length, thick);
             self.push(
                 Key::of(Role::Mark, i),
-                format!("{name} bar"),
+                trf!("{name} bar", name),
                 rect,
                 What::Box,
                 thick,
                 Paint::Data(0),
             );
             self.words(
-                (Key::of(Role::Name, i), format!("{name} name")),
+                (Key::of(Role::Name, i), trf!("{name} name", name)),
                 &d.label,
                 (0.0, middle - label_size * 0.6),
                 named + 2.0,
@@ -559,7 +560,7 @@ impl Layout<'_> {
             );
             if chart.show_values {
                 self.words(
-                    (Key::of(Role::Value, i), format!("{name} value")),
+                    (Key::of(Role::Value, i), trf!("{name} value", name)),
                     &values[i],
                     (left + length + gap, middle - value_size * 0.6),
                     written,
@@ -631,7 +632,7 @@ impl Layout<'_> {
                 let path = sector(square, from, sweep, hole);
                 self.outline(
                     Key::of(Role::Mark, i),
-                    format!("{name} slice"),
+                    trf!("{name} slice", name),
                     &path,
                     across,
                     Paint::Data(i),
@@ -643,7 +644,7 @@ impl Layout<'_> {
                 let y = key_y + i as f32 * size * 1.8;
                 let chip = size * 0.9;
                 let rect = Rect::new(key_x, y + (size * 1.8 - chip) / 2.0, chip, chip);
-                let key = format!("{name} key");
+                let key = trf!("{name} key", name);
                 self.push(
                     Key::of(Role::Chip, i),
                     key,
@@ -653,7 +654,7 @@ impl Layout<'_> {
                     Paint::Data(i),
                 );
                 self.words(
-                    (Key::of(Role::Name, i), format!("{name} name")),
+                    (Key::of(Role::Name, i), trf!("{name} name", name)),
                     &entries[i],
                     (key_x + size * 1.4, y + size * 0.9 - words * 0.6),
                     room.max(1.0),
@@ -667,7 +668,7 @@ impl Layout<'_> {
 
 fn item_name(d: &Datum, i: usize) -> String {
     if d.label.is_empty() {
-        format!("Chart {}", i + 1)
+        numbered(noop("Chart {number}"), i + 1)
     } else {
         d.label.chars().take(40).collect()
     }
@@ -988,12 +989,12 @@ impl Document {
         let taken = self
             .groups
             .iter()
-            .filter(|g| g.name.starts_with("Chart"))
+            .filter(|g| g.name.starts_with(tr("Chart")))
             .count();
         if let Some(group) = self.groups.iter_mut().find(|g| g.id == group) {
             group.name = match taken {
-                0 => "Chart".into(),
-                n => format!("Chart {}", n + 1),
+                0 => tr("Chart").into(),
+                n => numbered(noop("Chart {number}"), n + 1),
             };
             group.chart = Some(Box::new(ChartData {
                 chart: chart.clone(),

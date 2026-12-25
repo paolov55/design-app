@@ -3,7 +3,7 @@
 //! any other property.
 
 use serde::{Deserialize, Serialize};
-use tandem_i18n::{tr, trf};
+use tandem_i18n::{fill, noop, tr, trf};
 use vector_tools::boolean::{self, BooleanOp};
 use vector_tools::edit::{AnchorRef, join, round_corners};
 pub use vector_tools::effects::Warp;
@@ -424,12 +424,12 @@ impl Document {
         self.convert_to_path(id)?;
         let target = match new_layer {
             Some(above) => {
-                let name = match op {
-                    PathOp::OutlineStroke => " line",
-                    _ => " offset",
+                let pattern = match op {
+                    PathOp::OutlineStroke => noop("{name} line"),
+                    _ => noop("{name} offset"),
                 };
                 let index = self.layer_index(id).ok_or(tr("The layer disappeared"))?;
-                let name = format!("{}{name}", self.layers[index].name);
+                let name = fill(tr(pattern), &[("name", self.layers[index].name.clone())]);
                 self.copy_layer(id, name, index + usize::from(above), format, scope)?
             }
             None => id,

@@ -58,7 +58,7 @@ pub(super) fn section(
             ui.horizontal(|ui| {
                 ui.color_edit_button_srgba_unmultiplied(&mut extra.color);
                 ui.label(match extra.kind {
-                    PaintKind::Line => tr("Line"),
+                    PaintKind::Line => tr("Line##stroke"),
                     PaintKind::Fill => tr("Fill"),
                 });
                 ui.checkbox(&mut extra.behind, tr("Behind"));

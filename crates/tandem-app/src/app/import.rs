@@ -256,7 +256,7 @@ fn without_font_notes(mut notes: Vec<Note>) -> Vec<Note> {
 /// The first few names, and how many more there are.
 fn layer_list(layers: &[String]) -> String {
     const SHOWN: usize = 4;
-    let names = layers[..layers.len().min(SHOWN)].join(", ");
+    let names = tandem_i18n::join(&layers[..layers.len().min(SHOWN)]);
     match layers.len().saturating_sub(SHOWN) {
         0 => names,
         more => trf!("{names} and {more} more", names, more),
