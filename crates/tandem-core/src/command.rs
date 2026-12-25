@@ -125,6 +125,13 @@ pub enum Command {
         chart: crate::chart::Chart,
         rect: Rect,
     },
+    /// Draws the chart of a group again with other numbers or as another kind,
+    /// in every format, keeping how its parts were styled and placed. `chart`
+    /// replaces the whole of the group's chart.
+    EditChart {
+        group: GroupId,
+        chart: crate::chart::Chart,
+    },
     /// Replaces the shape of a path layer; `path` is in pixels of the target
     /// format.
     SetOutline {
@@ -782,6 +789,9 @@ impl Command {
             }
             Command::AddChart { chart, rect } => {
                 crate::adapt::with_text(|text| doc.add_chart(chart, *rect, format, scope, text))?
+            }
+            Command::EditChart { group, chart } => {
+                crate::adapt::with_text(|text| doc.edit_chart(*group, chart, text))?
             }
             Command::Repeat { ids, pattern } => {
                 for id in ids {

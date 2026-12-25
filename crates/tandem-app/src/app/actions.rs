@@ -149,6 +149,7 @@ impl TandemApp {
             Action::Distort(op) => self.open_distort(op),
             Action::TransformEach => self.open_transform_each(),
             Action::Chart => self.open_chart(),
+            Action::EditChart => self.open_edit_chart(),
             Action::Combine(op) => self.editor.combine_selected(op),
             Action::Reshape(op) => self.editor.reshape_selected(op),
             Action::Blend => self.editor.blend_selected(),
