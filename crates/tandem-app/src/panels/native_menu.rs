@@ -76,8 +76,12 @@ fn tree(commands: Vec<Command>, shown: impl Fn(&Command) -> String, now: Situati
         } else {
             Chord::parse(&shown(&command)).filter(|c| system_takes(*c))
         };
-        // The window's menus tick the language in use where keys would be.
-        let ticked = matches!(command.action, Action::Language(_)) && !command.keys.is_empty();
+        // The window's menus tick what is in use where keys would be.
+        let ticks = matches!(
+            command.action,
+            Action::Language(_) | Action::ToggleUpdateCheck
+        );
+        let ticked = ticks && !command.keys.is_empty();
         let title = match folder {
             true if command.keys.is_empty() => command.name,
             true => format!("{}  ({})", command.name, command.keys),
@@ -225,6 +229,7 @@ fn on_the_start_screen(action: Action) -> bool {
             | Action::OpenRecent(_)
             | Action::ClearRecent
             | Action::Language(_)
+            | Action::ToggleUpdateCheck
     )
 }
 

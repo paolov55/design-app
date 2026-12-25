@@ -78,6 +78,10 @@ pub enum Adjustment {
         lightness: f32,
         #[serde(default)]
         colorize: bool,
+        /// `[hue, saturation, lightness]` added for one family of colours each: reds,
+        /// yellows, greens, cyans, blues and magentas. Not used with `colorize`.
+        #[serde(default, skip_serializing_if = "no_ranges")]
+        ranges: ColorRanges,
     },
     /// `vibrance` boosts dull colours more than vivid ones. Both -100..100.
     Vibrance {
@@ -407,6 +411,20 @@ impl Compiled {
     }
 }
 
+/// Hue, saturation and lightness for reds, yellows, greens, cyans, blues and magentas.
+pub type ColorRanges = [[f32; 3]; 6];
+
+fn no_ranges(ranges: &ColorRanges) -> bool {
+    *ranges == ColorRanges::default()
+}
+
+/// How much a colour of hue `h` belongs to the range around `centre`, both in degrees:
+/// wholly within 15 of it, not at all beyond 45, so that neighbours share what is between.
+fn in_range(h: f32, centre: f32) -> f32 {
+    let round = (h - centre).rem_euclid(360.0);
+    ((45.0 - round.min(360.0 - round)) / 30.0).clamp(0.0, 1.0)
+}
+
 impl Adjustment {
     /// A copy with every number in its working range; NaN and infinity become the neutral value.
     fn sanitized(&self) -> Adjustment {
@@ -434,11 +452,17 @@ impl Adjustment {
                 hue,
                 saturation,
                 lightness,
+                ranges,
                 ..
             } => {
                 *hue = finite(*hue % 360.0, -360.0, 360.0, 0.0);
                 percent(saturation);
                 percent(lightness);
+                for [hue, saturation, lightness] in ranges {
+                    *hue = finite(*hue, -180.0, 180.0, 0.0);
+                    percent(saturation);
+                    percent(lightness);
+                }
             }
             A::Vibrance {
                 vibrance,
@@ -566,11 +590,27 @@ impl Adjustment {
                 saturation,
                 lightness,
                 colorize,
+                ranges,
             } => {
-                let sat = saturation.clamp(-100.0, 100.0) / 100.0;
-                let light = lightness.clamp(-100.0, 100.0) / 100.0;
+                let all_sat = saturation.clamp(-100.0, 100.0) / 100.0;
+                let all_light = lightness.clamp(-100.0, 100.0) / 100.0;
+                let ranged = !colorize && !no_ranges(&ranges);
                 Compiled::color(move |c| {
                     let (h, s, l) = color::rgb_to_hsl(c);
+                    let (mut turn, mut sat, mut light) = (hue, all_sat, all_light);
+                    if ranged {
+                        // Greys and near greys have no hue to speak of.
+                        let chroma = c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
+                        let coloured = (chroma / 0.15).min(1.0);
+                        for (i, range) in ranges.iter().enumerate() {
+                            let share = in_range(h, i as f32 * 60.0) * coloured;
+                            turn += range[0] * share;
+                            sat += range[1] / 100.0 * share;
+                            light += range[2] / 100.0 * share;
+                        }
+                        sat = sat.clamp(-1.0, 1.0);
+                        light = light.clamp(-1.0, 1.0);
+                    }
                     let out = if colorize {
                         color::hsl_to_rgb(hue.rem_euclid(360.0), sat.max(0.0), l)
                     } else {
@@ -579,7 +619,7 @@ impl Adjustment {
                         } else {
                             s * (1.0 + sat)
                         };
-                        color::hsl_to_rgb((h + hue).rem_euclid(360.0), s.clamp(0.0, 1.0), l)
+                        color::hsl_to_rgb((h + turn).rem_euclid(360.0), s.clamp(0.0, 1.0), l)
                     };
                     if light >= 0.0 {
                         out.map(|v| v + (1.0 - v) * light)

@@ -4,8 +4,8 @@ use eframe::egui::{self, Color32};
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::{
-    Document, FormatId, GroupId, LayerId, LetterCase, ListStyle, PathOp, Pattern, Rgba, Scope,
-    Trace, Warp,
+    Document, FormatId, GroupId, LayerColor, LayerId, LetterCase, ListStyle, PathOp, Pattern, Rgba,
+    Scope, Trace, Warp,
 };
 use tandem_i18n::noop;
 
@@ -213,6 +213,8 @@ pub enum Action {
     ToggleSnapping,
     /// The language to speak; `None` follows the computer.
     Language(Option<tandem_i18n::Lang>),
+    /// Whether to ask about newer versions as the app starts.
+    ToggleUpdateCheck,
     ToggleRulers,
     ToggleHistory,
     FindReplace,
@@ -230,6 +232,8 @@ pub enum Action {
     SaveLook,
     DeleteLook(usize),
     TogglePanels,
+    /// Marks the selected layers with a colour, or takes the mark off.
+    LabelColor(Option<LayerColor>),
     /// Puts one panel away, or back.
     TogglePart(Part),
     /// A saved workspace by its place in the list, or None for the shipped one.
@@ -283,6 +287,8 @@ pub struct PanelState {
     solo: Option<(LayerId, Vec<LayerId>)>,
     /// Groups shown closed in the layers panel.
     pub(super) collapsed: std::collections::HashSet<GroupId>,
+    /// What the layers list is narrowed to.
+    filter: layers::Filter,
     history: history::HistoryList,
     fonts: fonts::Fonts,
     /// The colour being changed everywhere, while its picker is open.
@@ -304,9 +310,15 @@ impl PanelState {
         self.anchor = None;
         self.solo = None;
         self.collapsed.clear();
+        self.filter = Default::default();
         self.recolour = None;
         self.swatch_drag = None;
         self.history.forget();
+    }
+
+    /// Empties the box that searches the layers, if it was being typed in.
+    pub(crate) fn escape_search(&mut self) -> bool {
+        self.filter.escape()
     }
 
     pub(crate) fn history_shown(&self) -> bool {

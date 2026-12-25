@@ -888,6 +888,10 @@ impl DesignHost for EditorHost<'_> {
                 name: layer.name.clone(),
                 kind,
                 locked: layer.locked,
+                label: layer.label.and_then(|label| {
+                    let written = serde_json::to_value(label).ok()?;
+                    written.as_str().map(str::to_string)
+                }),
                 style,
                 placements,
                 groups: editor
@@ -1151,6 +1155,7 @@ impl DesignHost for EditorHost<'_> {
             "name": found.name,
             "kind": found.kind.label(),
             "locked": found.locked,
+            "label": found.label,
             "note": "shared lengths are design units and shared.outline is relative to the box \
                      (0 to 1). set_outline takes pixels, as in outline_in_pixels.",
             "shared": shared,

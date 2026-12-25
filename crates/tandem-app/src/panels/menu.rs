@@ -17,6 +17,7 @@ use crate::image_edits::ImageOp;
 use crate::looks::Looks;
 
 use super::image::{ADJUSTMENT_LAYERS, MORE_ADJUSTMENTS};
+use super::layers::{LABELS, label_tick};
 use super::*;
 
 pub(super) fn item(ui: &mut egui::Ui, label: &str, keys: &str, enabled: bool) -> bool {
@@ -328,6 +329,14 @@ pub fn menu_bar(
                 let (locked, hidden) = (editor.any_locked(), editor.any_hidden());
                 act(ui, "Unlock all", "Ctrl+Alt+2", locked, Action::UnlockAll);
                 act(ui, "Show all", "Ctrl+Alt+3", hidden, Action::ShowAll);
+                submenu(ui, "Layer colour", |ui| {
+                    let tick = label_tick(editor, None);
+                    act(ui, "No colour", tick, selected, Action::LabelColor(None));
+                    for (label, name, _) in LABELS {
+                        let tick = label_tick(editor, Some(label));
+                        act(ui, name, tick, selected, Action::LabelColor(Some(label)));
+                    }
+                });
                 separator(ui);
                 act(ui, "Group", "Ctrl+G", selected, Action::Group);
                 let grouped = !editor.doc.whole_groups(&editor.selection).is_empty();
@@ -820,6 +829,15 @@ pub fn menu_bar(
                 act(ui, "Search commands…", "Ctrl+K", true, search);
                 act(ui, "Keyboard shortcuts", "", true, Action::Shortcuts);
                 act(ui, "Getting started", "", true, Action::Guide);
+                separator(ui);
+                let mark = if crate::updates::enabled() { "✔" } else { "" };
+                act(
+                    ui,
+                    "Check for new versions when the app starts",
+                    mark,
+                    true,
+                    Action::ToggleUpdateCheck,
+                );
             });
             end = ui.cursor().left();
         });

@@ -82,6 +82,11 @@ impl TandemApp {
         if dialog {
             return;
         }
+        // Escape in the box that searches the layers empties it, and leaves
+        // the selection alone.
+        if ctx.input(|i| i.key_pressed(Key::Escape)) && self.panels.escape_search() {
+            return;
+        }
         if closes_a_menu(ctx) {
             return;
         }

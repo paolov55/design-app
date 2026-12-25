@@ -66,6 +66,9 @@ white, posterize and threshold.
 settings. **Save as look** keeps one picture's settings under a name, to give to others, so a
 series of posts matches. Brush work, masked adjustments, blurs and distortions stay as they were.
 
+**Hue/Saturation** can change one family of colours alone (reds, yellows, greens, cyans, blues
+or magentas), for example to shift a product's colour and leave the rest of the photo.
+
 **Image → New adjustment layer** adds one as a layer instead, which changes everything below
 it. Its opacity, blend mode and box say how much and where; it can fade towards the top or
 bottom, or be limited to the layer under it. With one selected, the eraser keeps it off what you
