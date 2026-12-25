@@ -7,6 +7,8 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use unicode_linebreak::linebreaks;
 
 use layout_adapt as engine;
 
@@ -166,8 +168,19 @@ impl engine::TextMeasurer for Shaper {
     }
 
     fn longest_word_width(&self, spec: &engine::TextSpec, font_size: f32) -> f32 {
-        spec.content
-            .split_whitespace()
+        // Where a line may break is not only at spaces: Chinese and Japanese
+        // are written without them.
+        let mut start = 0;
+        let pieces: BTreeSet<&str> = linebreaks(&spec.content)
+            .map(|(end, _)| {
+                let piece = spec.content[start..end].trim();
+                start = end;
+                piece
+            })
+            .filter(|piece| !piece.is_empty())
+            .collect();
+        pieces
+            .into_iter()
             .filter_map(|word| {
                 let props = measured(spec, word);
                 with_text(|t| t.path(&props, font_size, 100_000.0)).map(|p| p.bounds().right())
