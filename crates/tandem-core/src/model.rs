@@ -1204,7 +1204,16 @@ impl Document {
     }
 
     pub(crate) fn replace_font(&mut self, from: &str, to: &str) {
-        for layer in &mut self.layers {
+        // Symbols too, or a variant would bring the old font back.
+        let kept = self.symbols.iter_mut().flat_map(|s| {
+            for value in (s.variants.iter_mut()).flat_map(|v| v.parts.values_mut().flatten()) {
+                if matches!(value, Value::FontFamily(f) if f == from) {
+                    *value = Value::FontFamily(to.to_string());
+                }
+            }
+            &mut s.layers
+        });
+        for layer in self.layers.iter_mut().chain(kept) {
             if layer.shared.font_family == from {
                 layer.shared.font_family = to.to_string();
             }

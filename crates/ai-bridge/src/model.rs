@@ -523,6 +523,9 @@ pub struct SymbolInfo {
     pub name: String,
     /// The layers of each place it is used.
     pub instances: Vec<Vec<LayerId>>,
+    /// Looks that `show_variant` can give an instance, besides the default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variants: Vec<String>,
 }
 
 /// The layout grid, in design units (pixels of a 1080 px wide format).
