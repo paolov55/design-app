@@ -209,6 +209,14 @@ pub(crate) fn versions_for_ai(
     export_rows(doc, table, &settings, |_| true, pictures)
 }
 
+/// The file endings of a spreadsheet that can be dropped on the window or
+/// opened with the app. Text files are only taken from the picker.
+pub(super) const SPREADSHEETS: [&str; 3] = ["xlsx", "csv", "tsv"];
+
+/// About how tall the window is with previews, in points, to place it near the
+/// middle of the screen.
+const TALL: f32 = 600.0;
+
 /// The most room a preview of one format takes, in points.
 const PREVIEW: egui::Vec2 = egui::Vec2::new(200.0, 140.0);
 
@@ -465,7 +473,12 @@ impl TandemApp {
         let presets: Vec<String> = self.export_presets.offered().map(str::to_owned).collect();
         let formats = self.editor.doc.formats.len();
         let (mut start, mut close) = (false, false);
-        let modal = dialog::modal("data-merge").show(ctx, |ui| {
+        // Held by its top edge: a row with a warning makes it taller, and one
+        // that stayed centred would move the arrows from under the pointer.
+        let id = egui::Id::unique("data-merge");
+        let top = (ctx.content_rect().height() - TALL).max(0.0) / 2.0;
+        let area = egui::Modal::default_area(id).anchor(egui::Align2::CENTER_TOP, [0.0, top]);
+        let modal = dialog::modal("data-merge").area(area).show(ctx, |ui| {
             ui.set_width(420.0);
             let title = trf!("Export from {file}", file = window.file);
             dialog::title(ui, title);
