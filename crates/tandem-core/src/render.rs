@@ -8,6 +8,7 @@ use tiny_skia::{
 };
 
 use crate::adjustment;
+use crate::appearance;
 use crate::effects::draw_styled;
 use crate::geom::Rect;
 use crate::model::{Document, FormatId, Layer, LayerKind, Placement};
@@ -567,6 +568,41 @@ fn through_mask(target: &mut [u8], inside: &[u8], mask: &[u8]) {
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_layer(
+    doc: &Document,
+    kind: LayerKind,
+    props: &Props,
+    rect: Rect,
+    scale: f32,
+    text: &mut TextEngine,
+    target: &mut PixmapMut<'_>,
+    view: Transform,
+) {
+    let extras = appearance::extras(kind, props, rect, scale, text);
+    for behind in [true, false] {
+        if !behind {
+            draw_own(doc, kind, props, rect, scale, text, target, view);
+        }
+        for extra in extras.iter().filter(|e| e.behind == behind) {
+            let Some(path) = skia_path(&extra.path) else {
+                continue;
+            };
+            let paint = Paint {
+                blend_mode: blend_mode(props.blend).unwrap_or(BlendMode::SourceOver),
+                ..solid(extra.color, props.opacity)
+            };
+            let rule = if extra.even_odd {
+                FillRule::EvenOdd
+            } else {
+                FillRule::Winding
+            };
+            target.fill_path(&path, &paint, rule, view, None);
+        }
+    }
+}
+
+/// The layer's own fill and line, without the extra ones.
+#[allow(clippy::too_many_arguments)]
+fn draw_own(
     doc: &Document,
     kind: LayerKind,
     props: &Props,

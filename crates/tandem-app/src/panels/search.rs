@@ -1,10 +1,13 @@
 //! Finding a command by name, including the name Photoshop or Illustrator
 //! gives it.
 
+use std::path::PathBuf;
+
 use eframe::egui::{self, Align2, Key, Modifiers, RichText, vec2};
 
 use crate::canvas::Canvas;
 use crate::editor::{Align, Editor, Tool};
+use crate::keymap::Chord;
 use crate::theme;
 
 use super::menu::{Command, commands};
@@ -44,6 +47,10 @@ const ALSO: &[(&str, &str)] = &[
     ("Clone stamp", "rubber stamp"),
     ("Measure", "ruler tool"),
     ("Hand", "pan"),
+    (
+        "Save to library",
+        "add to creative cloud libraries logo asset",
+    ),
     ("Paint bucket", "live paint bucket fill"),
     ("Scale", "resize transform"),
     ("Reflect", "mirror flip"),
@@ -101,6 +108,18 @@ const ALSO: &[(&str, &str)] = &[
     ("Keyboard shortcuts", "hotkeys keys"),
     ("AI assistant", "generative prompt firefly"),
     ("Open sample", "example demo"),
+    (
+        "Change shortcuts…",
+        "customize keyboard shortcuts hotkeys keymap",
+    ),
+    ("Drop shadow", "layer style effects stylize"),
+    ("Glow", "layer style effects outer glow"),
+    ("Stroke around", "layer style effects stroke outline"),
+    ("Inner shadow", "layer style effects"),
+    ("Inner glow", "layer style effects"),
+    ("Color overlay", "layer style effects colour"),
+    ("Gradient overlay", "layer style effects"),
+    ("Bevel and emboss", "layer style effects 3d"),
 ];
 
 fn also(name: &str) -> &'static str {
@@ -296,11 +315,70 @@ fn row(ui: &mut egui::Ui, line: &Line, marked: bool) -> egui::Response {
     ui.painter().text(
         rect.right_center() - vec2(8.0, 0.0),
         Align2::RIGHT_CENTER,
-        line.keys.replace("Ctrl", command),
+        crate::keymap::shown(ui.ctx(), &line.keys).replace("Ctrl", command),
         small,
         theme::DIM,
     );
     response
+}
+
+/// Shortcuts with no menu entry of their own, as the app ships them.
+const UNLISTED: &[(&str, &str)] = &[
+    ("Q", "All formats / this format"),
+    ("N", "Next format"),
+    ("Shift+N", "Previous format"),
+    ("D", "Default colours"),
+    ("X", "Swap fill and line colours"),
+    ("U", "Rectangle"),
+    ("Shift+O", "Format"),
+    ("Ctrl+J", "Duplicate, or copy a selection to a new layer"),
+    ("Ctrl+Shift+J", "Cut a selection to a new layer"),
+    ("Ctrl+Y", "Redo"),
+    ("Ctrl+Shift+A", "Deselect"),
+    ("Ctrl+Shift+P", "Place image"),
+    ("Ctrl+Alt+E", "Export again"),
+    ("Ctrl+2", "Lock"),
+    ("Ctrl+3", "Hide"),
+    ("Shift+0", "Actual size"),
+];
+
+/// Every shortcut with what it runs: the tools, then the menus, then the rest.
+/// Keys used by two commands are one line.
+pub fn shortcut_list(
+    ui: &mut egui::Ui,
+    editor: &Editor,
+    canvas: &Canvas,
+    presets: &[&str],
+    recent: &[PathBuf],
+) -> Vec<(Chord, String)> {
+    let mut list: Vec<(Chord, String)> = Vec::new();
+    let mut add = |keys: &str, name: &str, join: bool| {
+        // A tool may have two keys, as in `R or M`.
+        for part in keys.split(" or ").flat_map(|p| p.split(", ")) {
+            let Some(chord) = Chord::parse(part).filter(|c| !c.reserved()) else {
+                continue;
+            };
+            let name = name.trim_end_matches('…');
+            match list.iter_mut().find(|row| row.0 == chord) {
+                // A menu may spell out what a tool's name says in short.
+                Some(row) if join && !row.1.split(" / ").any(|n| name.starts_with(n)) => {
+                    row.1 = format!("{} / {name}", row.1);
+                }
+                Some(_) => {}
+                None => list.push((chord, name.to_string())),
+            }
+        }
+    };
+    for (_, name, keys) in tool_rail::tools() {
+        add(keys, name, true);
+    }
+    for command in commands(ui, editor, canvas, presets, recent) {
+        add(&command.keys, &command.name, true);
+    }
+    for (keys, name) in UNLISTED {
+        add(keys, name, false);
+    }
+    list
 }
 
 #[cfg(test)]

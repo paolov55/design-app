@@ -19,6 +19,7 @@ impl TandemApp {
             || self.distort.is_some()
             || self.templates.is_some()
             || self.shortcuts_open
+            || self.change_keys.is_some()
             || self.grid_open
             || self.export_window.is_some();
         self.canvas.space_held = !typing && !dialog && ctx.input(|i| i.key_down(Key::Space));
@@ -28,12 +29,17 @@ impl TandemApp {
         if closes_a_menu(ctx) {
             return;
         }
+        let keymap = &self.keymap;
+        ctx.input_mut(|i| {
+            number_row(&mut i.events);
+            keymap.translate(&mut i.events, &mut i.modifiers, typing);
+        });
         let mut actions = Vec::new();
         let command = Modifiers::COMMAND;
         let shift = Modifiers::SHIFT;
         let command_shift = Modifiers::COMMAND | Modifiers::SHIFT;
         let none = Modifiers::NONE;
-        let key = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
+        let key = |m: Modifiers, k: Key| ctx.input_mut(|i| takes(i, m, k));
 
         // Commands that also work while a field has the keyboard. Those with
         // more modifiers come first, because matching ignores extra Shift.
@@ -117,6 +123,14 @@ impl TandemApp {
                     self.editor.step_font_size(step);
                 }
             }
+            // French and German keyboards type < and > on one key of its
+            // own: with Ctrl alone it makes text smaller, with Shift larger.
+            if key(command_shift, Key::IntlBackslash) {
+                self.editor.step_font_size(2.0);
+            }
+            if key(command, Key::IntlBackslash) {
+                self.editor.step_font_size(-2.0);
+            }
             // Bold for text, and otherwise Illustrator's Paste in Back.
             if key(command, Key::B) {
                 if self.canvas.is_editing_text() || self.text_is_selected() {
@@ -145,8 +159,7 @@ impl TandemApp {
                     self.toggle_style(Value::Italic);
                 }
             }
-            // Shift and / reach some keyboards as a question mark.
-            if key(command_shift, Key::Slash) || key(command_shift, Key::Questionmark) {
+            if key(command_shift, Key::Slash) {
                 self.toggle_style(Value::Strikethrough);
             }
         }
@@ -560,6 +573,61 @@ fn closes_a_menu(ctx: &egui::Context) -> bool {
     egui::Popup::is_any_open(ctx) && ctx.input(|i| i.key_pressed(Key::Escape))
 }
 
+/// Makes a plain press on the number row count as its number. Unshifted,
+/// French keyboards type punctuation there, and two of those characters have
+/// shortcuts of their own, which only count with Ctrl.
+pub(super) fn number_row(events: &mut [Event]) {
+    for event in events {
+        if let Event::Key {
+            key,
+            physical_key: Some(place),
+            modifiers,
+            ..
+        } = event
+            && !modifiers.command
+            && !modifiers.alt
+            && matches!(*key, Key::Quote | Key::Minus)
+            && is_digit(*place)
+        {
+            *key = *place;
+        }
+    }
+}
+
+fn is_digit(key: Key) -> bool {
+    matches!(
+        key,
+        Key::Num0
+            | Key::Num1
+            | Key::Num2
+            | Key::Num3
+            | Key::Num4
+            | Key::Num5
+            | Key::Num6
+            | Key::Num7
+            | Key::Num8
+            | Key::Num9
+    )
+}
+
+/// The name a key goes by while Shift is held, where egui has a separate one
+/// for the character it then types, on US and Brazilian keyboards alike.
+fn shifted(key: Key) -> Option<Key> {
+    match key {
+        Key::OpenBracket => Some(Key::OpenCurlyBracket),
+        Key::CloseBracket => Some(Key::CloseCurlyBracket),
+        Key::Num1 => Some(Key::Exclamationmark),
+        Key::Slash => Some(Key::Questionmark),
+        _ => None,
+    }
+}
+
+/// Uses up a shortcut's key press, under either of the key's names.
+fn takes(input: &mut egui::InputState, modifiers: Modifiers, key: Key) -> bool {
+    input.consume_key(modifiers, key)
+        || modifiers.shift && shifted(key).is_some_and(|k| input.consume_key(modifiers, k))
+}
+
 /// Whether copied text is an SVG drawing, as design tools put it there.
 fn is_svg(text: &str) -> bool {
     let text = text.trim_start();
@@ -570,6 +638,72 @@ fn is_svg(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shifted_keys_are_known_by_the_character_they_type() {
+        let ctx = egui::Context::default();
+        let takes_press = |pressed: Key, held: Modifiers, wanted: Key| {
+            let input = egui::RawInput {
+                events: vec![Event::Key {
+                    key: pressed,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: held,
+                }],
+                ..Default::default()
+            };
+            let mut taken = false;
+            let mut output = ctx.run_ui(input, |ui| {
+                taken = ui.ctx().input_mut(|i| takes(i, held, wanted));
+            });
+            output.textures_delta.clear();
+            taken
+        };
+        let both = Modifiers::COMMAND | Modifiers::SHIFT;
+        // Send to back, bring to front and fit all.
+        assert!(takes_press(Key::OpenCurlyBracket, both, Key::OpenBracket));
+        assert!(takes_press(Key::CloseCurlyBracket, both, Key::CloseBracket));
+        assert!(takes_press(
+            Key::Exclamationmark,
+            Modifiers::SHIFT,
+            Key::Num1
+        ));
+        // Without Shift the character is another key altogether.
+        assert!(!takes_press(
+            Key::Exclamationmark,
+            Modifiers::NONE,
+            Key::Num1
+        ));
+    }
+
+    #[test]
+    fn the_french_number_row_types_numbers_without_ctrl() {
+        let press = |key, place, modifiers| Event::Key {
+            key,
+            physical_key: Some(place),
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let mut events = vec![
+            // The 4 and 6 keys, then the same 4 key with Ctrl for the grid.
+            press(Key::Quote, Key::Num4, Modifiers::NONE),
+            press(Key::Minus, Key::Num6, Modifiers::NONE),
+            press(Key::Quote, Key::Num4, Modifiers::COMMAND),
+            // The quote key of other keyboards.
+            press(Key::Quote, Key::Backtick, Modifiers::NONE),
+        ];
+        number_row(&mut events);
+        let keys: Vec<Key> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Key { key, .. } => Some(*key),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(keys, [Key::Num4, Key::Num6, Key::Quote, Key::Quote]);
+    }
 
     #[test]
     fn escape_is_left_to_an_open_menu() {

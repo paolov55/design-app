@@ -876,7 +876,7 @@ fn place_markers(
             // A shape with words on it is a chip or a button, not a mark.
             let labelled = ctx.design.elements.iter().enumerate().any(|(j, e)| {
                 let t = ctx.bounds(j);
-                matches!(e.kind, ElementKind::Text(_))
+                e.kind.is_words()
                     && t.cx() > b.x
                     && t.cx() < b.right()
                     && t.cy() > b.y
@@ -960,7 +960,7 @@ fn crowded(ctx: &Ctx<'_>, panel: &Panel, children: &[usize], slots: &[Option<Slo
     let edge = 0.02 * source.width.min(source.height);
     let flush = children.iter().any(|&i| {
         let was = ctx.bounds(i);
-        matches!(ctx.el(i).kind, ElementKind::Text(_))
+        ctx.el(i).kind.is_words()
             && (was.x - r.x).min(r.right() - was.right()) >= edge
             && slots[i].is_some_and(|s| {
                 (s.rect.x - panel.placed.x).min(panel.placed.right() - s.rect.right())
@@ -1248,7 +1248,7 @@ fn check(ctx: &Ctx<'_>, placements: &[Placement], warnings: &mut Vec<Warning>) {
     for &i in &content {
         let p = &placements[i];
         let e = ctx.el(i);
-        if matches!(e.kind, ElementKind::Text(_) | ElementKind::Logo) {
+        if e.kind.is_words() || matches!(e.kind, ElementKind::Logo) {
             let r = p.rect.rotated_bounds(p.rotation);
             if r.x < safe.x - 1.0
                 || r.y < safe.y - 1.0

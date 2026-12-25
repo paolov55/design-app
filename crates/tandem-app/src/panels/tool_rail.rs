@@ -123,11 +123,12 @@ pub(super) fn tools() -> impl Iterator<Item = (Tool, &'static str, &'static str)
     entries.map(|e| (e.tool, e.name, e.keys))
 }
 
-fn keys(entry: &Entry) -> String {
+fn keys(ctx: &egui::Context, entry: &Entry) -> String {
+    let keys = crate::keymap::shown(ctx, entry.keys);
     if cfg!(target_os = "macos") {
-        entry.keys.replace("Ctrl", "Cmd")
+        keys.replace("Ctrl", "Cmd")
     } else {
-        entry.keys.into()
+        keys
     }
 }
 
@@ -164,10 +165,10 @@ fn elsewhere(tool: Tool) -> Option<&'static str> {
 }
 
 /// What hovering a button says: the tool, its keys and what else is under it.
-fn tip(slot: &[Entry], entry: &Entry) -> String {
+fn tip(ctx: &egui::Context, slot: &[Entry], entry: &Entry) -> String {
     let mut tip = entry.name.to_string();
     if !entry.keys.is_empty() {
-        tip = format!("{tip} ({})", keys(entry));
+        tip = format!("{tip} ({})", keys(ctx, entry));
     }
     if let Some(name) = elsewhere(entry.tool) {
         tip = format!("{tip}\nAdobe's {name}");
@@ -212,7 +213,7 @@ fn choice(ui: &mut egui::Ui, icons: &mut Icons, entry: &Entry, on: bool) -> bool
     ui.painter().text(
         rect.right_center() - vec2(8.0, 0.0),
         Align2::RIGHT_CENTER,
-        keys(entry),
+        keys(ui.ctx(), entry),
         FontId::proportional(11.0),
         theme::DIM,
     );
@@ -247,7 +248,7 @@ pub fn tool_rail(
                     let entry = shown(ui, slot, at, editor.tool);
                     let selected = editor.tool == entry.tool;
                     let more = slot.len() > 1;
-                    let mut tip = tip(slot, entry);
+                    let mut tip = tip(ui.ctx(), slot, entry);
                     let view = double_click(entry.tool);
                     if let Some((what, _)) = &view {
                         tip = format!("{tip}\nDouble-click: {what}");
@@ -356,7 +357,8 @@ mod tests {
             .iter()
             .find(|s| s.first().is_some_and(|e| e.tool == Tool::Rect))
             .unwrap();
-        let said = tip(slot, &slot[0]);
+        let ctx = egui::Context::default();
+        let said = tip(&ctx, slot, &slot[0]);
         assert!(
             said.ends_with("Hold or right-click for Ellipse, Polygon, Star"),
             "{said}"
@@ -365,6 +367,6 @@ mod tests {
             .iter()
             .find(|s| s.first().is_some_and(|e| e.tool == Tool::Node))
             .unwrap();
-        assert!(tip(slot, &slot[0]).contains("Adobe's Direct Selection"));
+        assert!(tip(&ctx, slot, &slot[0]).contains("Adobe's Direct Selection"));
     }
 }

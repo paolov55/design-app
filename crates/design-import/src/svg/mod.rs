@@ -464,6 +464,7 @@ fn import_here(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument>
         dpi: None,
         layers,
         composite: None,
+        guides: Vec::new(),
         warnings: importer.report.finish(),
     })
 }

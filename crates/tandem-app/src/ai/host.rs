@@ -6,7 +6,7 @@ use std::sync::Arc;
 use ai_bridge::model::{
     BlendMode, FormatInfo, GridInfo, GroupInfo, GuideInfo, GuidePosition, LayerInfo,
     LayerKind as AiKind, Paint, PhotoPatch, PictureInfo, PictureSource, PlacementInfo, Snapshot,
-    Style, StylePatch, SwatchInfo, TextAlign as AiAlign, TextStyleInfo,
+    Style, StylePatch, SwatchInfo, SymbolInfo, TextAlign as AiAlign, TextStyleInfo,
 };
 use ai_bridge::{
     ApplyReport, Color, DesignHost, EditCommand, Exported, HostError, Rendered, Scope as AiScope,
@@ -978,6 +978,21 @@ impl DesignHost for EditorHost<'_> {
                     font_size: s.font_size,
                     bold: s.bold,
                     color: Color(s.color),
+                })
+                .collect(),
+            symbols: (editor.doc.symbols.iter())
+                .map(|s| {
+                    let mut instances = std::collections::BTreeMap::<u64, Vec<_>>::new();
+                    for layer in &editor.doc.layers {
+                        if let Some(link) = layer.link.filter(|k| k.symbol == s.id) {
+                            instances.entry(link.instance).or_default().push(layer.id);
+                        }
+                    }
+                    SymbolInfo {
+                        id: s.id,
+                        name: s.name.clone(),
+                        instances: instances.into_values().collect(),
+                    }
                 })
                 .collect(),
             brand_notes: self.brand_notes.map(str::to_owned),

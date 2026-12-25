@@ -292,15 +292,33 @@ fn backdrop(image: &Image, seeds: &Mask) -> Vec<bool> {
 /// by `spread` pixels. Square corners, and quick enough for a whole photo.
 pub fn close(mask: &mut Mask, gap: usize, spread: usize) {
     let (w, h) = (mask.width as usize, mask.height as usize);
-    reach(&mut mask.data, w, h, 255, gap + spread);
-    reach(&mut mask.data, w, h, 0, gap);
+    if w == 0 || h == 0 {
+        return;
+    }
+    // Worked on with the rim repeated outwards, so the picture's edge does not
+    // count as one side of a gap.
+    let pad = 2 * gap + spread + 1;
+    let (wide, high) = (w + 2 * pad, h + 2 * pad);
+    let mut grown = vec![0; wide * high];
+    for (y, row) in grown.chunks_exact_mut(wide).enumerate() {
+        let from = &mask.data[y.saturating_sub(pad).min(h - 1) * w..][..w];
+        row[..pad].fill(from[0]);
+        row[pad..pad + w].copy_from_slice(from);
+        row[pad + w..].fill(from[w - 1]);
+    }
+    reach(&mut grown, wide, high, 255, gap + spread);
+    reach(&mut grown, wide, high, 0, gap);
+    for (row, from) in mask
+        .data
+        .chunks_exact_mut(w)
+        .zip(grown.chunks_exact(wide).skip(pad))
+    {
+        row.copy_from_slice(&from[pad..pad + w]);
+    }
 }
 
 /// Gives `value` to every pixel within `radius` across and down of one that has it.
 fn reach(data: &mut [u8], w: usize, h: usize, value: u8, radius: usize) {
-    if w == 0 || h == 0 {
-        return;
-    }
     let before = data.to_vec();
     for (row, from) in data.chunks_exact_mut(w).zip(before.chunks_exact(w)) {
         let mut since = usize::MAX;
@@ -419,7 +437,12 @@ pub fn color_range(image: &Image, target: [u8; 3], fuzziness: f32) -> Mask {
     m.for_each(|x, y, v| {
         let p = image.pixel(x, y);
         let c = color::from_u8([p[0], p[1], p[2]]);
-        let d = (0..3).map(|i| (c[i] - t[i]).powi(2)).sum::<f32>().sqrt();
+        // A change of hue counts for more than one of light, so a colour is followed
+        // through its shadows and highlights without taking in other colours.
+        let apart = [c[0] - t[0], c[1] - t[1], c[2] - t[2]];
+        let light = 0.2126 * apart[0] + 0.7152 * apart[1] + 0.0722 * apart[2];
+        let hue: f32 = apart.iter().map(|a| (a - light).powi(2)).sum();
+        let d = (3.0 * (light * light + hue)).sqrt();
         *v = to_u8((1.0 - d / range).clamp(0.0, 1.0) * 2.0 * p[3] as f32);
     });
     m

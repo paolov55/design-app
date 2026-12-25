@@ -155,7 +155,7 @@ pub fn menu_bar(
                         };
                         found.commands.push(command);
                     }
-                } else if item(ui, label, keys, on) {
+                } else if item(ui, label, &crate::keymap::shown(ui.ctx(), keys), on) {
                     actions.push(action);
                 }
             };
@@ -251,6 +251,9 @@ pub fn menu_bar(
                 act(ui, "Paste in back", "Ctrl+B", true, Action::PasteBack);
                 act(ui, "Duplicate", "Ctrl+D", selected, Action::Duplicate);
                 act(ui, "Delete", "Del", selected, Action::Delete);
+                ui.separator();
+                let change = Action::ChangeShortcuts;
+                act(ui, "Change shortcuts…", "", true, change);
             });
             menu(ui, "Object", |ui| {
                 act(
@@ -275,6 +278,8 @@ pub fn menu_bar(
                 act(ui, "Group", "Ctrl+G", selected, Action::Group);
                 let grouped = !editor.doc.whole_groups(&editor.selection).is_empty();
                 act(ui, "Ungroup", "Ctrl+Shift+G", grouped, Action::Ungroup);
+                act(ui, "Make symbol", "", selected, Action::MakeSymbol);
+                act(ui, "Save to library", "", selected, Action::SaveToLibrary);
                 ui.separator();
                 act(
                     ui,
@@ -313,6 +318,14 @@ pub fn menu_bar(
                 };
                 act(ui, label, "Ctrl+Shift+O", selected, Action::ConvertToPath);
                 let combine = editor.can_combine();
+                submenu(ui, "Layer style", |ui| {
+                    for (which, name) in EFFECTS.into_iter().enumerate() {
+                        let off = format!("Remove {}", name.to_lowercase());
+                        let has = has_effect(editor, which);
+                        let label = if has { off.as_str() } else { name };
+                        act(ui, label, "", selected, Action::Effect(which));
+                    }
+                });
                 submenu(ui, "Pathfinder", |ui| {
                     for (label, op) in [
                         ("Unite", BooleanOp::Unite),

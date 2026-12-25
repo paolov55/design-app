@@ -73,9 +73,12 @@ fn is_figure(ctx: &Ctx<'_>, members: &[usize], b: Rect) -> bool {
     b.area() <= FIGURE_MAX * canvas
         && b.w <= 1.5 * b.h
         && b.h <= 1.5 * b.w
-        && members
-            .iter()
-            .any(|&i| matches!(ctx.el(i).kind, ElementKind::Image(_) | ElementKind::Shape))
+        && members.iter().any(|&i| {
+            matches!(
+                ctx.el(i).kind,
+                ElementKind::Image(_) | ElementKind::Shape | ElementKind::Logo
+            )
+        })
 }
 
 /// Joins each figure with the texts beside it (a speaker photo and their name,
@@ -88,7 +91,7 @@ fn captioned(ctx: &Ctx<'_>, clusters: Vec<Vec<usize>>) -> Vec<(Vec<usize>, bool)
         .collect();
     let words = |c: &[usize]| {
         c.iter()
-            .all(|&i| matches!(ctx.el(i).kind, ElementKind::Text(_)) && ctx.el(i).rotation == 0.0)
+            .all(|&i| ctx.el(i).kind.is_words() && ctx.el(i).rotation == 0.0)
     };
     let figures: Vec<bool> = clusters
         .iter()
@@ -147,6 +150,9 @@ fn under(ctx: &Ctx<'_>, clusters: Vec<(Vec<usize>, bool)>) -> Vec<(Vec<usize>, b
                     && t.font_size <= 0.05 * f.width.min(f.height)
                     && source_lines(t, ctx.bounds(i).h) <= 2 =>
             {
+                Some(ctx.bounds(i))
+            }
+            ElementKind::Lettering if ctx.bounds(i).h <= 0.08 * f.width.min(f.height) => {
                 Some(ctx.bounds(i))
             }
             _ => None,
@@ -789,6 +795,28 @@ fn narrow(ctx: &Ctx<'_>, blocks: &[&Block], row: &Row, sizes: &mut [Size], room:
     }
 }
 
+/// The widths of a row of one line at the left and one at the right, when they
+/// fit side by side.
+fn leader_widths(region: &Region<'_>, row: &Row, sizes: &[Size], s: f32) -> Option<[f32; 2]> {
+    let &[left, right] = row.items.as_slice() else {
+        return None;
+    };
+    let width = |i: usize, side: TextAlign| {
+        let b = region.blocks[i];
+        let one_line = matches!(b.kind, Kind::Text) && sizes[i].lines == Some(1);
+        (one_line && natural_anchor(region.src, b.bounds) == side)
+            .then(|| sizes[i].w.min(b.bounds.w * s))
+    };
+    let widths = [
+        width(left, TextAlign::Left)?,
+        width(right, TextAlign::Right)?,
+    ];
+    let apart = region.blocks[right].bounds.x - region.blocks[left].bounds.right();
+    // Only where they were far apart: close neighbors keep their spacing.
+    let fits = widths[0] + widths[1] + 0.03 * region.src.w * s <= region.dst.w;
+    (apart > 0.1 * region.src.w && fits).then_some(widths)
+}
+
 fn plan(ctx: &Ctx<'_>, region: &Region<'_>, source_rows: &[Row], s: f32) -> Plan {
     let blocks = &region.blocks;
     let mut sizes: Vec<Size> = blocks.iter().map(|b| measure(ctx, region, b, s)).collect();
@@ -817,7 +845,15 @@ fn plan(ctx: &Ctx<'_>, region: &Region<'_>, source_rows: &[Row], s: f32) -> Plan
                 needed += (blocks[i].bounds.x - prev.right()).max(0.0) * s;
             }
         }
-        if row.items.len() > 1 && needed > region.dst.w + 0.5 {
+        // A name at one side and its price at the other stay on one line as
+        // long as the two fit: the space between them is only what is left.
+        let leader = leader_widths(region, row, &sizes, s);
+        if let Some(widths) = leader {
+            for (&i, w) in row.items.iter().zip(widths) {
+                sizes[i].w = w;
+            }
+        }
+        if row.items.len() > 1 && needed > region.dst.w + 0.5 && leader.is_none() {
             // Too wide to stay side by side: one line each, left item first.
             let whole = row
                 .items
@@ -1086,7 +1122,17 @@ fn solve(ctx: &Ctx<'_>, region: &Region<'_>, slots: &mut [Option<Slot>]) -> bool
                     // A broken-up row keeps the alignment of the row as a whole.
                     Some(whole) => {
                         let b = blocks[i].bounds;
-                        let anchor = natural_anchor(src, whole);
+                        let mut anchor = natural_anchor(src, whole);
+                        // A row as wide as the column (a date and a button),
+                        // under lines ranged left, ranges left too.
+                        let ranged = (0..blocks.len()).any(|j| {
+                            anchors[j] == TextAlign::Left
+                                && !line.items.contains(&j)
+                                && (blocks[j].bounds.x - whole.x).abs() <= 0.02 * src.w
+                        });
+                        if anchor == TextAlign::Center && ranged {
+                            anchor = TextAlign::Left;
+                        }
                         let x = match anchor {
                             TextAlign::Left => whole.x,
                             TextAlign::Center => src.cx() - b.w / 2.0,
@@ -1108,7 +1154,14 @@ fn solve(ctx: &Ctx<'_>, region: &Region<'_>, slots: &mut [Option<Slot>]) -> bool
             let widths: f32 = line.items.iter().map(|&i| p.sizes[i].w).sum();
             let space =
                 ((dst.w - widths) / (line.items.len() - 1) as f32).clamp(0.0, 0.025 * src.w * s);
-            let mut x = dst.cx() - (widths + space * (line.items.len() - 1) as f32) / 2.0;
+            let total = widths + space * (line.items.len() - 1) as f32;
+            // In a column ranged left, the row starts where the column does.
+            let first = line.items[0];
+            let mut x = if line.anchor.is_none() && anchors[first] == TextAlign::Left {
+                xs[0].min(dst.right() - total).max(dst.x)
+            } else {
+                dst.cx() - total / 2.0
+            };
             for (n, &i) in line.items.iter().enumerate() {
                 xs[n] = x;
                 x += p.sizes[i].w + space;

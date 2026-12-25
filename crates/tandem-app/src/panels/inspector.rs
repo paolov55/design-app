@@ -3,7 +3,6 @@
 use eframe::egui::{self, Align, Layout, RichText, vec2};
 use tandem_core::presets::PRESETS;
 use tandem_core::raster_tools::Effect;
-use tandem_core::raster_tools::effects::{Glow, Shadow};
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::{
@@ -23,7 +22,11 @@ use super::*;
 
 use super::image;
 
+mod appearance;
 mod layer_styles;
+pub use layer_styles::{EFFECTS, has_effect, toggle_effect};
+mod library;
+pub use library::Shelf;
 mod saved;
 
 /// Marks a field whose value differs in this format.
@@ -319,7 +322,17 @@ pub(super) fn shown_again(before: Rgba, mut picked: Rgba) -> Rgba {
 
 /// Small squares of colours under a title. Returns the one clicked.
 fn swatches(ui: &mut egui::Ui, title: &str, colors: &[Rgba], hint: &str) -> Option<Rgba> {
-    let mut out = None;
+    pick_swatches(ui, title, colors, hint).0
+}
+
+/// The same squares, telling which was clicked and which right-clicked.
+fn pick_swatches(
+    ui: &mut egui::Ui,
+    title: &str,
+    colors: &[Rgba],
+    hint: &str,
+) -> (Option<Rgba>, Option<Rgba>) {
+    let (mut clicked, mut other) = (None, None);
     ui.label(RichText::new(title).small().color(theme::DIM));
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
@@ -338,15 +351,16 @@ fn swatches(ui: &mut egui::Ui, title: &str, colors: &[Rgba], hint: &str) -> Opti
                 egui::Stroke::new(1.0, edge),
                 egui::StrokeKind::Inside,
             );
-            if response
-                .on_hover_text(format!("{}\n{hint}", hex([r, g, b, a])))
-                .clicked()
-            {
-                out = Some([r, g, b, a]);
+            let response = response.on_hover_text(format!("{}\n{hint}", hex([r, g, b, a])));
+            if response.clicked() {
+                clicked = Some([r, g, b, a]);
+            }
+            if response.secondary_clicked() {
+                other = Some([r, g, b, a]);
             }
         }
     });
-    out
+    (clicked, other)
 }
 
 /// Swatch and hex code for one color.
@@ -416,7 +430,9 @@ pub fn inspector(
             if editor.selection.is_empty() {
                 format_inspector(ui, editor, canvas);
                 saved::section(ui, editor, state);
+                library::kit(ui, editor, &mut state.library);
                 recolour_section(ui, editor, state);
+                library::section(ui, editor, &mut state.library);
             } else {
                 state.recolour = None;
                 layer_inspector(ui, editor, icons, state, actions);
@@ -560,6 +576,7 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::Strikethrough => "Strikethrough",
         Prop::Align => "Alignment",
         Prop::Outline => "Shape",
+        Prop::Appearance => "Extra fills and lines",
         Prop::Edits => "Adjustments",
         Prop::Framing => "Crop",
         Prop::Focus => "Picture position",
@@ -600,6 +617,7 @@ fn layer_inspector(
         layer.name.clone()
     };
     ui.label(RichText::new(title).font(theme::semibold(13.0)));
+    saved::symbol_row(ui, editor, id);
 
     if count == 1 && layer.is_custom(format) {
         let mut what: Vec<&str> = Vec::new();
@@ -920,6 +938,8 @@ fn layer_inspector(
         });
     }
 
+    appearance::section(ui, editor, &props, scale, over(Prop::Appearance));
+
     effects_section(ui, editor, &props, over(Prop::Effects));
 
     if layer.kind == LayerKind::Text && !props.is_on_path() {
@@ -1233,12 +1253,7 @@ fn effects_section(ui: &mut egui::Ui, editor: &mut Editor, props: &Props, overri
             Some(i) => {
                 effects.remove(i);
             }
-            None => effects.push(Effect::DropShadow(Shadow {
-                opacity: 0.35,
-                distance: 12.0,
-                size: 24.0,
-                ..Shadow::default()
-            })),
+            None => effects.push(layer_styles::new_effect(0)),
         }
     } else if let Some(Effect::DropShadow(s)) = shadow.and_then(|i| effects.get_mut(i)) {
         effect_color(ui, "shadow", &mut s.color);
@@ -1264,10 +1279,7 @@ fn effects_section(ui: &mut egui::Ui, editor: &mut Editor, props: &Props, overri
             Some(i) => {
                 effects.remove(i);
             }
-            None => effects.push(Effect::OuterGlow(Glow {
-                size: 30.0,
-                ..Glow::default()
-            })),
+            None => effects.push(layer_styles::new_effect(1)),
         }
     } else if let Some(Effect::OuterGlow(g)) = glow.and_then(|i| effects.get_mut(i)) {
         effect_color(ui, "glow", &mut g.color);
