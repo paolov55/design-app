@@ -184,6 +184,10 @@ impl TandemApp {
                 self.canvas.show_safe_zones = !self.canvas.show_safe_zones;
             }
             Action::ToggleSnapping => self.canvas.snapping = !self.canvas.snapping,
+            Action::FindReplace => {
+                self.canvas.finish_text_editing(&mut self.editor);
+                self.find_replace.open = true;
+            }
             Action::ToggleHistory => self.history.open = !self.history.open,
             Action::ToggleRulers => self.canvas.show_rulers = !self.canvas.show_rulers,
             Action::ToggleOutlineView => self.canvas.outline_view = !self.canvas.outline_view,

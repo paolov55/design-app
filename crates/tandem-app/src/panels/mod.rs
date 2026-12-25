@@ -178,6 +178,7 @@ pub enum Action {
     ToggleSnapping,
     ToggleRulers,
     ToggleHistory,
+    FindReplace,
     ToggleGuides,
     LockGuides,
     ClearGuides,

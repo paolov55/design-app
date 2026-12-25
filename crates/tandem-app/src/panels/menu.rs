@@ -260,6 +260,8 @@ pub fn menu_bar(
                 act(ui, "Duplicate", "Ctrl+D", selected, Action::Duplicate);
                 act(ui, "Delete", "Del", selected, Action::Delete);
                 ui.separator();
+                let find = Action::FindReplace;
+                act(ui, "Find and replace text…", "", true, find);
                 let change = Action::ChangeShortcuts;
                 act(ui, "Change shortcuts…", "", true, change);
             });
