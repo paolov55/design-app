@@ -57,6 +57,8 @@ mod look_dialog;
 mod mac_menu;
 mod recent;
 mod recovery;
+#[cfg(feature = "ai-remove")]
+pub(crate) mod remove_object;
 mod rename;
 mod shortcuts;
 mod start_screen;
@@ -132,6 +134,9 @@ pub struct TandemApp {
     mac_menu: mac_menu::MacMenu,
     /// What is typed in the dialog that saves a look, while it is open.
     look_name: Option<String>,
+    /// Remove object (AI), from the first question to the answer.
+    #[cfg(feature = "ai-remove")]
+    removal: Option<remove_object::Removal>,
     tabs: tabs::Tabs,
     find_replace: find_replace::FindReplace,
     rename: rename::Rename,
@@ -235,6 +240,8 @@ impl TandemApp {
             #[cfg(target_os = "macos")]
             mac_menu: mac_menu::MacMenu::new(&cc.egui_ctx),
             look_name: None,
+            #[cfg(feature = "ai-remove")]
+            removal: None,
             tabs: Default::default(),
             find_replace: Default::default(),
             rename: Default::default(),
@@ -561,6 +568,8 @@ impl TandemApp {
         self.dialogs(ctx);
         self.grid_dialog(ctx);
         self.look_dialog(ctx);
+        #[cfg(feature = "ai-remove")]
+        self.removal_dialog(ctx);
         self.find_replace_dialog(ctx);
         self.rename_dialog(ctx);
         self.distort_dialog(ctx);
