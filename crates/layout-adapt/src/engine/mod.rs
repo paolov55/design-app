@@ -5,6 +5,7 @@
 
 mod classify;
 mod flow;
+mod mirror;
 
 use std::borrow::Cow;
 
@@ -194,6 +195,8 @@ pub fn adapt_with(design: &Design, target: &Format, opts: Options<'_>) -> Adapta
             *slot = Some(ctx.uniform_slot(i, r.cx(), r.cy(), 1.0));
         }
         Arrangement::Original
+    } else if mirror::right_to_left(design) {
+        mirror::arrange(&ctx, &visible, &mut slots, &mut warnings)
     } else {
         windowed(&ctx, &visible, &mut slots, &mut warnings)
     };
