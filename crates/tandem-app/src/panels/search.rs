@@ -1,6 +1,7 @@
 //! Finding a command by name, including the name Photoshop or Illustrator
 //! gives it.
 
+use crate::looks::Looks;
 use std::path::PathBuf;
 use tandem_i18n::{noop, tr, trf};
 
@@ -425,7 +426,11 @@ const UNLISTED: &[(&str, &str)] = &[
 fn passing(action: Action) -> bool {
     matches!(
         action,
-        Action::OpenRecent(_) | Action::ExportPreset(_) | Action::ExportFormat(_)
+        Action::OpenRecent(_)
+            | Action::ExportPreset(_)
+            | Action::ExportFormat(_)
+            | Action::ApplyLook(Looks::READY..)
+            | Action::DeleteLook(_)
     )
 }
 

@@ -222,6 +222,9 @@ impl TandemApp {
                 self.editor.run_step([Command::ClearGuides]);
             }
             Action::ToggleGrid => self.toggle_grid(),
+            Action::ApplyLook(at) => self.editor.apply_look(at),
+            Action::SaveLook => self.look_name = Some(String::new()),
+            Action::DeleteLook(at) => self.editor.delete_look(at),
             Action::GridSettings => {
                 self.show_grid();
                 self.grid_open = true;

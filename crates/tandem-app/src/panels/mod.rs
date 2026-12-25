@@ -222,6 +222,10 @@ pub enum Action {
     ToggleGrid,
     ToggleOutlineView,
     GridSettings,
+    /// The ready-made look or saved one at this place.
+    ApplyLook(usize),
+    SaveLook,
+    DeleteLook(usize),
     TogglePanels,
     Shortcuts,
     /// Turns bold, italic or a line on the selected text on or off.
