@@ -23,6 +23,7 @@ mod data_merge;
 pub(crate) use data_merge::export_from_file;
 mod chart;
 mod default_button;
+pub(crate) mod dialog;
 mod dialogs;
 mod distort;
 mod export_again;
@@ -55,6 +56,7 @@ pub(crate) mod library;
 mod look_dialog;
 #[cfg(target_os = "macos")]
 mod mac_menu;
+mod preview;
 mod recent;
 mod recovery;
 #[cfg(feature = "ai-remove")]
@@ -128,6 +130,7 @@ pub struct TandemApp {
     /// Commands whose own keys were just pressed.
     keyed: Vec<String>,
     search: Option<panels::Search>,
+    help: Option<panels::Help>,
     grid_open: bool,
     guide: guide::Guide,
     /// The menus, in the Mac's own menu bar.
@@ -142,6 +145,7 @@ pub struct TandemApp {
     find_replace: find_replace::FindReplace,
     rename: rename::Rename,
     versions: versions::Versions,
+    preview: preview::Preview,
     export_window: Option<export_window::ExportWindow>,
     export_options: export_window::ExportOptions,
     /// What "Export again" repeats.
@@ -238,6 +242,7 @@ impl TandemApp {
             change_keys: None,
             keyed: Vec::new(),
             search: None,
+            help: None,
             grid_open: false,
             guide: guide::Guide::start(),
             #[cfg(target_os = "macos")]
@@ -249,6 +254,7 @@ impl TandemApp {
             find_replace: Default::default(),
             rename: Default::default(),
             versions: Default::default(),
+            preview: Default::default(),
             export_window: None,
             export_options,
             last_export,
@@ -385,6 +391,9 @@ impl TandemApp {
     }
 }
 
+/// How long the full size of a large photo stays in memory after its last use.
+const PHOTOS_KEPT: std::time::Duration = std::time::Duration::from_secs(30);
+
 impl eframe::App for TandemApp {
     // Also runs while the window is hidden, so assistants are served then too.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -397,6 +406,10 @@ impl eframe::App for TandemApp {
         // Nothing is saved while an effect is only being previewed.
         let unfinished = dragging || previewing;
         self.autosave.update(ctx, &mut self.editor, unfinished);
+        // Large photos nothing has needed for a while give their memory back.
+        if let Some(wait) = tandem_core::asset::trim(PHOTOS_KEPT) {
+            ctx.request_repaint_after(wait);
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -577,6 +590,7 @@ impl TandemApp {
         self.find_replace_dialog(ctx);
         self.rename_dialog(ctx);
         self.versions_dialog(ctx);
+        self.preview_dialog(ctx);
         self.distort_dialog(ctx);
         self.transform_each_dialog(ctx);
         self.chart_dialog(ctx);
@@ -585,6 +599,9 @@ impl TandemApp {
         self.workspaces.dialog(ctx);
         self.export_dialog(ctx);
         self.data_merge_dialog(ctx);
+        if self.help.as_mut().is_some_and(|help| !help.show(ctx)) {
+            self.help = None;
+        }
         // Recovering waits for an import, which would replace what came back.
         if self.importing.is_none() && self.import_notes.is_none() && self.missing_fonts.is_none() {
             self.recovery_dialog(ctx);

@@ -293,6 +293,11 @@ impl StylePatch {
 pub struct PhotoPatch {
     /// First remove every adjustment, filter and crop.
     pub reset: bool,
+    /// A name from get_design's `looks`: colour, light and texture as one. It takes
+    /// the place of the adjustments the picture's earlier look was made of, and the
+    /// other values given here are then set on top of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub look: Option<String>,
     /// -100 to 100.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub brightness: Option<f32>,
@@ -347,9 +352,9 @@ pub struct PhotoPatch {
     pub focus: Option<[f32; 2]>,
     /// Put `focus` on what looks like the subject.
     pub focus_on_subject: bool,
-    /// Any other adjustment or filter of the app, by the id list_app_commands shows
-    /// under `photo_filters`, such as {"pixelate": {"size": 12}}; settings marked
-    /// `data` are written as under `photo_filter_data`. null removes one.
+    /// Any other adjustment or filter of the app, by the id the list_app_commands index
+    /// shows under `photo_filters`, such as {"pixelate": {"size": 12}}; ask it for that
+    /// id to see the settings. null removes one.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub filters: BTreeMap<String, Option<serde_json::Map<String, serde_json::Value>>>,
 }
@@ -409,6 +414,11 @@ pub struct GroupInfo {
     /// Given on the first layer of the table only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub table: Option<serde_json::Value>,
+    /// How the group stacks its members, if it has auto layout: they then move and
+    /// space themselves, so change the settings with `set_auto_layout` instead of
+    /// placing members. Given on one layer of the group only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_layout: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -430,6 +440,9 @@ pub struct LayerInfo {
     /// The picture shown by an image layer: an id from `pictures`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<u64>,
+    /// What a QR code says; set the `qr` property to change it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qr: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -544,6 +557,9 @@ pub struct Snapshot {
     pub redo_label: Option<String>,
     #[serde(default)]
     pub pictures: Vec<PictureInfo>,
+    /// Ready-made and saved looks that adjust_photo can give a picture.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub looks: Vec<String>,
     #[serde(default)]
     pub guides: Vec<GuideInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

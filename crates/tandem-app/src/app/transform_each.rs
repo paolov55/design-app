@@ -2,12 +2,12 @@
 //! about its own centre, previewed on the canvas as the numbers change. A
 //! group counts as one object.
 
+use super::dialog;
 use eframe::egui::{self, Align2, Color32, vec2};
 use tandem_core::{Command, LayerId, LayerKind, turn, wrap_degrees};
 use tandem_i18n::tr;
 
 use crate::editor::Editor;
-use crate::theme;
 
 use super::*;
 
@@ -149,16 +149,15 @@ impl TandemApp {
             .backdrop_color(Color32::TRANSPARENT)
             .show(ctx, |ui| {
                 ui.set_width(240.0);
-                let title = egui::RichText::new(tr("Transform each")).font(theme::semibold(14.0));
-                ui.label(title);
+                dialog::title(ui, tr("Transform each"));
                 ui.add_space(8.0);
                 settings(ui, &mut dialog.settings);
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button("OK").clicked() {
+                    if ui.add(dialog::primary("OK")).clicked() {
                         choice = Some(true);
                     }
-                    if ui.button(tr("Cancel")).clicked() {
+                    if ui.add(dialog::secondary(tr("Cancel"))).clicked() {
                         choice = Some(false);
                     }
                 });

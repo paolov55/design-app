@@ -336,14 +336,15 @@ impl Canvas {
 
         self.paint_corners(painter, editor, accent);
         self.paint_many(painter, editor, accent);
-        self.paint_vector(painter, editor, accent);
+        let (next_point, hover_guides) = self.pen_hover(editor, painter).unzip();
+        self.paint_vector(painter, editor, next_point, accent);
         if editor.tool == Tool::Gradient {
             self.paint_freeform(painter, editor, accent);
         }
         self.paint_tape(painter, editor, accent);
         self.paint_pivot(painter, editor, accent);
 
-        for guide in &self.guides {
+        for guide in self.guides.iter().chain(hover_guides.iter().flatten()) {
             let Some(board) = self.board(&editor.doc, guide.format) else {
                 continue;
             };
@@ -366,6 +367,7 @@ impl Canvas {
         }
 
         self.paint_measures(painter, response, editor);
+        self.paint_drop_line(painter, editor, accent);
 
         let pointer = painter.ctx().input(|i| i.pointer.interact_pos());
         if let Some(pos) = pointer {
@@ -436,6 +438,24 @@ impl Canvas {
                 FontId::proportional(12.0),
                 theme::DIM,
             );
+        }
+    }
+
+    /// While a member of an auto layout is dragged, where letting go puts it.
+    fn paint_drop_line(&self, painter: &egui::Painter, editor: &mut Editor, accent: Color32) {
+        let Drag::Move {
+            format,
+            moved: true,
+            ..
+        } = self.drag
+        else {
+            return;
+        };
+        if let Some(line) = editor.drop_line(format)
+            && let Some(board) = self.board(&editor.doc, format)
+        {
+            let ends = line.map(|(x, y)| self.to_screen(board.min + vec2(x, y)));
+            painter.line_segment(ends, Stroke::new(3.0, accent));
         }
     }
 }

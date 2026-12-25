@@ -157,15 +157,31 @@ impl Block {
             // The app draws outlines outside the letters only.
             props.stroke_width = stroke.width as f32 / 2.0;
         }
-        props.runs = word_styles(text, style);
+        // Boxed text wraps as one, so its words keep their own sizes and fonts.
+        let boxed = matches!(text.frame, di::TextFrame::Area { .. });
+        props.runs = word_styles(engine, text, style, boxed);
         let mut block = match text.frame {
-            di::TextFrame::Area { width, height: _ } => Block {
-                props,
-                size,
-                x: 0.0,
-                y: 0.0,
-                width: width as f32,
-            },
+            di::TextFrame::Area { width, height } => {
+                let width = width as f32;
+                // How far down the box the lines start.
+                let y = match text.anchor {
+                    di::TextAnchor::Top => 0.0,
+                    anchor => {
+                        let spare = height as f32 - engine.height(&props, size, width);
+                        match anchor {
+                            di::TextAnchor::Middle => spare / 2.0,
+                            _ => spare,
+                        }
+                    }
+                };
+                Block {
+                    props,
+                    size,
+                    x: 0.0,
+                    y,
+                    width,
+                }
+            }
             di::TextFrame::Point => {
                 // Wide enough that no line wraps, anchored as the source was.
                 let width = measure(engine, &props, size) + size * 0.3;
@@ -245,6 +261,7 @@ pub(crate) fn split_styles(
         frame: di::TextFrame::Point,
         line_height,
         warp: None,
+        anchor: Default::default(),
         // Laid over the whole text, so a part of it cannot take it along.
         gradient: None,
         path: None,
@@ -339,17 +356,29 @@ pub(crate) fn split_styles(
 
 /// Whether one layer shows every style the text has.
 pub(crate) fn holds_all_styles(text: &di::Text) -> bool {
+    let boxed = matches!(text.frame, di::TextFrame::Area { .. });
     let first = text.runs.first();
     first.is_none_or(|first| {
-        text.runs
-            .iter()
-            .all(|r| shares_layer(&r.style, &first.style))
+        text.runs.iter().all(|r| {
+            let mut own = r.style.clone();
+            // Boxed text holds these word by word.
+            if boxed {
+                own.size = first.style.size;
+                own.font_family.clone_from(&first.style.font_family);
+            }
+            shares_layer(&own, &first.style)
+        })
     })
 }
 
 /// What the runs of `text` have that the layer's own `style` does not, as the
 /// app's word styles.
-fn word_styles(text: &di::Text, style: &di::TextStyle) -> Vec<StyleRun> {
+fn word_styles(
+    engine: &mut TextEngine,
+    text: &di::Text,
+    style: &di::TextStyle,
+    boxed: bool,
+) -> Vec<StyleRun> {
     let mut runs: Vec<StyleRun> = Vec::new();
     // Positions count characters of the text as the layer holds it.
     let count = |upto: usize| {
@@ -368,6 +397,9 @@ fn word_styles(text: &di::Text, style: &di::TextStyle) -> Vec<StyleRun> {
             underline: (own.underline != style.underline).then_some(own.underline),
             strikethrough: (own.strikethrough != style.strikethrough).then_some(own.strikethrough),
             fill: (own.color != style.color).then_some(rgba(own.color)),
+            font: (boxed && own.font_family != style.font_family)
+                .then(|| family(engine, &own.font_family)),
+            scale: (boxed && own.size != style.size).then_some((own.size / style.size) as f32),
             ..StyleRun::default()
         };
         if changed == StyleRun::default() {

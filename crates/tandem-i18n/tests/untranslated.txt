@@ -6,6 +6,8 @@ Adobe RGB (1998)
 Cmd
 Ctrl
 Display P3
+Google Shape
+PowerPoint
 is not installed, so another one is used
 {} {} {name} {english} {other}
 Brand: {}\n{notes}
@@ -37,11 +39,15 @@ Text style
 clip path
 compound path
 # Said to AI clients and on the command line.
+one object with one of the names under `properties`, such as {"opacity": 0.5}
+an object with any of the names under `properties`, such as {"opacity": 0.5, "fill": [255, 0, 0, 255]}
+This is the index. Before using a name, call list_app_commands again with "names", such as ["add_table", "warp"], for its exact form.
+there is nothing called {}; call list_app_commands without names for the index
 requests from web pages are not accepted
 unexpected Host header
 missing or wrong access token
 claude mcp add --transport http kinwell-design {url} --header "Authorization: Bearer {token}"
-usage: tandem mcp-stdio [--port N]
+usage: kinwell-design mcp-stdio [--port N]
 # Licence names and the file names of a packaged design.
 open font license
 apache license
@@ -54,3 +60,21 @@ Fonts
 {kb} KB
 {}: {size}
 d/m/yyyy h:mm
+h:mm AM/PM
+h:mm:ss AM/PM
+jan fev mar abr mai jun jul ago set out nov dez
+janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro
+dom seg ter qua qui sex sáb
+domingo segunda-feira terça-feira quarta-feira quinta-feira sexta-feira sábado
+ene feb mar abr may jun jul ago sept oct nov dic
+enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre
+dom lun mar mié jue vie sáb
+domingo lunes martes miércoles jueves viernes sábado
+janv. févr. mars avr. mai juin juil. août sept. oct. nov. déc.
+janvier février mars avril mai juin juillet août septembre octobre novembre décembre
+dim. lun. mar. mer. jeu. ven. sam.
+dimanche lundi mardi mercredi jeudi vendredi samedi
+Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec
+January February March April May June July August September October November December
+Sun Mon Tue Wed Thu Fri Sat
+Sunday Monday Tuesday Wednesday Thursday Friday Saturday
