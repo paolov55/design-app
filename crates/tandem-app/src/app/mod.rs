@@ -124,10 +124,13 @@ impl TandemApp {
         // A file from other software is read once the window exists.
         let mut foreign = None;
         let mut together = Vec::new();
+        let mut brand = None;
         if open.len() > 1 && open.iter().all(|p| import::can_import(p)) {
             together = open;
         } else if let Some(path) = open.pop() {
-            if import::can_import(&path) {
+            if import::extension(&path) == brand_file::EXTENSION {
+                brand = Some(path);
+            } else if import::can_import(&path) {
                 foreign = Some(path);
             } else if let Err(error) = editor.open(&path) {
                 editor.say(error);
@@ -176,6 +179,9 @@ impl TandemApp {
             sharing: None,
             missing_fonts: None,
         };
+        if let Some(path) = brand {
+            app.open_brand(&path);
+        }
         if let Some(path) = foreign {
             app.import_design(&cc.egui_ctx, path);
         } else if !together.is_empty() {
