@@ -9,20 +9,24 @@ use super::*;
 pub(super) fn heading(ui: &mut egui::Ui, title: &str) {
     ui.label(
         RichText::new(title)
-            .font(theme::semibold(11.0))
-            .color(theme::DIM),
+            .font(theme::semibold(13.0))
+            .color(theme::TEXT),
     );
 }
 
 pub(super) fn row(ui: &mut egui::Ui, fill: Color32) -> (Rect, egui::Response) {
+    tall_row(ui, fill, 28.0)
+}
+
+pub(super) fn tall_row(ui: &mut egui::Ui, fill: Color32, height: f32) -> (Rect, egui::Response) {
     let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click_and_drag());
+        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
     let fill = if fill == Color32::TRANSPARENT && response.hovered() {
         theme::ROW_ACTIVE.linear_multiply(0.5)
     } else {
         fill
     };
-    ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
+    ui.painter().rect_filled(rect, CornerRadius::same(9), fill);
     (rect, response)
 }
 
@@ -106,5 +110,39 @@ mod tests {
             modifiers: egui::Modifiers::NONE,
         };
         assert_eq!(frame(vec![enter]), Some("Card".into()));
+    }
+}
+
+/// How a layer stands in one format.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Link {
+    /// The same as everywhere else.
+    Shared,
+    /// Changed for this format alone.
+    Own,
+    Hidden,
+}
+
+/// The small stroke that says how something stands: slanted and teal when
+/// shared, upright and orange when a format's own, an outline when hidden.
+pub(super) fn mark(painter: &egui::Painter, at: egui::Pos2, link: Link) {
+    let size = vec2(5.0, 13.0);
+    match link {
+        Link::Own => {
+            painter.rect_filled(Rect::from_center_size(at, size), 2.5, theme::LOCAL);
+        }
+        Link::Hidden => {
+            let stroke = egui::Stroke::new(1.5, theme::DIM);
+            let rect = Rect::from_center_size(at, size);
+            painter.rect_stroke(rect, 2.5, stroke, egui::StrokeKind::Inside);
+        }
+        Link::Shared => {
+            // Half the length, turned 30 degrees.
+            let half = vec2(2.6, -4.4);
+            let stroke = egui::Stroke::new(4.5, theme::SHARED);
+            painter.line_segment([at - half, at + half], stroke);
+            painter.circle_filled(at - half, 2.25, theme::SHARED);
+            painter.circle_filled(at + half, 2.25, theme::SHARED);
+        }
     }
 }

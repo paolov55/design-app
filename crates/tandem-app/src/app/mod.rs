@@ -47,6 +47,8 @@ mod templates;
 
 /// The bar with the logo and the menus.
 pub(crate) const MENU_HEIGHT: f32 = 44.0;
+/// How wide the tool rail is.
+pub(crate) const RAIL_WIDTH: f32 = 56.0;
 /// Put on the system clipboard so that paste events arrive for copied layers.
 pub(super) const CLIPBOARD_MARKER: &str = "kinwell:layers";
 pub(crate) const IMAGE_TYPES: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
@@ -328,7 +330,7 @@ impl eframe::App for TandemApp {
             });
         if self.show_panels {
             egui::Panel::left("tools")
-                .exact_size(44.0)
+                .exact_size(RAIL_WIDTH)
                 .resizable(false)
                 .frame(egui::Frame::new().fill(theme::PANEL))
                 .show(root, |ui| {
@@ -336,7 +338,7 @@ impl eframe::App for TandemApp {
                 });
             let narrow = root.ctx().content_rect().width() < 1280.0;
             egui::Panel::left("layers")
-                .default_size(if narrow { 200.0 } else { 248.0 })
+                .default_size(if narrow { 208.0 } else { 264.0 })
                 .size_range(180.0..=360.0)
                 .resizable(true)
                 .frame(side)
