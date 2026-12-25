@@ -205,7 +205,7 @@ impl TandemApp {
                     ui.label(trf!("Reading {file}…", file = importing.file));
                 });
                 ui.add_space(8.0);
-                ui.add(dialog::secondary(tr("Cancel"))).clicked()
+                dialog::alone(ui, dialog::secondary(tr("Cancel"))).clicked()
             });
             if modal.inner || modal.should_close() {
                 self.importing = None;
@@ -237,7 +237,7 @@ impl TandemApp {
                     }
                 });
             ui.add_space(8.0);
-            ui.add(dialog::primary("OK")).clicked()
+            dialog::alone(ui, dialog::primary("OK")).clicked()
         });
         if modal.inner || enter || modal.should_close() {
             self.import_notes = None;

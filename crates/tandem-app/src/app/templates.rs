@@ -126,7 +126,7 @@ impl TandemApp {
             );
             ui.add_space(8.0);
             // Leave room for the heading and the button on small windows.
-            let height = (ui.ctx().content_rect().height() - 180.0).max(200.0);
+            let height = (ui.ctx().content_rect().height() - 240.0).max(200.0);
             egui::ScrollArea::vertical()
                 .max_height(height)
                 .show(ui, |ui| {
@@ -148,7 +148,7 @@ impl TandemApp {
                     }
                 });
             ui.add_space(4.0);
-            if ui.add(dialog::secondary(tr("Cancel"))).clicked() {
+            if dialog::alone(ui, dialog::secondary(tr("Cancel"))).clicked() {
                 choice = Some(Choice::Close);
             }
         });

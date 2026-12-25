@@ -7,13 +7,16 @@ use crate::theme;
 
 /// A modal on the panel colour, with wide corners and room around.
 pub(crate) fn modal(id: &str) -> egui::Modal {
-    egui::Modal::new(egui::Id::unique(id)).frame(
-        egui::Frame::new()
-            .fill(theme::PANEL)
-            .stroke(Stroke::new(1.0, theme::OUTLINE))
-            .corner_radius(20.0)
-            .inner_margin(24),
-    )
+    egui::Modal::new(egui::Id::unique(id)).frame(frame())
+}
+
+/// The frame of a modal whose id is also used for something else.
+pub(crate) fn frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(theme::PANEL)
+        .stroke(Stroke::new(1.0, theme::OUTLINE))
+        .corner_radius(20.0)
+        .inner_margin(24)
 }
 
 pub(crate) fn title(ui: &mut egui::Ui, text: impl Into<String>) {
@@ -33,6 +36,11 @@ pub(crate) fn primary(text: impl Into<String>) -> egui::Button<'static> {
         .fill(theme::TEXT)
         .corner_radius(99.0)
         .min_size(vec2(96.0, 32.0))
+}
+
+/// A button on a line of its own. In a row, its words sit in the middle of it.
+pub(crate) fn alone(ui: &mut egui::Ui, button: egui::Button<'_>) -> egui::Response {
+    ui.horizontal(|ui| ui.add(button)).inner
 }
 
 /// Any other button at the foot of a dialog.

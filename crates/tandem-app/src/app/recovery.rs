@@ -486,7 +486,7 @@ impl TandemApp {
                     }
                 });
             ui.add_space(8.0);
-            later = ui.add(dialog::secondary(tr("Ask me next time"))).clicked();
+            later = dialog::alone(ui, dialog::secondary(tr("Ask me next time"))).clicked();
         });
         if let Some(i) = delete {
             self.autosave.orphans.remove(i).delete();

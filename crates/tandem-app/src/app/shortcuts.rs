@@ -219,7 +219,7 @@ pub(super) fn window(ctx: &egui::Context) -> bool {
         ui.set_width(440.0);
         dialog::title(ui, tr("Keyboard shortcuts"));
         ui.label(tr("Ctrl means Cmd on macOS."));
-        let height = (ctx.content_rect().height() - 160.0).max(200.0);
+        let height = (ctx.content_rect().height() - 220.0).max(200.0);
         egui::ScrollArea::vertical()
             .max_height(height)
             .show(ui, |ui| {
@@ -239,7 +239,7 @@ pub(super) fn window(ctx: &egui::Context) -> bool {
                 }
             });
         ui.add_space(8.0);
-        ui.add(dialog::primary(tr("Close"))).clicked()
+        dialog::alone(ui, dialog::primary(tr("Close"))).clicked()
     });
     modal.inner || enter || modal.should_close()
 }

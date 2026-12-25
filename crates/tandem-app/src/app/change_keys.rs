@@ -147,7 +147,7 @@ impl TandemApp {
                     .hint_text(tr("Find a command"))
                     .desired_width(f32::INFINITY),
             );
-            let height = (ui.ctx().content_rect().height() - 230.0).max(160.0);
+            let height = (ui.ctx().content_rect().height() - 290.0).max(160.0);
             let find = window.find.to_lowercase();
             egui::ScrollArea::vertical()
                 .max_height(height)
@@ -197,7 +197,7 @@ impl TandemApp {
             ui.horizontal(|ui| {
                 let any = !self.keymap.is_empty();
                 if ui
-                    .add_enabled(any, egui::Button::new(tr("Reset all")))
+                    .add_enabled(any, dialog::secondary(tr("Reset all")))
                     .clicked()
                 {
                     self.keymap = Keymap::default();

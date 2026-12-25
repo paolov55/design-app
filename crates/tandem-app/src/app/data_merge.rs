@@ -446,7 +446,7 @@ impl TandemApp {
                 Stage::Choosing if window.plan.used.is_empty() => {
                     ui.label(tr(NOTHING_TO_FILL));
                     ui.add_space(8.0);
-                    close = ui.add(dialog::primary(tr("Close"))).clicked();
+                    close = dialog::alone(ui, dialog::primary(tr("Close"))).clicked();
                 }
                 Stage::Choosing => {
                     ui.label(trf!(
@@ -553,7 +553,7 @@ impl TandemApp {
                     ui.label(trf!("Row {line} of {rows}", line, rows));
                     ui.add(egui::ProgressBar::new(done as f32 / rows as f32));
                     ui.add_space(8.0);
-                    if ui.add(dialog::secondary(tr("Stop"))).clicked() {
+                    if dialog::alone(ui, dialog::secondary(tr("Stop"))).clicked() {
                         job.cancel.store(true, Ordering::Relaxed);
                     }
                 }
@@ -575,7 +575,7 @@ impl TandemApp {
                         }
                     }
                     ui.add_space(8.0);
-                    close = ui.add(dialog::primary(tr("Close"))).clicked();
+                    close = dialog::alone(ui, dialog::primary(tr("Close"))).clicked();
                 }
             }
         });
