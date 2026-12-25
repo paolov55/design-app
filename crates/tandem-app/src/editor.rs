@@ -23,6 +23,7 @@ use tandem_core::{
 };
 
 use crate::image_edits::{Area, AreaShape, BrushSettings, CloneSource};
+use crate::panels::Feature;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -533,6 +534,8 @@ impl Editor {
     }
 
     fn touched(&mut self) {
+        // Commands do this themselves; this is for whatever else moves things.
+        tandem_core::textwrap::refresh(&mut self.doc);
         self.dirty = true;
         self.revision += 1;
     }
@@ -1671,6 +1674,48 @@ impl Editor {
                 value: value.clone(),
             });
         }
+    }
+
+    /// Switches an OpenType feature of the selected texts, all of them to the
+    /// opposite of what the first one has.
+    pub fn toggle_feature(&mut self, feature: Feature) {
+        let format = self.active;
+        let Some(mut features) = self.selection.iter().find_map(|id| {
+            let layer = self.doc.layer(*id)?;
+            (layer.kind == LayerKind::Text).then(|| layer.props(format).features)
+        }) else {
+            return;
+        };
+        match feature {
+            Feature::SmallCaps => features.small_caps = !features.small_caps,
+            Feature::Alternates => features.alternates = !features.alternates,
+            Feature::Ligatures => features.no_ligatures = !features.no_ligatures,
+        }
+        self.set_selected(Value::Features(features));
+        self.commit();
+    }
+
+    /// Turns text wrap on or off for the selected objects.
+    pub fn set_text_wrap(&mut self, on: bool) {
+        let format = self.active;
+        let commands: Vec<Command> = self
+            .selection
+            .iter()
+            .filter_map(|&id| {
+                let layer = self.doc.layer(id)?;
+                let takes = !matches!(layer.kind, LayerKind::Text | LayerKind::Adjustment);
+                let mut wrap = layer.props(format).wrap;
+                wrap.on = on;
+                takes.then_some(Command::Set {
+                    id,
+                    value: Value::Wrap(wrap),
+                })
+            })
+            .collect();
+        if commands.is_empty() {
+            return self.say(tr("Select a shape or a picture first."));
+        }
+        self.run_step(commands);
     }
 
     /// Rewrites the selected texts, or the characters selected while typing,

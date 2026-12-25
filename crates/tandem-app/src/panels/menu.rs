@@ -370,6 +370,11 @@ pub fn menu_bar(
                 });
                 let blend = editor.blend_ends().is_some();
                 act(ui, "Blend", "", blend, Action::Blend);
+                submenu(ui, "Text wrap", |ui| {
+                    act(ui, "Make text wrap", "", selected, Action::TextWrap(true));
+                    let release = Action::TextWrap(false);
+                    act(ui, "Release text wrap", "", selected, release);
+                });
                 submenu(ui, "Image trace", |ui| {
                     let on = !editor.selected_images().is_empty();
                     let count = editor.trace_colors;
@@ -494,6 +499,15 @@ pub fn menu_bar(
                 submenu(ui, noop("Bullets and numbering"), |ui| {
                     for (list, label) in LISTS_MENU {
                         act(ui, label, "", text, Action::TextList(list));
+                    }
+                });
+                submenu(ui, "OpenType", |ui| {
+                    for (label, feature) in [
+                        (noop("Small caps"), Feature::SmallCaps),
+                        (noop("Stylistic alternates"), Feature::Alternates),
+                        (noop("Ligatures on or off"), Feature::Ligatures),
+                    ] {
+                        act(ui, label, "", text, Action::ToggleFeature(feature));
                     }
                 });
                 submenu(ui, noop("Change case"), |ui| {

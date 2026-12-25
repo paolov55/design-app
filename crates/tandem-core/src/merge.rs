@@ -337,7 +337,7 @@ pub fn fill(
                 .any(|name| table.column(name).is_some());
             if written {
                 filled.fill_placeholders(id, table, row);
-            } else if let Some(cell) = cell {
+            } else if let Some(cell) = cell.filter(|c| !c.trim().is_empty()) {
                 filled.fill_value(id, Prop::Text, |doc, format, scope| {
                     doc.set_prop(id, format, scope, Value::Text(cell.to_string()));
                 });
@@ -373,6 +373,7 @@ pub fn fill(
             LayerKind::Text | LayerKind::Adjustment => {}
         }
     }
+    crate::textwrap::refresh(&mut filled);
     (filled, problems)
 }
 
@@ -554,5 +555,29 @@ mod tests {
             matches!(&problems[0], Problem::Crowded { layer, .. } if layer == "headline"),
             "{problems:?}"
         );
+    }
+
+    #[test]
+    fn an_empty_cell_keeps_the_text_of_the_layer_named_like_its_column() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let id = doc.add_layer(
+            LayerKind::Text,
+            feed,
+            Rect::new(80.0, 80.0, 900.0, 200.0),
+            Props {
+                text: "Open daily".into(),
+                ..Props::default()
+            },
+        );
+        doc.layer_mut(id).unwrap().name = "Text 1".into();
+        let table = Table::parse(b"Text 1;other\n\"\";a\n  ;b\nSundays;c\n").unwrap();
+        let text = |row: usize| {
+            let (filled, _) = fill(&doc, &table, &table.rows[row], &mut no_pictures);
+            filled.layer(id).unwrap().props(feed).text.clone()
+        };
+        assert_eq!(text(0), "Open daily");
+        assert_eq!(text(1), "Open daily");
+        assert_eq!(text(2), "Sundays");
     }
 }

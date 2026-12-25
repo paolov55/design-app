@@ -10,7 +10,7 @@ use tandem_core::render::{Part, adjustment_reach, layer_rect, render_format, ren
 use tandem_core::vector_tools::FillRule;
 use tandem_core::{
     Blend, Cap, Document, FillStyle, Format, Join, Layer, LayerKind, LineProfile, ListStyle, Prop,
-    Props, StrokeAlign, TextAlign, TextEngine,
+    Props, StrokeAlign, TextAlign, TextEngine, TypeFeatures,
 };
 use tandem_i18n::{tr, trf};
 
@@ -64,6 +64,8 @@ fn plain(props: &Props, styled: bool) -> bool {
         && !props.is_on_path()
         && !props.is_in_area()
         && props.list == ListStyle::Off
+        && props.features == TypeFeatures::default()
+        && props.around.is_empty()
         && !props.is_warped()
         && props
             .runs
