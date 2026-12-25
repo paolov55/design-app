@@ -788,7 +788,13 @@ impl Command {
                 doc.blend(*from, *to, *steps, format, scope)?
             }
             Command::AddChart { chart, rect } => {
-                crate::adapt::with_text(|text| doc.add_chart(chart, *rect, format, scope, text))?
+                let made = crate::adapt::with_text(|text| {
+                    doc.add_chart(chart, *rect, format, scope, text)
+                })?;
+                if scope == Scope::All {
+                    doc.make_room_for_chart(&made, format);
+                }
+                made
             }
             Command::EditChart { group, chart } => {
                 crate::adapt::with_text(|text| doc.edit_chart(*group, chart, text))?
