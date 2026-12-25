@@ -785,6 +785,39 @@ impl Batch<'_> {
 }
 
 /// Tells the AI what its edit broke, so it can put it right.
+/// Whether the commands rewrite words and arrange nothing themselves.
+fn only_words(commands: &[(Target, Command)]) -> bool {
+    let mut words = false;
+    for (_, command) in commands {
+        match command {
+            Command::Set {
+                value: Value::Text(_),
+                ..
+            }
+            | Command::ReplaceText { .. }
+            | Command::ChangeCase { .. } => words = true,
+            Command::Set {
+                value: Value::FontSize(_),
+                ..
+            }
+            | Command::SetRect { .. }
+            | Command::Translate { .. }
+            | Command::Align { .. }
+            | Command::Distribute { .. }
+            | Command::Scale { .. }
+            | Command::ScaleLengths { .. }
+            | Command::SetRotation { .. }
+            | Command::AddLayer { .. }
+            | Command::AddImage { .. }
+            | Command::AddFormat { .. }
+            | Command::ResizeFormat { .. }
+            | Command::ArrangeFormat { .. } => return false,
+            _ => {}
+        }
+    }
+    words
+}
+
 fn note_new_problems(report: &mut ApplyReport, doc: &Document, before: &Problems, after: Problems) {
     let mut new = Vec::new();
     for ((layer, format), problems) in after {
@@ -1238,9 +1271,16 @@ impl DesignHost for EditorHost<'_> {
         .unwrap_or_else(|_| Err("Kinwell Design could not carry that out.".into()))
         .map_err(HostError::Rejected)?;
         let before = checks::text_problems(&self.editor.doc, &mut self.editor.text);
+        let was = only_words(&batch.commands).then(|| self.editor.doc.clone());
         self.editor
             .apply_batch(&batch.commands)
             .map_err(HostError::Rejected)?;
+        // Rewriting, a translation say, leaves the arranging to the app.
+        if let Some(was) = was {
+            self.editor.amend(|doc, text| {
+                tandem_core::makeroom::make_room(&was, doc, text);
+            });
+        }
         let after = checks::text_problems(&self.editor.doc, &mut self.editor.text);
         note_new_problems(&mut batch.report, &self.editor.doc, &before, after);
         if !batch.commands.is_empty() {
@@ -2535,5 +2575,52 @@ mod tests {
         host.undo().unwrap();
         assert!(host.editor.doc.layers.is_empty());
         assert!(rest.fit);
+    }
+
+    #[test]
+    fn a_translation_makes_room_and_is_one_step() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let feed = editor.doc.formats[0].id;
+        let mut rest = Rest::default();
+        let mut host = rest.host(&mut editor, &mut history);
+        let below = EditCommand::AddLayer {
+            kind: NewLayerKind::Text,
+            format: feed,
+            scope: S::All,
+            x: 90.0,
+            y: 640.0,
+            width: 900.0,
+            height: 60.0,
+            name: Some("Details".into()),
+            text: Some("Ends on Sunday".into()),
+            style: Some(StylePatch {
+                font_size: Some(40.0),
+                ..StylePatch::default()
+            }),
+        };
+        let report = host.apply(&[headline(feed), below], "AI: texts").unwrap();
+        let [title, details] = report.created_layers[..] else {
+            panic!("two layers");
+        };
+        let top = |host: &EditorHost, id: LayerId| {
+            host.editor.doc.layer(id).unwrap().placements[&feed].rect.y
+        };
+        let was = top(&host, details);
+        let words = EditCommand::SetText {
+            layer: title,
+            scope: S::All,
+            format: None,
+            text: "Grande liquidação de verão em toda a loja".into(),
+        };
+        let report = host.apply(&[words], "AI: translate").unwrap();
+        assert!(top(&host, details) > was);
+        assert!(
+            !report.notes.iter().any(|n| n.contains("overlaps")),
+            "{:?}",
+            report.notes
+        );
+        host.undo().unwrap();
+        assert_eq!(top(&host, details), was);
     }
 }
