@@ -59,8 +59,17 @@ fn offered(own: Option<&str>, design: Option<&str>) -> bool {
     }
 }
 
-fn same_name(a: &str, b: &str) -> bool {
+pub(crate) fn same_name(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
+}
+
+/// Whether two things belong to the same brand, or both to none.
+fn owned_by(own: Option<&str>, brand: Option<&str>) -> bool {
+    match (own, brand) {
+        (None, None) => true,
+        (Some(a), Some(b)) => same_name(a, b),
+        _ => false,
+    }
 }
 
 #[derive(Default)]
@@ -73,7 +82,7 @@ pub struct Library {
     pub problem: Option<String>,
 }
 
-fn cleaned(name: &str) -> String {
+pub(crate) fn cleaned(name: &str) -> String {
     let name: String = name.trim().chars().take(MAX_NAME_CHARS).collect();
     name.trim_end().to_string()
 }
@@ -145,6 +154,22 @@ impl Library {
         all
     }
 
+    /// What is kept for this brand alone, without what is for every design.
+    pub fn own_kit(&self, brand: Option<&str>) -> Kit {
+        (self.kits.iter())
+            .find(|k| owned_by(k.brand.as_deref(), brand))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The elements of this brand alone.
+    pub fn own_elements(&self, brand: Option<&str>) -> Vec<Element> {
+        (self.elements.iter())
+            .filter(|e| owned_by(e.brand.as_deref(), brand))
+            .cloned()
+            .collect()
+    }
+
     /// Changes the kits as they are on disk now, so that another open window's
     /// are kept. A file that cannot be read is left as it is.
     fn change_kits(&mut self, edit: impl FnOnce(&mut Vec<Kit>)) {
@@ -173,11 +198,7 @@ impl Library {
     /// One with the name of a kept one takes its place.
     pub fn keep(&mut self, brand: Option<&str>, swatches: &[Swatch], styles: &[TextStyle]) {
         self.change_kits(|kits| {
-            let owns = |k: &Kit| match (&k.brand, brand) {
-                (None, None) => true,
-                (Some(a), Some(b)) => same_name(a, b),
-                _ => false,
-            };
+            let owns = |k: &Kit| owned_by(k.brand.as_deref(), brand);
             let at = kits.iter().position(owns).unwrap_or_else(|| {
                 kits.push(Kit {
                     brand: brand.map(str::to_owned),
@@ -271,8 +292,13 @@ impl Library {
             return;
         };
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
-        let stamp = now.map_or(0, |t| t.as_nanos());
-        let file = folder.join(format!("{stamp}{ENDING}"));
+        let mut stamp = now.map_or(0, |t| t.as_nanos());
+        let mut file = folder.join(format!("{stamp}{ENDING}"));
+        // Two saved within one tick of the clock are still two files.
+        while file.exists() {
+            stamp += 1;
+            file = folder.join(format!("{stamp}{ENDING}"));
+        }
         let name = cleaned(name);
         let stored = Stored {
             name: if name.is_empty() {

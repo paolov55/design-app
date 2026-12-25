@@ -24,6 +24,44 @@ impl Icons {
             .clone()
     }
 
+    /// The Kinwell logo followed by "Design", as tall as `height`.
+    pub fn wordmark(&mut self, ui: &mut egui::Ui, height: f32) -> egui::Response {
+        let px = (height * ui.ctx().pixels_per_point())
+            .round()
+            .clamp(8.0, 512.0) as u32;
+        let logo = self
+            .textures
+            .entry(("kinwell-logo", px))
+            .or_insert_with(|| {
+                let (w, h, rgba) = tandem_icons::raster::rgba_tall(tandem_icons::LOGO, px);
+                let size = [w as usize, h as usize];
+                let image = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
+                ui.ctx()
+                    .load_texture("kinwell-logo", image, TextureOptions::LINEAR)
+            })
+            .clone();
+        let logo_width = logo.aspect_ratio() * height;
+        let word = ui.painter().layout_no_wrap(
+            "Design".into(),
+            egui::FontId::proportional(height * 0.91),
+            crate::theme::TEXT,
+        );
+        let gap = height * 0.3;
+        let size = vec2(logo_width + gap + word.size().x, height.max(word.size().y));
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let at = Rect::from_min_size(
+            pos2(rect.left(), rect.center().y - height / 2.0),
+            vec2(logo_width, height),
+        );
+        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        ui.painter().image(logo.id(), at, uv, Color32::WHITE);
+        // The word stands on the same line as the letters of the logo.
+        let baseline = at.bottom() - height * 0.08;
+        let word_at = pos2(at.right() + gap, baseline - word.size().y * 0.78);
+        ui.painter().galley(word_at, word, crate::theme::TEXT);
+        response
+    }
+
     /// Draws an icon centred in `rect`.
     pub fn paint(
         &mut self,
@@ -50,17 +88,17 @@ impl Icons {
     ) -> egui::Response {
         let (rect, response) = ui.allocate_exact_size(vec2(side, side), egui::Sense::click());
         let fill = if selected {
-            crate::theme::SHARED
+            crate::theme::TEXT
         } else if response.hovered() {
             crate::theme::ROW_ACTIVE
         } else {
             Color32::TRANSPARENT
         };
-        ui.painter().rect_filled(rect, 6.0, fill);
+        ui.painter().rect_filled(rect, 10.0, fill);
         let tint = if selected {
-            Color32::WHITE
+            crate::theme::ON_ACCENT
         } else {
-            crate::theme::DIM
+            crate::theme::SOFT
         };
         self.paint(ui.painter(), rect, icon, (side * 0.64).round(), tint);
         response.on_hover_text(tooltip)
