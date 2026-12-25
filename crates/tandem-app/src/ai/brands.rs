@@ -79,7 +79,7 @@ impl Brands {
         }
         edit(&mut self.list);
         let Some(path) = &self.path else {
-            self.problem = Some("Brands will be forgotten when Tandem closes.".into());
+            self.problem = Some("Brands will be forgotten when Kinwell Design closes.".into());
             return;
         };
         let write = || {

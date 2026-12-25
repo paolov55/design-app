@@ -21,11 +21,16 @@ pub trait SecretStore: Send + Sync {
 
 pub struct SystemStore {
     service: &'static str,
+    /// Where the app kept them under its old name.
+    old_service: &'static str,
 }
 
 impl Default for SystemStore {
     fn default() -> Self {
-        Self { service: "Tandem" }
+        Self {
+            service: "Kinwell Design",
+            old_service: "Tandem",
+        }
     }
 }
 
@@ -34,29 +39,51 @@ fn failed(error: keyring::v1::Error) -> SecretError {
 }
 
 impl SystemStore {
-    fn entry(&self, name: &str) -> Result<keyring::v1::Entry, SecretError> {
-        keyring::v1::Entry::new(self.service, name).map_err(failed)
+    fn entry(service: &str, name: &str) -> Result<keyring::v1::Entry, SecretError> {
+        keyring::v1::Entry::new(service, name).map_err(failed)
     }
-}
 
-impl SecretStore for SystemStore {
-    fn get(&self, name: &str) -> Result<Option<String>, SecretError> {
-        match self.entry(name)?.get_password() {
+    fn read(service: &str, name: &str) -> Result<Option<String>, SecretError> {
+        match Self::entry(service, name)?.get_password() {
             Ok(value) => Ok(Some(value)),
             Err(keyring::v1::Error::NoEntry) => Ok(None),
             Err(e) => Err(failed(e)),
         }
     }
 
-    fn set(&self, name: &str, value: &str) -> Result<(), SecretError> {
-        self.entry(name)?.set_password(value).map_err(failed)
-    }
-
-    fn delete(&self, name: &str) -> Result<(), SecretError> {
-        match self.entry(name)?.delete_credential() {
+    fn remove(service: &str, name: &str) -> Result<(), SecretError> {
+        match Self::entry(service, name)?.delete_credential() {
             Ok(()) | Err(keyring::v1::Error::NoEntry) => Ok(()),
             Err(e) => Err(failed(e)),
         }
+    }
+}
+
+impl SecretStore for SystemStore {
+    fn get(&self, name: &str) -> Result<Option<String>, SecretError> {
+        if let Some(value) = Self::read(self.service, name)? {
+            return Ok(Some(value));
+        }
+        let Some(value) = Self::read(self.old_service, name)? else {
+            return Ok(None);
+        };
+        // Kept under the new name from here on. If that fails, the old one
+        // is still there to be read next time.
+        if self.set(name, &value).is_ok() {
+            let _ = Self::remove(self.old_service, name);
+        }
+        Ok(Some(value))
+    }
+
+    fn set(&self, name: &str, value: &str) -> Result<(), SecretError> {
+        Self::entry(self.service, name)?
+            .set_password(value)
+            .map_err(failed)
+    }
+
+    fn delete(&self, name: &str) -> Result<(), SecretError> {
+        Self::remove(self.old_service, name)?;
+        Self::remove(self.service, name)
     }
 }
 

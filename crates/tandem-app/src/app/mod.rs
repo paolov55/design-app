@@ -40,13 +40,14 @@ pub(crate) mod library;
 mod recent;
 mod recovery;
 mod shortcuts;
+pub(crate) use recovery::bring_old_files;
 pub(crate) use recovery::default_folder as recovery_folder;
 mod templates;
 
 /// The bar with the logo and the menus.
 pub(crate) const MENU_HEIGHT: f32 = 44.0;
 /// Put on the system clipboard so that paste events arrive for copied layers.
-pub(super) const CLIPBOARD_MARKER: &str = "tandem:layers";
+pub(super) const CLIPBOARD_MARKER: &str = "kinwell:layers";
 pub(crate) const IMAGE_TYPES: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
 /// Q held longer than this switches the scope only while held.
 pub(super) const SPRING_AFTER_MS: u128 = 300;

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds Tandem.app (Apple silicon + Intel) and a .dmg in dist/. Runs on macOS.
+# Builds Kinwell Design.app (Apple silicon + Intel) and a .dmg in dist/. Runs on macOS.
 #
 # Without any variables the app is ad-hoc signed: fine on the Mac that built it,
 # blocked by Gatekeeper after a download. For a real release set
@@ -15,7 +15,7 @@ cd "$root"
 targets=(aarch64-apple-darwin x86_64-apple-darwin)
 identity=${MACOS_SIGN_IDENTITY:--}
 dist="$root/dist"
-app="$dist/Tandem.app"
+app="$dist/Kinwell Design.app"
 
 # "path+file:///…/tandem-app#0.1.0" or "…#tandem-app@0.1.0"
 version=$(cargo pkgid -p tandem-app | sed 's/.*[#@]//')
@@ -28,15 +28,15 @@ for target in "${targets[@]}"; do
   if [[ -z ${SKIP_BUILD:-} ]]; then
     cargo build --release --locked --target "$target" -p tandem-app
   fi
-  binaries+=("$target_dir/$target/release/tandem")
+  binaries+=("$target_dir/$target/release/kinwell-design")
 done
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-lipo -create "${binaries[@]}" -output "$app/Contents/MacOS/tandem"
+lipo -create "${binaries[@]}" -output "$app/Contents/MacOS/kinwell-design"
 sed "s/@VERSION@/$version/g" packaging/macos/Info.plist >"$app/Contents/Info.plist"
-cp crates/tandem-icons/app-icon/tandem.icns \
-  crates/tandem-icons/app-icon/tandem-document.icns "$app/Contents/Resources/"
+cp crates/tandem-icons/app-icon/kinwell.icns \
+  crates/tandem-icons/app-icon/kinwell-document.icns "$app/Contents/Resources/"
 printf 'APPL????' >"$app/Contents/PkgInfo"
 plutil -lint "$app/Contents/Info.plist"
 
@@ -72,15 +72,15 @@ if $notarize; then
   xcrun stapler staple "$app"
 fi
 
-dmg="$dist/Tandem-$version-macos-universal.dmg"
+dmg="$dist/KinwellDesign-$version-macos-universal.dmg"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-ditto "$app" "$stage/Tandem.app"
+ditto "$app" "$stage/Kinwell Design.app"
 ln -s /Applications "$stage/Applications"
 rm -f "$dmg"
 # hdiutil fails now and then with "Resource busy" on CI machines.
 for attempt in 1 2 3; do
-  hdiutil create -volname Tandem -srcfolder "$stage" -ov -format UDZO "$dmg" && break
+  hdiutil create -volname "Kinwell Design" -srcfolder "$stage" -ov -format UDZO "$dmg" && break
   [[ $attempt == 3 ]] && exit 1
   sleep 5
 done

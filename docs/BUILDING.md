@@ -1,4 +1,4 @@
-# Building Tandem
+# Building Kinwell Design
 
 You need [Rust](https://rustup.rs) 1.97 or newer. There are no libraries to
 install on Windows or macOS.
@@ -23,9 +23,10 @@ Also needed:
 pwsh packaging/windows/package.ps1
 ```
 
-`dist/` then holds `Tandem-<version>-windows-x64-setup.exe` and a portable zip.
+`dist/` then holds `KinwellDesign-<version>-windows-x64-setup.exe` and a portable zip.
 The installer is per user (no administrator rights), adds a Start menu entry and
-opens `.tandem` files with Tandem.
+opens `.kinwell` files (and older `.tandem` ones) with Kinwell Design.
+An install under the old name, Tandem, is removed by the new one.
 
 ## macOS app and disk image
 
@@ -36,8 +37,8 @@ rustup target add aarch64-apple-darwin x86_64-apple-darwin
 bash packaging/macos/package.sh
 ```
 
-`dist/` then holds `Tandem.app` and
-`Tandem-<version>-macos-universal.dmg`, for Apple silicon and Intel Macs, macOS
+`dist/` then holds `Kinwell Design.app` and
+`KinwellDesign-<version>-macos-universal.dmg`, for Apple silicon and Intel Macs, macOS
 11 or newer.
 
 To check that double-clicked files reach the app:
@@ -49,7 +50,7 @@ Until the signing in [SIGNING.md](SIGNING.md) is set up:
 
 - **Windows:** SmartScreen shows "Windows protected your PC". Choose
   *More info*, then *Run anyway*.
-- **macOS:** try to open Tandem once, then go to *System Settings → Privacy &
+- **macOS:** try to open Kinwell Design once, then go to *System Settings → Privacy &
   Security* and choose *Open Anyway*.
 
 ## GitHub Actions

@@ -240,14 +240,14 @@ fn connection(server: &McpServer, token: String) -> Connection {
     let url = server.url();
     let program = std::env::current_exe()
         .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| "tandem".into());
-    let desktop = serde_json::json!({ "mcpServers": { "tandem": {
+        .unwrap_or_else(|_| "kinwell-design".into());
+    let desktop = serde_json::json!({ "mcpServers": { "kinwell-design": {
         "command": program,
         "args": ["mcp-stdio", "--port", server.address().port().to_string()],
     } } });
     Connection {
         claude_code: format!(
-            "claude mcp add --transport http tandem {url} --header \"Authorization: Bearer {token}\""
+            "claude mcp add --transport http kinwell-design {url} --header \"Authorization: Bearer {token}\""
         ),
         claude_desktop: serde_json::to_string_pretty(&desktop).unwrap_or_default(),
         url,
@@ -255,7 +255,7 @@ fn connection(server: &McpServer, token: String) -> Connection {
     }
 }
 
-/// For `tandem mcp-stdio [--port N]`: call this from `main` before opening any window,
+/// For `kinwell-design mcp-stdio [--port N]`: call this from `main` before opening any window,
 /// and exit when it returns. Writes nothing but protocol messages to stdout.
 pub fn run_stdio(arguments: &[String]) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let port = match arguments {

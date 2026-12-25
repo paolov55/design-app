@@ -19,7 +19,7 @@ pub(super) fn file_name(path: &Path) -> String {
 
 impl TandemApp {
     pub(super) fn file_dialog(&self) -> rfd::FileDialog {
-        let dialog = rfd::FileDialog::new().add_filter("Tandem design", &[io::EXTENSION]);
+        let dialog = rfd::FileDialog::new().add_filter("Kinwell design", &[io::EXTENSION]);
         match self.editor.path.as_ref().and_then(|p| p.parent()) {
             Some(folder) => dialog.set_directory(folder),
             None => dialog,
@@ -52,11 +52,11 @@ impl TandemApp {
 
     /// The dialog for File > Open, which also reads other programs' files.
     fn open_dialog(&self) -> rfd::FileDialog {
-        let mut all = vec![io::EXTENSION];
+        let mut all = io::EXTENSIONS.to_vec();
         all.extend(tandem_import::EXTENSIONS);
         let dialog = rfd::FileDialog::new()
             .add_filter("All designs and images", &all)
-            .add_filter("Tandem design", &[io::EXTENSION])
+            .add_filter("Kinwell design", &io::EXTENSIONS)
             .add_filter("Photoshop", &["psd", "psb"])
             .add_filter("PDF and Illustrator", &["pdf", "ai"])
             .add_filter("SVG", &["svg", "svgz"]);
@@ -89,7 +89,7 @@ impl TandemApp {
             self.import_together(ctx, paths);
         } else if paths.len() > 1 {
             self.editor
-                .say("A Tandem design opens on its own. Pick one, or only other files.");
+                .say("A Kinwell design opens on its own. Pick one, or only other files.");
         } else if let Some(path) = paths.pop() {
             self.open_path(ctx, &path);
         }
@@ -252,7 +252,7 @@ impl TandemApp {
             let extension = extension(&path);
             let at = pointer.and_then(|p| self.canvas.drop_target(&self.editor.doc, p));
             let layered = matches!(extension.as_str(), "psd" | "psb");
-            if extension == io::EXTENSION || layered {
+            if io::EXTENSIONS.contains(&extension.as_str()) || layered {
                 self.request_leave(ctx, Leaving::OpenPath(path));
             } else if IMAGE_TYPES.contains(&extension.as_str()) {
                 if let Some((format, ..)) = at {
@@ -267,7 +267,7 @@ impl TandemApp {
                 }
             } else {
                 self.editor
-                    .say("Drop a Tandem, Photoshop, PDF, Illustrator or SVG design, or an image.");
+                    .say("Drop a Kinwell, Photoshop, PDF, Illustrator or SVG design, or an image.");
             }
         }
     }

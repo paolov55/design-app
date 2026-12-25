@@ -1026,7 +1026,7 @@ impl DesignHost for EditorHost<'_> {
             commands.iter().try_for_each(|command| batch.add(command))?;
             guard::check_result(&self.editor.doc, &batch.doc)
         }))
-        .unwrap_or_else(|_| Err("Tandem could not carry that out.".into()))
+        .unwrap_or_else(|_| Err("Kinwell Design could not carry that out.".into()))
         .map_err(HostError::Rejected)?;
         let before = checks::text_problems(&self.editor.doc, &mut self.editor.text);
         self.editor
@@ -1173,7 +1173,7 @@ impl DesignHost for EditorHost<'_> {
         };
         let parent = self.shares.export_folder.as_ref().ok_or_else(|| {
             HostError::Rejected(
-                "the person has not chosen an export folder; ask them to pick one in Tandem's \
+                "the person has not chosen an export folder; ask them to pick one in Kinwell Design's \
                  AI assistant window"
                     .into(),
             )
