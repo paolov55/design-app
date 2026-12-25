@@ -82,15 +82,32 @@ fn belong_together(design: &Design, i: usize, j: usize) -> bool {
     if tiled(design, i, j) {
         return true;
     }
+    if lines_of_one_paragraph(design, ra, a, rb, b) {
+        return true;
+    }
     let beside = |rule: usize, rr: Rect, other: &Element, ro: Rect| {
         let gap = (ro.x - rr.right()).max(rr.x - ro.right());
         let level = rr.bottom().min(ro.bottom()) - rr.y.max(ro.y);
         is_rule(design, rule)
-            && matches!(other.kind, ElementKind::Text(_))
+            && other.kind.is_words()
             && gap <= 0.05 * design.format.width
             && level > 0.5 * rr.h.min(ro.h)
     };
     beside(i, ra, b, rb) || beside(j, rb, a, ra)
+}
+
+/// Outlined text often arrives one shape a line. Lines of much the same size,
+/// close together and starting or centred alike, are one paragraph.
+fn lines_of_one_paragraph(design: &Design, ra: Rect, a: &Element, rb: Rect, b: &Element) -> bool {
+    if !matches!(a.kind, ElementKind::Lettering) || !matches!(b.kind, ElementKind::Lettering) {
+        return false;
+    }
+    let short = ra.h.min(rb.h);
+    let gap = (rb.y - ra.bottom()).max(ra.y - rb.bottom());
+    let tol = 0.02 * design.format.width;
+    ra.h.max(rb.h) <= 1.6 * short
+        && (0.0..=0.8 * short).contains(&gap)
+        && ((ra.x - rb.x).abs() <= tol || (ra.cx() - rb.cx()).abs() <= tol)
 }
 
 /// A picture whose frame may be cropped to another shape.
@@ -195,7 +212,7 @@ fn base_class(design: &Design, i: usize) -> Class {
         }
     }
     let b = bounds(design, i);
-    if !matches!(e.kind, ElementKind::Text(_))
+    if !e.kind.is_words()
         && !is_band(design, i)
         && b.intersection_area(&design.format.canvas()) < 0.92 * b.area()
     {
@@ -349,6 +366,13 @@ fn looks_pinned(design: &Design, classes: &[Class], cluster: &[usize]) -> bool {
     }
     match &e.kind {
         ElementKind::Logo => near_top_or_bottom(0.18) && b.area() < 0.1 * w * h,
+        // Fine print and signatures in a corner, as for text, going by how
+        // high the letters are.
+        ElementKind::Lettering => {
+            let small = b.h <= 0.03 * w.min(h);
+            let signature = b.h <= 0.07 * w.min(h) && b.area() < 0.02 * w * h && near_side;
+            (small || signature) && near_top_or_bottom(0.1)
+        }
         ElementKind::Shape | ElementKind::Image(_) => {
             b.area() < 0.035 * w * h && near_top_or_bottom(0.18) && near_side
         }

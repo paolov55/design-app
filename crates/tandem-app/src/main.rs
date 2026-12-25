@@ -7,6 +7,7 @@ mod canvas;
 mod editor;
 mod icons;
 mod image_edits;
+mod keymap;
 mod panels;
 mod sample;
 mod selection;
