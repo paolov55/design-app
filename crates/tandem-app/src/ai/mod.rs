@@ -354,7 +354,7 @@ impl Ai {
             let name = path
                 .file_name()
                 .map_or_else(|| "picture".into(), |n| n.to_string_lossy().into_owned());
-            let added = std::fs::read(&path)
+            let added = crate::heic::read_picture(&path)
                 .map_err(|e| trf!("{name}: {e}", name, e))
                 .and_then(|data| self.shares.add_picture(&name, data));
             if let Err(problem) = added {

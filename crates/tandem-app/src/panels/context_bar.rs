@@ -3,6 +3,7 @@
 use eframe::egui::{self, RichText};
 use tandem_core::raster_tools::LiquifyMode;
 use tandem_core::{FillStyle, LayerKind, Props, TextAlign, Value};
+use tandem_i18n::{noop, tr};
 
 use crate::editor::{Editor, Tool};
 use crate::icons::{Icon, Icons};
@@ -20,11 +21,13 @@ pub fn context_bar(
 ) {
     ui.horizontal_centered(|ui| {
         let hint = match editor.tool {
-            Tool::Rotate => "Drag to rotate, Alt for a copy. Click to move the centre.",
-            Tool::Scale => {
-                "Drag to scale, Shift keeps proportions, Alt for a copy. Click to move the centre."
+            Tool::Rotate => tr("Drag to rotate, Alt for a copy. Click to move the centre."),
+            Tool::Scale => tr(
+                "Drag to scale, Shift keeps proportions, Alt for a copy. Click to move the centre.",
+            ),
+            Tool::Reflect => {
+                tr("Click to place the mirror line, drag to angle it. Alt for a copy.")
             }
-            Tool::Reflect => "Click to place the mirror line, drag to angle it. Alt for a copy.",
             _ => "",
         };
         if !hint.is_empty() && !editor.selection.is_empty() {
@@ -33,15 +36,15 @@ pub fn context_bar(
         }
         if matches!(editor.tool, Tool::Lasso | Tool::MagicWand) && !editor.selection.is_empty() {
             let hint = if editor.tool == Tool::Lasso {
-                "Shift adds to the selection."
+                tr("Shift adds to the selection.")
             } else {
-                "Shift adds, Alt takes away."
+                tr("Shift adds, Alt takes away.")
             };
             ui.label(RichText::new(hint).color(theme::DIM));
         }
         if editor.tool == Tool::PaintBucket {
             ui.color_edit_button_srgb(&mut editor.brush.blob)
-                .on_hover_text("Alt+click on the canvas picks a colour");
+                .on_hover_text(tr("Alt+click on the canvas picks a colour"));
             ui.separator();
         }
         shape_settings(ui, editor);
@@ -63,53 +66,57 @@ pub fn context_bar(
             .and_then(|id| editor.doc.layer(*id))
         else {
             let hint = match editor.tool {
-                Tool::Rotate => "Click a layer to rotate it.",
-                Tool::Scale => "Click a layer to scale it.",
-                Tool::Reflect => "Click a layer to mirror it.",
-                Tool::Rect => "Drag to draw a rectangle. Shift for a square, Alt from the centre.",
+                Tool::Rotate => tr("Click a layer to rotate it."),
+                Tool::Scale => tr("Click a layer to scale it."),
+                Tool::Reflect => tr("Click a layer to mirror it."),
+                Tool::Rect => {
+                    tr("Drag to draw a rectangle. Shift for a square, Alt from the centre.")
+                }
                 Tool::Ellipse => {
-                    "Drag to draw an ellipse. Shift for a circle, Alt from the centre."
+                    tr("Drag to draw an ellipse. Shift for a circle, Alt from the centre.")
                 }
-                Tool::Text => "Click or drag inside a format to add text.",
+                Tool::Text => tr("Click or drag inside a format to add text."),
                 Tool::Node => {
-                    "Click a path to edit its points. Double-click adds or bends a point."
+                    tr("Click a path to edit its points. Double-click adds or bends a point.")
                 }
-                Tool::Pen => "Click for corners, drag for curves. Enter ends an open path.",
-                Tool::Curvature => "Click for curves, Alt+click for corners. Enter ends.",
-                Tool::Pencil => "Drag to draw freehand.",
-                Tool::PaintBucket => "Click an area to fill it. Alt+click picks a colour.",
-                Tool::Lasso => "Drag a loop round layers, or round points of a selected path.",
-                Tool::MagicWand => "Click to select everything of that colour.",
-                Tool::Smooth => "Drag along a path to smooth it.",
-                Tool::Width => "Drag away from a line to widen it there. Delete removes a width.",
-                Tool::PathEraser => "Drag along a path to rub that part out.",
-                Tool::Line => "Drag to draw a line. Shift for 45 degree steps.",
-                Tool::Polygon => "Drag to draw a polygon. Shift keeps it even.",
-                Tool::Star => "Drag to draw a star. Shift keeps it even.",
-                Tool::Arc => "Drag to draw a quarter curve. Shift keeps it even.",
-                Tool::Spiral => "Drag out from the centre. Up and down change the turns.",
-                Tool::Grid => "Drag to draw a grid. Arrow keys change rows and columns.",
-                Tool::PolarGrid => "Drag to draw rings and spokes. Arrow keys change them.",
-                Tool::Crop => "Drag over a picture to keep only that part.",
-                Tool::Area => "Drag on a picture to select part of it.",
-                Tool::Brush => "Drag on a picture. [ and ] change the size.",
-                Tool::Eraser => "Drag on a picture or across shapes. [ and ] change the size.",
-                Tool::Clone | Tool::Heal => "Drag on a picture. [ and ] change the size.",
-                Tool::Knife => "Drag across a shape to cut it. Shift for a straight cut.",
-                Tool::Scissors => "Click on an outline to cut it there.",
-                Tool::ShapeBuilder => "Drag across shapes to merge them. Alt erases.",
-                Tool::BlobBrush => "Drag to paint a filled shape.",
-                Tool::Measure => "Drag to measure. Shift keeps to 45 degree steps.",
+                Tool::Pen => tr("Click for corners, drag for curves. Enter ends an open path."),
+                Tool::Curvature => tr("Click for curves, Alt+click for corners. Enter ends."),
+                Tool::Pencil => tr("Drag to draw freehand."),
+                Tool::PaintBucket => tr("Click an area to fill it. Alt+click picks a colour."),
+                Tool::Lasso => tr("Drag a loop round layers, or round points of a selected path."),
+                Tool::MagicWand => tr("Click to select everything of that colour."),
+                Tool::Smooth => tr("Drag along a path to smooth it."),
+                Tool::Width => {
+                    tr("Drag away from a line to widen it there. Delete removes a width.")
+                }
+                Tool::PathEraser => tr("Drag along a path to rub that part out."),
+                Tool::Line => tr("Drag to draw a line. Shift for 45 degree steps."),
+                Tool::Polygon => tr("Drag to draw a polygon. Shift keeps it even."),
+                Tool::Star => tr("Drag to draw a star. Shift keeps it even."),
+                Tool::Arc => tr("Drag to draw a quarter curve. Shift keeps it even."),
+                Tool::Spiral => tr("Drag out from the centre. Up and down change the turns."),
+                Tool::Grid => tr("Drag to draw a grid. Arrow keys change rows and columns."),
+                Tool::PolarGrid => tr("Drag to draw rings and spokes. Arrow keys change them."),
+                Tool::Crop => tr("Drag over a picture to keep only that part."),
+                Tool::Area => tr("Drag on a picture to select part of it."),
+                Tool::Brush => tr("Drag on a picture. [ and ] change the size."),
+                Tool::Eraser => tr("Drag on a picture or across shapes. [ and ] change the size."),
+                Tool::Clone | Tool::Heal => tr("Drag on a picture. [ and ] change the size."),
+                Tool::Knife => tr("Drag across a shape to cut it. Shift for a straight cut."),
+                Tool::Scissors => tr("Click on an outline to cut it there."),
+                Tool::ShapeBuilder => tr("Drag across shapes to merge them. Alt erases."),
+                Tool::BlobBrush => tr("Drag to paint a filled shape."),
+                Tool::Measure => tr("Drag to measure. Shift keeps to 45 degree steps."),
                 Tool::Gradient => {
-                    "Select layers, then drag across them. Shift for 45 degree steps."
+                    tr("Select layers, then drag across them. Shift for 45 degree steps.")
                 }
-                Tool::Eyedropper => {
-                    "Select what to paint, then click a colour. Alt+click takes the whole style."
-                }
-                Tool::Format => "Drag on the canvas to make a new format.",
-                Tool::Hand => "Drag to move the view.",
-                Tool::Zoom => "Click to zoom in, Alt+click to zoom out, or drag an area.",
-                _ => "Nothing selected",
+                Tool::Eyedropper => tr(
+                    "Select what to paint, then click a colour. Alt+click takes the whole style.",
+                ),
+                Tool::Format => tr("Drag on the canvas to make a new format."),
+                Tool::Hand => tr("Drag to move the view."),
+                Tool::Zoom => tr("Click to zoom in, Alt+click to zoom out, or drag an area."),
+                _ => tr("Nothing selected"),
             };
             ui.label(RichText::new(hint).color(theme::DIM));
             return;
@@ -121,11 +128,11 @@ pub fn context_bar(
         // Pictures and adjustments have no fill of their own.
         let filled = !matches!(kind, LayerKind::Image | LayerKind::Adjustment);
         if filled && props.fill_style.asset().is_some() {
-            ui.label(RichText::new("Pattern fill").color(theme::DIM));
+            ui.label(RichText::new(tr("Pattern fill")).color(theme::DIM));
         } else if filled && props.fill_style != FillStyle::Solid {
-            ui.label(RichText::new("Gradient fill").color(theme::DIM));
+            ui.label(RichText::new(tr("Gradient fill")).color(theme::DIM));
         } else if filled {
-            ui.label(RichText::new("Fill").color(theme::DIM));
+            ui.label(RichText::new(tr("Fill")).color(theme::DIM));
             let mut fill = props.fill;
             if ui.color_edit_button_srgba_unmultiplied(&mut fill).changed() {
                 editor.set_selected(Value::Fill(shown_again(props.fill, fill)));
@@ -140,19 +147,19 @@ pub fn context_bar(
                 editor.set_selected(Value::FontFamily(family));
             }
             let mut size = props.font_size * scale;
-            if number(ui, "Size", &mut size, 1.0..=2000.0, 1.0, "") {
+            if number(ui, tr("Size"), &mut size, 1.0..=2000.0, 1.0, "") {
                 editor.set_selected(Value::FontSize(size / scale));
             }
             text_style(ui, editor, icons, &props);
         }
         if matches!(kind, LayerKind::Rect | LayerKind::Image) {
             let mut radius = props.corner_radius * scale;
-            if number(ui, "Radius", &mut radius, 0.0..=4000.0, 1.0, "") {
+            if number(ui, tr("Radius"), &mut radius, 0.0..=4000.0, 1.0, "") {
                 editor.set_selected(Value::CornerRadius(radius / scale));
             }
         }
         let mut opacity = props.opacity * 100.0;
-        if number(ui, "Opacity", &mut opacity, 0.0..=100.0, 1.0, "%") {
+        if number(ui, tr("Opacity"), &mut opacity, 0.0..=100.0, 1.0, "%") {
             editor.set_selected(Value::Opacity(opacity / 100.0));
         }
     });
@@ -161,13 +168,13 @@ pub fn context_bar(
 /// Bold, italic, the lines and alignment, where other editors keep them.
 fn text_style(ui: &mut egui::Ui, editor: &mut Editor, icons: &mut Icons, props: &Props) {
     if icons
-        .button(ui, Icon::Bold, 26.0, props.bold, "Bold (Ctrl+B)")
+        .button(ui, Icon::Bold, 26.0, props.bold, tr("Bold (Ctrl+B)"))
         .clicked()
     {
         editor.set_selected(Value::Bold(!props.bold));
     }
     if icons
-        .button(ui, Icon::Italic, 26.0, props.italic, "Italic (Ctrl+I)")
+        .button(ui, Icon::Italic, 26.0, props.italic, tr("Italic (Ctrl+I)"))
         .clicked()
     {
         editor.set_selected(Value::Italic(!props.italic));
@@ -178,7 +185,7 @@ fn text_style(ui: &mut egui::Ui, editor: &mut Editor, icons: &mut Icons, props: 
             Icon::Underline,
             26.0,
             props.underline,
-            "Underline (Ctrl+Shift+U)",
+            tr("Underline (Ctrl+Shift+U)"),
         )
         .clicked()
     {
@@ -190,16 +197,20 @@ fn text_style(ui: &mut egui::Ui, editor: &mut Editor, icons: &mut Icons, props: 
             Icon::Strikethrough,
             26.0,
             props.strikethrough,
-            "Strikethrough (Ctrl+Shift+/)",
+            tr("Strikethrough (Ctrl+Shift+/)"),
         )
         .clicked()
     {
         editor.set_selected(Value::Strikethrough(!props.strikethrough));
     }
     for (align, icon, tip) in [
-        (TextAlign::Left, Icon::TextAlignLeft, "Align text left"),
-        (TextAlign::Center, Icon::TextAlignCenter, "Centre text"),
-        (TextAlign::Right, Icon::TextAlignRight, "Align text right"),
+        (TextAlign::Left, Icon::TextAlignLeft, tr("Align text left")),
+        (TextAlign::Center, Icon::TextAlignCenter, tr("Centre text")),
+        (
+            TextAlign::Right,
+            Icon::TextAlignRight,
+            tr("Align text right"),
+        ),
     ] {
         if icons
             .button(ui, icon, 26.0, props.align == align, tip)
@@ -216,24 +227,31 @@ fn area_settings(ui: &mut egui::Ui, editor: &mut Editor) {
         return;
     }
     for (shape, label) in [
-        (AreaShape::Rectangle, "Rectangle"),
-        (AreaShape::Ellipse, "Ellipse"),
-        (AreaShape::Lasso, "Lasso"),
-        (AreaShape::Quick, "Quick select"),
-        (AreaShape::Wand, "Magic wand"),
-        (AreaShape::Brush, "Paint"),
-        (AreaShape::ColorRange, "Colour range"),
+        (AreaShape::Rectangle, tr("Rectangle")),
+        (AreaShape::Ellipse, tr("Ellipse")),
+        (AreaShape::Lasso, tr("Lasso")),
+        (AreaShape::Quick, tr("Quick select")),
+        (AreaShape::Wand, tr("Magic wand")),
+        (AreaShape::Brush, tr("Paint")),
+        (AreaShape::ColorRange, tr("Colour range")),
     ] {
         ui.selectable_value(&mut editor.area_shape, shape, label);
     }
     if editor.area_shape == AreaShape::ColorRange {
         let mut fuzziness = editor.fuzziness;
-        if number(ui, "Fuzziness", &mut fuzziness, 1.0..=200.0, 1.0, "") {
+        if number(ui, tr("Fuzziness"), &mut fuzziness, 1.0..=200.0, 1.0, "") {
             editor.set_fuzziness(fuzziness);
         }
     }
     if matches!(editor.area_shape, AreaShape::Brush | AreaShape::Quick) {
-        number(ui, "Size", &mut editor.brush.size, 1.0..=2000.0, 1.0, "");
+        number(
+            ui,
+            tr("Size"),
+            &mut editor.brush.size,
+            1.0..=2000.0,
+            1.0,
+            "",
+        );
     }
     let tolerance = match editor.area_shape {
         AreaShape::Wand => Some(&mut editor.tolerance),
@@ -244,21 +262,21 @@ fn area_settings(ui: &mut egui::Ui, editor: &mut Editor) {
         ui.add(
             crate::sums::drag(tolerance)
                 .range(0..=255)
-                .prefix("Tolerance  "),
+                .prefix(format!("{}  ", tr("Tolerance"))),
         );
     }
     if editor.area_shape == AreaShape::Wand {
-        ui.checkbox(&mut editor.contiguous, "Connected only")
-            .on_hover_text("Off selects the colour everywhere in the picture");
+        ui.checkbox(&mut editor.contiguous, tr("Connected only"))
+            .on_hover_text(tr("Off selects the colour everywhere in the picture"));
     }
     if ui
-        .button("Select subject")
-        .on_hover_text("What stands out from a softer backdrop")
+        .button(tr("Select subject"))
+        .on_hover_text(tr("What stands out from a softer backdrop"))
         .clicked()
     {
         editor.select_subject();
     }
-    ui.label(RichText::new("Shift adds, Alt removes").color(theme::DIM));
+    ui.label(RichText::new(tr("Shift adds, Alt removes")).color(theme::DIM));
     ui.separator();
 }
 
@@ -273,16 +291,16 @@ fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
     }
     if tool == Tool::Heal {
         for (kind, label) in [
-            (HealKind::Spot, "Spot healing"),
-            (HealKind::Healing, "Healing"),
-            (HealKind::Smudge, "Smudge"),
-            (HealKind::RedEye, "Red eye"),
-            (HealKind::Dodge, "Dodge"),
-            (HealKind::Burn, "Burn"),
-            (HealKind::Sponge, "Sponge"),
-            (HealKind::Blur, "Blur"),
-            (HealKind::Sharpen, "Sharpen"),
-            (HealKind::Liquify, "Liquify"),
+            (HealKind::Spot, tr("Spot healing")),
+            (HealKind::Healing, tr("Healing")),
+            (HealKind::Smudge, tr("Smudge")),
+            (HealKind::RedEye, tr("Red eye")),
+            (HealKind::Dodge, tr("Dodge")),
+            (HealKind::Burn, tr("Burn")),
+            (HealKind::Sponge, tr("Sponge")),
+            (HealKind::Blur, tr("Blur")),
+            (HealKind::Sharpen, tr("Sharpen")),
+            (HealKind::Liquify, tr("Liquify")),
         ] {
             ui.selectable_value(&mut editor.brush.heal, kind, label);
         }
@@ -302,34 +320,34 @@ fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
     };
     if let Some(paint) = paint {
         ui.color_edit_button_srgb(paint)
-            .on_hover_text("Alt+click on the canvas picks a colour");
+            .on_hover_text(tr("Alt+click on the canvas picks a colour"));
     }
-    number(ui, "Size", &mut brush.size, 1.0..=2000.0, 1.0, "");
+    number(ui, tr("Size"), &mut brush.size, 1.0..=2000.0, 1.0, "");
     if shapes {
         ui.separator();
         return;
     }
     let mut hardness = brush.hardness * 100.0;
-    if number(ui, "Hardness", &mut hardness, 0.0..=100.0, 1.0, "%") {
+    if number(ui, tr("Hardness"), &mut hardness, 0.0..=100.0, 1.0, "%") {
         brush.hardness = hardness / 100.0;
     }
     let healing = (tool == Tool::Heal).then_some(brush.heal);
     let mut opacity = brush.opacity * 100.0;
     let label = match healing {
-        Some(HealKind::Smudge | HealKind::Blur | HealKind::Sharpen) => "Strength",
-        Some(HealKind::Dodge | HealKind::Burn) => "Exposure",
-        Some(HealKind::Sponge) => "Flow",
-        Some(HealKind::Liquify) => "Pressure",
-        _ => "Opacity",
+        Some(HealKind::Smudge | HealKind::Blur | HealKind::Sharpen) => tr("Strength"),
+        Some(HealKind::Dodge | HealKind::Burn) => tr("Exposure"),
+        Some(HealKind::Sponge) => tr("Flow"),
+        Some(HealKind::Liquify) => tr("Pressure"),
+        _ => tr("Opacity"),
     };
     if number(ui, label, &mut opacity, 1.0..=100.0, 1.0, "%") {
         brush.opacity = opacity / 100.0;
     }
     if healing == Some(HealKind::Sponge) {
-        ui.checkbox(&mut brush.saturate, "Saturate");
+        ui.checkbox(&mut brush.saturate, tr("Saturate"));
     }
     if copies {
-        ui.label(RichText::new("Alt+click sets what to copy").color(theme::DIM));
+        ui.label(RichText::new(tr("Alt+click sets what to copy")).color(theme::DIM));
     }
     ui.separator();
 }
@@ -337,18 +355,18 @@ fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
 /// Push, swell, draw in or twirl.
 fn liquify_mode(ui: &mut egui::Ui, mode: &mut LiquifyMode) {
     const MODES: [(LiquifyMode, &str); 5] = [
-        (LiquifyMode::Push, "Push"),
-        (LiquifyMode::Bloat, "Bloat"),
-        (LiquifyMode::Pucker, "Pucker"),
-        (LiquifyMode::TwirlRight, "Twirl right"),
-        (LiquifyMode::TwirlLeft, "Twirl left"),
+        (LiquifyMode::Push, noop("Push")),
+        (LiquifyMode::Bloat, noop("Bloat")),
+        (LiquifyMode::Pucker, noop("Pucker")),
+        (LiquifyMode::TwirlRight, noop("Twirl right")),
+        (LiquifyMode::TwirlLeft, noop("Twirl left")),
     ];
     let name = MODES.iter().find(|m| m.0 == *mode).map_or("", |m| m.1);
     egui::ComboBox::from_id_salt("liquify mode")
-        .selected_text(name)
+        .selected_text(tr(name))
         .show_ui(ui, |ui| {
             for (value, label) in MODES {
-                ui.selectable_value(mode, value, label);
+                ui.selectable_value(mode, value, tr(label));
             }
         });
 }
@@ -365,26 +383,26 @@ fn shape_settings(ui: &mut egui::Ui, editor: &mut Editor) {
         );
     };
     match editor.tool {
-        Tool::Polygon => ranged(ui, "Sides", &mut shape.sides, 3),
+        Tool::Polygon => ranged(ui, tr("Sides"), &mut shape.sides, 3),
         Tool::Grid => {
-            ranged(ui, "Columns", &mut shape.columns, 1);
-            ranged(ui, "Rows", &mut shape.rows, 1);
+            ranged(ui, tr("Columns"), &mut shape.columns, 1);
+            ranged(ui, tr("Rows"), &mut shape.rows, 1);
         }
         Tool::PolarGrid => {
-            ranged(ui, "Rings", &mut shape.rings, 1);
-            ranged(ui, "Spokes", &mut shape.spokes, 0);
+            ranged(ui, tr("Rings"), &mut shape.rings, 1);
+            ranged(ui, tr("Spokes"), &mut shape.spokes, 0);
         }
         Tool::Spiral => {
-            number(ui, "Turns", &mut shape.turns, 0.25..=20.0, 0.05, "");
+            number(ui, tr("Turns"), &mut shape.turns, 0.25..=20.0, 0.05, "");
             let mut decay = shape.decay * 100.0;
-            if number(ui, "Decay", &mut decay, 50.0..=99.0, 0.5, "%") {
+            if number(ui, tr("Decay"), &mut decay, 50.0..=99.0, 0.5, "%") {
                 shape.decay = decay / 100.0;
             }
         }
         Tool::Star => {
-            ranged(ui, "Points", &mut shape.points, 3);
+            ranged(ui, tr("Points"), &mut shape.points, 3);
             let mut inner = shape.inner * 100.0;
-            if number(ui, "Inner", &mut inner, 5.0..=95.0, 1.0, "%") {
+            if number(ui, tr("Inner"), &mut inner, 5.0..=95.0, 1.0, "%") {
                 shape.inner = inner / 100.0;
             }
         }
