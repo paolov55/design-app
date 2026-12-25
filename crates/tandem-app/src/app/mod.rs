@@ -44,6 +44,8 @@ mod shortcuts;
 pub(crate) use recovery::default_folder as recovery_folder;
 mod templates;
 
+/// The bar with the logo and the menus.
+pub(crate) const MENU_HEIGHT: f32 = 44.0;
 /// Put on the system clipboard so that paste events arrive for copied layers.
 pub(super) const CLIPBOARD_MARKER: &str = "tandem:layers";
 pub(crate) const IMAGE_TYPES: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
@@ -270,19 +272,24 @@ impl eframe::App for TandemApp {
         let side = egui::Frame::new().fill(theme::PANEL).inner_margin(12);
 
         egui::Panel::top("menu")
-            .exact_size(40.0)
+            .exact_size(MENU_HEIGHT)
             .frame(bar(theme::PANEL))
             .show(root, |ui| {
                 let presets: Vec<&str> = self.export_presets.offered().collect();
                 let recent = self.recent.files();
-                panels::menu_bar(
-                    ui,
-                    &self.editor,
-                    &self.canvas,
-                    &presets,
-                    recent,
-                    &mut actions,
-                );
+                ui.horizontal_centered(|ui| {
+                    ui.add_space(6.0);
+                    self.icons.wordmark(ui, 18.0);
+                    ui.add_space(12.0);
+                    panels::menu_bar(
+                        ui,
+                        &self.editor,
+                        &self.canvas,
+                        &presets,
+                        recent,
+                        &mut actions,
+                    );
+                });
                 if !self.keyed.is_empty() {
                     let ids = std::mem::take(&mut self.keyed);
                     let editor = &self.editor;
@@ -410,7 +417,7 @@ impl eframe::App for TandemApp {
         self.recent.follow(self.editor.path.as_deref());
 
         let mark = if self.editor.dirty { " •" } else { "" };
-        let title = format!("{}{mark} - Tandem", self.editor.title());
+        let title = format!("{}{mark} - Kinwell Design", self.editor.title());
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;
