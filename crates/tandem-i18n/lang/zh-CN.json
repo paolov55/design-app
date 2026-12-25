@@ -31,7 +31,6 @@
   "3D": "3D",
   "3D text and shapes go out as pictures in PSD, SVG and PDF.": "3D 文字和形状在 PSD、SVG 和 PDF 中以图片导出。",
   "<{element}> elements cannot be imported.": "无法导入 <{element}> 元素。",
-  "A Kinwell design opens on its own. Pick one, or only other files.": "Kinwell 设计需单独打开。请只选它一个，或只选其他文件。",
   "A chart shows at most {max} numbers.": "图表最多显示 {max} 个数值。",
   "A circle needs at least two copies.": "环形至少需要两个副本。",
   "A clipping mask": "剪贴蒙版",
