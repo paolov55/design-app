@@ -136,6 +136,11 @@ const ALSO: &[(&str, &str)] = &[
     ),
     (noop("Edit chart…"), noop("graph data numbers")),
     (
+        noop("Table…"),
+        noop("rows columns cells price list schedule"),
+    ),
+    (noop("Edit table…"), noop("rows columns cells refit")),
+    (
         noop("Fit into top shape"),
         noop("envelope distort make with top object warp text"),
     ),

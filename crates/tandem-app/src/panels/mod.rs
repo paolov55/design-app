@@ -164,6 +164,10 @@ pub enum Action {
     Chart,
     /// Opens the Chart window on the selected chart.
     EditChart,
+    /// Opens the Table window.
+    Table,
+    /// Opens the Table window on the selected table.
+    EditTable,
     /// Bends the selection into the shape on top of it.
     FitIntoShape,
     Blend,

@@ -399,6 +399,9 @@ pub fn menu_bar(
                 act(ui, "Chart…", "", true, Action::Chart);
                 let chart = editor.selected_chart().is_some();
                 act(ui, "Edit chart…", "", chart, Action::EditChart);
+                act(ui, "Table…", "", true, Action::Table);
+                let table = editor.selected_table().is_some();
+                act(ui, "Edit table…", "", table, Action::EditTable);
                 let keys = "Ctrl+Alt+Shift+D";
                 act(ui, "Transform each…", keys, selected, Action::TransformEach);
                 submenu(ui, "Path", |ui| {

@@ -34,6 +34,7 @@ pub mod steps;
 pub mod styles;
 pub mod swatches;
 pub mod symbols;
+pub mod table;
 pub mod text;
 pub mod textpath;
 mod textshape;
@@ -65,6 +66,7 @@ pub use runs::{CharStyle, StyleRun};
 pub use styles::{STYLE_PROPS, TextStyle};
 pub use swatches::Swatch;
 pub use symbols::{Link, Symbol};
+pub use table::{Table, TableData, TableFit, TableStyle};
 pub use text::TextEngine;
 /// The vector library, for building paths to put in `Props::outline`.
 pub use trace::Trace;
