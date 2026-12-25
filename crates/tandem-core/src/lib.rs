@@ -29,6 +29,7 @@ pub mod qr;
 pub mod recolour;
 pub mod render;
 pub mod repeat;
+pub mod review;
 pub mod runs;
 pub mod scale;
 mod shade;
@@ -68,6 +69,7 @@ pub use props::{
 pub use props::{ExtraPaint, LineProfile, PaintKind, WIDTH_POINTS, Widths};
 pub use raster_tools;
 pub use repeat::Pattern;
+pub use review::{Comment, SavedVersion};
 pub use runs::{CharStyle, StyleRun};
 pub use styles::{STYLE_PROPS, TextStyle};
 pub use swatches::Swatch;

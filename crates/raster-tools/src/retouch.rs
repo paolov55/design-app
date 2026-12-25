@@ -3,10 +3,15 @@
 //! Every tool is deterministic, so cached renders stay valid. Positions and distances are
 //! full-resolution source pixels.
 
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::{Deserialize, Serialize};
 
 use crate::blur;
-use crate::geom::Point;
+use crate::geom::{Point, Rect};
 use crate::image::{Image, Mask, to_u8};
 use crate::mask::MaskSpec;
 use crate::paint::Stroke;
@@ -37,6 +42,39 @@ pub enum LiquifyMode {
     TwirlLeft,
 }
 
+/// The PNG of a [`Retouch::Patch`], in base64. Renders tell steps apart by their debug
+/// text, which should not spell out hundreds of kilobytes each time, so this says a
+/// fingerprint taken once instead.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Arc<str>", into = "Arc<str>")]
+pub struct PatchPng {
+    sum: u64,
+    text: Arc<str>,
+}
+
+impl From<Arc<str>> for PatchPng {
+    fn from(text: Arc<str>) -> Self {
+        let mut hash = std::hash::DefaultHasher::new();
+        text.hash(&mut hash);
+        PatchPng {
+            sum: hash.finish(),
+            text,
+        }
+    }
+}
+
+impl From<PatchPng> for Arc<str> {
+    fn from(png: PatchPng) -> Self {
+        png.text
+    }
+}
+
+impl std::fmt::Debug for PatchPng {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "PatchPng({}, {:016x})", self.text.len(), self.sum)
+    }
+}
+
 /// In JSON: `{"type": "spot_healing", "stroke": {...}}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -50,6 +88,14 @@ pub enum Retouch {
     SpotHealing { stroke: Stroke },
     /// Replaces the region with texture synthesised from its surroundings.
     ContentAwareFill { region: MaskSpec },
+    /// Pixels drawn elsewhere laid over the region, such as what an object-removal model
+    /// made. `png` holds them in base64 and `rect` says which part of the picture they are;
+    /// see [`redraw_input`].
+    Patch {
+        region: MaskSpec,
+        rect: Rect,
+        png: PatchPng,
+    },
     /// Drags colours along the stroke. `strength` 0..1.
     Smudge {
         stroke: Stroke,
@@ -105,6 +151,9 @@ impl Retouch {
             Retouch::SpotHealing { stroke } => spot_healing(input, &mut out, stroke, scale),
             Retouch::ContentAwareFill { region } => {
                 content_aware_fill(input, &mut out, source, region, scale)
+            }
+            Retouch::Patch { region, rect, png } => {
+                lay_patch(input, &mut out, source, region, *rect, &png.text, scale)
             }
             Retouch::Smudge { stroke, strength } => {
                 smudge(input, &mut out, stroke, *strength, scale)
@@ -1070,6 +1119,15 @@ fn content_aware_fill(
     region: &MaskSpec,
     scale: f32,
 ) {
+    fill_hole(
+        input,
+        out,
+        &render_region(input, source, &tame(region), scale),
+    );
+}
+
+/// `region` with numbers no file or prompt can make hang or crash a tool.
+fn tame(region: &MaskSpec) -> MaskSpec {
     let limit = |v: f32, lo: f32| {
         if v.is_finite() {
             v.clamp(lo, 2000.0)
@@ -1083,12 +1141,177 @@ fn content_aware_fill(
     if !region.density.is_finite() {
         region.density = 1.0;
     }
+    region
+}
+
+/// The region at the size of `input`, found on the untouched picture where there is one.
+fn render_region(input: &Image, source: &Image, region: &MaskSpec, scale: f32) -> Mask {
     let reference = if (source.width, source.height) == (input.width, input.height) {
         source
     } else {
         input
     };
-    fill_hole(input, out, &region.render(reference, scale));
+    region.render(reference, scale)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pixels drawn elsewhere
+// ---------------------------------------------------------------------------------------------
+
+/// What a model that redraws part of a picture is given.
+#[derive(Debug, Clone)]
+pub struct Redraw {
+    /// The part of the picture it is shown, in full-resolution pixels.
+    pub rect: Rect,
+    /// That part, fitted to `side` pixels a side, row by row.
+    pub rgb: Vec<[u8; 3]>,
+    /// Which of those pixels are to be drawn anew.
+    pub hole: Vec<bool>,
+    /// The region the answer is laid over: what was picked, and a little beyond.
+    pub region: MaskSpec,
+    side: u32,
+}
+
+/// Cuts out what is picked, with as much of its surroundings again on every side, for a
+/// model that reads `side` x `side` pictures. `picture` is the photo as edited so far and
+/// `source` as it was stored, both at full resolution. `None` if nothing, or everything,
+/// is picked.
+pub fn redraw_input(
+    picture: &Image,
+    source: &Image,
+    region: &MaskSpec,
+    side: u32,
+) -> Option<Redraw> {
+    if picture.is_empty() || side == 0 {
+        return None;
+    }
+    let mut region = tame(region);
+    let (_, _, w, h) = render_region(picture, source, &region, 1.0).bounds()?;
+    // Edges of a selection are soft, and whatever of the object is left shows.
+    region.grow += (w.max(h) as f32 / 150.0).max(3.0);
+    let mask = render_region(picture, source, &region, 1.0);
+    let (x, y, w, h) = mask.bounds()?;
+    let want = (w.max(h) * 2).max(128);
+    let (cw, ch) = (want.min(picture.width), want.min(picture.height));
+    let left = (x + w / 2).saturating_sub(cw / 2).min(picture.width - cw);
+    let top = (y + h / 2).saturating_sub(ch / 2).min(picture.height - ch);
+    let (sx, sy) = (cw as f32 / side as f32, ch as f32 / side as f32);
+    // Shrinking takes the average of the pixels each one stands for.
+    let (nx, ny) = (
+        (sx.ceil() as u32).clamp(1, 4),
+        (sy.ceil() as u32).clamp(1, 4),
+    );
+    let mut rgb = Vec::with_capacity((side * side) as usize);
+    let mut hole = Vec::with_capacity((side * side) as usize);
+    for j in 0..side {
+        for i in 0..side {
+            let mut sum = [0u32; 3];
+            let mut picked = false;
+            for v in 0..ny {
+                for u in 0..nx {
+                    let px = left as f32 + (i as f32 + (u as f32 + 0.5) / nx as f32) * sx;
+                    let py = top as f32 + (j as f32 + (v as f32 + 0.5) / ny as f32) * sy;
+                    let p = picture.sample(px, py);
+                    for c in 0..3 {
+                        sum[c] += u32::from(p[c]);
+                    }
+                    let (mx, my) = (
+                        (px as u32).min(picture.width - 1),
+                        (py as u32).min(picture.height - 1),
+                    );
+                    picked |= mask.get(mx, my) > 0;
+                }
+            }
+            rgb.push(sum.map(|s| (s / (nx * ny)) as u8));
+            hole.push(picked);
+        }
+    }
+    if hole.iter().all(|&h| h) {
+        return None;
+    }
+    Some(Redraw {
+        rect: Rect::new(left as f32, top as f32, cw as f32, ch as f32),
+        rgb,
+        hole,
+        region,
+        side,
+    })
+}
+
+impl Redraw {
+    /// The step that lays the model's answer, `side` x `side` like what it was given, back
+    /// where it came from.
+    pub fn step(&self, rgb: &[[u8; 3]]) -> Option<Retouch> {
+        if rgb.len() != self.rgb.len() {
+            return None;
+        }
+        let data: Vec<u8> = rgb.iter().flatten().copied().collect();
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, self.side, self.side);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().ok()?;
+        writer.write_image_data(&data).ok()?;
+        writer.finish().ok()?;
+        Some(Retouch::Patch {
+            region: self.region.clone(),
+            rect: self.rect,
+            png: Arc::<str>::from(BASE64.encode(bytes)).into(),
+        })
+    }
+}
+
+/// The picture inside a patch. `None` if the text is not one, or is larger than any patch.
+fn read_patch(png: &str) -> Option<Image> {
+    let bytes = BASE64.decode(png).ok()?;
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().ok()?;
+    let (w, h) = (reader.info().width, reader.info().height);
+    if w > 2048 || h > 2048 {
+        return None;
+    }
+    let mut data = vec![0; reader.output_buffer_size()?];
+    let frame = reader.next_frame(&mut data).ok()?;
+    if frame.color_type != png::ColorType::Rgb {
+        return None;
+    }
+    let data = data[..frame.buffer_size()]
+        .chunks_exact(3)
+        .flat_map(|p| [p[0], p[1], p[2], 255])
+        .collect();
+    Image::from_rgba8(w, h, data)
+}
+
+fn lay_patch(
+    input: &Image,
+    out: &mut Image,
+    source: &Image,
+    region: &MaskSpec,
+    rect: Rect,
+    png: &str,
+    scale: f32,
+) {
+    let Some(patch) = read_patch(png) else {
+        return;
+    };
+    let at = rect.scaled(scale);
+    let Some(area) = Area::clipped(at.x, at.y, at.x + at.w, at.y + at.h, input) else {
+        return;
+    };
+    let mask = render_region(input, source, &tame(region), scale);
+    let (kx, ky) = (patch.width as f32 / at.w, patch.height as f32 / at.h);
+    for i in 0..area.len() {
+        let (x, y) = area.at(i);
+        let t = f32::from(mask.get(x, y)) / 255.0;
+        if t <= 0.0 {
+            continue;
+        }
+        let new = patch.sample((x as f32 + 0.5 - at.x) * kx, (y as f32 + 0.5 - at.y) * ky);
+        // What was see-through stays so.
+        let alpha = input.pixel(x, y)[3];
+        mix_into(out, x, y, premultiply([new[0], new[1], new[2], alpha]), t);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

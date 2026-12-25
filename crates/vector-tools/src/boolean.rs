@@ -4,7 +4,7 @@
 //! Path lists are ordered **bottom to top**, like layers. Open subpaths are
 //! treated as closed.
 
-use kurbo::{BezPath, CubicBez, ParamCurve, PathSeg, Point, Shape as _};
+use kurbo::{BezPath, CubicBez, ParamCurve, PathEl, PathSeg, Point, Shape as _};
 use linesweeper::{BinaryOp, FillRule as LsFill};
 
 use crate::{Error, FillRule, Path, Result};
@@ -47,6 +47,66 @@ fn engine(a: &BezPath, fill: LsFill, b: &BezPath, op: BinaryOp, eps: f64) -> Res
         .filter(|p| p.area().abs() > 1e-3)
         .collect();
     Ok(nest(loops))
+}
+
+/// Whether `out`, filled non-zero, covers what `drawn` covers, judged at a
+/// grid of points. A few may differ, lying on an edge.
+fn covers_the_same(drawn: &BezPath, fill: LsFill, out: &BezPath) -> bool {
+    const SIDE: u32 = 24;
+    // Too long to check point by point, as traced pictures can be.
+    if drawn.elements().len() > 600 {
+        return true;
+    }
+    let r = drawn.bounding_box();
+    let mut differ = 0;
+    for x in 0..SIDE {
+        for y in 0..SIDE {
+            let p = Point::new(
+                r.x0 + r.width() * (f64::from(x) + 0.43) / f64::from(SIDE),
+                r.y0 + r.height() * (f64::from(y) + 0.57) / f64::from(SIDE),
+            );
+            let w = drawn.winding(p);
+            let inside = match fill {
+                LsFill::EvenOdd => w % 2 != 0,
+                _ => w != 0,
+            };
+            differ += u32::from(inside != (out.winding(p) != 0));
+        }
+    }
+    differ <= 2
+}
+
+/// Every curve as its two halves. The engine can misplace a crossing where a
+/// shape cuts through its own long curves, and does not with the halves.
+/// [`heal`] joins them up again. Only tried when cleaning a shape went wrong:
+/// on shapes that share an edge, halves cut at different points stop matching.
+fn halved(path: &BezPath) -> BezPath {
+    let mut out = BezPath::new();
+    let mut from = Point::ZERO;
+    for &element in path.elements() {
+        match element {
+            PathEl::MoveTo(p) | PathEl::LineTo(p) => {
+                out.push(element);
+                from = p;
+            }
+            PathEl::QuadTo(c, p) => {
+                let whole = kurbo::QuadBez::new(from, c, p);
+                for half in [whole.subsegment(0.0..0.5), whole.subsegment(0.5..1.0)] {
+                    out.quad_to(half.p1, half.p2);
+                }
+                from = p;
+            }
+            PathEl::CurveTo(c1, c2, p) => {
+                let whole = CubicBez::new(from, c1, c2, p);
+                for half in [whole.subsegment(0.0..0.5), whole.subsegment(0.5..1.0)] {
+                    out.curve_to(half.p1, half.p2, half.p3);
+                }
+                from = p;
+            }
+            PathEl::ClosePath => out.close_path(),
+        }
+    }
+    out
 }
 
 /// Groups non-crossing loops into outlines and their holes, and sets each
@@ -214,13 +274,27 @@ fn clean(path: &Path) -> Result<BezPath> {
         FillRule::NonZero => LsFill::NonZero,
         FillRule::EvenOdd => LsFill::EvenOdd,
     };
-    Ok(flatten_regions(&run(
-        &closed.to_bez(),
-        fill,
-        &BezPath::new(),
-        BinaryOp::Union,
-        false,
-    )?))
+    let drawn = closed.to_bez();
+    let resolve = |shape: &BezPath| -> Result<BezPath> {
+        let empty = BezPath::new();
+        Ok(flatten_regions(&run(
+            shape,
+            fill,
+            &empty,
+            BinaryOp::Union,
+            false,
+        )?))
+    };
+    let out = resolve(&drawn)?;
+    if covers_the_same(&drawn, fill, &out) {
+        return Ok(out);
+    }
+    let again = resolve(&halved(&drawn))?;
+    Ok(if covers_the_same(&drawn, fill, &again) {
+        again
+    } else {
+        out
+    })
 }
 
 fn op(a: &BezPath, b: &BezPath, o: BinaryOp) -> Result<Vec<Region>> {

@@ -970,6 +970,9 @@ pub fn edit_name(op: &Op) -> String {
     if matches!(op, Op::Filter(Filter::Perspective { .. })) {
         return tr("Distort").to_string();
     }
+    if matches!(op, Op::Retouch(Retouch::Patch { .. })) {
+        return tr("Removed object").to_string();
+    }
     let (kind, fallback) = match op {
         Op::Adjust(a) => (serde_kind(a), tr("Adjustment")),
         Op::Filter(f) => (serde_kind(f), tr("Filter")),

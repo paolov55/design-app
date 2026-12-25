@@ -232,6 +232,7 @@ pub fn menu_bar(
                 separator(ui);
                 act(ui, "Save", "Ctrl+S", true, Action::Save);
                 act(ui, "Save as…", "Ctrl+Shift+S", true, Action::SaveAs);
+                act(ui, "Versions…", "", true, Action::Versions);
                 separator(ui);
                 act(
                     ui,
@@ -746,6 +747,12 @@ pub fn menu_bar(
                     noop("Show safe zones")
                 };
                 act(ui, safe, "", true, Action::ToggleSafeZones);
+                let comments = if canvas.show_comments {
+                    noop("Hide comments")
+                } else {
+                    noop("Show comments")
+                };
+                act(ui, comments, "", true, Action::ToggleComments);
                 let snap = if canvas.snapping {
                     noop("Turn snapping off")
                 } else {
@@ -833,6 +840,13 @@ pub fn menu_bar(
                 });
                 act(ui, "AI assistant", "", true, Action::Assistant);
                 separator(ui);
+                submenu(ui, "Interface size", |ui| {
+                    let chosen = crate::interface_size::chosen(ui.ctx());
+                    for (percent, name) in crate::interface_size::SIZES {
+                        let mark = if percent == chosen { "✔" } else { "" };
+                        act(ui, name, mark, true, Action::InterfaceSize(percent));
+                    }
+                });
                 submenu(ui, "Language", |ui| {
                     let chosen = crate::language::chosen();
                     for (choice, name) in crate::language::choices() {

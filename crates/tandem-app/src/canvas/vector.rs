@@ -1,6 +1,8 @@
 //! Path tools: what the pointer and keyboard do with them, and their overlays.
 //! The pen is in `pen.rs` and point editing in `nodes.rs`.
 
+use std::cell::RefCell;
+
 use eframe::egui::{self, Color32, Key, Modifiers, Pos2, Stroke, StrokeKind, vec2};
 use tandem_core::vector_tools::edit::AnchorRef;
 use tandem_core::vector_tools::freehand::{FitOptions, fit};
@@ -32,6 +34,14 @@ pub(super) struct VectorState {
     pub(super) width_pick: Option<(LayerId, f64)>,
     /// What the pressed pointer is doing.
     pub(super) gesture: Gesture,
+    /// The area the Shape Builder would act on, kept between frames.
+    build_hover: RefCell<Option<BuildHover>>,
+}
+
+struct BuildHover {
+    /// The document, format and shapes the area was worked out for.
+    of: (u64, u64, FormatId, Vec<LayerId>),
+    area: Path,
 }
 
 #[derive(Default)]
@@ -326,6 +336,60 @@ impl Canvas {
         }
     }
 
+    /// Before a press, shows which area a click would merge, or with Alt
+    /// erase, as Illustrator does.
+    fn paint_build_hover(
+        &self,
+        painter: &egui::Painter,
+        editor: &Editor,
+        pos: Pos2,
+        erase: bool,
+        accent: Color32,
+    ) {
+        if editor.tool != Tool::ShapeBuilder
+            || self.is_dragging()
+            || !painter.clip_rect().contains(pos)
+        {
+            return;
+        }
+        let ids = editor.reshapable_selection();
+        if ids.len() < 2 {
+            return;
+        }
+        let format = self
+            .format_at(&editor.doc, pos)
+            .map_or(editor.active, |(format, ..)| format);
+        let Some(board) = self.board(&editor.doc, format) else {
+            return;
+        };
+        let p = self.point_in(&editor.doc, format, pos);
+        let of = (editor.revision, editor.generation, format, ids);
+        let mut hover = self.vector.build_hover.borrow_mut();
+        let known = hover
+            .as_ref()
+            .is_some_and(|h| h.of == of && h.area.contains(p));
+        if !known {
+            let at = (p.x as f32, p.y as f32);
+            let area = editor.doc.shape_area(&of.3, format, &[at]);
+            *hover = area.ok().map(|area| BuildHover { of, area });
+        }
+        let Some(BuildHover { area, .. }) = hover.as_ref().filter(|h| !h.area.is_empty()) else {
+            return;
+        };
+        self.hatch(painter, board, area, accent);
+        for segment in area.subpaths.iter().flat_map(|s| s.segments()) {
+            self.paint_segment(painter, board, segment, Stroke::new(2.0, accent));
+        }
+        // What a click does, beside the pointer.
+        let at = pos + vec2(14.0, 14.0);
+        let line = Stroke::new(1.5, accent);
+        painter.circle(at, 7.0, Color32::WHITE, line);
+        painter.line_segment([at - vec2(4.0, 0.0), at + vec2(4.0, 0.0)], line);
+        if !erase {
+            painter.line_segment([at - vec2(0.0, 4.0), at + vec2(0.0, 4.0)], line);
+        }
+    }
+
     fn build_press(&mut self, editor: &mut Editor, pos: Pos2) {
         if editor.reshapable_selection().len() < 2 {
             editor.say("Select two or more overlapping shapes, then drag across them.");
@@ -491,7 +555,8 @@ impl Canvas {
                 self.width_drag(editor, &mut drag, pos);
                 editor.commit();
             }
-            Gesture::Curve | Gesture::Node(_) | Gesture::Anchors { .. } | Gesture::Idle => {}
+            Gesture::Node(drag) => self.node_release(editor, *drag),
+            Gesture::Curve | Gesture::Anchors { .. } | Gesture::Idle => {}
         }
     }
 
@@ -659,6 +724,7 @@ impl Canvas {
 
     pub(super) fn paint_vector(&self, painter: &egui::Painter, editor: &Editor, accent: Color32) {
         self.paint_nodes(painter, editor, accent);
+        self.paint_pen_points(painter, editor, accent);
 
         let pointer = painter.ctx().input(|i| i.pointer.interact_pos());
         let modifiers = painter.ctx().input(|i| i.modifiers);
@@ -690,6 +756,8 @@ impl Canvas {
         }
 
         let Some(pos) = pointer else { return };
+        self.paint_pen_target(painter, editor, pos, accent);
+        self.paint_build_hover(painter, editor, pos, modifiers.alt, accent);
         match &self.vector.gesture {
             Gesture::Line { format, start } => {
                 if let Some(board) = self.board(&editor.doc, *format)
@@ -788,6 +856,7 @@ impl Canvas {
 pub(super) mod tests {
     use super::*;
     use egui::{Event, PointerButton};
+    use tandem_core::vector_tools::AnchorKind;
     use tandem_core::{LayerKind, TextEngine};
 
     /// The canvas driven by synthetic input, without a window.
@@ -833,6 +902,11 @@ pub(super) mod tests {
                 canvas.show(ui, editor);
             });
             output.textures_delta.clear();
+        }
+
+        /// Holds these keys down from the next frame on.
+        pub(in crate::canvas) fn hold(&mut self, keys: Modifiers) {
+            self.frame(vec![Event::ModifiersChanged(keys)]);
         }
 
         /// A screen position from pixels of the first format.
@@ -929,6 +1003,65 @@ pub(super) mod tests {
         assert_eq!(path.anchor_count(), 3);
         assert!(near(path.subpaths[0].anchors[1].pos, 600.0, 200.0));
         assert_eq!(w.editor.tool, Tool::Pen);
+    }
+
+    /// An open path of three points, left selected with the pen still on.
+    fn a_bent_line() -> Window {
+        let mut w = Window::new(Tool::Pen);
+        for (x, y) in [(200.0, 200.0), (600.0, 200.0), (600.0, 600.0)] {
+            w.click(x, y);
+        }
+        w.key(Key::Enter);
+        assert!(!w.path().subpaths[0].closed);
+        w
+    }
+
+    #[test]
+    fn the_pen_carries_an_open_path_on_from_either_end_and_closes_it() {
+        let mut w = a_bent_line();
+        let layers = w.editor.doc.layers.len();
+        w.editor.selection.clear();
+        // From its first point, then on to a new one.
+        w.click(200.0, 200.0);
+        w.click(200.0, 600.0);
+        w.key(Key::Enter);
+        assert_eq!(w.editor.doc.layers.len(), layers);
+        let part = w.path().subpaths[0].clone();
+        assert_eq!(part.anchors.len(), 4);
+        // The line keeps its direction: the new point is before the first.
+        assert!(near(part.anchors[0].pos, 200.0, 600.0));
+        assert!(near(part.anchors[3].pos, 600.0, 600.0));
+        // From one end to the other closes it.
+        w.click(600.0, 600.0);
+        w.click(200.0, 600.0);
+        assert_eq!(w.editor.doc.layers.len(), layers);
+        assert!(w.path().subpaths[0].closed);
+        assert_eq!(w.path().subpaths[0].anchors.len(), 4);
+    }
+
+    #[test]
+    fn the_pen_adds_removes_and_converts_points_of_the_selected_path() {
+        let mut w = a_bent_line();
+        w.click(400.0, 200.0);
+        assert_eq!(w.path().subpaths[0].anchors.len(), 4);
+        w.click(400.0, 200.0);
+        assert_eq!(w.path().subpaths[0].anchors.len(), 3);
+        w.hold(Modifiers::ALT);
+        w.click(600.0, 200.0);
+        let corner = w.path().subpaths[0].anchors[1];
+        assert_eq!(corner.kind, AnchorKind::Smooth);
+        assert!(corner.handle_in.is_some() && corner.handle_out.is_some());
+        w.click(600.0, 200.0);
+        assert!(w.path().subpaths[0].anchors[1].handle_out.is_none());
+        // Dragging pulls handles out, one each side.
+        w.drag((600.0, 200.0), (700.0, 200.0));
+        let a = w.path().subpaths[0].anchors[1];
+        assert!(near(a.pos, 600.0, 200.0), "{a:?}");
+        assert!(near(a.handle_out.unwrap(), 700.0, 200.0));
+        assert!(near(a.handle_in.unwrap(), 500.0, 200.0));
+        w.hold(Modifiers::NONE);
+        w.editor.undo();
+        assert!(w.path().subpaths[0].anchors[1].handle_out.is_none());
     }
 
     #[test]

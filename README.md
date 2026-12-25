@@ -103,8 +103,11 @@ with the **clone stamp** (**S**, Alt+click what to copy), or repair it with the 
 **sponge**, which lighten, darken and take out or add colour where you brush, and **blur** and **sharpen**. **Liquify** pushes the picture the way you drag, or swells, draws in or twirls what is under the brush. **[** and **]** change the brush size.
 To paint on the design itself, brush where there is no picture, or use **Object > New paint
 layer** (**Ctrl+Alt+Shift+N**): a see-through picture the size of the format.
-**Content-aware fill** removes what is selected. Strokes are edits like any other, so the
-picture stays untouched and they appear in every format.
+**Content-aware fill** removes what is selected. For larger objects, **Remove object (AI)**
+draws the background with the LaMa network on your own computer: the first time, the app
+asks before downloading it (208 MB from huggingface.co, checked before every use), and you
+can delete it again. The picture is never sent anywhere. Strokes and removals are edits like
+any other, so the picture stays untouched and they appear in every format.
 
 Any layer can take **Effects**: drop shadow, glow, stroke, inner shadow, inner glow, colour and
 gradient overlays, and bevel. Their sizes follow each format's scale.

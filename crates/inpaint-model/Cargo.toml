@@ -1,0 +1,8 @@
+[package]
+name = "inpaint-model"
+version.workspace = true
+edition.workspace = true
+description = "Removes objects from photos with the LaMa network, run on the person's own computer."
+
+[dependencies]
+tract-onnx = { version = "0.23", default-features = false }

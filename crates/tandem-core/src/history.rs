@@ -24,7 +24,9 @@ impl History {
 
     pub fn undo(&mut self, current: &mut Document) -> bool {
         match self.undo.pop() {
-            Some(previous) => {
+            Some(mut previous) => {
+                // Saved versions are not part of what undo goes back over.
+                previous.versions = std::mem::take(&mut current.versions);
                 self.redo.push(std::mem::replace(current, previous));
                 self.version += 1;
                 true
@@ -35,7 +37,8 @@ impl History {
 
     pub fn redo(&mut self, current: &mut Document) -> bool {
         match self.redo.pop() {
-            Some(next) => {
+            Some(mut next) => {
+                next.versions = std::mem::take(&mut current.versions);
                 self.undo.push(std::mem::replace(current, next));
                 self.version += 1;
                 true
