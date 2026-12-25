@@ -311,7 +311,7 @@ mod tests {
     use super::*;
 
     /// The window's smallest height, less the menu, context and status bars.
-    const SHORTEST: f32 = 700.0 - 40.0 - 40.0 - 28.0;
+    const SHORTEST: f32 = 700.0 - crate::app::MENU_HEIGHT - 40.0 - 28.0;
 
     #[test]
     fn every_button_fits_the_smallest_window() {
