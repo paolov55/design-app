@@ -65,6 +65,10 @@ pub fn menu_tree(
 fn tree(commands: Vec<Command>, shown: impl Fn(&Command) -> String, now: Situation) -> Vec<Node> {
     let mut top = Vec::new();
     for command in commands {
+        // Quit is under the app's name, where a Mac keeps it.
+        if command.action == Action::Quit {
+            continue;
+        }
         // A recent file says its folder where other commands say their keys.
         let folder = matches!(command.action, Action::OpenRecent(_));
         let chord = if folder {

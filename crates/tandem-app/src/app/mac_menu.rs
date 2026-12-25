@@ -23,14 +23,30 @@ const QUIT: &str = "quit";
 pub(super) struct MacMenu {
     /// Kept because the system's menu bar shows it.
     menu: Menu,
-    shown: Vec<Node>,
-    /// In the order of `shown`; an item's id is its place here.
-    items: Vec<(MenuItem, Action, Option<Chord>)>,
+    /// The menus after the app's own, in order.
+    tops: Vec<Top>,
+    /// Items made so far, so that no two ever share an id.
+    made: usize,
     /// The picked items' ids, and whether their keys were pressed.
     picked: Receiver<(String, bool)>,
     /// Commands waiting for the frame that runs them.
     asked: Vec<Action>,
     read_at: f64,
+}
+
+/// One menu of the bar, as it was last put there.
+struct Top {
+    node: Node,
+    submenu: Submenu,
+    /// In the order they appear.
+    items: Vec<Entry>,
+}
+
+struct Entry {
+    id: String,
+    item: MenuItem,
+    action: Action,
+    chord: Option<Chord>,
 }
 
 impl MacMenu {
@@ -43,57 +59,85 @@ impl MacMenu {
         })));
         MacMenu {
             menu: Menu::new(),
-            shown: Vec::new(),
-            items: Vec::new(),
+            tops: Vec::new(),
+            made: 0,
             picked,
             asked: Vec::new(),
             read_at: f64::NEG_INFINITY,
         }
     }
 
-    fn show(&mut self, tree: Vec<Node>) {
-        if tree == self.shown {
-            return;
-        }
-        if panels::same_but_greying(&tree, &self.shown) {
-            for ((item, ..), enabled) in self.items.iter().zip(panels::greying(&tree)) {
-                item.set_enabled(enabled);
-            }
-        } else {
-            self.build(&tree);
-        }
-        self.shown = tree;
+    fn entry(&self, id: &str) -> Option<(Action, Option<Chord>)> {
+        let mut entries = self.tops.iter().flat_map(|top| &top.items);
+        entries.find(|e| e.id == id).map(|e| (e.action, e.chord))
     }
 
-    fn build(&mut self, tree: &[Node]) {
-        self.items.clear();
-        let menu = Menu::new();
-        add(&menu, &app_menu());
-        let mut help = None;
-        for node in tree {
-            if let Node::Menu { title, children } = node {
-                let submenu = self.submenu(title, children);
-                add(&menu, &submenu);
-                if title == tr("Help") {
-                    help = Some(submenu);
+    /// Brings the menu bar up to date, changing as little of it as it can.
+    /// Says whether some change has to wait.
+    fn show(&mut self, tree: Vec<Node>) -> bool {
+        if tree.len() != self.tops.len() {
+            self.build(tree);
+            return false;
+        }
+        let mut waiting = false;
+        for (at, node) in tree.into_iter().enumerate() {
+            if node == self.tops[at].node {
+                continue;
+            }
+            let new = std::slice::from_ref(&node);
+            if panels::same_but_greying(new, std::slice::from_ref(&self.tops[at].node)) {
+                let top = &mut self.tops[at];
+                for (entry, enabled) in top.items.iter().zip(panels::greying(new)) {
+                    entry.item.set_enabled(enabled);
                 }
+                top.node = node;
+            } else if a_menu_is_open() {
+                // Taking a menu away while one is open leaves it painted on
+                // the screen.
+                waiting = true;
+            } else if let Some(top) = self.top(node) {
+                // The app's own menu comes first.
+                self.menu.remove_at(at + 1);
+                let _ = self.menu.insert(&top.submenu, at + 1);
+                mark_help(&top);
+                self.tops[at] = top;
             }
         }
-        menu.init_for_nsapp();
-        // Gives it the system's search through the menus.
-        if let Some(help) = help {
-            help.set_as_help_menu_for_nsapp();
+        waiting
+    }
+
+    fn build(&mut self, tree: Vec<Node>) {
+        let menu = Menu::new();
+        add(&menu, &app_menu());
+        self.tops = tree.into_iter().filter_map(|node| self.top(node)).collect();
+        for top in &self.tops {
+            add(&menu, &top.submenu);
         }
+        menu.init_for_nsapp();
+        self.tops.iter().for_each(mark_help);
         self.menu = menu;
     }
 
-    fn submenu(&mut self, title: &str, children: &[Node]) -> Submenu {
+    fn top(&mut self, node: Node) -> Option<Top> {
+        let Node::Menu { title, children } = &node else {
+            return None;
+        };
+        let mut items = Vec::new();
+        let submenu = self.submenu(title, children, &mut items);
+        Some(Top {
+            node,
+            submenu,
+            items,
+        })
+    }
+
+    fn submenu(&mut self, title: &str, children: &[Node], items: &mut Vec<Entry>) -> Submenu {
         let submenu = Submenu::new(escaped(title), true);
         for node in children {
             match node {
                 Node::Line => append(&submenu, &PredefinedMenuItem::separator()),
                 Node::Menu { title, children } => {
-                    let inside = self.submenu(title, children);
+                    let inside = self.submenu(title, children, items);
                     append(&submenu, &inside);
                 }
                 Node::Item {
@@ -102,16 +146,36 @@ impl MacMenu {
                     chord,
                     action,
                 } => {
-                    let id = self.items.len().to_string();
-                    let item = MenuItem::with_id(id, escaped(title), *enabled, None);
+                    self.made += 1;
+                    let id = self.made.to_string();
+                    let item = MenuItem::with_id(id.clone(), escaped(title), *enabled, None);
                     set_keys(&item, *chord);
                     append(&submenu, &item);
-                    self.items.push((item, *action, *chord));
+                    items.push(Entry {
+                        id,
+                        item,
+                        action: *action,
+                        chord: *chord,
+                    });
                 }
             }
         }
         submenu
     }
+}
+
+/// Gives the Help menu the system's search through the menus.
+fn mark_help(top: &Top) {
+    if matches!(&top.node, Node::Menu { title, .. } if title == tr("Help")) {
+        top.submenu.set_as_help_menu_for_nsapp();
+    }
+}
+
+fn a_menu_is_open() -> bool {
+    MainThreadMarker::new()
+        .and_then(|main| NSApplication::sharedApplication(main).mainMenu())
+        .and_then(|menu| menu.highlightedItem())
+        .is_some()
 }
 
 /// The menu under the app's name, which every Mac app has.
@@ -197,12 +261,8 @@ impl TandemApp {
     /// Turns what was picked into input, before the frame reads it.
     pub(super) fn mac_menu_input(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         while let Ok((id, by_key)) = self.mac_menu.picked.try_recv() {
-            let item = id
-                .parse()
-                .ok()
-                .and_then(|at: usize| self.mac_menu.items.get(at));
-            let (action, chord) = match item {
-                Some(&(_, action, chord)) => (action, chord),
+            let (action, chord) = match self.mac_menu.entry(&id) {
+                Some(entry) => entry,
                 None if id == QUIT => (Action::Quit, Chord::parse("Ctrl+Q")),
                 None => continue,
             };
@@ -243,6 +303,8 @@ impl TandemApp {
             self.recent.files(),
             situation,
         );
-        self.mac_menu.show(tree);
+        if self.mac_menu.show(tree) {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(EVERY));
+        }
     }
 }
