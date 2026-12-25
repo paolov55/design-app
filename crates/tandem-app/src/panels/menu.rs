@@ -218,6 +218,13 @@ pub fn menu_bar(
                         act(ui, name, "", true, Action::ExportPreset(at));
                     }
                 });
+                act(
+                    ui,
+                    "Export from spreadsheet…",
+                    "",
+                    true,
+                    Action::ExportSpreadsheet,
+                );
                 ui.add_enabled_ui(!editor.selection.is_empty(), |ui| {
                     submenu(ui, "Export selection", |ui| {
                         for (label, file) in [

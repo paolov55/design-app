@@ -31,6 +31,7 @@ impl TandemApp {
             }
             Action::PlaceImage => self.pick_and_place(ctx),
             Action::SaveBrand => self.save_brand(),
+            Action::ExportSpreadsheet => self.pick_spreadsheet(),
             Action::OpenBrand => self.pick_brand_file(),
             Action::ReplaceImage => self.replace_image(),
             Action::PatternPicture => {

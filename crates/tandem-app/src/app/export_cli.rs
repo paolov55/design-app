@@ -70,6 +70,13 @@ fn export(
     }
 }
 
+/// What the preset `typed` stands for says to write.
+pub(super) fn preset_options(typed: &str) -> Result<ExportOptions, String> {
+    let presets = Presets::load(Presets::default_path());
+    let name = find(&presets, typed)?;
+    (presets.options(name, &ExportOptions::default())).ok_or("That preset has gone.".into())
+}
+
 /// [`export`] with the presets saved in the app, and the ready-made ones.
 pub(crate) fn export_with_preset(
     preset: &str,

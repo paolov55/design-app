@@ -129,6 +129,10 @@ impl TandemApp {
             self.open_brand(path);
             return;
         }
+        if extension(path) == "csv" {
+            self.open_spreadsheet(path);
+            return;
+        }
         if can_import(path) {
             self.import_design(ctx, path.to_path_buf());
             return;
@@ -299,6 +303,8 @@ impl TandemApp {
                 palette::open(&mut self.editor, &path);
             } else if extension == brand_file::EXTENSION {
                 self.open_brand(&path);
+            } else if extension == "csv" {
+                self.open_spreadsheet(&path);
             } else if io::EXTENSIONS.contains(&extension.as_str()) || layered {
                 self.request_leave(ctx, Leaving::OpenPath(path));
             } else if IMAGE_TYPES.contains(&extension.as_str()) {
