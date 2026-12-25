@@ -820,6 +820,15 @@ pub fn menu_bar(
                 act(ui, "Search commands…", "Ctrl+K", true, search);
                 act(ui, "Keyboard shortcuts", "", true, Action::Shortcuts);
                 act(ui, "Getting started", "", true, Action::Guide);
+                separator(ui);
+                let mark = if crate::updates::enabled() { "✔" } else { "" };
+                act(
+                    ui,
+                    "Check for new versions when the app starts",
+                    mark,
+                    true,
+                    Action::ToggleUpdateCheck,
+                );
             });
             end = ui.cursor().left();
         });

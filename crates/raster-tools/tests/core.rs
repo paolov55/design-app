@@ -659,6 +659,7 @@ fn cached_colour_adjustments_match_the_direct_maths() {
         saturation: 30.0,
         lightness: -5.0,
         colorize: false,
+        ranges: Default::default(),
     };
     let out = adjustment.apply(&img);
     let direct = adjustment.compile();
@@ -947,4 +948,43 @@ fn focus_goes_to_the_subject_rather_than_to_the_busiest_part() {
     let at = suggest_focus(&picture);
     assert!((at.x - 0.72).abs() < 0.06, "{at:?}");
     assert!((0.35..0.55).contains(&at.y), "{at:?}");
+}
+
+#[test]
+fn a_colour_range_changes_its_own_colours_and_shares_those_between() {
+    let mut ranges = [[0.0; 3]; 6];
+    // Reds lose all their colour.
+    ranges[0] = [0.0, -100.0, 0.0];
+    let adjustment = Adjustment::HueSaturation {
+        hue: 0.0,
+        saturation: 0.0,
+        lightness: 0.0,
+        colorize: false,
+        ranges,
+    };
+    let chroma = |rgb: [u8; 3]| {
+        let out = adjustment.apply(&Image::filled(1, 1, [rgb[0], rgb[1], rgb[2], 255]));
+        let p = out.pixel(0, 0);
+        p[..3].iter().max().unwrap() - p[..3].iter().min().unwrap()
+    };
+    assert_eq!(chroma([200, 40, 40]), 0);
+    // Orange lies between reds and yellows, so it keeps about half.
+    assert!(
+        (60..100).contains(&chroma([200, 120, 40])),
+        "{}",
+        chroma([200, 120, 40])
+    );
+    // Yellow, green, blue and grey are left as they were.
+    for rgb in [
+        [200, 200, 40],
+        [40, 200, 40],
+        [40, 40, 200],
+        [128, 128, 128],
+    ] {
+        let before = rgb.iter().max().unwrap() - rgb.iter().min().unwrap();
+        assert_eq!(chroma(rgb), before, "{rgb:?}");
+    }
+    // Saved without ranges when there are none, so older files read the same.
+    let none = create_step("hue_saturation", &serde_json::json!({"hue": 5.0})).unwrap();
+    assert!(!serde_json::to_string(&none).unwrap().contains("ranges"));
 }
