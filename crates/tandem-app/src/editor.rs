@@ -17,10 +17,10 @@ use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::vector_tools::paint::Color;
 use tandem_core::vector_tools::{self, Affine, Point};
 use tandem_core::{
-    Asset, Clip, Command, Document, FillStyle, FormatId, Freeform, Gradient, GradientKind, GroupId,
-    History, LayerId, LayerKind, LetterCase, PathOp, Pattern, PatternFill, Props, Rect, Rgba,
-    Scope, Target, TextEngine, ThreeD, Trace, Value, Warp, WarpStyle, command, io, steps, turn,
-    wrap_degrees,
+    Asset, Brush, Clip, Command, Document, FillStyle, FormatId, Freeform, Gradient, GradientKind,
+    GroupId, History, LayerId, LayerKind, LetterCase, PathOp, Pattern, PatternFill, Props, Rect,
+    Rgba, Scope, Target, TextEngine, ThreeD, Trace, Value, Warp, WarpStyle, command, io, steps,
+    turn, wrap_degrees,
 };
 
 use crate::image_edits::{Area, AreaShape, BrushSettings, CloneSource};
@@ -585,12 +585,18 @@ impl Editor {
         }
     }
 
-    /// The steps in the undo history, oldest first. Step 0 is where it begins.
-    pub fn history_steps(&self) -> Vec<String> {
+    /// The steps in the undo history, oldest first, each with the one format it
+    /// stayed in, if it did. Step 0 is where it begins.
+    pub fn history_steps(&self) -> Vec<(String, Option<FormatId>)> {
         let current = self.pending.as_ref().unwrap_or(&self.doc);
         let states: Vec<_> = self.history.states(current).collect();
-        let named = states.windows(2).map(|w| steps::describe(w[0], w[1]));
-        std::iter::once(tr("Start").into()).chain(named).collect()
+        let named = states.windows(2).map(|w| {
+            let only = steps::reach(w[0], w[1]);
+            (steps::describe(w[0], w[1]), only)
+        });
+        std::iter::once((tr("Start").into(), None))
+            .chain(named)
+            .collect()
     }
 
     /// The step the document is at.
@@ -637,6 +643,18 @@ impl Editor {
         self.topmost(format, x, y, false)
     }
 
+    /// Every layer shown at a point of a format, topmost first: locked ones
+    /// too, so that they can be chosen by name.
+    pub fn layers_under(&mut self, format: FormatId, x: f32, y: f32) -> Vec<LayerId> {
+        let mut found = Vec::new();
+        for index in (0..self.doc.layers.len()).rev() {
+            if self.shows_at(index, format, x, y, true) {
+                found.push(self.doc.layers[index].id);
+            }
+        }
+        found
+    }
+
     fn topmost(
         &mut self,
         format: FormatId,
@@ -644,32 +662,43 @@ impl Editor {
         y: f32,
         through_unpainted: bool,
     ) -> Option<LayerId> {
-        for (index, layer) in self.doc.layers.iter().enumerate().rev() {
-            if layer.locked || !layer.props(format).visible {
-                continue;
+        for index in (0..self.doc.layers.len()).rev() {
+            if !self.doc.layers[index].locked
+                && self.shows_at(index, format, x, y, through_unpainted)
+            {
+                return Some(self.doc.layers[index].id);
             }
-            // An adjustment layer has nothing to click on: it is picked in the list.
-            if layer.kind == LayerKind::Adjustment {
-                continue;
-            }
-            if !covers(layer, format, &mut self.text, self.reach, x, y) {
-                continue;
-            }
-            // A clipped layer is only there where its mask is.
-            if let Some(base) = self.doc.clip_base(index) {
-                let base = &self.doc.layers[base];
-                if !base.props(format).visible
-                    || !covers(base, format, &mut self.text, self.reach, x, y)
-                {
-                    continue;
-                }
-            }
-            if through_unpainted && unpainted(&self.doc, layer, format, &mut self.text, x, y) {
-                continue;
-            }
-            return Some(layer.id);
         }
         None
+    }
+
+    /// Whether the layer at `index` can be seen and clicked at a point.
+    fn shows_at(
+        &mut self,
+        index: usize,
+        format: FormatId,
+        x: f32,
+        y: f32,
+        through_unpainted: bool,
+    ) -> bool {
+        let layer = &self.doc.layers[index];
+        // An adjustment layer has nothing to click on: it is picked in the list.
+        if !layer.props(format).visible
+            || layer.kind == LayerKind::Adjustment
+            || !covers(layer, format, &mut self.text, self.reach, x, y)
+        {
+            return false;
+        }
+        // A clipped layer is only there where its mask is.
+        if let Some(base) = self.doc.clip_base(index) {
+            let base = &self.doc.layers[base];
+            if !base.props(format).visible
+                || !covers(base, format, &mut self.text, self.reach, x, y)
+            {
+                return false;
+            }
+        }
+        !through_unpainted || !unpainted(&self.doc, layer, format, &mut self.text, x, y)
     }
 
     /// The selected text layer and shape, if text can be put on that shape.
@@ -1987,11 +2016,34 @@ impl Editor {
         let Some(clip) = self.clipboard.clone() else {
             return;
         };
-        let offset = if in_place { 0.0 } else { PASTE_OFFSET };
+        let offset = if in_place || !self.would_hide(&clip) {
+            0.0
+        } else {
+            PASTE_OFFSET
+        };
         self.selection = self.run_step([Command::Paste {
             clip: Box::new(clip),
             offset,
         }]);
+    }
+
+    /// Whether a paste in place would land a copy exactly on what it was
+    /// copied from, or on an earlier paste of it. Only then is it moved aside:
+    /// into another design it keeps its place.
+    fn would_hide(&self, clip: &Clip) -> bool {
+        let mut trial = self.doc.clone();
+        let pasted = trial.paste(clip, 0.0);
+        pasted.iter().any(|&id| {
+            let Some(new) = trial.layer(id) else {
+                return false;
+            };
+            (self.doc.layers.iter()).any(|old| {
+                old.kind == new.kind
+                    && old.name == new.name
+                    && old.placements.get(&self.active).map(|p| p.rect)
+                        == new.placements.get(&self.active).map(|p| p.rect)
+            })
+        })
     }
 
     /// Illustrator's Paste in Front and Paste in Back: pastes where the copy
@@ -2644,6 +2696,9 @@ fn covers(
             return true;
         }
     }
+    if brushed_at(layer, format, r, x, y) {
+        return true;
+    }
     // The walls of a 3D layer stick out of its box.
     if let Some(p) = layer.placements.get(&format) {
         let three = layer.props(format).three_d;
@@ -2740,6 +2795,27 @@ fn see_through(width: u32, height: u32) -> Result<Vec<u8>, String> {
 }
 
 /// Whether a point is on the fill or the line of a path layer.
+fn brushed_at(layer: &tandem_core::Layer, format: FormatId, rect: Rect, x: f32, y: f32) -> bool {
+    let props = layer.props(format);
+    let Some(placement) = layer.placements.get(&format) else {
+        return false;
+    };
+    let width = props.stroke_width * placement.scale;
+    if props.line.brush == Brush::None || width <= 0.0 || props.stroke[3] == 0 {
+        return false;
+    }
+    let line = match (layer.kind, &props.outline) {
+        (LayerKind::Path, Some(unit)) => outline::place(unit, rect),
+        (LayerKind::Rect | LayerKind::Ellipse, _) => {
+            outline::shape_in(layer.kind, rect, props.corner_radius * placement.scale)
+        }
+        _ => return false,
+    };
+    let at = Point::new(f64::from(x), f64::from(y));
+    let covered = tandem_core::brush::area(&line, props.line.brush, width);
+    tandem_core::vector_tools::kurbo::Shape::winding(&covered, at) != 0
+}
+
 fn path_hit(
     layer: &tandem_core::Layer,
     format: FormatId,
@@ -2765,6 +2841,34 @@ fn path_hit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_paste_is_moved_aside_only_from_what_it_would_hide() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let id = editor
+            .add_layer(
+                LayerKind::Rect,
+                Rect::new(0.0, 0.0, 90.0, 60.0),
+                Props::default(),
+            )
+            .unwrap();
+        editor.selection = vec![id];
+        assert!(editor.copy());
+        let x = |editor: &Editor| {
+            editor.doc.layer(editor.selection[0]).unwrap().placements[&editor.active]
+                .rect
+                .x
+        };
+
+        editor.paste(false);
+        assert_eq!(x(&editor), PASTE_OFFSET);
+
+        editor.replace_document(Document::new_social(), None);
+        editor.paste(false);
+        assert_eq!(x(&editor), 0.0);
+        editor.paste(false);
+        assert_eq!(x(&editor), PASTE_OFFSET);
+    }
 
     #[test]
     fn paste_in_front_and_back_sit_beside_the_selection_as_one_step() {
@@ -3387,6 +3491,27 @@ mod tests {
             .unwrap();
         assert_eq!(e.hit(e.active, 50.0, 50.0), Some(id));
         assert_eq!(e.hit(e.active, 3.0, 3.0), None);
+    }
+
+    #[test]
+    fn every_layer_under_a_point_is_listed_topmost_first() {
+        let mut e = editor();
+        let square = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let mut add = |rect| {
+            e.add_layer(LayerKind::Rect, rect, Props::default())
+                .unwrap()
+        };
+        let bottom = add(square);
+        let top = add(square);
+        add(Rect::new(500.0, 500.0, 10.0, 10.0));
+        e.run_step([Command::SetLocked {
+            id: top,
+            locked: true,
+        }]);
+        // A locked layer is listed, though a click goes through it.
+        assert_eq!(e.layers_under(e.active, 50.0, 50.0), [top, bottom]);
+        assert_eq!(e.hit(e.active, 50.0, 50.0), Some(bottom));
+        assert!(e.layers_under(e.active, 300.0, 300.0).is_empty());
     }
 
     #[test]

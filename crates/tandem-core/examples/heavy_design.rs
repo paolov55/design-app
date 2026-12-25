@@ -12,8 +12,9 @@ use std::time::Instant;
 use raster_tools::effects::{Shadow, StrokeStyle};
 use raster_tools::{Adjustment, Effect, Op, Step};
 use tandem_core::command::{Command, Target};
+use tandem_core::props::{Color, FillStyle, Freeform};
 use tandem_core::render::render_format;
-use tandem_core::{Asset, Document, LayerKind, Props, Rect, Scope, TextEngine};
+use tandem_core::{Asset, Document, FormatId, LayerKind, Props, Rect, Scope, TextEngine, textwrap};
 
 /// A photo-like picture, so that no step gets off lightly on flat colour.
 fn photo(width: u32, height: u32, seed: u32) -> Asset {
@@ -201,5 +202,60 @@ fn main() {
             println!("{name} at {factor}: {:?}", at.elapsed() / 3);
         }
     }
+    newest_features(&doc, home, &mut text);
     println!("{}", peak_memory());
+}
+
+/// What text wrap and freeform gradients add to the same design. Wrapping is
+/// worked out again after every change, so it counts towards each step of a drag.
+fn newest_features(doc: &Document, home: FormatId, text: &mut TextEngine) {
+    let mut doc = doc.clone();
+    let body = "Warm drinks, slow mornings and a table by the window. ".repeat(12);
+    let props = Props {
+        text: body,
+        font_size: 32.0,
+        ..Props::default()
+    };
+    let rect = Rect::new(60.0, 180.0, 960.0, 900.0);
+    doc.add_layer(LayerKind::Text, home, rect, props);
+    let timed = |label: &str, doc: &mut Document| {
+        textwrap::refresh(doc);
+        let at = Instant::now();
+        for _ in 0..3 {
+            textwrap::refresh(doc);
+        }
+        println!("{label}: wrap worked out in {:?}", at.elapsed() / 3);
+    };
+    timed("wrap off", &mut doc);
+    for layer in &mut doc.layers {
+        if layer.kind == LayerKind::Image && layer.name != "Image 1" {
+            layer.shared.wrap.on = true;
+        }
+    }
+    timed("wrap round the photos", &mut doc);
+    for layer in &mut doc.layers {
+        if layer.kind == LayerKind::Rect {
+            layer.shared.wrap.on = true;
+        }
+    }
+    timed("wrap round photos and shapes", &mut doc);
+
+    let colours = Freeform::between(Color([20, 90, 80, 255]), Color([240, 120, 40, 255]));
+    let props = Props {
+        fill_style: FillStyle::Freeform(colours),
+        ..Props::default()
+    };
+    let rect = Rect::new(0.0, 0.0, 1080.0, 1350.0);
+    doc.add_layer(LayerKind::Rect, home, rect, props);
+    for factor in [0.25, 1.0] {
+        render_format(&doc, home, text, factor).expect("render");
+        let at = Instant::now();
+        for _ in 0..3 {
+            render_format(&doc, home, text, factor).expect("render");
+        }
+        println!(
+            "all of it with a gradient at {factor}: {:?}",
+            at.elapsed() / 3
+        );
+    }
 }

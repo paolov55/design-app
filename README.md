@@ -79,6 +79,8 @@ rest by hand: the brush brings back and the eraser hides.
 **Select subject** finds the subject with a small AI model that runs on your computer (no picture
 is sent anywhere), and **Remove background** uses it when the backdrop is not plain. The
 **Refine edge** slider lets a selection or mask follow hair and fur.
+**Centre on subject** in the panel finds the subject the same way and keeps it, head first, in
+view wherever a format crops the picture.
 **Image > Distort corners** drags a picture's four corners, to lay it onto a screen or a wall.
 Drag inside a selection to move its outline; **Image > Crop to selection** keeps the box around it. Masks stick to the picture, so
 they cover the same things in every format. With a selection, **Delete** clears what is selected

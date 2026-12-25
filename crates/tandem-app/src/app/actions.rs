@@ -130,6 +130,7 @@ impl TandemApp {
             Action::Reselect => self.editor.reselect_area(),
             Action::SelectInverse => self.editor.invert_area(),
             Action::SelectStep { up } => self.editor.step_selection(up),
+            Action::SelectLayer(id) => self.editor.selection = self.editor.pick(id, true),
             Action::TextList(list) => {
                 self.editor.set_selected(Value::List(list));
                 self.editor.commit();
@@ -210,7 +211,7 @@ impl TandemApp {
             Action::CloseTab => self.request_leave(ctx, Leaving::CloseTab),
             Action::NextTab => self.step_tab(true),
             Action::PreviousTab => self.step_tab(false),
-            Action::ToggleHistory => self.history.open = !self.history.open,
+            Action::ToggleHistory => self.panels.toggle_history(),
             Action::ToggleRulers => self.canvas.show_rulers = !self.canvas.show_rulers,
             Action::ToggleOutlineView => self.canvas.outline_view = !self.canvas.outline_view,
             Action::ToggleGuides => self.canvas.show_guides = !self.canvas.show_guides,
