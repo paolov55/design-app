@@ -857,6 +857,15 @@ fn limits(ui: &mut egui::Ui, doc: &Document, o: &ExportOptions) {
             (false, true) => tr("keeps layers, shapes and text."),
         },
     );
+    let in_3d = doc.layers.iter().any(|l| {
+        (doc.formats.iter()).any(|f| tandem_core::threed::shows(l.props(f.id).three_d, l.kind))
+    });
+    if in_3d && (o.pdf || o.psd || o.svg) {
+        dim(
+            ui,
+            tr("3D text and shapes go out as pictures in PSD, SVG and PDF.").to_string(),
+        );
+    }
 }
 
 /// The choice to cut wide formats into slides, and which ones that cuts.

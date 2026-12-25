@@ -379,6 +379,42 @@ fn reach(data: &mut [u8], w: usize, h: usize, value: u8, radius: usize) {
     (0..h).rev().for_each(&mut pass);
 }
 
+/// The pixels round the edge of a picture, as positions in it.
+fn rim(w: usize, h: usize) -> Vec<usize> {
+    (0..w)
+        .chain((0..w).map(|x| (h - 1) * w + x))
+        .chain((1..h.saturating_sub(1)).flat_map(|y| [y * w, y * w + w - 1]))
+        .collect()
+}
+
+/// The middle colour of the pixels at `places`.
+fn middle_colour(image: &Image, places: &[usize]) -> [u8; 4] {
+    std::array::from_fn(|channel| {
+        let mut values: Vec<u8> = places
+            .iter()
+            .map(|&i| image.data[i * 4 + channel])
+            .collect();
+        let middle = values.len() / 2;
+        *values.select_nth_unstable(middle).1
+    })
+}
+
+/// Whether most of the picture's edge is one colour or see-through, as round a
+/// product shot: what [`not_background`] can take away cleanly.
+pub fn plain_rim(image: &Image, tolerance: u8) -> bool {
+    let (w, h) = (image.width as usize, image.height as usize);
+    if w == 0 || h == 0 {
+        return true;
+    }
+    let places = rim(w, h);
+    let target = middle_colour(image, &places);
+    let alike = places.iter().filter(|&&i| {
+        let p = &image.data[i * 4..i * 4 + 4];
+        p[3] == 0 || distance_to([p[0], p[1], p[2], p[3]], target) <= tolerance
+    });
+    alike.count() * 5 >= places.len() * 3
+}
+
 /// Everything but a plain background: what is not joined to the edge of the picture by
 /// colours within `tolerance` of the edge's own. The edge's colour is the middle one of
 /// all the pixels round it, so a subject that runs off one side is kept.
@@ -392,15 +428,8 @@ pub fn not_background(image: &Image, tolerance: u8) -> Mask {
         let p = &image.data[i * 4..i * 4 + 4];
         [p[0], p[1], p[2], p[3]]
     };
-    let border: Vec<usize> = (0..w)
-        .chain((0..w).map(|x| (h - 1) * w + x))
-        .chain((1..h.saturating_sub(1)).flat_map(|y| [y * w, y * w + w - 1]))
-        .collect();
-    let target = std::array::from_fn(|channel| {
-        let mut values: Vec<u8> = border.iter().map(|&i| pixel(i)[channel]).collect();
-        let middle = values.len() / 2;
-        *values.select_nth_unstable(middle).1
-    });
+    let border = rim(w, h);
+    let target = middle_colour(image, &border);
     // Holes that are already see-through count as background too.
     let matches = |i: usize| pixel(i)[3] == 0 || distance_to(pixel(i), target) <= tolerance;
     let mut stack = Vec::new();

@@ -44,9 +44,14 @@ const ALSO: &[(&str, &str)] = &[
         noop("Distort corners"),
         noop("perspective free transform mockup"),
     ),
+    (noop("Make 3D"), noop("extrude rotate depth")),
     (
         noop("Export from spreadsheet…"),
         noop("data merge variables data sets bulk create csv"),
+    ),
+    (
+        noop("Package…"),
+        noop("collect for output fonts links hand off share folder"),
     ),
     (noop("Format"), "artboard"),
     (

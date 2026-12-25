@@ -1,8 +1,9 @@
-//! Select Subject: what stands out sharp from a softer background, refined by colour.
+//! Select Subject. A small network says where the subject is (the `ai-cutout`
+//! feature, see the `subject-model` crate); where it finds nothing, or without it, the
+//! subject is what stands out sharp from a softer background, refined by colour.
 //!
-//! It is worked out on a copy at most [`SIDE`] pixels long, so a preview and the export
-//! agree, and only the edge is decided again at full size. It does well on portraits and
-//! products in front of a blurred or plain backdrop, and poorly where all is sharp.
+//! Either way it is worked out on a small copy, so a preview and the export agree, and
+//! only the edge is decided again at full size.
 
 use std::collections::VecDeque;
 
@@ -148,6 +149,15 @@ fn likelihood(colours: &[usize], subject: &[bool]) -> Vec<f32> {
 
 /// The pixels of the picture's subject; nothing where none stands out.
 pub fn subject(image: &Image) -> Mask {
+    #[cfg(feature = "ai-cutout")]
+    if let Some(mask) = network::subject(image) {
+        return mask;
+    }
+    by_sharpness(image)
+}
+
+/// The same without the network: what is in focus, grown by colour.
+pub fn by_sharpness(image: &Image) -> Mask {
     let mut mask = Mask::new(image.width, image.height);
     let long = image.width.max(image.height);
     if image.width < 8 || image.height < 8 {
@@ -254,4 +264,115 @@ pub fn subject(image: &Image) -> Mask {
     });
     // Hair and fur end where the picture says, not in steps.
     select::refine(&mask, image, long as f32 / 125.0)
+}
+
+#[cfg(feature = "ai-cutout")]
+mod network {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    use subject_model::{SIDE, saliency};
+
+    use crate::image::{Image, Mask};
+    use crate::select;
+
+    /// What the network saw in the last few pictures, newest last. A run takes
+    /// around a second, and the same picture is asked about at several sizes.
+    static SEEN: Mutex<Vec<(u64, Arc<Vec<f32>>)>> = Mutex::new(Vec::new());
+    const KEPT: usize = 8;
+
+    /// The picture squashed to the network's size, each point the mean of its block.
+    fn squashed(image: &Image) -> Vec<[u8; 3]> {
+        let side = SIDE as u32;
+        let mut out = Vec::with_capacity(SIDE * SIDE);
+        for y in 0..side {
+            let (top, bottom) = (y * image.height / side, (y + 1) * image.height / side);
+            for x in 0..side {
+                let (left, right) = (x * image.width / side, (x + 1) * image.width / side);
+                let mut sum = [0u32; 3];
+                let mut n = 0;
+                for sy in top..bottom.max(top + 1) {
+                    for sx in left..right.max(left + 1) {
+                        for (s, v) in sum.iter_mut().zip(image.pixel(sx, sy)) {
+                            *s += u32::from(v);
+                        }
+                        n += 1;
+                    }
+                }
+                out.push(sum.map(|s| (s / n) as u8));
+            }
+        }
+        out
+    }
+
+    /// A rough likeness of the picture, the same for its full size and its previews.
+    fn likeness(image: &Image, small: &[[u8; 3]]) -> u64 {
+        const CELLS: usize = 16;
+        let block = SIDE / CELLS;
+        let mut hasher = DefaultHasher::new();
+        (image.width * 100 / image.height.max(1)).hash(&mut hasher);
+        for cy in 0..CELLS {
+            for cx in 0..CELLS {
+                let mut sum = [0u32; 3];
+                for y in cy * block..(cy + 1) * block {
+                    for x in cx * block..(cx + 1) * block {
+                        for (s, v) in sum.iter_mut().zip(small[y * SIDE + x]) {
+                            *s += u32::from(v);
+                        }
+                    }
+                }
+                sum.map(|s| (s / (block * block) as u32 / 8) as u8)
+                    .hash(&mut hasher);
+            }
+        }
+        hasher.finish()
+    }
+
+    fn look(image: &Image) -> Option<Arc<Vec<f32>>> {
+        let small = squashed(image);
+        let key = likeness(image, &small);
+        // Held while the network runs, so that two sizes do not both run it.
+        let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, found)) = seen.iter().find(|(k, _)| *k == key) {
+            return Some(found.clone());
+        }
+        let found = Arc::new(saliency(&small)?);
+        if seen.len() == KEPT {
+            seen.remove(0);
+        }
+        seen.push((key, found.clone()));
+        Some(found)
+    }
+
+    /// `None` when the network cannot run or sees no subject.
+    pub fn subject(image: &Image) -> Option<Mask> {
+        if image.width < 8 || image.height < 8 {
+            return None;
+        }
+        let found = look(image)?;
+        let low = found.iter().copied().fold(f32::MAX, f32::min);
+        let high = found.iter().copied().fold(f32::MIN, f32::max);
+        if !(high >= 0.5 && high - low > 0.3) {
+            return None;
+        }
+        let at = |x: usize, y: usize| found[y.min(SIDE - 1) * SIDE + x.min(SIDE - 1)];
+        let (fx, fy) = (
+            SIDE as f32 / image.width as f32,
+            SIDE as f32 / image.height as f32,
+        );
+        let mut mask = Mask::new(image.width, image.height);
+        mask.for_each(|x, y, v| {
+            let sx = ((x as f32 + 0.5) * fx - 0.5).max(0.0);
+            let sy = ((y as f32 + 0.5) * fy - 0.5).max(0.0);
+            let (ix, iy) = (sx as usize, sy as usize);
+            let (tx, ty) = (sx - ix as f32, sy - iy as f32);
+            let top = at(ix, iy) * (1.0 - tx) + at(ix + 1, iy) * tx;
+            let bottom = at(ix, iy + 1) * (1.0 - tx) + at(ix + 1, iy + 1) * tx;
+            let seen = (top * (1.0 - ty) + bottom * ty - low) / (high - low);
+            // The network fades where it doubts; a cut-out wants it in or out.
+            *v = (((seen - 0.15) / 0.6).clamp(0.0, 1.0) * 255.0) as u8;
+        });
+        let long = image.width.max(image.height) as f32;
+        Some(select::refine(&mask, image, long / 125.0))
+    }
 }
