@@ -1099,6 +1099,25 @@ impl Editor {
         }
     }
 
+    /// Bends the rest of the selection to fill the shape on top of it.
+    pub fn fit_into_top_shape(&mut self) {
+        let mut ids: Vec<LayerId> = self
+            .doc
+            .layers
+            .iter()
+            .map(|l| l.id)
+            .filter(|id| self.selection.contains(id))
+            .collect();
+        let Some(shape) = ids.pop().filter(|_| !ids.is_empty()) else {
+            self.say("Select what to fit, and a shape above it.");
+            return;
+        };
+        let made = self.run_step([Command::FitIntoShape { ids, shape }]);
+        if !made.is_empty() {
+            self.selection = made;
+        }
+    }
+
     pub fn make_compound(&mut self) {
         let ids = self.unlocked_selection();
         let made = self.run_step([Command::CompoundPath { ids }]);
@@ -2440,6 +2459,19 @@ mod tests {
         e.paste_beside(false);
         let back = e.selection[0];
         assert_eq!(order(&e), vec![a, back, b, c]);
+    }
+
+    #[test]
+    fn the_selection_is_fitted_into_its_top_shape_in_one_step() {
+        let mut e = editor();
+        let [a, b] = [(); 2].map(|()| rect(&mut e));
+        // The order of picking does not matter, only which is on top.
+        e.selection = vec![b, a];
+        e.fit_into_top_shape();
+        assert_eq!(e.selection, vec![a]);
+        assert!(e.doc.layer(b).is_none());
+        e.undo();
+        assert!(e.doc.layer(b).is_some());
     }
 
     #[test]
