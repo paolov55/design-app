@@ -155,7 +155,12 @@ pub fn menu_bar(
                         };
                         found.commands.push(command);
                     }
-                } else if item(ui, label, &crate::keymap::shown(ui.ctx(), keys), on) {
+                } else if item(
+                    ui,
+                    label,
+                    &crate::keymap::shown_for(ui.ctx(), keys, &Found::Run(action)),
+                    on,
+                ) {
                     actions.push(action);
                 }
             };
@@ -223,6 +228,9 @@ pub fn menu_bar(
                         }
                     });
                 });
+                ui.separator();
+                act(ui, "Save brand…", "", true, Action::SaveBrand);
+                act(ui, "Open brand…", "", true, Action::OpenBrand);
                 ui.separator();
                 act(ui, "Quit", "", true, Action::Quit);
             });
@@ -468,6 +476,8 @@ pub fn menu_bar(
             });
             menu(ui, "Select", |ui| {
                 act(ui, "Select all", "Ctrl+A", true, Action::SelectAll);
+                let picture = !editor.selected_images().is_empty();
+                act(ui, "Subject", "", picture, Action::SelectSubject);
                 act(ui, "Deselect", "Esc", selected, Action::Deselect);
                 let gone = editor.area.is_none() && editor.last_area.is_some();
                 act(ui, "Reselect", "Ctrl+Shift+D", gone, Action::Reselect);

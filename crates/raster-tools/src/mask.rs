@@ -9,6 +9,7 @@ use crate::geom::{Point, Rect};
 use crate::image::{Image, Mask};
 use crate::paint::Stroke;
 use crate::select::{self, Combine};
+use crate::subject;
 
 fn one() -> f32 {
     1.0
@@ -42,6 +43,8 @@ pub enum MaskShape {
         color: [u8; 3],
         fuzziness: f32,
     },
+    /// What stands out from a softer backdrop; see [`subject::subject`].
+    Subject,
     /// All but a plain background; see [`select::not_background`].
     NotBackground {
         tolerance: u8,
@@ -154,6 +157,7 @@ impl MaskShape {
             MaskShape::ColorRange { color, fuzziness } => {
                 select::color_range(reference, *color, *fuzziness)
             }
+            MaskShape::Subject => subject::subject(reference),
             MaskShape::NotBackground { tolerance } => {
                 let mut kept = select::not_background(reference, *tolerance);
                 // Dark stripes and gaps in fur or feathers let the backdrop reach in.

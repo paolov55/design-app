@@ -112,7 +112,7 @@ fn inkscape_export_keeps_labels_locks_and_copies() {
 fn unsupported_content_is_reported_not_ignored() {
     let doc = svg(r##"<foreignObject width="5" height="5"/>
         <rect width="10" height="10" fill="url(#p)" mask="url(#m)"/>
-        <pattern id="p" width="2" height="2"><circle r="1"/></pattern>
+        <pattern id="p" width="2" height="2"/>
         <image href="https://example.com/a.png" width="5" height="5"/>
         <animate attributeName="x"/>"##);
     let codes = codes(&doc);
@@ -349,4 +349,27 @@ fn markers_are_drawn_on_the_points_of_lines() {
     assert!((bounds.width - 20.0).abs() < 0.01 && (bounds.height - 20.0).abs() < 0.01);
     // Rectangles take none.
     assert!(matches!(find(&doc, "Box").kind, LayerKind::Shape(_)));
+}
+
+#[test]
+fn a_pattern_of_drawings_is_a_repeated_tile() {
+    let doc = svg(
+        r##"<defs><pattern id="p" width="20" height="10" patternUnits="userSpaceOnUse">
+            <rect width="10" height="10" fill="#f00"/></pattern></defs>
+            <rect width="100" height="100" fill="url(#p)"/>"##,
+    );
+    assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+    let LayerKind::Shape(shape) = &doc.layers[0].kind else {
+        panic!()
+    };
+    let Some(Paint::Pattern {
+        layers,
+        width,
+        height,
+        ..
+    }) = &shape.fill
+    else {
+        panic!("{:?}", shape.fill)
+    };
+    assert_eq!((layers.len(), *width, *height), (1, 20.0, 10.0));
 }
