@@ -711,6 +711,7 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::FontSize => noop("Font size"),
         Prop::Bold => noop("Bold"),
         Prop::Weight => noop("Weight"),
+        Prop::Qr => noop("QR code"),
         Prop::Stretch => noop("Width"),
         Prop::Italic => noop("Italic"),
         Prop::Underline => noop("Underline"),
@@ -960,6 +961,10 @@ fn layer_inspector(
         });
     }
 
+    if editor.selected_qr().is_some() && ui.button(tr("Edit QR code…")).clicked() {
+        actions.push(Action::EditQr);
+    }
+
     if editor.text_and_path().is_some() {
         if ui.button(tr("Put text on path")).clicked() {
             actions.push(Action::TextOnPath);
@@ -1127,6 +1132,12 @@ fn layer_inspector(
     if layer.kind == LayerKind::Adjustment {
         image::adjustment_layer_section(ui, editor, id, &props, over, actions);
         return;
+    }
+    if !layer.shared.qr.is_empty() {
+        ui.add(egui::Label::new(egui::RichText::new(&props.qr).weak()).truncate());
+        if ui.button(tr("Edit QR code…")).clicked() {
+            actions.push(Action::EditQr);
+        }
     }
     if layer.kind != LayerKind::Image {
         let (colour, style) = (over(Prop::Fill), over(Prop::FillStyle));

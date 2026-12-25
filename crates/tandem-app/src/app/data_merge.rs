@@ -85,6 +85,7 @@ fn words(problem: Problem) -> String {
             layer,
             cell
         ),
+        Problem::Code { layer } => trf!("\"{layer}\": the words do not fit a QR code", layer),
         Problem::Crowded { layer, formats } => trf!(
             "\"{layer}\" still takes more room than in the design: {formats}",
             layer,

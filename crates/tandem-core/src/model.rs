@@ -499,6 +499,7 @@ impl Document {
             }
         }
         self.dress(format);
+        crate::adapt::with_text(|text| self.lay_tables_in(format, text));
         // So that a copy made to preview this is drawn right too.
         crate::textwrap::refresh(self);
     }
@@ -520,6 +521,8 @@ impl Document {
 
     /// Changes the size of an artboard and lays out its untouched layers again.
     pub fn resize_format(&mut self, id: FormatId, width: u32, height: u32) {
+        // A format left as automatic layout made it is laid out again.
+        let follows = self.follows_layout(id);
         let Some(format) = self.format_mut(id) else {
             return;
         };
@@ -527,6 +530,11 @@ impl Document {
         format.width = width.clamp(16, 16_000);
         format.height = height.clamp(16, 16_000);
         let new = format.size();
+        if follows {
+            let option = format.arrangement;
+            self.arrange_format(id, option);
+            return;
+        }
         // Hidden layers move too, but tie nothing together.
         let (shown, hidden): (Vec<_>, Vec<_>) = self
             .layers
@@ -560,6 +568,43 @@ impl Document {
             }
         }
         self.dress(id);
+        crate::adapt::with_text(|text| self.lay_tables_in(id, text));
+    }
+
+    /// Whether `format` shows the design where automatic layout puts it: it is
+    /// not the one the design was made in and nothing was moved there since.
+    /// Tables are left out, as they are laid out again within their room.
+    fn follows_layout(&self, format: FormatId) -> bool {
+        if self.is_home(format) || self.moved_by_hand(format) {
+            return false;
+        }
+        let Some(target) = self.format(format) else {
+            return false;
+        };
+        let mut runs: BTreeMap<FormatId, BTreeMap<LayerId, Laid>> = BTreeMap::new();
+        let mut any = false;
+        let same = (0..self.layers.len()).all(|i| {
+            let layer = &self.layers[i];
+            if layer.locked || layer.table_part.is_some() || !layer.props(format).visible {
+                return true;
+            }
+            let Some(source) = self.source_of(i, Some(format)) else {
+                return true;
+            };
+            let laid = runs
+                .entry(source)
+                .or_insert_with(|| layout(self, source, target, &[]));
+            let Some((p, b)) = layer.placements.get(&format).zip(laid.get(&layer.id)) else {
+                return true;
+            };
+            any = true;
+            (p.rect.x - b.rect.x).abs() < 1.0
+                && (p.rect.y - b.rect.y).abs() < 1.0
+                && (p.rect.w - b.rect.w).abs() < 1.0
+                // A text box takes its height from its lines.
+                && (layer.kind == LayerKind::Text || (p.rect.h - b.rect.h).abs() < 1.0)
+        });
+        any && same
     }
 
     /// Adds a layer drawn at `rect` in `home`, and lays it out in every format.
@@ -1285,8 +1330,25 @@ impl Document {
         }
     }
 
+    /// The properties that change together with `prop`: the words of a QR
+    /// code and the squares that say them are one thing.
+    fn with_partner(&self, id: LayerId, prop: Prop) -> Vec<Prop> {
+        let code = self.layer(id).is_some_and(|l| !l.shared.qr.is_empty());
+        match prop {
+            Prop::Qr | Prop::Outline if code => vec![Prop::Qr, Prop::Outline],
+            prop => vec![prop],
+        }
+    }
+
     /// Drops the override of one property in one format.
     pub fn reset_prop(&mut self, id: LayerId, format: FormatId, prop: Prop) {
+        for prop in self.with_partner(id, prop) {
+            self.reset_one(id, format, prop);
+        }
+    }
+
+    fn reset_one(&mut self, id: LayerId, format: FormatId, prop: Prop) {
+        let code = self.layer(id).is_some_and(|l| !l.shared.qr.is_empty());
         let mut changed = false;
         if let Some(p) = self
             .layer_mut(id)
@@ -1298,6 +1360,7 @@ impl Document {
         // The box belonged to the dropped outline, so lay the shared one out.
         if prop == Prop::Outline
             && changed
+            && !code
             && let Some(index) = self.layer_index(id)
             && let Some(size) = self.format(format).map(Format::size)
             && let Some(mut fresh) = self.adapted(index, size, Some(format))
@@ -1357,6 +1420,12 @@ impl Document {
 
     /// Makes one format's value the shared one, everywhere.
     pub fn apply_prop_to_all(&mut self, id: LayerId, format: FormatId, prop: Prop) {
+        for prop in self.with_partner(id, prop) {
+            self.spread_one(id, format, prop);
+        }
+    }
+
+    fn spread_one(&mut self, id: LayerId, format: FormatId, prop: Prop) {
         if prop == Prop::Outline
             && let Some(layer) = self.layer_mut(id)
             && let Some(shape) = layer.placements.get(&format).map(|p| p.rect)

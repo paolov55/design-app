@@ -170,6 +170,13 @@ pub enum Command {
         group: GroupId,
         table: crate::table::Table,
     },
+    /// A QR code of a link or some words, on a white square filling the middle
+    /// of `rect` (pixels of the given format). Set the `qr` property of the
+    /// code's layer to change what it says.
+    AddQr {
+        text: String,
+        rect: Rect,
+    },
     /// Replaces the shape of a path layer; `path` is in pixels of the target
     /// format.
     SetOutline {
@@ -751,7 +758,11 @@ impl Command {
             }
             Command::Set { id, value } => {
                 need(doc, *id)?;
-                doc.set_prop(*id, format, scope, value.clone());
+                match value {
+                    // The squares follow the words.
+                    Value::Qr(text) => doc.set_qr(*id, format, scope, text)?,
+                    value => doc.set_prop(*id, format, scope, value.clone()),
+                }
                 Vec::new()
             }
             Command::SetRect { id, rect } => {
@@ -900,6 +911,7 @@ impl Command {
             Command::AddTable { table, rect } => {
                 crate::adapt::with_text(|text| doc.add_table(table, *rect, format, scope, text))?
             }
+            Command::AddQr { text, rect } => doc.add_qr(text, *rect, format, scope)?,
             Command::EditTable { group, table } => {
                 crate::adapt::with_text(|text| doc.edit_table(*group, table, text))?
             }
@@ -1089,7 +1101,6 @@ impl Command {
             Command::ArrangeFormat { id, option } => {
                 need_format(doc, *id)?;
                 doc.arrange_format(*id, *option);
-                crate::adapt::with_text(|text| doc.lay_tables_in(*id, text));
                 Vec::new()
             }
             Command::ReplaceColor { from, to } => {
