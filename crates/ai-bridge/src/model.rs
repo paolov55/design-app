@@ -403,6 +403,10 @@ pub struct LayerInfo {
     pub name: String,
     pub kind: LayerKind,
     pub locked: bool,
+    /// The colour the layer is marked with in the list, such as "red". It is
+    /// no part of the design.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     pub style: Style,
     /// One entry per format the layer exists in.
     pub placements: Vec<PlacementInfo>,

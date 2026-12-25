@@ -231,6 +231,12 @@ impl TandemApp {
                 self.grid_open = true;
             }
             Action::TogglePanels => self.show_panels = !self.show_panels,
+            Action::LabelColor(label) => {
+                let ids = self.editor.selection.clone();
+                if !ids.is_empty() {
+                    self.editor.run_step([Command::SetLabel { ids, label }]);
+                }
+            }
             Action::Guide => self.guide.show_again(),
             Action::Shortcuts => self.shortcuts_open = true,
             Action::ChangeShortcuts => self.change_keys = Some(Default::default()),
