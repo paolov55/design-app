@@ -37,6 +37,7 @@ pub mod mask;
 pub mod paint;
 pub mod retouch;
 pub mod select;
+pub mod subject;
 pub mod transform;
 
 pub use adjust::{

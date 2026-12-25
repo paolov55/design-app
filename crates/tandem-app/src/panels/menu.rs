@@ -475,6 +475,8 @@ pub fn menu_bar(
             });
             menu(ui, "Select", |ui| {
                 act(ui, "Select all", "Ctrl+A", true, Action::SelectAll);
+                let picture = !editor.selected_images().is_empty();
+                act(ui, "Subject", "", picture, Action::SelectSubject);
                 act(ui, "Deselect", "Esc", selected, Action::Deselect);
                 let gone = editor.area.is_none() && editor.last_area.is_some();
                 act(ui, "Reselect", "Ctrl+Shift+D", gone, Action::Reselect);

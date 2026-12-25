@@ -110,6 +110,8 @@ pub enum Action {
     /// Alt+Delete: paints the pixel selection in the brush's colour.
     FillSelection,
     SelectAll,
+    /// Selects what stands out from the backdrop of the selected picture.
+    SelectSubject,
     SelectSame(crate::editor::Same),
     Deselect,
     Forward,
