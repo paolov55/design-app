@@ -67,7 +67,7 @@ impl TandemApp {
         let Some(mut other) = self.tabs.parked[to].take() else {
             return;
         };
-        let view = Some(self.canvas.view());
+        let view = self.canvas.view();
         self.autosave
             .put_away(&mut self.editor, &mut other.recovery);
         self.editor.swap_shelf(&mut other.shelf);
