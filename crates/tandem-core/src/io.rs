@@ -2,13 +2,16 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tandem_i18n::{tr, trf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::asset::AssetRef;
 use crate::model::Document;
 use crate::props::{Brush, FillStyle, LineProfile, LineStyle, ListStyle, TypeFeatures};
 use crate::render::render_format;
+use crate::review::SavedVersion;
 use crate::text::TextEngine;
 
 pub const EXTENSION: &str = "kinwell";
@@ -20,9 +23,13 @@ pub const EXTENSIONS: [&str; 2] = [EXTENSION, OLD_EXTENSION];
 // widths set by hand, 4 extra fills and lines, 5 text in a shape and 6 lists and type features,
 // which older builds would drop. A design is saved with the lowest version that holds what is in it, so
 // that older builds can still open the rest.
-const VERSION: u32 = 11;
+// 12 added comments and saved versions.
+const VERSION: u32 = 12;
 
 fn version_of(doc: &Document) -> u32 {
+    if !doc.comments.is_empty() || !doc.versions.is_empty() {
+        return 12;
+    }
     let custom = |line: LineStyle| matches!(line.profile, LineProfile::Custom(_));
     let needs_3 = doc.layers.iter().any(|layer| {
         custom(layer.shared.line)
@@ -126,12 +133,64 @@ fn version_of(doc: &Document) -> u32 {
 struct File<D> {
     version: u32,
     document: D,
+    #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
+    versions: Vec<StoredVersion<D>>,
+    /// Pictures that only a saved version still shows.
+    #[serde(default, deserialize_with = "crate::asset::decode_all")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    kept_pictures: Vec<AssetRef>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredVersion<D> {
+    name: String,
+    saved_at: u64,
+    /// Without pictures: each is written once, however many versions show it.
+    document: D,
+    /// For each of its pictures, where it is among those of the design followed
+    /// by `kept_pictures`, and the id this version knows it by.
+    pictures: Vec<(usize, u64)>,
 }
 
 pub fn to_json(doc: &Document) -> Result<String, String> {
+    let mut pool: Vec<&AssetRef> = doc.assets.iter().collect();
+    let versions: Vec<StoredVersion<Document>> = (doc.versions.iter())
+        .map(|version| {
+            let mut pictures = Vec::new();
+            for asset in &version.document.assets {
+                let same = |a: &&AssetRef| Arc::ptr_eq(&a.0, &asset.0) || a.0.data == asset.0.data;
+                let at = pool.iter().position(same).unwrap_or_else(|| {
+                    pool.push(asset);
+                    pool.len() - 1
+                });
+                pictures.push((at, asset.0.id));
+            }
+            let mut document = (*version.document).clone();
+            document.assets.clear();
+            StoredVersion {
+                name: version.name.clone(),
+                saved_at: version.saved_at,
+                document,
+                pictures,
+            }
+        })
+        .collect();
     serde_json::to_string(&File {
         version: version_of(doc),
         document: doc,
+        versions: (versions.iter())
+            .map(|v| StoredVersion {
+                name: v.name.clone(),
+                saved_at: v.saved_at,
+                document: &v.document,
+                pictures: v.pictures.clone(),
+            })
+            .collect(),
+        kept_pictures: pool
+            .split_off(doc.assets.len())
+            .into_iter()
+            .cloned()
+            .collect(),
     })
     .map_err(|e| e.to_string())
 }
@@ -142,17 +201,56 @@ const MAX_SIDE: u32 = 16_000;
 pub fn from_json(json: &str) -> Result<Document, String> {
     // The version first, without building the rest: a design with photos is
     // large, and a second copy of it in memory is worth avoiding.
-    let file: File<serde::de::IgnoredAny> = serde_json::from_str(json)
+    #[derive(Deserialize)]
+    struct Head {
+        version: u32,
+        #[serde(rename = "document")]
+        _document: serde::de::IgnoredAny,
+    }
+    let file: Head = serde_json::from_str(json)
         .map_err(|e| trf!("Not a Kinwell Design file: {error}", error = e))?;
     if file.version > VERSION {
         return Err(tr("This file was made with a newer version of Kinwell Design.").into());
     }
-    let mut doc = serde_json::from_str::<File<Document>>(json)
-        .map_err(|e| trf!("The file is damaged: {error}", error = e))?
-        .document;
+    let file = serde_json::from_str::<File<Document>>(json)
+        .map_err(|e| trf!("The file is damaged: {error}", error = e))?;
+    let mut doc = file.document;
     if doc.formats.is_empty() {
         return Err(tr("The file has no formats.").into());
     }
+    repair(&mut doc);
+    let mut pool = doc.assets.clone();
+    pool.extend(file.kept_pictures);
+    for stored in file.versions {
+        let mut version = stored.document;
+        // A version that cannot be drawn is left out; the design still opens.
+        if version.formats.is_empty() {
+            continue;
+        }
+        for (at, id) in stored.pictures {
+            let Some(picture) = pool.get(at) else {
+                continue;
+            };
+            version.assets.push(if picture.0.id == id {
+                picture.clone()
+            } else {
+                let mut own = (*picture.0).clone();
+                own.id = id;
+                AssetRef(Arc::new(own))
+            });
+        }
+        repair(&mut version);
+        doc.versions.push(SavedVersion {
+            name: stored.name,
+            saved_at: stored.saved_at,
+            document: Arc::new(version),
+        });
+    }
+    Ok(doc)
+}
+
+/// Pulls in what a damaged or hand-made file asks for beyond what can be drawn.
+fn repair(doc: &mut Document) {
     // A damaged file must not ask for more memory than there is, which would
     // end the app and everything open in it.
     for format in &mut doc.formats {
@@ -173,8 +271,7 @@ pub fn from_json(json: &str) -> Result<Document, String> {
         style.stretch = width(style.stretch);
         style.weight = style.weight.min(1000);
     }
-    crate::textwrap::refresh(&mut doc);
-    Ok(doc)
+    crate::textwrap::refresh(doc);
 }
 
 /// Writes next to the target first, so a failed save keeps the old file.

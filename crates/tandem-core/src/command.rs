@@ -376,6 +376,32 @@ pub enum Command {
         ids: Vec<LayerId>,
         label: Option<LayerColor>,
     },
+    /// Pins a comment to a point of a format, in that format's units. Comments
+    /// are for whoever works on the design and are never exported.
+    AddComment {
+        format: FormatId,
+        x: f32,
+        y: f32,
+        text: String,
+    },
+    EditComment {
+        id: u64,
+        text: String,
+    },
+    /// Moves a comment's pin to another point of its format.
+    MoveComment {
+        id: u64,
+        x: f32,
+        y: f32,
+    },
+    /// Marks a comment as dealt with, or with `done` false opens it again.
+    ResolveComment {
+        id: u64,
+        done: bool,
+    },
+    DeleteComment {
+        id: u64,
+    },
     /// One step, or all the way, up or down the stack.
     Reorder {
         ids: Vec<LayerId>,
@@ -1030,6 +1056,25 @@ impl Command {
                 if let Some(layer) = doc.layer_mut(*id) {
                     layer.name = name.clone();
                 }
+                Vec::new()
+            }
+            Command::AddComment { format, x, y, text } => {
+                vec![doc.add_comment(*format, *x, *y, text)?]
+            }
+            Command::EditComment { id, text } => {
+                doc.edit_comment(*id, text)?;
+                Vec::new()
+            }
+            Command::MoveComment { id, x, y } => {
+                doc.move_comment(*id, *x, *y)?;
+                Vec::new()
+            }
+            Command::ResolveComment { id, done } => {
+                doc.resolve_comment(*id, *done)?;
+                Vec::new()
+            }
+            Command::DeleteComment { id } => {
+                doc.delete_comment(*id)?;
                 Vec::new()
             }
             Command::SetLabel { ids, label } => {

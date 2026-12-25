@@ -192,6 +192,9 @@ pub(crate) fn package(
     let layers: Vec<_> = doc.layers.iter().map(|l| l.id).collect();
     let mut copy = doc.clone();
     copy.assets = doc.copy(&layers).assets;
+    // What was said while making it stays with the designer's own file.
+    copy.comments.clear();
+    copy.versions.clear();
     io::save(&copy, &folder.join(format!("{stem}.{}", io::EXTENSION)))?;
 
     let mut taken = BTreeSet::new();
@@ -321,6 +324,9 @@ mod tests {
         let layer = doc.layers.iter_mut().find(|l| l.name == "Cup rim").unwrap();
         layer.kind = LayerKind::Image;
         layer.shared.asset = Some(shown);
+        let format = doc.formats[0].id;
+        doc.add_comment(format, 1.0, 1.0, "only for us").unwrap();
+        doc.save_version("draft", 1);
 
         let engine = TextEngine::bundled_only();
         let made = package(&doc, &engine, "card", &parent).unwrap();
@@ -328,6 +334,7 @@ mod tests {
         assert!(made.folder.join("Pictures/_CON.png").is_file());
         let saved = io::open(&made.folder.join("card.kinwell")).unwrap();
         assert_eq!(saved.assets.len(), 1);
+        assert!(saved.comments.is_empty() && saved.versions.is_empty());
         fs::remove_dir_all(parent).unwrap();
     }
 

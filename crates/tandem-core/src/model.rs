@@ -18,6 +18,7 @@ use crate::geom::{Rect, wrap_degrees};
 use crate::groups::{Group, GroupId};
 use crate::guides::{Grid, Guide};
 use crate::props::{FillStyle, Overrides, Prop, Props, Rgba, Value};
+use crate::review::{Comment, SavedVersion};
 use crate::runs::{self, CharStyle, StyleRun};
 use crate::styles::TextStyle;
 use crate::swatches::Swatch;
@@ -245,7 +246,13 @@ pub struct Document {
     /// Elements used in several places; see `symbols`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub symbols: Vec<Symbol>,
-    next_id: u64,
+    /// Remarks pinned to points; see `review`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub comments: Vec<Comment>,
+    /// Kept apart from the rest by `io`, and left alone by undo.
+    #[serde(skip)]
+    pub versions: Vec<SavedVersion>,
+    pub(crate) next_id: u64,
 }
 
 impl Default for Document {
@@ -262,6 +269,8 @@ impl Default for Document {
             swatches: Vec::new(),
             text_styles: Vec::new(),
             symbols: Vec::new(),
+            comments: Vec::new(),
+            versions: Vec::new(),
             next_id: 1,
         }
     }
@@ -510,6 +519,7 @@ impl Document {
             return;
         }
         self.formats.retain(|f| f.id != id);
+        self.comments.retain(|c| c.format != id);
         self.guides.retain(|g| g.format != Some(id));
         let fallback = self.formats[0].id;
         for layer in &mut self.layers {

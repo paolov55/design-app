@@ -2755,6 +2755,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "inpaint-model"
+version = "0.1.0"
+dependencies = [
+ "tract-onnx",
+]
+
+[[package]]
 name = "interpolate_name"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5747,6 +5754,7 @@ dependencies = [
  "ai-bridge",
  "design-export",
  "eframe",
+ "inpaint-model",
  "muda",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
@@ -5756,6 +5764,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "sha2",
  "tandem-core",
  "tandem-cursor",
  "tandem-i18n",

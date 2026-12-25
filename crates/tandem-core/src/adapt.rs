@@ -226,15 +226,19 @@ fn engine_format(f: &Format) -> engine::Format {
     .with_safe(safe_insets(&f.name, f.width, f.height))
 }
 
+/// A copy of a picture small enough to count quickly, large enough to keep
+/// thin letters.
+fn small_copy(doc: &Document, asset: u64) -> Option<&tiny_skia::Pixmap> {
+    let a = doc.asset(asset)?;
+    a.mips
+        .iter()
+        .find(|m| m.width().max(m.height()) <= 256)
+        .or_else(|| a.mips.last())
+}
+
 /// How much of a picture shows nothing at all.
 fn clear_share(doc: &Document, asset: u64) -> f32 {
-    let Some(mip) = doc.asset(asset).and_then(|a| {
-        // Small enough to count quickly, large enough to keep thin letters.
-        a.mips
-            .iter()
-            .find(|m| m.width().max(m.height()) <= 256)
-            .or_else(|| a.mips.last())
-    }) else {
+    let Some(mip) = small_copy(doc, asset) else {
         return 0.0;
     };
     let clear = mip.pixels().iter().filter(|p| p.alpha() < 16).count();
@@ -451,16 +455,132 @@ fn design_of(
             }
             _ => engine::ElementKind::Shape,
         };
+        // A large see-through shape of one colour cut by one edge of the
+        // canvas is decoration that ran off it (a flattened file keeps only
+        // what is inside). People and products have more than one colour.
+        let ornament = matches!(kind, engine::ElementKind::Logo)
+            && props.asset.is_some_and(|a| one_colour(doc, a))
+            && !layer.name.to_lowercase().contains("logo")
+            && cut_by_one_edge(rect, from.size());
         ids.push(layer.id);
         turns.push((placement.scale, placement.rotation));
-        elements.push(engine::Element::new(layer.id.to_string(), rect, kind));
+        let mut element = engine::Element::new(layer.id.to_string(), rect, kind);
+        if ornament {
+            element.role = engine::Role::Decoration;
+        }
+        elements.push(element);
     }
     keep_lockups(doc, &ids, &mut elements, from.size());
+    keep_drawings(doc, &ids, &mut elements, from.size());
     let design = engine::Design {
         format: engine_format(from),
         elements,
     };
     Some((ids, turns, design))
+}
+
+/// Whether everything solid in a picture is about the same colour.
+fn one_colour(doc: &Document, asset: u64) -> bool {
+    let Some(mip) = small_copy(doc, asset) else {
+        return false;
+    };
+    let mut first = None;
+    mip.pixels()
+        .iter()
+        .filter(|p| p.alpha() >= 64)
+        .map(|p| p.demultiply())
+        .all(|c| {
+            let f: tiny_skia::ColorU8 = *first.get_or_insert(c);
+            c.red().abs_diff(f.red()) <= 12
+                && c.green().abs_diff(f.green()) <= 12
+                && c.blue().abs_diff(f.blue()) <= 12
+        })
+}
+
+/// Whether a large box runs up to exactly one edge of the canvas.
+fn cut_by_one_edge(r: engine::Rect, (w, h): (f32, f32)) -> bool {
+    let edges = [
+        r.x <= 0.5,
+        r.y <= 0.5,
+        r.right() >= w - 0.5,
+        r.bottom() >= h - 0.5,
+    ];
+    r.w * r.h >= 0.1 * w * h && edges.iter().filter(|&&e| e).count() == 1
+}
+
+/// A drawing that arrives as pictures of its parts (a flattened or layered
+/// file) moves as one. Its parts are cut-outs that touch: see-through pictures
+/// that are not named as logos.
+fn keep_drawings(
+    doc: &Document,
+    ids: &[LayerId],
+    elements: &mut [engine::Element],
+    (w, h): (f32, f32),
+) {
+    let cut_out: Vec<bool> = ids
+        .iter()
+        .zip(elements.iter())
+        .map(|(&id, e)| {
+            matches!(e.kind, engine::ElementKind::Logo)
+                && doc.layer(id).is_some_and(|l| {
+                    l.kind == LayerKind::Image && !l.name.to_lowercase().contains("logo")
+                })
+        })
+        .collect();
+    let part = |i: usize| {
+        let e = &elements[i];
+        let drawn = matches!(
+            e.kind,
+            engine::ElementKind::Image(_) | engine::ElementKind::Shape
+        );
+        e.group.is_none() && (cut_out[i] || drawn) && e.rect.w * e.rect.h <= 0.15 * w * h
+    };
+    let reach = 0.03 * w.min(h);
+    let touch = |a: engine::Rect, b: engine::Rect| {
+        a.x - reach <= b.right()
+            && b.x - reach <= a.right()
+            && a.y - reach <= b.bottom()
+            && b.y - reach <= a.bottom()
+    };
+    let parts: Vec<usize> = (0..elements.len()).filter(|&i| part(i)).collect();
+    let mut seen = vec![false; elements.len()];
+    let mut drawings = Vec::new();
+    for &first in &parts {
+        if seen[first] || !cut_out[first] {
+            continue;
+        }
+        seen[first] = true;
+        let mut drawing = vec![first];
+        let mut next = 0;
+        while next < drawing.len() {
+            let a = drawing[next];
+            next += 1;
+            for &b in &parts {
+                if !seen[b]
+                    && (cut_out[a] || cut_out[b])
+                    && touch(elements[a].rect, elements[b].rect)
+                {
+                    seen[b] = true;
+                    drawing.push(b);
+                }
+            }
+        }
+        let all = drawing
+            .iter()
+            .map(|&i| elements[i].rect)
+            .reduce(|a, b| a.union(&b));
+        if drawing.iter().filter(|&&i| cut_out[i]).count() >= 2
+            && all.is_some_and(|r| r.w * r.h <= 0.35 * w * h)
+        {
+            drawings.push(drawing);
+        }
+    }
+    for (n, drawing) in drawings.into_iter().enumerate() {
+        for i in drawing {
+            elements[i].kind = engine::ElementKind::Shape;
+            elements[i].group = Some(format!("drawing {n}"));
+        }
+    }
 }
 
 fn placed(
