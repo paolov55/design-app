@@ -956,8 +956,52 @@ impl Document {
             .or_else(|| self.formats.first().map(|f| f.id))
     }
 
-    /// Lays every table out again in `format`, after the format was made or
-    /// arranged anew: each gets the same share of it that it has of its own.
+    /// The room for a table that the layout put at `now`: the share of the
+    /// canvas it has of its own, as far as that can be reached without running
+    /// into anything else.
+    fn room_for(&self, format: FormatId, parts: &Parts, now: Rect, share: Rect) -> Rect {
+        let Some((w, h)) = self.format(format).map(|f| f.size()) else {
+            return share;
+        };
+        let gap = 0.02 * w.min(h);
+        let others: Vec<Rect> = self
+            .layers
+            .iter()
+            .filter(|l| !parts.values().any(|&id| id == l.id) && l.props(format).visible)
+            .filter_map(|l| Some(l.placements.get(&format)?.rect))
+            // What the table already stands on is not in its way.
+            .filter(|r| {
+                r.right().min(now.right()) <= r.x.max(now.x)
+                    || r.bottom().min(now.bottom()) <= r.y.max(now.y)
+            })
+            .collect();
+        let meets = |a: f32, b: f32, c: f32, d: f32| a.min(c) > b.max(d);
+
+        let (mut left, mut right) = (share.x.min(now.x), share.right().max(now.right()));
+        for r in &others {
+            if meets(r.bottom(), r.y, now.bottom(), now.y) {
+                if r.x >= now.right() {
+                    right = right.min((r.x - gap).max(now.right()));
+                } else {
+                    left = left.max((r.right() + gap).min(now.x));
+                }
+            }
+        }
+        let (mut top, mut bottom) = (share.y.min(now.y), share.bottom().max(now.bottom()));
+        for r in &others {
+            if meets(r.right(), r.x, right, left) {
+                if r.y >= now.bottom() {
+                    bottom = bottom.min((r.y - gap).max(now.bottom()));
+                } else if r.bottom() <= now.y {
+                    top = top.max((r.bottom() + gap).min(now.y));
+                }
+            }
+        }
+        Rect::new(left, top, right - left, bottom - top)
+    }
+
+    /// Lays every table out again in `format`, after the format was made,
+    /// resized or arranged anew.
     pub(crate) fn lay_tables_in(&mut self, format: FormatId, text: &mut TextEngine) {
         let groups: Vec<GroupId> = self
             .groups
@@ -991,7 +1035,15 @@ impl Document {
             let Some(&at_home) = self.table_areas(&data, &parts).get(&home) else {
                 continue;
             };
-            let area = scaled_to(at_home, from, to);
+            let share = scaled_to(at_home, from, to);
+            let now = parts
+                .values()
+                .filter_map(|&id| Some(self.layer(id)?.placements.get(&format)?.rect))
+                .reduce(|a, b| a.union(&b));
+            let area = match now {
+                Some(now) => self.room_for(format, &parts, now, share),
+                None => share,
+            };
             let laid = self.lay_table(&table, &parts, data.base, format, area, text);
             for (&key, &id) in &parts {
                 self.place_part(id, key, format, &laid, data.base);
@@ -1272,6 +1324,9 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Target;
+    use crate::adapt::LayoutOption;
+    use crate::command::Command;
 
     fn table(typed: &str) -> Table {
         Table {
@@ -1467,5 +1522,55 @@ mod tests {
         let frame = rect(&doc, group, Key::Frame, wide);
         assert!((frame.w - 1600.0).abs() < 1.0, "{frame:?}");
         assert!(frame.y + frame.h <= 1080.0);
+    }
+
+    /// The table stays clear of what is above and below it, however the
+    /// format came to be.
+    #[test]
+    fn a_table_does_not_cover_the_words_around_it() {
+        let mut doc = Document::default();
+        let feed = doc.add_format("Feed", 1080, 1350);
+        let mut text = TextEngine::bundled_only();
+        let mut words = |words: &str, y: f32, size: f32| {
+            let props = Props {
+                text: words.into(),
+                font_size: size,
+                ..Props::default()
+            };
+            let rect = Rect::new(80.0, y, 920.0, size * 1.2);
+            doc.add_layer(LayerKind::Text, feed, rect, props)
+        };
+        words("OPEN DAY", 90.0, 150.0);
+        let above = words("Ticket prices this season", 300.0, 44.0);
+        let below = words("Open every day from nine", 1220.0, 34.0);
+        let room = Rect::new(80.0, 420.0, 920.0, 640.0);
+        let made = doc
+            .add_table(&table(PRICES), room, feed, Scope::All, &mut text)
+            .unwrap();
+        let group = doc.table_of(made[0]).unwrap();
+        let clear = |doc: &Document, format| {
+            let rect_of = |id| doc.layer(id).unwrap().placements[&format].rect;
+            let frame = rect(doc, group, Key::Frame, format);
+            assert!(rect_of(above).bottom() <= frame.y + 1.0, "{frame:?}");
+            assert!(frame.bottom() <= rect_of(below).y + 1.0, "{frame:?}");
+        };
+
+        let all = Target {
+            format: feed,
+            scope: Scope::All,
+        };
+        let add = |name: &str, width, height| Command::AddFormat {
+            name: name.into(),
+            width,
+            height,
+        };
+        let square = add("Square", 1080, 1080).apply(&mut doc, all).unwrap()[0];
+        let link = add("Link", 1200, 627).apply(&mut doc, all).unwrap()[0];
+        clear(&doc, square);
+        clear(&doc, link);
+        doc.arrange_format(square, LayoutOption::Airy);
+        clear(&doc, square);
+        doc.resize_format(link, 1920, 1080);
+        clear(&doc, link);
     }
 }
