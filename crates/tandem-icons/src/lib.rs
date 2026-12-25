@@ -175,9 +175,9 @@ pub const LOGO: &str = include_str!("../brand/kinwell.svg");
 /// App and document icons.
 pub mod app {
     /// 256x256 PNG for the window and taskbar (`eframe::icon_data::from_png_bytes`).
-    pub const WINDOW_PNG: &[u8] = include_bytes!("../app-icon/png/tandem-256.png");
+    pub const WINDOW_PNG: &[u8] = include_bytes!("../app-icon/png/kinwell-256.png");
     /// 1024x1024 PNG with the macOS margin, for setting the Dock icon at runtime.
-    pub const MAC_PNG: &[u8] = include_bytes!("../app-icon/png/tandem-mac-1024.png");
+    pub const MAC_PNG: &[u8] = include_bytes!("../app-icon/png/kinwell-mac-1024.png");
 }
 
 #[cfg(feature = "raster")]

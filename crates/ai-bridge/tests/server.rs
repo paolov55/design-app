@@ -202,6 +202,6 @@ async fn an_assistant_that_uses_stdio_reaches_the_open_app() {
             .as_text()
             .unwrap()
             .text
-            .contains("Open Tandem")
+            .contains("Kinwell Design is not reachable")
     );
 }

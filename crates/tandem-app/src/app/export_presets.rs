@@ -183,7 +183,7 @@ impl Presets {
         }
         edit(&mut self.list);
         let Some(path) = &self.path else {
-            self.problem = Some("Presets will be forgotten when Tandem closes.".into());
+            self.problem = Some("Presets will be forgotten when Kinwell Design closes.".into());
             return;
         };
         let write = || {
