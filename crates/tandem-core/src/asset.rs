@@ -120,11 +120,16 @@ impl Asset {
             }
             halves.push(halved(last).ok_or(tr("image too large"))?);
         }
-        let mut full = Full::default();
-        // Opening a large photo does not keep it: what is drawn first is
-        // nearly always one of the halves.
-        if pixels.data().len() <= SMALL {
-            full.pixels = Some(Arc::new(pixels));
+        let large = pixels.data().len() > SMALL;
+        // Kept for now, as a picture just opened may be drawn or edited at
+        // once; `trim` lets it go if nothing does.
+        let full = Arc::new(Mutex::new(Full {
+            pixels: Some(Arc::new(pixels)),
+            straight: None,
+            used: Some(Instant::now()),
+        }));
+        if large {
+            lock(&HELD).push(Arc::downgrade(&full));
         }
         Ok(Asset {
             id: 0,
@@ -133,7 +138,7 @@ impl Asset {
             width,
             height,
             halves,
-            full: Arc::new(Mutex::new(full)),
+            full,
             opaque,
             blank,
         })
@@ -404,6 +409,41 @@ mod tests {
 
     #[derive(Deserialize)]
     struct Images(#[serde(deserialize_with = "decode_all")] Vec<AssetRef>);
+
+    #[test]
+    fn a_large_picture_is_read_again_as_it_was_once_let_go() {
+        let file = |width, height| {
+            let picture = image::RgbaImage::from_fn(width, height, |x, y| {
+                image::Rgba([x as u8, y as u8, 90, (x / 7) as u8])
+            });
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            picture
+                .write_to(&mut bytes, image::ImageFormat::Png)
+                .unwrap();
+            Asset::decode("p.png", bytes.into_inner()).unwrap()
+        };
+        let large = file(1600, 1400);
+        let first = large.full();
+        assert_eq!(large.straight().data.len(), first.data().len());
+        large.release();
+        let again = large.full();
+        assert!(!Arc::ptr_eq(&first, &again));
+        assert_eq!(first.data(), again.data());
+        assert_eq!((large.levels(), large.within(800).width()), (5, 800));
+
+        // Nothing is let go before its time.
+        trim(Duration::from_secs(3600));
+        assert!(Arc::ptr_eq(&again, &large.full()));
+        trim(Duration::ZERO);
+        assert!(!Arc::ptr_eq(&again, &large.full()));
+
+        // A small one is not worth reading twice.
+        let small = file(64, 64);
+        let kept = small.full();
+        small.release();
+        trim(Duration::ZERO);
+        assert!(Arc::ptr_eq(&kept, &small.full()));
+    }
 
     fn png(side: u32) -> String {
         let mut bytes = std::io::Cursor::new(Vec::new());
