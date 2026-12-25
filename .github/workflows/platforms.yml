@@ -23,6 +23,11 @@ on:
         description: Also test on an Intel Mac
         type: boolean
         default: false
+      mac_runner:
+        description: Which Mac builds the installer
+        type: choice
+        options: [macos-15-intel, macos-15]
+        default: macos-15-intel
 
 permissions:
   contents: read
@@ -114,10 +119,13 @@ jobs:
   macos:
     needs: changed
     if: needs.changed.outputs.run == 'true'
-    runs-on: macos-15
-    # Tests (21 minutes) and both halves of the universal build, from an empty
-    # cache, run past 45 minutes, and a cancelled run saves no cache.
-    timeout-minutes: 100
+    # Apple silicon machines often never pick the job up, which lost the daily
+    # installer, so only pull requests wait for one (and try the app there).
+    # The dmg is universal whichever builds it.
+    runs-on: ${{ inputs.mac_runner || (github.event_name == 'pull_request' && 'macos-15') || 'macos-15-intel' }}
+    # Tests and both halves of the universal build from an empty cache are slow
+    # on Intel, and a cancelled run saves no cache.
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v7
         with:

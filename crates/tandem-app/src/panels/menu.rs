@@ -232,6 +232,7 @@ pub fn menu_bar(
                 separator(ui);
                 act(ui, "Save", "Ctrl+S", true, Action::Save);
                 act(ui, "Save as…", "Ctrl+Shift+S", true, Action::SaveAs);
+                act(ui, "Versions…", "", true, Action::Versions);
                 separator(ui);
                 act(
                     ui,
@@ -746,6 +747,13 @@ pub fn menu_bar(
                     noop("Show safe zones")
                 };
                 act(ui, safe, "", true, Action::ToggleSafeZones);
+                let comments = if canvas.show_comments {
+                    noop("Hide comments")
+                } else {
+                    noop("Show comments")
+                };
+                act(ui, comments, "", true, Action::ToggleComments);
+                act(ui, "Preview in feed and story…", "", true, Action::Preview);
                 let snap = if canvas.snapping {
                     noop("Turn snapping off")
                 } else {
@@ -852,6 +860,7 @@ pub fn menu_bar(
                 let search = Action::SearchCommands;
                 act(ui, "Search commands…", "Ctrl+K", true, search);
                 act(ui, "Keyboard shortcuts", "", true, Action::Shortcuts);
+                act(ui, "How to use Kinwell", "", true, Action::HowTo);
                 act(ui, "Getting started", "", true, Action::Guide);
                 separator(ui);
                 let mark = if crate::updates::enabled() { "✔" } else { "" };

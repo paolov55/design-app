@@ -561,7 +561,9 @@ pub fn inspector(
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         .show(ui, |ui| {
-            if editor.selection.is_empty() {
+            if editor.tool == crate::editor::Tool::Comment {
+                comments_list(ui, editor, canvas);
+            } else if editor.selection.is_empty() {
                 format_inspector(ui, editor, canvas, &mut state.layouts);
                 saved::section(ui, editor, state);
                 library::kit(ui, editor, &mut state.library);
@@ -572,6 +574,61 @@ pub fn inspector(
                 layer_inspector(ui, editor, icons, state, actions);
             }
         });
+}
+
+/// Every comment of the design, while the Comment tool is in hand.
+fn comments_list(ui: &mut egui::Ui, editor: &mut Editor, canvas: &mut Canvas) {
+    let open = editor.doc.comments.iter().filter(|c| !c.done).count();
+    title(ui, tr("Comments"), &trf!("{number} open", number = open));
+    ui.separator();
+    if editor.doc.comments.is_empty() {
+        let hint = tr("Click on a format to pin a comment.");
+        ui.label(RichText::new(hint).color(theme::DIM));
+        return;
+    }
+    let mut picked = None;
+    for (i, comment) in editor.doc.comments.iter().enumerate() {
+        let format = (editor.doc.format(comment.format)).map_or("", |f| f.name.as_str());
+        let mut head = [(i + 1).to_string(), format.to_string()].join("  ");
+        if comment.done {
+            head = [head.as_str(), tr("Resolved")].join("  ·  ");
+        }
+        let row = ui.vertical(|ui| {
+            ui.label(RichText::new(&head).font(theme::semibold(12.0)));
+            let strength = if comment.done {
+                theme::DIM
+            } else {
+                theme::TEXT
+            };
+            let words = RichText::new(&comment.text).color(strength);
+            ui.add(egui::Label::new(words).truncate());
+        });
+        let area = egui::Rect::from_min_size(
+            row.response.rect.min,
+            vec2(ui.available_width(), row.response.rect.height()),
+        );
+        let id = ui.scope_id().with(("comment", comment.id));
+        let response = ui.interact(area, id, egui::Sense::click());
+        response.widget_info(|| {
+            let name = [head.as_str(), &comment.text].join(". ");
+            egui::WidgetInfo::labeled(egui::Role::Button, true, name)
+        });
+        if response.hovered() {
+            ui.painter().rect_stroke(
+                area.expand(3.0),
+                6.0,
+                egui::Stroke::new(1.0, theme::DIM),
+                egui::StrokeKind::Outside,
+            );
+        }
+        if response.clicked() {
+            picked = Some(comment.id);
+        }
+        ui.add_space(8.0);
+    }
+    if let Some(id) = picked {
+        canvas.open_comment(editor, id);
+    }
 }
 
 fn format_inspector(
@@ -952,6 +1009,10 @@ fn layer_inspector(
     saved::symbol_row(ui, editor, id);
     if count == 1 {
         own_changes(ui, editor, &layer, actions);
+    }
+    // A picture is adjusted more than it is laid out, so that comes first.
+    if layer.kind == LayerKind::Image {
+        image::adjust_section(ui, editor, &props, over, actions);
     }
 
     ui.separator();

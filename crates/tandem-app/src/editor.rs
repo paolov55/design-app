@@ -90,6 +90,8 @@ pub enum Tool {
     Eyedropper,
     /// Reads distances and angles.
     Measure,
+    /// Pins comments to points of the formats.
+    Comment,
     /// Lays a gradient over the selected layers along a drag.
     Gradient,
     /// Fills the area clicked with the paint colour.
@@ -499,6 +501,36 @@ impl Editor {
                 Vec::new()
             }
         }
+    }
+
+    /// Keeps the design as it is under a name. Not an undo step: undo never
+    /// takes a saved version away.
+    pub fn save_version(&mut self, name: &str, saved_at: u64) {
+        self.commit();
+        if self.doc.save_version(name, saved_at) {
+            self.touched();
+        }
+    }
+
+    pub fn delete_version(&mut self, index: usize) {
+        self.commit();
+        if index < self.doc.versions.len() {
+            self.doc.versions.remove(index);
+            self.touched();
+        }
+    }
+
+    /// Puts a saved version back, as one undo step.
+    pub fn restore_version(&mut self, index: usize) -> bool {
+        self.commit();
+        let before = self.doc.clone();
+        if !self.doc.restore_version(index) {
+            return false;
+        }
+        self.history.push(before);
+        self.touched();
+        self.validate();
+        true
     }
 
     /// Runs commands as a finished undo step of their own.

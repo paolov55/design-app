@@ -68,6 +68,10 @@ impl TandemApp {
             return;
         };
         let view = self.canvas.view();
+        // Photos out of sight need not stay in memory at full size.
+        for asset in &self.editor.doc.assets {
+            asset.0.release();
+        }
         self.autosave
             .put_away(&mut self.editor, &mut other.recovery);
         self.editor.swap_shelf(&mut other.shelf);

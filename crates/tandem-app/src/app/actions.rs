@@ -218,6 +218,9 @@ impl TandemApp {
             Action::Zoom100 => self.canvas.zoom_to = Some(1.0 / ctx.pixels_per_point()),
             Action::FitAll => self.canvas.fit_requested = true,
             Action::FitSelection => self.canvas.fit_selection_requested = true,
+            Action::ToggleComments => {
+                self.canvas.show_comments = !self.canvas.show_comments;
+            }
             Action::ToggleSafeZones => {
                 self.canvas.show_safe_zones = !self.canvas.show_safe_zones;
             }
@@ -263,6 +266,14 @@ impl TandemApp {
             Action::TogglePanels => self.show_panels = !self.show_panels,
             Action::InterfaceSize(percent) => crate::interface_size::choose(ctx, percent),
             Action::RenameLayers => self.rename.open = !self.editor.selection.is_empty(),
+            Action::Preview => {
+                self.editor.commit();
+                self.preview.open = true;
+            }
+            Action::Versions => {
+                self.editor.commit();
+                self.versions.open = true;
+            }
             Action::LabelColor(label) => {
                 let ids = self.editor.selection.clone();
                 if !ids.is_empty() {
@@ -281,6 +292,7 @@ impl TandemApp {
             Action::SaveWorkspace => self.workspaces.start_naming(),
             Action::DeleteWorkspace(at) => self.workspaces.delete(at),
             Action::Guide => self.guide.show_again(),
+            Action::HowTo => self.help = Some(Default::default()),
             Action::Shortcuts => self.shortcuts_open = true,
             Action::ChangeShortcuts => self.change_keys = Some(Default::default()),
             Action::SearchCommands => self.search = Some(panels::Search::default()),
