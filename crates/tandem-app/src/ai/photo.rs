@@ -180,21 +180,25 @@ pub fn edits(id: LayerId, props: &Props, patch: &PhotoPatch) -> Result<Vec<Comma
             saturation: 0.0,
             lightness: 0.0,
             colorize: false,
+            ranges: Default::default(),
         };
         if let Adjustment::HueSaturation {
             hue,
             saturation,
             lightness,
             colorize,
+            ranges,
         } = now(neutral)
         {
             let hue = patch.hue.unwrap_or(hue);
-            let idle = hue == 0.0 && saturation == 0.0 && lightness == 0.0 && !colorize;
+            let plain = hue == 0.0 && saturation == 0.0 && lightness == 0.0 && !colorize;
+            let idle = plain && ranges == [[0.0; 3]; 6];
             let op = Adjustment::HueSaturation {
                 hue,
                 saturation,
                 lightness,
                 colorize,
+                ranges,
             };
             set(Op::Adjust(op), idle);
         }

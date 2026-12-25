@@ -147,6 +147,8 @@ impl TandemApp {
                         if ui.add(close).clicked() {
                             asked = Some(Asked::Close);
                         }
+                        ui.add_space(12.0);
+                        crate::updates::notice(ui);
                     });
                 });
             });

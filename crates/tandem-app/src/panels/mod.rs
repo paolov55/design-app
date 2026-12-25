@@ -213,6 +213,8 @@ pub enum Action {
     ToggleSnapping,
     /// The language to speak; `None` follows the computer.
     Language(Option<tandem_i18n::Lang>),
+    /// Whether to ask about newer versions as the app starts.
+    ToggleUpdateCheck,
     ToggleRulers,
     ToggleHistory,
     FindReplace,

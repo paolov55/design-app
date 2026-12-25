@@ -246,12 +246,21 @@ fn adjustment_layers_come_back_with_their_settings_and_masks() {
             saturation: 25.0,
             lightness: -10.0,
             colorize: false,
+            ranges: [
+                [10.0, -20.0, 0.0],
+                [0.0; 3],
+                [-30.0, 40.0, -5.0],
+                [0.0; 3],
+                [0.0, 0.0, 15.0],
+                [0.0; 3],
+            ],
         },
         Adjustment::HueSaturation {
             hue: 40.0,
             saturation: 60.0,
             lightness: 5.0,
             colorize: true,
+            ranges: Default::default(),
         },
         Adjustment::Vibrance {
             vibrance: 35.0,

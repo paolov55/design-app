@@ -208,6 +208,9 @@ impl TandemApp {
             }
             Action::ToggleSnapping => self.canvas.snapping = !self.canvas.snapping,
             Action::Language(choice) => crate::language::choose(choice),
+            Action::ToggleUpdateCheck => {
+                crate::updates::set_enabled(!crate::updates::enabled());
+            }
             Action::FindReplace => {
                 self.canvas.finish_text_editing(&mut self.editor);
                 self.find_replace.open = true;

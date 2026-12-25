@@ -10,6 +10,16 @@ use tandem_core::raster_tools::adjust::curve_table;
 use tandem_core::raster_tools::{Adjustment, Histogram, LevelsChannel, histogram};
 
 const CHANNELS: [&str; 4] = ["RGB", noop("Red"), noop("Green"), noop("Blue")];
+/// The whole picture, then the families of colour Hue/Saturation can change alone.
+const COLOR_RANGES: [&str; 7] = [
+    noop("All colours"),
+    noop("Reds"),
+    noop("Yellows"),
+    noop("Greens"),
+    noop("Cyans"),
+    noop("Blues"),
+    noop("Magentas"),
+];
 /// How close to a curve point a press has to be to take hold of it, in screen points.
 const GRAB: f32 = 9.0;
 /// Dragging a curve point this far off the graph removes it.
@@ -21,6 +31,7 @@ pub(super) fn has_editor(adjustment: &Adjustment) -> bool {
         adjustment,
         Adjustment::Levels { .. }
             | Adjustment::Curves { .. }
+            | Adjustment::HueSaturation { .. }
             | Adjustment::ColorBalance { .. }
             | Adjustment::BlackAndWhite { .. }
             | Adjustment::GradientMap { .. }
@@ -59,6 +70,46 @@ pub(super) fn adjustment_editor(
             curve(ui, id, points, &histogram(ui), channel);
             if ui.button(tr("Reset curve")).clicked() {
                 points.clear();
+            }
+        }
+        Adjustment::HueSaturation {
+            hue,
+            saturation,
+            lightness,
+            colorize,
+            ranges,
+        } => {
+            // Colorize tints the whole picture, so there is no choosing colours then.
+            let range = if *colorize {
+                0
+            } else {
+                tabs(ui, id, &COLOR_RANGES)
+            };
+            match range.checked_sub(1).and_then(|at| ranges.get_mut(at)) {
+                Some([hue, saturation, lightness]) => {
+                    amount(ui, tr("Hue"), hue, -180.0, 180.0);
+                    amount(ui, tr("Saturation"), saturation, -100.0, 100.0);
+                    amount(ui, tr("Lightness"), lightness, -100.0, 100.0);
+                }
+                None => {
+                    let (low, high) = if *colorize {
+                        (0.0, 360.0)
+                    } else {
+                        (-180.0, 180.0)
+                    };
+                    amount(ui, tr("Hue"), hue, low, high);
+                    amount(ui, tr("Saturation"), saturation, -100.0, 100.0);
+                    amount(ui, tr("Lightness"), lightness, -100.0, 100.0);
+                    if ui.checkbox(colorize, tr("Colorize")).changed() && *colorize {
+                        // A tint with no colour in it would only grey the picture.
+                        *hue = hue.rem_euclid(360.0);
+                        if *saturation <= 0.0 {
+                            *saturation = 25.0;
+                        }
+                    } else if !*colorize && *hue > 180.0 {
+                        *hue -= 360.0;
+                    }
+                }
             }
         }
         Adjustment::ColorBalance {
@@ -152,6 +203,15 @@ fn percent(ui: &mut egui::Ui, label: &str, value: &mut f32, min: f32, max: f32) 
         egui::Slider::new(value, min..=max)
             .text(tr(label))
             .suffix("%")
+            .max_decimals(0),
+    );
+}
+
+/// A slider for a setting that is not a share of anything, such as degrees of hue.
+fn amount(ui: &mut egui::Ui, label: &str, value: &mut f32, min: f32, max: f32) {
+    ui.add(
+        egui::Slider::new(value, min..=max)
+            .text(label)
             .max_decimals(0),
     );
 }
