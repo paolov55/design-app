@@ -1072,7 +1072,6 @@ impl Command {
             Command::ArrangeFormat { id, option } => {
                 need_format(doc, *id)?;
                 doc.arrange_format(*id, *option);
-                crate::adapt::with_text(|text| doc.lay_tables_in(*id, text));
                 Vec::new()
             }
             Command::ReplaceColor { from, to } => {
