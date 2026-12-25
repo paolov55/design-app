@@ -116,7 +116,9 @@ impl TextEngine {
                     .with_face_data(first.font_id, is_variable)
                     .unwrap_or(false);
                 let mut outline = PathBuilder::new();
-                if variable {
+                // Another program would not choose the same letters by itself.
+                let shaped = props.features.small_caps || props.features.alternates;
+                if variable || shaped {
                     for glyph in glyphs {
                         let key = glyph.physical((0.0, 0.0), 1.0).cache_key;
                         let x = glyph.x + glyph.font_size * glyph.x_offset;

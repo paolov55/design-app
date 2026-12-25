@@ -17,7 +17,7 @@ use crate::geom::Rect;
 use crate::model::{Document, Format, FormatId, LayerId, LayerKind};
 use crate::photo;
 use crate::presets::safe_insets;
-use crate::props::{ListStyle, Overrides, Props, TextAlign};
+use crate::props::{ListStyle, Overrides, Props, TextAlign, TypeFeatures};
 use crate::text::TextEngine;
 
 /// Size of one design unit: a 1080 px short side is the reference.
@@ -140,8 +140,13 @@ pub(crate) fn with_text<T>(f: impl FnOnce(&mut TextEngine) -> T) -> T {
 /// The properties that decide how text wraps, packed into the engine's key.
 fn style_key(p: &Props) -> String {
     format!(
-        "{}\n{}\n{}\n{}\n{}",
-        p.font_family, p.bold, p.italic, p.tracking, p.list as u8
+        "{}\n{}\n{}\n{}\n{}\n{}",
+        p.font_family,
+        p.bold,
+        p.italic,
+        p.tracking,
+        p.list as u8,
+        p.features.bits()
     )
 }
 
@@ -168,6 +173,7 @@ fn measured(spec: &engine::TextSpec, content: &str) -> Props {
         italic: parts.next() == Some("true"),
         tracking: parts.next().and_then(|v| v.parse().ok()).unwrap_or(0.0),
         list: parts.next().map_or(ListStyle::Off, listed),
+        features: TypeFeatures::from_bits(parts.next().and_then(|v| v.parse().ok()).unwrap_or(0)),
         line_height: spec.line_height,
         ..Props::default()
     }

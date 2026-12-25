@@ -56,6 +56,14 @@ pub enum SelectionFile {
     Svg,
 }
 
+/// One of the OpenType switches of a text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feature {
+    SmallCaps,
+    Alternates,
+    Ligatures,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextStyle {
     Bold,
@@ -207,6 +215,7 @@ pub enum Action {
     TextStyle(TextStyle),
     ChangeCase(LetterCase),
     TextList(ListStyle),
+    ToggleFeature(Feature),
     /// Makes the selected text larger or smaller by this many points.
     TextSize(f32),
     TextAlign(tandem_core::TextAlign),
