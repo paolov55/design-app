@@ -11,7 +11,7 @@ pub(super) struct HistoryWindow {
     pub(super) open: bool,
     /// The steps as last named, and the history they were named from.
     steps: Vec<String>,
-    named: Option<(u64, u64)>,
+    named: Option<(tandem_i18n::Lang, (u64, u64))>,
 }
 
 impl TandemApp {
@@ -20,7 +20,7 @@ impl TandemApp {
         if !window.open || !self.show_panels {
             return;
         }
-        let version = self.editor.history_version();
+        let version = (tandem_i18n::current(), self.editor.history_version());
         let moved = window.named != Some(version);
         if moved {
             window.steps = self.editor.history_steps();
