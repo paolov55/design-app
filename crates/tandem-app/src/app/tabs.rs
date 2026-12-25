@@ -42,7 +42,7 @@ impl Tabs {
     }
 
     /// The tab that already shows the file, if one does.
-    fn showing(&self, file: &Path) -> Option<usize> {
+    pub(super) fn showing(&self, file: &Path) -> Option<usize> {
         let same = |p: &Option<Box<Parked>>| {
             p.as_ref()
                 .is_some_and(|p| p.shelf.path().is_some_and(|path| same_file(path, file)))
@@ -99,6 +99,8 @@ impl TandemApp {
     /// Makes a tab for a design about to be opened, unless the one showing is
     /// new and untouched. Returns whether it made one.
     pub(super) fn make_room(&mut self) -> bool {
+        // The first screen gives way to what is being opened.
+        self.start = None;
         self.canvas.finish_text_editing(&mut self.editor);
         if self.editor.untouched() {
             return false;

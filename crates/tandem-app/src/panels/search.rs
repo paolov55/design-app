@@ -44,6 +44,10 @@ const ALSO: &[(&str, &str)] = &[
         noop("Distort corners"),
         noop("perspective free transform mockup"),
     ),
+    (
+        noop("Export from spreadsheet…"),
+        noop("data merge variables data sets bulk create csv"),
+    ),
     (noop("Format"), "artboard"),
     (
         noop("Select part of a picture"),
@@ -105,6 +109,19 @@ const ALSO: &[(&str, &str)] = &[
     (noop("Colours"), noop("live trace vectorize")),
     (noop("Black and white"), noop("live trace vectorize")),
     (noop("Put text on path"), noop("type on a path")),
+    (
+        noop("UPPERCASE"),
+        noop("all caps capital letters change case"),
+    ),
+    (noop("lowercase"), noop("small letters change case")),
+    (noop("Title Case"), noop("capitalize words change case")),
+    (noop("Sentence case"), noop("change case")),
+    (noop("Bulleted list"), noop("bullets and numbering")),
+    (noop("Numbered list"), noop("bullets and numbering")),
+    (
+        noop("Flow text inside shape"),
+        noop("area type wrap in shape"),
+    ),
     (
         noop("Chart…"),
         noop("graph tool column bar line pie donut infographic"),

@@ -31,6 +31,7 @@ impl TandemApp {
             }
             Action::PlaceImage => self.pick_and_place(ctx),
             Action::SaveBrand => self.save_brand(),
+            Action::ExportSpreadsheet => self.pick_spreadsheet(),
             Action::OpenBrand => self.pick_brand_file(),
             Action::ReplaceImage => self.replace_image(),
             Action::PatternPicture => {
@@ -128,6 +129,11 @@ impl TandemApp {
             Action::Reselect => self.editor.reselect_area(),
             Action::SelectInverse => self.editor.invert_area(),
             Action::SelectStep { up } => self.editor.step_selection(up),
+            Action::TextList(list) => {
+                self.editor.set_selected(Value::List(list));
+                self.editor.commit();
+            }
+            Action::ChangeCase(case) => self.editor.change_case(case),
             Action::TextStyle(style) => self.toggle_style(match style {
                 TextStyle::Bold => Value::Bold,
                 TextStyle::Italic => Value::Italic,
@@ -173,6 +179,8 @@ impl TandemApp {
             Action::Repeat(pattern) => self.editor.repeat_selected(pattern),
             Action::TextOnPath => self.editor.put_text_on_path(),
             Action::ReleaseTextPath => self.editor.release_text_from_path(),
+            Action::TextInShape => self.editor.put_text_in_shape(),
+            Action::ReleaseTextShape => self.editor.release_text_from_shape(),
             Action::ClipMask => self.editor.set_clipped(true),
             Action::ReleaseMask => self.editor.set_clipped(false),
             Action::ToggleMask => self.editor.toggle_clipped(),
@@ -190,6 +198,7 @@ impl TandemApp {
                 self.canvas.show_safe_zones = !self.canvas.show_safe_zones;
             }
             Action::ToggleSnapping => self.canvas.snapping = !self.canvas.snapping,
+            Action::Language(choice) => crate::language::choose(choice),
             Action::FindReplace => {
                 self.canvas.finish_text_editing(&mut self.editor);
                 self.find_replace.open = true;

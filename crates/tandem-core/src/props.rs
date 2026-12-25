@@ -23,6 +23,19 @@ pub enum TextAlign {
     Right,
 }
 
+/// What marks each line of the words of a text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ListStyle {
+    #[default]
+    Off,
+    Bullets,
+    Dashes,
+    Numbers,
+    Letters,
+}
+
 macro_rules! blend_modes {
     ($($mode:ident),+ $(,)?) => {
         /// How a layer mixes with what is under it: Photoshop's modes, in its order.
@@ -326,6 +339,39 @@ pub struct OnPath {
     pub flip: bool,
 }
 
+/// Text that flows inside a shape, its lines as long as the shape is wide.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AreaText {
+    /// In the unit box, like `Props::outline`. Empty for ordinary text.
+    pub path: Path,
+    /// Space kept from the edges of the shape, in design units.
+    pub inset: f32,
+    /// Starts at the top instead of standing in the middle.
+    pub top: bool,
+    /// The height of the box over its width, which the layer's box gives.
+    #[serde(skip)]
+    pub(crate) ratio: f32,
+}
+
+/// The ratio is read from the layer's box, so it is no part of the setting.
+impl PartialEq for AreaText {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path && self.inset == other.inset && self.top == other.top
+    }
+}
+
+impl AreaText {
+    pub(crate) fn ratio(&self) -> f32 {
+        if self.ratio > 0.0 && self.ratio.is_finite() {
+            self.ratio
+        } else {
+            1.0
+        }
+    }
+}
+
 /// Text bent into a shape while its words stay editable.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -506,6 +552,10 @@ properties! {
     Line => line: LineStyle,
     FillStyle => fill_style: FillStyle,
     OnPath => on_path: OnPath,
+    AreaText => area: AreaText,
+    /// Bullets or numbers before every line of the words that has something in
+    /// it (lines are split with "\n"). The markers are not part of the text.
+    List => list: ListStyle,
     Warp => warp: WarpStyle,
     /// Bold, italic, underline, strikethrough or colour for some characters of a text, such as one word
     /// in a headline: `[{"start": 0, "end": 4, "bold": true}]`. `start` and
@@ -531,9 +581,14 @@ impl Props {
         !self.on_path.path.is_empty()
     }
 
+    pub fn is_in_area(&self) -> bool {
+        !self.area.path.is_empty() && !self.is_on_path()
+    }
+
     /// Whether this is bent text. Text on a path follows its line instead.
     pub fn is_warped(&self) -> bool {
-        self.warp.bend != 0.0 && self.warp.bend.is_finite() && !self.is_on_path()
+        let straight = !self.is_on_path() && !self.is_in_area();
+        self.warp.bend != 0.0 && self.warp.bend.is_finite() && straight
     }
 
     /// Whether the inside is painted at all.
@@ -575,6 +630,8 @@ impl Default for Props {
             fill_style: FillStyle::Solid,
             runs: Vec::new(),
             on_path: OnPath::default(),
+            area: AreaText::default(),
+            list: ListStyle::Off,
             warp: WarpStyle::default(),
         }
     }

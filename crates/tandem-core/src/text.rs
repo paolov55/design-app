@@ -10,10 +10,12 @@ use tiny_skia::{Path, PathBuilder, PathSegment, Point};
 
 use vector_tools::effects::warp_within;
 
-use crate::props::{Props, Rgba, TextAlign, WarpStyle};
+use crate::props::{ListStyle, Props, Rgba, TextAlign, WarpStyle};
 use crate::runs::{self, CharStyle};
 
+mod area;
 mod caret;
+mod list;
 mod pieces;
 pub use caret::{CaretLine, line_of, offset_at};
 pub use pieces::{FAKE_ITALIC_DEGREES, FontFile, FontId, TextPiece};
@@ -36,6 +38,39 @@ const BUNDLED: [&[u8]; 13] = [
     include_bytes!("../../../assets/fonts/DMSerifDisplay-Regular.ttf"),
     include_bytes!("../../../assets/fonts/DMSerifDisplay-Italic.ttf"),
 ];
+
+/// One line of laid out text.
+struct Run {
+    glyphs: Vec<LayoutGlyph>,
+    /// The words that the glyphs' offsets are into.
+    text: Arc<str>,
+    /// Where `text` starts in the whole text, in bytes.
+    base: usize,
+    line_top: f32,
+    /// The baseline.
+    line_y: f32,
+    line_height: f32,
+    /// The room a list keeps for its markers.
+    indent: f32,
+    /// A bullet or number, whose letters are no part of the text.
+    marker: bool,
+}
+
+impl Run {
+    /// A line with nothing on it where this one is.
+    fn empty(&self) -> Run {
+        Run {
+            glyphs: Vec::new(),
+            text: self.text.clone(),
+            base: self.base,
+            line_top: self.line_top,
+            line_y: self.line_y,
+            line_height: self.line_height,
+            indent: self.indent,
+            marker: self.marker,
+        }
+    }
+}
 
 pub struct TextEngine {
     fonts: FontSystem,
@@ -219,11 +254,60 @@ impl TextEngine {
             .collect()
     }
 
-    /// Height of the wrapped text. `size` is the font size in pixels.
+    /// The lines of a text as they are drawn: down its box, or inside the
+    /// shape it flows in.
+    fn lines(&mut self, props: &Props, size: f32, width: f32) -> Vec<Run> {
+        if props.is_in_area() {
+            return self.flow(props, size, width).runs;
+        }
+        if props.list != ListStyle::Off {
+            return self.listed(props, size, width);
+        }
+        let buffer = self.layout(props, size, width);
+        // Where each paragraph starts in the whole text.
+        let mut paragraphs = Vec::new();
+        let mut at = 0;
+        for line in &buffer.lines {
+            paragraphs.push((at, Arc::<str>::from(line.text())));
+            at += line.text().len() + line.ending().as_str().len();
+        }
+        buffer
+            .layout_runs()
+            .filter_map(|run| {
+                let (base, text) = paragraphs.get(run.line_i)?.clone();
+                Some(Run {
+                    glyphs: run.glyphs.to_vec(),
+                    text,
+                    base,
+                    line_top: run.line_top,
+                    line_y: run.line_y,
+                    line_height: run.line_height,
+                    indent: 0.0,
+                    marker: false,
+                })
+            })
+            .collect()
+    }
+
+    /// Height of the wrapped text. `size` is the font size in pixels. Text in a
+    /// shape is as tall as the shape.
     pub fn height(&mut self, props: &Props, size: f32, width: f32) -> f32 {
+        if props.is_in_area() {
+            return width * props.area.ratio();
+        }
+        if props.list != ListStyle::Off {
+            let lines = self.listed(props, size, width);
+            let words = lines.iter().filter(|run| !run.marker);
+            return words.map(|run| run.line_height).sum();
+        }
         let buffer = self.layout(props, size, width);
         let total: f32 = buffer.layout_runs().map(|run| run.line_height).sum();
         total.max(buffer.metrics().line_height)
+    }
+
+    /// Whether some of the words of a text in a shape found no room.
+    pub fn overflows(&mut self, props: &Props, size: f32, width: f32) -> bool {
+        props.is_in_area() && self.flow(props, size, width).overflows(&props.text)
     }
 
     /// The text as one line of separate glyphs: each one's advance width and
@@ -263,10 +347,10 @@ impl TextEngine {
     /// Outline of the text, warped if the layer asks, relative to the top left
     /// corner of its box.
     pub fn path(&mut self, props: &Props, size: f32, width: f32) -> Option<Path> {
-        let buffer = self.layout(props, size, width);
+        let lines = self.lines(props, size, width);
         let mut path = PathBuilder::new();
-        for run in buffer.layout_runs() {
-            for glyph in run.glyphs {
+        for run in &lines {
+            for glyph in &run.glyphs {
                 let key = glyph.physical((0.0, 0.0), 1.0).cache_key;
                 let x = glyph.x + glyph.font_size * glyph.x_offset;
                 let y = run.line_y + glyph.y - glyph.font_size * glyph.y_offset;
@@ -276,7 +360,7 @@ impl TextEngine {
                 add_outline(&mut path, commands, x, y);
             }
         }
-        let bars = self.bars(&buffer, props);
+        let bars = self.bars(&lines, props);
         let path = with_bars(path.finish(), bars.iter().map(|b| &b.1))?;
         if !props.is_warped() {
             return Some(path);
@@ -296,10 +380,10 @@ impl TextEngine {
             let whole = self.path(props, size, width);
             return whole.map(|p| (None, p)).into_iter().collect();
         }
-        let buffer = self.layout(props, size, width);
+        let lines = self.lines(props, size, width);
         let mut groups: Vec<(Option<Rgba>, PathBuilder)> = Vec::new();
-        for run in buffer.layout_runs() {
-            for glyph in run.glyphs {
+        for run in &lines {
+            for glyph in &run.glyphs {
                 let key = glyph.physical((0.0, 0.0), 1.0).cache_key;
                 let x = glyph.x + glyph.font_size * glyph.x_offset;
                 let y = run.line_y + glyph.y - glyph.font_size * glyph.y_offset;
@@ -317,7 +401,7 @@ impl TextEngine {
                 add_outline(&mut groups[i].1, commands, x, y);
             }
         }
-        let bars = self.bars(&buffer, props);
+        let bars = self.bars(&lines, props);
         let groups: Vec<_> = groups
             .into_iter()
             .filter_map(|(colour, path)| {
@@ -340,13 +424,13 @@ impl TextEngine {
     /// colour of the words it belongs to. A line of type is marked from its
     /// first visible letter to its last, each stretch of one size as its first
     /// letter's font asks.
-    fn bars(&mut self, buffer: &Buffer, props: &Props) -> Vec<(Option<Rgba>, Bar)> {
+    fn bars(&mut self, lines: &[Run], props: &Props) -> Vec<(Option<Rgba>, Bar)> {
         let marks = marks(props);
         let mut bars = Vec::new();
         if marks.iter().all(|m| *m == (false, false)) {
             return bars;
         }
-        for run in buffer.layout_runs() {
+        for run in lines.iter().filter(|run| !run.marker) {
             let visible = |g: &LayoutGlyph| {
                 run.text
                     .get(g.start..g.end)

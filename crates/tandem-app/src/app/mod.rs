@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::time::Instant;
+use tandem_i18n::{tr, trf};
 
 use eframe::egui::{self};
 use tandem_core::{Document, TextEngine};
@@ -15,6 +16,8 @@ use crate::{sample, theme};
 
 mod actions;
 mod brand_file;
+mod data_merge;
+pub(crate) use data_merge::export_from_file;
 mod chart;
 mod default_button;
 mod dialogs;
@@ -45,6 +48,7 @@ pub(crate) mod library;
 mod recent;
 mod recovery;
 mod shortcuts;
+mod start_screen;
 mod tabs;
 pub(crate) use recovery::bring_old_files;
 pub(crate) use recovery::default_folder as recovery_folder;
@@ -52,9 +56,12 @@ mod templates;
 
 /// The bar with the logo and the menus.
 pub(crate) const MENU_HEIGHT: f32 = 44.0;
+/// How wide the tool rail is.
+pub(crate) const RAIL_WIDTH: f32 = 56.0;
 /// Put on the system clipboard so that paste events arrive for copied layers.
 pub(super) const CLIPBOARD_MARKER: &str = "kinwell:layers";
-pub(crate) const IMAGE_TYPES: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
+pub(crate) const IMAGE_TYPES: [&str; 8] =
+    ["png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "heif"];
 /// Q held longer than this switches the scope only while held.
 pub(super) const SPRING_AFTER_MS: u128 = 300;
 
@@ -92,6 +99,8 @@ pub struct TandemApp {
     transform_each: Option<transform_each::TransformEachDialog>,
     chart: chart::ChartForm,
     templates: Option<templates::Picker>,
+    /// The first screen, while it is up.
+    start: Option<start_screen::StartScreen>,
     chosen_template: Option<Document>,
     shortcuts_open: bool,
     keymap: crate::keymap::Keymap,
@@ -121,6 +130,8 @@ pub struct TandemApp {
     import_notes: Option<import::ImportNotes>,
     /// A brand file being saved or added.
     sharing: Option<brand_file::Sharing>,
+    /// A spreadsheet the design is being filled from.
+    data_merge: Option<data_merge::DataMerge>,
     missing_fonts: Option<fonts::MissingFonts>,
 }
 
@@ -137,25 +148,31 @@ impl TandemApp {
             Document::new_social()
         };
         let mut editor = Editor::new(doc, TextEngine::new());
+        let start = (open.is_empty() && !show_sample).then(Default::default);
         // A file from other software is read once the window exists.
         let mut foreign = None;
         let mut together = Vec::new();
-        let mut brand = None;
+        // A brand file or a spreadsheet goes with the design, not in place of it.
+        let mut take = |ending: &str| {
+            let at = open.iter().position(|p| import::extension(p) == ending);
+            at.map(|at| open.remove(at))
+        };
+        let brand = take(brand_file::EXTENSION);
+        let spreadsheet = take("csv");
         if open.len() > 1 && open.iter().all(|p| import::can_import(p)) {
             together = open;
         } else if let Some(path) = open.pop() {
             if crate::palette::is_palette(&path) {
                 crate::palette::open(&mut editor, &path);
-            } else if import::extension(&path) == brand_file::EXTENSION {
-                brand = Some(path);
             } else if import::can_import(&path) {
                 foreign = Some(path);
             } else if let Err(error) = editor.open(&path) {
                 editor.say(error);
             }
         }
-        // The design it starts with gives way to the first one opened.
-        editor.blank = !show_sample;
+        if !show_sample {
+            editor.start_blank();
+        }
         let autosave = recovery::Autosave::start(&mut editor);
         let recalled = export_presets::last_path().and_then(|path| export_presets::recall(&path));
         let last_export = recalled
@@ -178,6 +195,7 @@ impl TandemApp {
             transform_each: None,
             chart: Default::default(),
             templates: None,
+            start,
             chosen_template: None,
             shortcuts_open: false,
             keymap,
@@ -203,10 +221,14 @@ impl TandemApp {
             importing: None,
             import_notes: None,
             sharing: None,
+            data_merge: None,
             missing_fonts: None,
         };
         if let Some(path) = brand {
             app.open_brand(&path);
+        }
+        if let Some(path) = spreadsheet {
+            app.open_spreadsheet(&path);
         }
         if let Some(path) = foreign {
             app.import_design(&cc.egui_ctx, path);
@@ -286,6 +308,14 @@ impl eframe::App for TandemApp {
         let drag_at = files::file_drag_position(&ctx, frame);
         self.dropped_files(&ctx, drag_at);
         self.system_opened_files(&ctx);
+        let mut asked = Vec::new();
+        if self.start_screen(root, &mut asked) {
+            for action in asked {
+                self.run(&ctx, action);
+            }
+            self.windows(&ctx);
+            return;
+        }
         // Nothing can be edited while a file is being read or reported on.
         if self.importing.is_none() && self.import_notes.is_none() && self.missing_fonts.is_none() {
             self.keyboard(&ctx);
@@ -305,18 +335,26 @@ impl eframe::App for TandemApp {
             .show(root, |ui| {
                 let presets: Vec<&str> = self.export_presets.offered().collect();
                 let recent = self.recent.files();
-                ui.horizontal_centered(|ui| {
-                    ui.add_space(6.0);
-                    self.icons.wordmark(ui, 18.0);
-                    ui.add_space(12.0);
-                    panels::menu_bar(
-                        ui,
-                        &self.editor,
-                        &self.canvas,
-                        &presets,
-                        recent,
-                        &mut actions,
-                    );
+                let bar = ui.max_rect();
+                let menus_end = ui
+                    .horizontal_centered(|ui| {
+                        ui.add_space(6.0);
+                        self.icons.wordmark(ui, 18.0);
+                        ui.add_space(12.0);
+                        panels::menu_bar(
+                            ui,
+                            &self.editor,
+                            &self.canvas,
+                            &presets,
+                            recent,
+                            &mut actions,
+                        )
+                    })
+                    .inner;
+                let mut rest = bar;
+                rest.min.x = menus_end + 8.0;
+                ui.scope_builder(egui::UiBuilder::new().max_rect(rest), |ui| {
+                    panels::header(ui, &self.editor, &mut self.icons, &mut actions);
                 });
                 if !self.keyed.is_empty() {
                     let ids = std::mem::take(&mut self.keyed);
@@ -337,13 +375,7 @@ impl eframe::App for TandemApp {
             .exact_size(40.0)
             .frame(bar(theme::PANEL))
             .show(root, |ui| {
-                panels::context_bar(
-                    ui,
-                    &mut self.editor,
-                    &mut self.icons,
-                    &mut self.panels,
-                    &mut actions,
-                );
+                panels::context_bar(ui, &mut self.editor, &mut self.icons, &mut self.panels);
             });
         egui::Panel::bottom("status")
             .exact_size(28.0)
@@ -353,7 +385,7 @@ impl eframe::App for TandemApp {
             });
         if self.show_panels {
             egui::Panel::left("tools")
-                .exact_size(44.0)
+                .exact_size(RAIL_WIDTH)
                 .resizable(false)
                 .frame(egui::Frame::new().fill(theme::PANEL))
                 .show(root, |ui| {
@@ -361,7 +393,7 @@ impl eframe::App for TandemApp {
                 });
             let narrow = root.ctx().content_rect().width() < 1280.0;
             egui::Panel::left("layers")
-                .default_size(if narrow { 200.0 } else { 248.0 })
+                .default_size(if narrow { 208.0 } else { 264.0 })
                 .size_range(180.0..=360.0)
                 .resizable(true)
                 .frame(side)
@@ -392,6 +424,21 @@ impl eframe::App for TandemApp {
                 });
         }
         self.tab_strip(root, &mut actions);
+        // Over the canvas alone, and kept when the panels are hidden.
+        egui::Panel::top("scope")
+            .exact_size(56.0)
+            .show_separator_line(false)
+            .frame(egui::Frame::new().fill(theme::CANVAS))
+            .show(root, |ui| {
+                panels::scope_bar(
+                    ui,
+                    &mut self.editor,
+                    &mut self.canvas,
+                    &mut self.icons,
+                    &mut self.panels,
+                    &mut actions,
+                );
+            });
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::CANVAS))
             .show(root, |ui| {
@@ -413,26 +460,35 @@ impl eframe::App for TandemApp {
         for action in actions {
             self.run(&ctx, action);
         }
-        self.history_window(&ctx);
-        self.command_search(&ctx);
-        self.template_picker(&ctx);
-        self.change_keys_window(&ctx);
-        self.dialogs(&ctx);
-        self.grid_dialog(&ctx);
-        self.find_replace_dialog(&ctx);
-        self.distort_dialog(&ctx);
-        self.transform_each_dialog(&ctx);
-        self.chart_dialog(&ctx);
-        self.export_dialog(&ctx);
+        self.windows(&ctx);
+    }
+}
+
+impl TandemApp {
+    /// What sits over the window, whichever screen is under it, and what
+    /// every frame ends with.
+    fn windows(&mut self, ctx: &egui::Context) {
+        self.history_window(ctx);
+        self.command_search(ctx);
+        self.template_picker(ctx);
+        self.change_keys_window(ctx);
+        self.dialogs(ctx);
+        self.grid_dialog(ctx);
+        self.find_replace_dialog(ctx);
+        self.distort_dialog(ctx);
+        self.transform_each_dialog(ctx);
+        self.chart_dialog(ctx);
+        self.export_dialog(ctx);
+        self.data_merge_dialog(ctx);
         // Recovering waits for an import, which would replace what came back.
         if self.importing.is_none() && self.import_notes.is_none() && self.missing_fonts.is_none() {
-            self.recovery_dialog(&ctx);
+            self.recovery_dialog(ctx);
         }
-        self.import_dialogs(&ctx);
-        self.brand_dialog(&ctx);
-        self.missing_fonts_dialog(&ctx);
+        self.import_dialogs(ctx);
+        self.brand_dialog(ctx);
+        self.missing_fonts_dialog(ctx);
         let format = self.editor.format_name(self.editor.active);
-        self.ai.window(&ctx, &format);
+        self.ai.window(ctx, &format);
 
         // An edit becomes one undo step when the mouse and text fields let go.
         let busy = ctx.input(|i| i.pointer.any_down())
@@ -449,7 +505,11 @@ impl eframe::App for TandemApp {
         self.recent.follow(self.editor.path.as_deref());
 
         let mark = if self.editor.dirty { " •" } else { "" };
-        let title = format!("{}{mark} - Kinwell Design", self.editor.title());
+        let title = trf!(
+            "{title}{mark} - Kinwell Design",
+            title = self.editor.title(),
+            mark
+        );
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;
@@ -467,8 +527,11 @@ fn start_buttons(ctx: &egui::Context, canvas: egui::Rect, actions: &mut Vec<pane
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 for (label, action) in [
-                    ("Start from a template…", panels::Action::NewFromTemplate),
-                    ("Open a file…", panels::Action::Open),
+                    (
+                        tr("Start from a template…"),
+                        panels::Action::NewFromTemplate,
+                    ),
+                    (tr("Open a file…"), panels::Action::Open),
                 ] {
                     let button = egui::Button::new(label)
                         .fill(theme::PANEL)

@@ -5,6 +5,7 @@ pub mod adjustment;
 pub mod align;
 pub mod appearance;
 pub mod asset;
+mod case;
 pub mod chart;
 pub mod clipping;
 pub mod command;
@@ -16,6 +17,7 @@ pub mod groups;
 pub mod guides;
 pub mod history;
 pub mod io;
+pub mod merge;
 pub mod model;
 pub mod outline;
 pub mod photo;
@@ -33,10 +35,12 @@ pub mod swatches;
 pub mod symbols;
 pub mod text;
 pub mod textpath;
+mod textshape;
 pub mod trace;
 
 pub use align::{AlignTo, AlignX, AlignY, Alignment, Spread};
 pub use asset::Asset;
+pub use case::LetterCase;
 pub use chart::{Chart, ChartData, ChartKind, Datum, MAX_ITEMS};
 pub use command::{Command, Target};
 pub use geom::{Rect, turn, wrap_degrees};
@@ -46,8 +50,9 @@ pub use history::History;
 pub use model::{Clip, Document, Format, FormatId, Layer, LayerId, LayerKind, Placement, Scope};
 pub use outline::{PathOp, Warp};
 pub use props::{
-    ArrowKind, Blend, Cap, Color, FillStyle, Gradient, GradientKind, Join, LineStyle, OnPath,
-    PatternFill, Prop, Props, Rgba, Stop, StrokeAlign, TextAlign, Value, WarpStyle,
+    AreaText, ArrowKind, Blend, Cap, Color, FillStyle, Gradient, GradientKind, Join, LineStyle,
+    ListStyle, OnPath, PatternFill, Prop, Props, Rgba, Stop, StrokeAlign, TextAlign, Value,
+    WarpStyle,
 };
 pub use props::{ExtraPaint, LineProfile, PaintKind, WIDTH_POINTS, Widths};
 pub use raster_tools;

@@ -1,15 +1,17 @@
 //! New, open, save, images and drag and drop.
 
 use std::path::Path;
+use tandem_i18n::{tr, trf};
 
 use eframe::egui::{self};
-use tandem_core::{Document, io};
+use tandem_core::io;
 
 use crate::editor::Tool;
 use crate::sample;
 
 use super::import::{can_import, extension};
 use super::*;
+use crate::heic;
 use crate::palette;
 
 pub(super) fn file_name(path: &Path) -> String {
@@ -20,7 +22,7 @@ pub(super) fn file_name(path: &Path) -> String {
 
 impl TandemApp {
     pub(super) fn file_dialog(&self) -> rfd::FileDialog {
-        let dialog = rfd::FileDialog::new().add_filter("Kinwell design", &[io::EXTENSION]);
+        let dialog = rfd::FileDialog::new().add_filter(tr("Kinwell design"), &[io::EXTENSION]);
         match self.editor.path.as_ref().and_then(|p| p.parent()) {
             Some(folder) => dialog.set_directory(folder),
             None => dialog,
@@ -39,13 +41,19 @@ impl TandemApp {
         let Some(path) = path else {
             return false;
         };
+        // That tab would later save its own design over this one.
+        if self.tabs.showing(&path).is_some() {
+            self.editor
+                .say("That file is open in another tab. Close that tab, or use another name.");
+            return false;
+        }
         match self.editor.save_to(&path) {
             Ok(()) => {
                 self.editor.say("Saved.");
                 true
             }
             Err(error) => {
-                self.editor.say(format!("Could not save: {error}"));
+                self.editor.say(trf!("Could not save: {error}", error));
                 false
             }
         }
@@ -56,10 +64,10 @@ impl TandemApp {
         let mut all = io::EXTENSIONS.to_vec();
         all.extend(tandem_import::EXTENSIONS);
         let dialog = rfd::FileDialog::new()
-            .add_filter("All designs and images", &all)
-            .add_filter("Kinwell design", &io::EXTENSIONS)
-            .add_filter("Photoshop", &["psd", "psb"])
-            .add_filter("PDF and Illustrator", &["pdf", "ai"])
+            .add_filter(tr("All designs and images"), &all)
+            .add_filter(tr("Kinwell design"), &io::EXTENSIONS)
+            .add_filter(tr("Photoshop"), &["psd", "psb"])
+            .add_filter(tr("PDF and Illustrator"), &["pdf", "ai"])
             .add_filter("SVG", &["svg", "svgz"]);
         match self.editor.path.as_ref().and_then(|p| p.parent()) {
             Some(folder) => dialog.set_directory(folder),
@@ -70,13 +78,16 @@ impl TandemApp {
     /// File > Place: any image or design file, added to the current design.
     pub(super) fn pick_and_place(&mut self, ctx: &egui::Context) {
         let picked = rfd::FileDialog::new()
-            .add_filter("Images and designs", tandem_import::EXTENSIONS)
+            .add_filter(
+                tr("Images and designs"),
+                &[tandem_import::EXTENSIONS, &IMAGE_TYPES].concat(),
+            )
             .pick_file();
         let Some(path) = picked else {
             return;
         };
         if IMAGE_TYPES.contains(&extension(&path).as_str()) {
-            let data = std::fs::read(&path).map_err(|e| e.to_string());
+            let data = heic::read_picture(&path);
             self.place_image_or_fill(&file_name(&path), data, None);
         } else {
             self.import_picture(ctx, path, None);
@@ -105,7 +116,7 @@ impl TandemApp {
         } else {
             self.recent.remove(&path);
             self.editor
-                .say(format!("{} is no longer there.", file_name(&path)));
+                .say(trf!("{path} is no longer there.", path = file_name(&path)));
         }
     }
 
@@ -116,6 +127,10 @@ impl TandemApp {
         }
         if extension(path) == brand_file::EXTENSION {
             self.open_brand(path);
+            return;
+        }
+        if extension(path) == "csv" {
+            self.open_spreadsheet(path);
             return;
         }
         if can_import(path) {
@@ -132,18 +147,14 @@ impl TandemApp {
                 self.canvas.reset();
                 self.check_fonts();
             }
-            Err(error) => self.editor.say(format!("Could not open: {error}")),
+            Err(error) => self.editor.say(trf!("Could not open: {error}", error)),
         }
     }
 
     pub(super) fn leave(&mut self, ctx: &egui::Context, leaving: Leaving) {
         match leaving {
-            Leaving::New => {
-                self.make_room();
-                self.editor.replace_document(Document::new_social(), None);
-                self.editor.blank = true;
-                self.canvas.reset();
-            }
+            // The design stays until another is made or opened.
+            Leaving::New => self.start = Some(Default::default()),
             Leaving::Sample => {
                 self.make_room();
                 self.editor.replace_document(sample::document(), None);
@@ -199,10 +210,10 @@ impl TandemApp {
 
     pub(super) fn pick_image(&self) -> Option<(String, Result<Vec<u8>, String>)> {
         let path = rfd::FileDialog::new()
-            .add_filter("Images", &IMAGE_TYPES)
+            .add_filter(tr("Images"), &IMAGE_TYPES)
             .pick_file()?;
         let name = file_name(&path);
-        Some((name, std::fs::read(&path).map_err(|e| e.to_string())))
+        Some((name, heic::read_picture(&path)))
     }
 
     pub(super) fn place_image(
@@ -233,7 +244,8 @@ impl TandemApp {
 
     fn placed(&mut self, name: &str, result: Result<tandem_core::LayerId, String>) {
         if let Err(error) = result {
-            self.editor.say(format!("Could not place {name}: {error}"));
+            self.editor
+                .say(trf!("Could not place {name}: {error}", name, error));
         }
         self.editor.tool = Tool::Move;
     }
@@ -291,13 +303,20 @@ impl TandemApp {
                 palette::open(&mut self.editor, &path);
             } else if extension == brand_file::EXTENSION {
                 self.open_brand(&path);
+            } else if extension == "csv" {
+                self.open_spreadsheet(&path);
             } else if io::EXTENSIONS.contains(&extension.as_str()) || layered {
                 self.request_leave(ctx, Leaving::OpenPath(path));
             } else if IMAGE_TYPES.contains(&extension.as_str()) {
                 if let Some((format, ..)) = at {
                     self.editor.active = format;
                 }
-                self.place_image_or_fill(&file_name(&path), file.bytes(), at.map(|a| (a.1, a.2)));
+                let data = if heic::is_heic(&path) {
+                    heic::read_picture(&path)
+                } else {
+                    file.bytes()
+                };
+                self.place_image_or_fill(&file_name(&path), data, at.map(|a| (a.1, a.2)));
             } else if can_import(&path) {
                 // Onto an artboard places the file; anywhere else opens it.
                 match at {

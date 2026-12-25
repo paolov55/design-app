@@ -74,6 +74,15 @@ pub enum Command {
         #[serde(default)]
         whole_words: bool,
     },
+    /// Rewrites the letters of a text in capitals, small letters, or with
+    /// capitals at the start of words or sentences. Words keep their style.
+    /// `range` is the first and the one past the last character to change.
+    ChangeCase {
+        id: LayerId,
+        case: crate::case::LetterCase,
+        #[serde(default)]
+        range: Option<[usize; 2]>,
+    },
     /// Removes the layers, or hides them in the target format only.
     Delete {
         ids: Vec<LayerId>,
@@ -254,6 +263,25 @@ pub enum Command {
     },
     /// Turns text on a path back into ordinary text.
     ReleaseTextPath {
+        id: LayerId,
+    },
+    /// Flows the words of a text layer inside a shape, which it takes over.
+    /// Each format uses the shape as it lies there. The text keeps its size:
+    /// words that find no room are hidden.
+    TextInShape {
+        text: LayerId,
+        shape: LayerId,
+    },
+    /// The space between the words and the edges of their shape, in design
+    /// units, and whether they start at the top instead of standing in the
+    /// middle. Both hold for every format.
+    TextShapeOptions {
+        id: LayerId,
+        inset: f32,
+        top: bool,
+    },
+    /// Turns text in a shape back into ordinary text, in the shape's box.
+    ReleaseTextInShape {
         id: LayerId,
     },
     /// Makes a rectangle, ellipse or text into an editable path. Text becomes
@@ -670,6 +698,12 @@ impl Command {
                 }
                 Vec::new()
             }
+            Command::ChangeCase { id, case, range } => {
+                need(doc, *id)?;
+                let range = range.map(|[from, to]| (from, to));
+                doc.change_case(*id, *case, range, format, scope)?;
+                Vec::new()
+            }
             Command::ReplaceText {
                 find,
                 replace,
@@ -855,6 +889,22 @@ impl Command {
                 need(doc, *text)?;
                 need(doc, *path)?;
                 doc.text_on_path(*text, *path)?;
+                Vec::new()
+            }
+            Command::TextInShape { text, shape } => {
+                need(doc, *text)?;
+                need(doc, *shape)?;
+                doc.text_in_shape(*text, *shape)?;
+                Vec::new()
+            }
+            Command::TextShapeOptions { id, inset, top } => {
+                need(doc, *id)?;
+                doc.set_text_shape_options(*id, *inset, *top);
+                Vec::new()
+            }
+            Command::ReleaseTextInShape { id } => {
+                need(doc, *id)?;
+                doc.release_text_shape(*id);
                 Vec::new()
             }
             Command::FitIntoShape { ids, shape } => {

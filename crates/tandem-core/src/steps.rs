@@ -1,6 +1,9 @@
 //! A name for the change between two states of a document, such as "Move
 //! Headline", for the history list. Worked out from the states themselves, so
-//! that no command has to name itself.
+//! that no command has to name itself. The names are read by the person, so
+//! they are in the language in use.
+
+use tandem_i18n::{fill, noop, tr, trf};
 
 use crate::model::{Document, Layer};
 use crate::props::Prop;
@@ -20,9 +23,9 @@ pub fn describe(before: &Document, after: &Document) -> String {
         .collect();
     match (added.as_slice(), removed.as_slice()) {
         ([], []) => {}
-        ([one], []) => return format!("Add format {}", one.name),
-        ([], [one]) => return format!("Delete format {}", one.name),
-        _ => return "Change formats".into(),
+        ([one], []) => return trf!("Add format {name}", name = one.name),
+        ([], [one]) => return trf!("Delete format {name}", name = one.name),
+        _ => return tr("Change formats").into(),
     }
 
     let added: Vec<_> = after
@@ -37,19 +40,19 @@ pub fn describe(before: &Document, after: &Document) -> String {
         .collect();
     match (added.as_slice(), removed.as_slice()) {
         ([], []) => {}
-        (some, []) => return format!("Add {}", named(some)),
-        ([], some) => return format!("Delete {}", named(some)),
-        _ => return "Replace layers".into(),
+        (some, []) => return trf!("Add {what}", what = named(some)),
+        ([], some) => return trf!("Delete {what}", what = named(some)),
+        _ => return tr("Replace layers").into(),
     }
 
     match after.groups.len().cmp(&before.groups.len()) {
-        std::cmp::Ordering::Greater => return "Group".into(),
-        std::cmp::Ordering::Less => return "Ungroup".into(),
+        std::cmp::Ordering::Greater => return tr("Group").into(),
+        std::cmp::Ordering::Less => return tr("Ungroup").into(),
         std::cmp::Ordering::Equal => {}
     }
     let order = |doc: &Document| doc.layers.iter().map(|l| l.id).collect::<Vec<_>>();
     if order(before) != order(after) {
-        return "Reorder layers".into();
+        return tr("Reorder layers").into();
     }
 
     let changed: Vec<(&Layer, &Layer)> = after
@@ -61,57 +64,74 @@ pub fn describe(before: &Document, after: &Document) -> String {
     if let Some(&(was, now)) = changed.first() {
         let layers: Vec<_> = changed.iter().map(|(_, now)| *now).collect();
         if was.name != now.name {
-            return format!("Rename {}", was.name);
+            return trf!("Rename {what}", what = was.name);
         }
-        return format!("{} {}", verb(was, now), named(&layers));
+        return fill(tr(verb(was, now)), &[("what", named(&layers))]);
     }
 
     for (was, now) in before.formats.iter().zip(&after.formats) {
         if (was.width, was.height) != (now.width, now.height) {
-            return format!("Resize format {}", now.name);
+            return trf!("Resize format {name}", name = now.name);
         }
         if was.name != now.name {
-            return format!("Rename format {}", was.name);
+            return trf!("Rename format {name}", name = was.name);
         }
         if was.background != now.background {
-            return format!("Change background of {}", now.name);
+            return trf!("Change background of {name}", name = now.name);
         }
     }
     let other = [
-        (before.background != after.background, "Change background"),
-        (before.guides.len() < after.guides.len(), "Add guide"),
-        (before.guides.len() > after.guides.len(), "Delete guide"),
-        (before.guides != after.guides, "Move guide"),
-        (before.grid != after.grid, "Change layout grid"),
-        (before.swatches != after.swatches, "Change saved colours"),
+        (
+            before.background != after.background,
+            noop("Change background"),
+        ),
+        (before.guides.len() < after.guides.len(), noop("Add guide")),
+        (
+            before.guides.len() > after.guides.len(),
+            noop("Delete guide"),
+        ),
+        (before.guides != after.guides, noop("Move guide")),
+        (before.grid != after.grid, noop("Change layout grid")),
+        (
+            before.swatches != after.swatches,
+            noop("Change saved colours"),
+        ),
         (
             before.text_styles != after.text_styles,
-            "Change text styles",
+            noop("Change text styles"),
         ),
         (
             before.symbols.len() != after.symbols.len(),
-            "Change symbols",
+            noop("Change symbols"),
         ),
-        (before.brand != after.brand, "Change brand"),
+        (before.brand != after.brand, noop("Change brand")),
     ];
     let found = other.iter().find(|(changed, _)| *changed);
-    found.map_or("Change", |(_, name)| name).into()
+    tr(found.map_or(noop("Change"), |(_, name)| name)).into()
 }
 
 fn named(layers: &[&Layer]) -> String {
     match layers {
         [one] => one.name.clone(),
-        many => format!("{} layers", many.len()),
+        many => trf!("{count} layers", count = many.len()),
     }
 }
 
 /// What happened to a layer that is there both before and after.
 fn verb(was: &Layer, now: &Layer) -> &'static str {
     if was.locked != now.locked {
-        return if now.locked { "Lock" } else { "Unlock" };
+        return if now.locked {
+            noop("Lock {what}")
+        } else {
+            noop("Unlock {what}")
+        };
     }
     if was.clipped != now.clipped {
-        return if now.clipped { "Clip" } else { "Release" };
+        return if now.clipped {
+            noop("Clip {what}")
+        } else {
+            noop("Release {what}")
+        };
     }
     // What it looks like, in the shared layer or in one format.
     for (&format, place) in &now.placements {
@@ -121,48 +141,50 @@ fn verb(was: &Layer, now: &Layer) -> &'static str {
         let (a, b) = (was.props(format), now.props(format));
         if let Some(&prop) = Prop::ALL.iter().find(|&&p| a.get(p) != b.get(p)) {
             return match prop {
-                Prop::Visible if b.visible => "Show",
-                Prop::Visible => "Hide",
+                Prop::Visible if b.visible => noop("Show {what}"),
+                Prop::Visible => noop("Hide {what}"),
                 other => changing(other),
             };
         }
         if old.rotation != place.rotation {
-            return "Rotate";
+            return noop("Rotate {what}");
         }
         if (old.rect.w, old.rect.h, old.scale) != (place.rect.w, place.rect.h, place.scale) {
-            return "Resize";
+            return noop("Resize {what}");
         }
         if old.rect != place.rect {
-            return "Move";
+            return noop("Move {what}");
         }
     }
-    "Change"
+    noop("Change {what}")
 }
 
 fn changing(prop: Prop) -> &'static str {
     match prop {
-        Prop::Text | Prop::Runs => "Edit text of",
-        Prop::Fill | Prop::FillStyle => "Change fill of",
-        Prop::Stroke | Prop::StrokeWidth | Prop::Line => "Change stroke of",
-        Prop::CornerRadius => "Round corners of",
-        Prop::Opacity => "Change opacity of",
-        Prop::BlendMode => "Change blend of",
-        Prop::FontFamily => "Change font of",
-        Prop::FontSize => "Change text size of",
-        Prop::Bold | Prop::Italic | Prop::Underline | Prop::Strikethrough => "Style",
-        Prop::TextStyle => "Change text style of",
-        Prop::Align => "Align text of",
-        Prop::LineHeight | Prop::Tracking => "Change spacing of",
-        Prop::Outline => "Reshape",
-        Prop::Edits => "Adjust",
-        Prop::Framing | Prop::Focus => "Frame",
-        Prop::Mask => "Mask",
-        Prop::Effects => "Change effects of",
-        Prop::Appearance => "Change fills and lines of",
-        Prop::OnPath => "Set text path of",
-        Prop::Warp => "Warp",
-        Prop::Asset => "Replace picture of",
-        Prop::Visible => "Change",
+        Prop::Text | Prop::Runs => noop("Edit text of {what}"),
+        Prop::Fill | Prop::FillStyle => noop("Change fill of {what}"),
+        Prop::Stroke | Prop::StrokeWidth | Prop::Line => noop("Change stroke of {what}"),
+        Prop::CornerRadius => noop("Round corners of {what}"),
+        Prop::Opacity => noop("Change opacity of {what}"),
+        Prop::BlendMode => noop("Change blend of {what}"),
+        Prop::FontFamily => noop("Change font of {what}"),
+        Prop::FontSize => noop("Change text size of {what}"),
+        Prop::Bold | Prop::Italic | Prop::Underline | Prop::Strikethrough => noop("Style {what}"),
+        Prop::TextStyle => noop("Change text style of {what}"),
+        Prop::Align => noop("Align text of {what}"),
+        Prop::LineHeight | Prop::Tracking => noop("Change spacing of {what}"),
+        Prop::Outline => noop("Reshape {what}"),
+        Prop::Edits => noop("Adjust {what}"),
+        Prop::Framing | Prop::Focus => noop("Frame {what}"),
+        Prop::Mask => noop("Mask {what}"),
+        Prop::Effects => noop("Change effects of {what}"),
+        Prop::Appearance => noop("Change fills and lines of {what}"),
+        Prop::OnPath => noop("Set text path of {what}"),
+        Prop::List => noop("Change the list of {what}"),
+        Prop::AreaText => noop("Set text shape of {what}"),
+        Prop::Warp => noop("Warp {what}"),
+        Prop::Asset => noop("Replace picture of {what}"),
+        Prop::Visible => noop("Change {what}"),
     }
 }
 

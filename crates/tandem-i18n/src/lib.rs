@@ -79,7 +79,8 @@ const TABLE: [(Lang, &str, &str, &str); 11] = [
 ];
 
 /// Right-to-left mark: keeps a right-to-left text that starts with a Latin name
-/// reading from the right.
+/// reading from the right. A text with no Arabic letters, such as `{w} × {h}`,
+/// is not given one, or its numbers would swap places.
 const RLM: char = '\u{200F}';
 
 impl Lang {
@@ -137,7 +138,7 @@ impl Lang {
                 serde_json::from_str(self.row().3).unwrap_or_default();
             if self.is_right_to_left() {
                 for text in texts.values_mut() {
-                    if !starts_right_to_left(text) {
+                    if !starts_right_to_left(text) && text.chars().any(is_right_to_left_letter) {
                         text.insert(0, RLM);
                     }
                 }
@@ -159,7 +160,11 @@ impl Lang {
 fn starts_right_to_left(text: &str) -> bool {
     text.chars()
         .find(|c| c.is_alphabetic())
-        .is_some_and(|c| matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FEFF}'))
+        .is_some_and(is_right_to_left_letter)
+}
+
+fn is_right_to_left_letter(c: char) -> bool {
+    c.is_alphabetic() && matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FEFF}')
 }
 
 static CURRENT: AtomicU8 = AtomicU8::new(Lang::English as u8);
@@ -244,6 +249,16 @@ mod tests {
         assert_eq!(Lang::from_locale("zh-Hans-CN"), Some(Lang::Chinese));
         assert_eq!(Lang::from_locale("ar"), Some(Lang::Arabic));
         assert_eq!(Lang::from_locale("C"), None);
+    }
+
+    #[test]
+    fn only_right_to_left_words_are_marked_as_such() {
+        for lang in [Lang::Arabic, Lang::Urdu] {
+            for text in lang.texts().values() {
+                let arabic = text.chars().any(is_right_to_left_letter);
+                assert!(arabic || !text.starts_with(RLM), "{text:?}");
+            }
+        }
     }
 
     #[test]

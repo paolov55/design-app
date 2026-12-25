@@ -4,7 +4,8 @@ use eframe::egui::{self, Color32};
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::{
-    Document, FormatId, GroupId, LayerId, PathOp, Pattern, Rgba, Scope, Trace, Warp,
+    Document, FormatId, GroupId, LayerId, LetterCase, ListStyle, PathOp, Pattern, Rgba, Scope,
+    Trace, Warp,
 };
 use tandem_i18n::noop;
 
@@ -18,10 +19,12 @@ mod context_bar;
 mod context_menu;
 mod fonts;
 mod formats;
+mod header;
 mod image;
 mod inspector;
 mod layers;
 mod menu;
+mod scope_bar;
 mod search;
 mod status;
 mod thumbs;
@@ -36,9 +39,11 @@ use widgets::*;
 
 pub use context_bar::context_bar;
 pub use context_menu::context_menu;
+pub use header::header;
 pub use inspector::inspector;
 pub use inspector::{EFFECTS, has_effect, toggle_effect};
 pub use menu::menu_bar;
+pub use scope_bar::scope_bar;
 pub use search::{Found, Outcome, Search, command_search, keyed, shortcut_list};
 pub use status::status_bar;
 pub use tool_rail::tool_rail;
@@ -73,6 +78,7 @@ pub enum Action {
     SaveAs,
     PlaceImage,
     SaveBrand,
+    ExportSpreadsheet,
     OpenBrand,
     /// An empty layer to paint on.
     NewPaintLayer,
@@ -162,6 +168,8 @@ pub enum Action {
     PatternPicture,
     TextOnPath,
     ReleaseTextPath,
+    TextInShape,
+    ReleaseTextShape,
     ClipMask,
     ReleaseMask,
     ToggleMask,
@@ -179,6 +187,8 @@ pub enum Action {
     FitSelection,
     ToggleSafeZones,
     ToggleSnapping,
+    /// The language to speak; `None` follows the computer.
+    Language(Option<tandem_i18n::Lang>),
     ToggleRulers,
     ToggleHistory,
     FindReplace,
@@ -195,6 +205,8 @@ pub enum Action {
     Shortcuts,
     /// Turns bold, italic or a line on the selected text on or off.
     TextStyle(TextStyle),
+    ChangeCase(LetterCase),
+    TextList(ListStyle),
     /// Makes the selected text larger or smaller by this many points.
     TextSize(f32),
     TextAlign(tandem_core::TextAlign),

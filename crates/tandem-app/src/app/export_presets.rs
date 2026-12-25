@@ -4,6 +4,7 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use tandem_i18n::{noop, tr, trf};
 
 use design_export::{ColorProfile, OnExisting};
 use serde::{Deserialize, Serialize};
@@ -86,17 +87,17 @@ type Choose = fn(&mut ExportOptions);
 /// Presets that come with Tandem, so that there is something to pick before any
 /// is saved. Each says which files are written.
 const STARTERS: [(&str, Choose); 5] = [
-    ("Social media (PNG)", |_| {}),
-    ("Web (small WebP)", |o| {
+    (noop("Social media (PNG)"), |_| {}),
+    (noop("Web (small WebP)"), |o| {
         (o.png, o.webp, o.quality) = (false, true, 80);
     }),
-    ("Ads (JPG under 150 KB)", |o| {
+    (noop("Ads (JPG under 150 KB)"), |o| {
         (o.png, o.jpg, o.limit_size, o.limit_kb) = (false, true, true, 150);
     }),
-    ("Print (PDF with bleed and crop marks)", |o| {
+    (noop("Print (PDF with bleed and crop marks)"), |o| {
         (o.png, o.pdf, o.pdf_bleed_mm, o.pdf_crop_marks) = (false, true, 3.0, true);
     }),
-    ("Hand-off (PSD and SVG)", |o| {
+    (noop("Hand-off (PSD and SVG)"), |o| {
         (o.png, o.psd, o.svg) = (false, true, true);
     }),
 ];
@@ -169,7 +170,7 @@ impl Presets {
                 true
             }
             Err(e) => {
-                self.problem = Some(format!("Your export presets could not be read: {e}"));
+                self.problem = Some(trf!("Your export presets could not be read: {e}", e));
                 false
             }
         }
@@ -183,7 +184,7 @@ impl Presets {
         }
         edit(&mut self.list);
         let Some(path) = &self.path else {
-            self.problem = Some("Presets will be forgotten when Kinwell Design closes.".into());
+            self.problem = Some(tr("Presets will be forgotten when Kinwell Design closes.").into());
             return;
         };
         let write = || {
@@ -197,7 +198,7 @@ impl Presets {
         };
         self.problem = write()
             .err()
-            .map(|e: std::io::Error| format!("Your export presets could not be saved: {e}"));
+            .map(|e: std::io::Error| trf!("Your export presets could not be saved: {e}", e));
     }
 
     pub fn names(&self) -> impl Iterator<Item = &str> {

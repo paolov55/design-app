@@ -125,8 +125,10 @@ Each change made by the AI is one undo step.
 
 ## Languages
 
-The interface is being translated into English, Chinese, Hindi, Spanish,
-Arabic, French, Bengali, Portuguese (Brazil), Indonesian, Urdu and Russian.
+The interface speaks English, Chinese, Hindi, Spanish, Arabic, French,
+Bengali, Portuguese (Brazil), Indonesian, Urdu and Russian. It follows the
+computer's language; View > Language chooses another. Messages that come from
+the other crates, such as import and export notes, are still in English.
 
 Write interface texts in English and pass them through `tandem-i18n`:
 

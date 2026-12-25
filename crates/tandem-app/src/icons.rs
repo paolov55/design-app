@@ -1,7 +1,6 @@
 //! Icons, rasterised once and tinted when drawn.
 
 use std::collections::HashMap;
-use tandem_i18n::tr;
 
 use eframe::egui::{self, Color32, Rect, TextureHandle, TextureOptions, pos2, vec2};
 pub use tandem_icons::Icon;
@@ -43,7 +42,7 @@ impl Icons {
             .clone();
         let logo_width = logo.aspect_ratio() * height;
         let word = ui.painter().layout_no_wrap(
-            tr("Design").into(),
+            "Design".into(),
             egui::FontId::proportional(height * 0.91),
             crate::theme::TEXT,
         );
