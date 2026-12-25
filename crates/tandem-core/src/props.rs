@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use vector_tools::Path;
 use vector_tools::effects::Warp;
 pub use vector_tools::paint::{Color, Gradient, GradientKind, Stop};
+use vector_tools::stroke::render_outline;
 pub use vector_tools::stroke::{Align as StrokeAlign, ArrowKind, Cap, Join};
 use vector_tools::stroke::{Arrowhead, StrokeStyle, WidthPoint};
 
@@ -268,9 +269,62 @@ pub struct LineStyle {
     pub end_arrow: Option<ArrowKind>,
     /// A line that tapers is drawn solid, without dashes.
     pub profile: LineProfile,
+    /// A brush that follows the line. It takes the place of the settings above
+    /// and takes its size from the line's width.
+    pub brush: Brush,
+}
+
+/// What follows a line, as Illustrator's brushes do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum Brush {
+    /// An ordinary line.
+    #[default]
+    None,
+    /// A flat or oval pen held at an angle, in degrees. `roundness` is its
+    /// thickness as a share of its width: 1 is round.
+    Calligraphic { angle: f32, roundness: f32 },
+    /// One shape stretched from the start of the line to its end.
+    Art { shape: ArtShape },
+    /// Small shapes along the line. `spacing` is the distance between them as
+    /// a multiple of the line's width, and `jitter` from 0 to 1 is how much
+    /// their place, size and turn vary.
+    Scatter { tip: Tip, spacing: f32, jitter: f32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum ArtShape {
+    DryBrush,
+    Ribbon,
+    Arrow,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum Tip {
+    Dot,
+    Square,
+    Star,
+    Heart,
+    Leaf,
 }
 
 impl LineStyle {
+    /// The area a line `width` pixels wide covers along `path`, when it is
+    /// more than an ordinary stroke. None if the geometry cannot be built.
+    pub fn area(
+        &self,
+        path: &vector_tools::Path,
+        width: f32,
+        scale: f32,
+    ) -> Option<vector_tools::kurbo::BezPath> {
+        if self.brush != Brush::None {
+            return Some(crate::brush::area(path, self.brush, width));
+        }
+        render_outline(path, &self.stroke_style(width, scale)).ok()
+    }
+
     /// Whether an ordinary centred stroke draws it.
     pub fn is_plain(&self) -> bool {
         self.align == StrokeAlign::Center
@@ -278,6 +332,7 @@ impl LineStyle {
             && self.start_arrow.is_none()
             && self.end_arrow.is_none()
             && self.profile == LineProfile::Uniform
+            && self.brush == Brush::None
     }
 
     /// The settings to draw a line `width` pixels wide with, where `scale` is
