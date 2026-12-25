@@ -491,7 +491,8 @@ impl Canvas {
                 self.width_drag(editor, &mut drag, pos);
                 editor.commit();
             }
-            Gesture::Curve | Gesture::Node(_) | Gesture::Anchors { .. } | Gesture::Idle => {}
+            Gesture::Node(drag) => self.node_release(editor, *drag),
+            Gesture::Curve | Gesture::Anchors { .. } | Gesture::Idle => {}
         }
     }
 
@@ -659,6 +660,7 @@ impl Canvas {
 
     pub(super) fn paint_vector(&self, painter: &egui::Painter, editor: &Editor, accent: Color32) {
         self.paint_nodes(painter, editor, accent);
+        self.paint_pen_points(painter, editor, accent);
 
         let pointer = painter.ctx().input(|i| i.pointer.interact_pos());
         let modifiers = painter.ctx().input(|i| i.modifiers);
@@ -690,6 +692,7 @@ impl Canvas {
         }
 
         let Some(pos) = pointer else { return };
+        self.paint_pen_target(painter, editor, pos, accent);
         match &self.vector.gesture {
             Gesture::Line { format, start } => {
                 if let Some(board) = self.board(&editor.doc, *format)
@@ -788,6 +791,7 @@ impl Canvas {
 pub(super) mod tests {
     use super::*;
     use egui::{Event, PointerButton};
+    use tandem_core::vector_tools::AnchorKind;
     use tandem_core::{LayerKind, TextEngine};
 
     /// The canvas driven by synthetic input, without a window.
@@ -833,6 +837,11 @@ pub(super) mod tests {
                 canvas.show(ui, editor);
             });
             output.textures_delta.clear();
+        }
+
+        /// Holds these keys down from the next frame on.
+        pub(in crate::canvas) fn hold(&mut self, keys: Modifiers) {
+            self.frame(vec![Event::ModifiersChanged(keys)]);
         }
 
         /// A screen position from pixels of the first format.
@@ -929,6 +938,65 @@ pub(super) mod tests {
         assert_eq!(path.anchor_count(), 3);
         assert!(near(path.subpaths[0].anchors[1].pos, 600.0, 200.0));
         assert_eq!(w.editor.tool, Tool::Pen);
+    }
+
+    /// An open path of three points, left selected with the pen still on.
+    fn a_bent_line() -> Window {
+        let mut w = Window::new(Tool::Pen);
+        for (x, y) in [(200.0, 200.0), (600.0, 200.0), (600.0, 600.0)] {
+            w.click(x, y);
+        }
+        w.key(Key::Enter);
+        assert!(!w.path().subpaths[0].closed);
+        w
+    }
+
+    #[test]
+    fn the_pen_carries_an_open_path_on_from_either_end_and_closes_it() {
+        let mut w = a_bent_line();
+        let layers = w.editor.doc.layers.len();
+        w.editor.selection.clear();
+        // From its first point, then on to a new one.
+        w.click(200.0, 200.0);
+        w.click(200.0, 600.0);
+        w.key(Key::Enter);
+        assert_eq!(w.editor.doc.layers.len(), layers);
+        let part = w.path().subpaths[0].clone();
+        assert_eq!(part.anchors.len(), 4);
+        // The line keeps its direction: the new point is before the first.
+        assert!(near(part.anchors[0].pos, 200.0, 600.0));
+        assert!(near(part.anchors[3].pos, 600.0, 600.0));
+        // From one end to the other closes it.
+        w.click(600.0, 600.0);
+        w.click(200.0, 600.0);
+        assert_eq!(w.editor.doc.layers.len(), layers);
+        assert!(w.path().subpaths[0].closed);
+        assert_eq!(w.path().subpaths[0].anchors.len(), 4);
+    }
+
+    #[test]
+    fn the_pen_adds_removes_and_converts_points_of_the_selected_path() {
+        let mut w = a_bent_line();
+        w.click(400.0, 200.0);
+        assert_eq!(w.path().subpaths[0].anchors.len(), 4);
+        w.click(400.0, 200.0);
+        assert_eq!(w.path().subpaths[0].anchors.len(), 3);
+        w.hold(Modifiers::ALT);
+        w.click(600.0, 200.0);
+        let corner = w.path().subpaths[0].anchors[1];
+        assert_eq!(corner.kind, AnchorKind::Smooth);
+        assert!(corner.handle_in.is_some() && corner.handle_out.is_some());
+        w.click(600.0, 200.0);
+        assert!(w.path().subpaths[0].anchors[1].handle_out.is_none());
+        // Dragging pulls handles out, one each side.
+        w.drag((600.0, 200.0), (700.0, 200.0));
+        let a = w.path().subpaths[0].anchors[1];
+        assert!(near(a.pos, 600.0, 200.0), "{a:?}");
+        assert!(near(a.handle_out.unwrap(), 700.0, 200.0));
+        assert!(near(a.handle_in.unwrap(), 500.0, 200.0));
+        w.hold(Modifiers::NONE);
+        w.editor.undo();
+        assert!(w.path().subpaths[0].anchors[1].handle_out.is_none());
     }
 
     #[test]
