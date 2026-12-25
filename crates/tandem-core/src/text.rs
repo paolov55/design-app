@@ -1,5 +1,6 @@
 //! Text layout and glyph outlines.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use cosmic_text::{
@@ -72,6 +73,45 @@ impl Run {
     }
 }
 
+/// How tall a small capital is beside a full one, where the font has none.
+const SMALL_CAPITAL: f32 = 0.72;
+
+/// `text` cut where small letters start and end, those written as capitals. A
+/// letter whose capital takes other room in the text is left as it is, so that
+/// places in the text stay where they were.
+fn small_capitals(text: &str) -> Vec<(Cow<'_, str>, bool)> {
+    let capital = |c: char| {
+        let mut upper = c.to_uppercase();
+        match (upper.next(), upper.next()) {
+            (Some(u), None) if u != c && u.len_utf8() == c.len_utf8() => Some(u),
+            _ => None,
+        }
+    };
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut small = false;
+    let mut cut = |to: usize, from: usize, small: bool| {
+        if to > from {
+            let part = &text[from..to];
+            let part = if small {
+                Cow::Owned(part.chars().map(|c| capital(c).unwrap_or(c)).collect())
+            } else {
+                Cow::Borrowed(part)
+            };
+            parts.push((part, small));
+        }
+    };
+    for (at, c) in text.char_indices() {
+        let is_small = capital(c).is_some();
+        if is_small != small {
+            cut(at, start, small);
+            (start, small) = (at, is_small);
+        }
+    }
+    cut(text.len(), start, small);
+    parts
+}
+
 pub struct TextEngine {
     fonts: FontSystem,
     swash: SwashCache,
@@ -129,6 +169,19 @@ impl TextEngine {
         &self.families
     }
 
+    /// Whether the plain face of `family` has the OpenType feature `tag`.
+    pub fn has_feature(&mut self, family: &str, tag: [u8; 4]) -> bool {
+        let face = self.fonts.db().query(&fontdb::Query {
+            families: &[fontdb::Family::Name(family)],
+            ..fontdb::Query::default()
+        });
+        let Some(font) = face.and_then(|id| self.fonts.get_font(id, Weight::NORMAL)) else {
+            return false;
+        };
+        let tag = u32::from_be_bytes(tag);
+        font.as_swash().features().any(|f| f.tag() == tag)
+    }
+
     fn layout(&mut self, props: &Props, size: f32, width: f32) -> Buffer {
         let size = size.clamp(1.0, 4000.0);
         let line = (size * props.line_height.clamp(0.5, 4.0)).max(1.0);
@@ -139,16 +192,29 @@ impl TextEngine {
             .family(Family::Name(&props.font_family))
             .cache_key_flags(CacheKeyFlags::DISABLE_HINTING);
         let tracking = props.tracking.clamp(-500.0, 2000.0);
-        let base = if tracking == 0.0 {
-            base
-        } else {
-            // Spaced letters must not be joined into one shape.
-            let mut features = FontFeatures::new();
+        let chosen = props.features;
+        let mut features = FontFeatures::new();
+        // Spaced letters must not be joined into one shape.
+        if tracking != 0.0 || chosen.no_ligatures {
             features
                 .disable(FeatureTag::STANDARD_LIGATURES)
                 .disable(FeatureTag::CONTEXTUAL_LIGATURES);
+        }
+        if chosen.alternates {
+            features.enable(FeatureTag::new(b"salt"));
+        }
+        if chosen.small_caps {
+            features.enable(FeatureTag::SMALL_CAPS);
+        }
+        let base = if features == FontFeatures::new() {
+            base
+        } else {
+            base.font_features(features)
+        };
+        let base = if tracking == 0.0 {
+            base
+        } else {
             base.letter_spacing(tracking / 1000.0)
-                .font_features(features)
         };
         let mut segments = runs::segments(&props.runs, &props.text);
         if segments.is_empty() {
@@ -157,10 +223,27 @@ impl TextEngine {
         // Once one word has its own size, every span says its own, so that each
         // line is as tall as its largest letters.
         let sized = segments.iter().any(|(_, style)| style.scale.is_some());
-        let mut spans: Vec<(&str, Attrs)> = segments
+        // Small capitals a font lacks are made of its capitals, shrunk.
+        let parts: Vec<(usize, Cow<str>, bool)> = segments
             .iter()
             .enumerate()
-            .map(|(i, (text, style))| {
+            .flat_map(|(i, (text, style))| {
+                let family = style.font.as_deref().unwrap_or(&props.font_family);
+                if chosen.small_caps && !self.has_feature(family, *b"smcp") {
+                    small_capitals(text)
+                        .into_iter()
+                        .map(|(text, small)| (i, text, small))
+                        .collect()
+                } else {
+                    vec![(i, Cow::Borrowed(*text), false)]
+                }
+            })
+            .collect();
+        let sized = sized || parts.iter().any(|part| part.2);
+        let mut spans: Vec<(&str, Attrs)> = parts
+            .iter()
+            .map(|(i, text, small)| {
+                let (i, style) = (*i, &segments[*i].1);
                 let bold = style.bold.unwrap_or(props.bold);
                 let italic = style.italic.unwrap_or(props.italic);
                 let attrs = base
@@ -174,7 +257,9 @@ impl TextEngine {
                 };
                 let attrs = if sized {
                     let k = style.scale.unwrap_or(1.0).clamp(0.05, 20.0);
-                    attrs.metrics(Metrics::new(size * k, (line * k).max(1.0)))
+                    // A small capital leaves its line as tall as it was.
+                    let letter = if *small { SMALL_CAPITAL } else { 1.0 };
+                    attrs.metrics(Metrics::new(size * k * letter, (line * k).max(1.0)))
                 } else {
                     attrs
                 };
@@ -182,7 +267,7 @@ impl TextEngine {
                     Some([r, g, b, a]) => attrs.color(Color::rgba(r, g, b, a)),
                     None => attrs,
                 };
-                (*text, attrs)
+                (text.as_ref(), attrs)
             })
             .collect();
         let align = match props.align {
@@ -194,7 +279,9 @@ impl TextEngine {
         let lighter = self.nearest_weights(&buffer, &spans);
         if !lighter.is_empty() {
             for (i, weight) in lighter {
-                spans[i].1 = spans[i].1.clone().weight(weight);
+                for span in spans.iter_mut().filter(|s| s.1.metadata == i) {
+                    span.1 = span.1.clone().weight(weight);
+                }
             }
             self.shape(&mut buffer, &spans, align);
         }
@@ -227,19 +314,22 @@ impl TextEngine {
             };
             face.families.iter().any(|(name, _)| name == family)
         };
-        let mut found = vec![false; spans.len()];
+        // Several spans can share a style, which their metadata names.
+        let styles = spans.iter().map(|s| s.1.metadata + 1).max().unwrap_or(0);
+        let wanted = |i: usize| spans.iter().find(|s| s.1.metadata == i).map(|s| &s.1);
+        let mut found = vec![false; styles];
         for glyph in buffer.layout_runs().flat_map(|run| run.glyphs) {
-            if let Some((_, wanted)) = spans.get(glyph.metadata) {
+            if let Some(wanted) = wanted(glyph.metadata) {
                 let face = db.face(glyph.font_id);
                 found[glyph.metadata] |= face.is_some_and(|face| of_family(face, wanted));
             }
         }
-        spans
-            .iter()
-            .zip(found)
+        found
+            .into_iter()
             .enumerate()
-            .filter(|(_, (_, found))| !found)
-            .filter_map(|(i, ((_, wanted), _))| {
+            .filter(|(_, found)| !found)
+            .filter_map(|(i, _)| {
+                let wanted = wanted(i)?;
                 let nearest = db
                     .faces()
                     .filter(|face| of_family(face, wanted))
@@ -822,5 +912,64 @@ mod tests {
         assert_ne!(other, plain_ink);
         let pieces = engine.pieces(&props, 100.0, 4000.0);
         assert_ne!(pieces[0].font, pieces[1].font);
+    }
+}
+
+#[cfg(test)]
+mod feature_tests {
+    use super::*;
+    use crate::props::TypeFeatures;
+
+    fn props(features: TypeFeatures) -> Props {
+        Props {
+            text: "Ação fina".into(),
+            features,
+            ..Props::default()
+        }
+    }
+
+    #[test]
+    fn small_capitals_keep_every_place_in_the_text() {
+        let parts: Vec<(String, bool)> = small_capitals("Ação 2ª ß")
+            .into_iter()
+            .map(|(text, small)| (text.into_owned(), small))
+            .collect();
+        let part = |t: &str, small| (t.to_string(), small);
+        // "ß" has no single capital and stays.
+        assert_eq!(
+            parts,
+            [part("A", false), part("ÇÃO", true), part(" 2ª ß", false)]
+        );
+
+        let mut engine = TextEngine::bundled_only();
+        let plain = props(TypeFeatures::default());
+        let small = props(TypeFeatures {
+            small_caps: true,
+            ..TypeFeatures::default()
+        });
+        let before = engine.caret_lines(&plain, 100.0, 2000.0);
+        let after = engine.caret_lines(&small, 100.0, 2000.0);
+        let places = |l: &[CaretLine]| l[0].stops.iter().map(|s| s.0).collect::<Vec<_>>();
+        assert_eq!(places(&before), places(&after));
+        assert_eq!(before[0].height, after[0].height);
+        assert_ne!(
+            engine.path(&plain, 100.0, 2000.0).unwrap().bounds(),
+            engine.path(&small, 100.0, 2000.0).unwrap().bounds()
+        );
+    }
+
+    #[test]
+    fn ligatures_can_be_turned_off() {
+        let mut engine = TextEngine::bundled_only();
+        let count = |engine: &mut TextEngine, no_ligatures| {
+            let mut p = props(TypeFeatures {
+                no_ligatures,
+                ..TypeFeatures::default()
+            });
+            p.text = "fi".into();
+            p.font_family = "Inter".into();
+            engine.glyphs(&p, 100.0).len()
+        };
+        assert_eq!(count(&mut engine, true), 2);
     }
 }

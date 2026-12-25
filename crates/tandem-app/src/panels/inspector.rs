@@ -587,6 +587,7 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::OnPath => noop("Text path"),
         Prop::AreaText => noop("Text shape"),
         Prop::List => noop("List"),
+        Prop::Features => noop("Type features"),
         Prop::Warp => noop("Warp"),
         Prop::Line => noop("Line style"),
         Prop::FillStyle => noop("Gradient"),
@@ -1325,6 +1326,17 @@ fn text_section(
     });
     if list != props.list {
         editor.set_selected(Value::List(list));
+    }
+    let mut features = props.features;
+    let mut ligatures = !features.no_ligatures;
+    let dotted = over(Prop::Features);
+    let small = ui.checkbox(&mut features.small_caps, tr("Small caps"));
+    dot(ui, &small, dotted);
+    ui.checkbox(&mut features.alternates, tr("Stylistic alternates"));
+    ui.checkbox(&mut ligatures, tr("Ligatures"));
+    features.no_ligatures = !ligatures;
+    if features != props.features {
+        editor.set_selected(Value::Features(features));
     }
     let mut tracking = props.tracking;
     let mut set_tracking = false;

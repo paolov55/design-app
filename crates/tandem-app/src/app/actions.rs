@@ -133,6 +133,7 @@ impl TandemApp {
                 self.editor.set_selected(Value::List(list));
                 self.editor.commit();
             }
+            Action::ToggleFeature(feature) => self.editor.toggle_feature(feature),
             Action::ChangeCase(case) => self.editor.change_case(case),
             Action::TextStyle(style) => self.toggle_style(match style {
                 TextStyle::Bold => Value::Bold,

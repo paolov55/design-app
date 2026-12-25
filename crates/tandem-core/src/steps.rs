@@ -180,6 +180,7 @@ fn changing(prop: Prop) -> &'static str {
         Prop::Effects => noop("Change effects of {what}"),
         Prop::Appearance => noop("Change fills and lines of {what}"),
         Prop::OnPath => noop("Set text path of {what}"),
+        Prop::Features => noop("Change the type features of {what}"),
         Prop::List => noop("Change the list of {what}"),
         Prop::AreaText => noop("Set text shape of {what}"),
         Prop::Warp => noop("Warp {what}"),
