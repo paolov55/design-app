@@ -262,7 +262,7 @@ pub fn run_stdio(arguments: &[String]) -> Result<(), Box<dyn std::error::Error +
     let port = match arguments {
         [] => crate::server::DEFAULT_PORT,
         [flag, port] if flag == "--port" => port.parse()?,
-        _ => return Err("usage: tandem mcp-stdio [--port N]".into()),
+        _ => return Err("usage: kinwell-design mcp-stdio [--port N]".into()),
     };
     let token = access_token(&SystemStore::default())?;
     tokio::runtime::Builder::new_current_thread()
