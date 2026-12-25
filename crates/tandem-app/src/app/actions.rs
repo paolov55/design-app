@@ -194,6 +194,9 @@ impl TandemApp {
                 self.canvas.finish_text_editing(&mut self.editor);
                 self.find_replace.open = true;
             }
+            Action::CloseTab => self.request_leave(ctx, Leaving::CloseTab),
+            Action::NextTab => self.step_tab(true),
+            Action::PreviousTab => self.step_tab(false),
             Action::ToggleHistory => self.history.open = !self.history.open,
             Action::ToggleRulers => self.canvas.show_rulers = !self.canvas.show_rulers,
             Action::ToggleOutlineView => self.canvas.outline_view = !self.canvas.outline_view,

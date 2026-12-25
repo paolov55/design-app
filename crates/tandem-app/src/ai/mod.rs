@@ -149,6 +149,11 @@ impl Ai {
         }
     }
 
+    /// Whether a prompt is being worked on.
+    pub fn busy(&self) -> bool {
+        self.service.as_ref().is_some_and(AiService::is_busy)
+    }
+
     /// Carries out what the AI asked for. Waits while the person is in the middle
     /// of a drag, which would otherwise overwrite the AI's edit. `fit` is set when
     /// the canvas should show the whole design again.
