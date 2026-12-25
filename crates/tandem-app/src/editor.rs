@@ -23,6 +23,7 @@ use tandem_core::{
 };
 
 use crate::image_edits::{Area, AreaShape, BrushSettings, CloneSource};
+use crate::panels::Feature;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -1665,6 +1666,25 @@ impl Editor {
                 value: value.clone(),
             });
         }
+    }
+
+    /// Switches an OpenType feature of the selected texts, all of them to the
+    /// opposite of what the first one has.
+    pub fn toggle_feature(&mut self, feature: Feature) {
+        let format = self.active;
+        let Some(mut features) = self.selection.iter().find_map(|id| {
+            let layer = self.doc.layer(*id)?;
+            (layer.kind == LayerKind::Text).then(|| layer.props(format).features)
+        }) else {
+            return;
+        };
+        match feature {
+            Feature::SmallCaps => features.small_caps = !features.small_caps,
+            Feature::Alternates => features.alternates = !features.alternates,
+            Feature::Ligatures => features.no_ligatures = !features.no_ligatures,
+        }
+        self.set_selected(Value::Features(features));
+        self.commit();
     }
 
     /// Rewrites the selected texts, or the characters selected while typing,

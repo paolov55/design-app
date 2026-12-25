@@ -22,6 +22,7 @@ use classify::{Class, Edge};
 pub struct Options<'a> {
     pub measurer: &'a dyn TextMeasurer,
     pub overrides: Option<&'a OverrideSet>,
+    pub variant: Variant,
 }
 
 impl Default for Options<'_> {
@@ -29,6 +30,7 @@ impl Default for Options<'_> {
         Options {
             measurer: &ApproxMeasurer,
             overrides: None,
+            variant: Variant::Automatic,
         }
     }
 }
@@ -36,6 +38,42 @@ impl Default for Options<'_> {
 /// Lays `design` out in `target` with the fallback text measurer and no overrides.
 pub fn adapt(design: &Design, target: &Format) -> Adaptation {
     adapt_with(design, target, Options::default())
+}
+
+/// The arrangements of `design` in `target` that are worth offering: the
+/// automatic one first, then each other that looks different from those before
+/// it, is no more troubled, and keeps the text about as large.
+pub fn alternatives(
+    design: &Design,
+    target: &Format,
+    opts: Options<'_>,
+) -> Vec<(Variant, Adaptation)> {
+    let mut out: Vec<(Variant, Adaptation)> = Vec::new();
+    for variant in Variant::ALL {
+        let a = adapt_with(design, target, Options { variant, ..opts });
+        let clean = out.first().is_none_or(|(_, auto)| {
+            a.warnings.len() <= auto.warnings.len()
+                && a.placements.iter().zip(&auto.placements).all(|(p, q)| {
+                    p.font_size
+                        .zip(q.font_size)
+                        .is_none_or(|(now, was)| now >= 0.8 * was)
+                })
+        });
+        if clean && out.iter().all(|(_, b)| differ(target, &a, b)) {
+            out.push((variant, a));
+        }
+    }
+    out
+}
+
+/// Whether two arrangements would look different in a small preview.
+fn differ(target: &Format, a: &Adaptation, b: &Adaptation) -> bool {
+    let short = target.width.min(target.height);
+    a.placements.iter().zip(&b.placements).any(|(p, q)| {
+        let (p, q) = (p.rect, q.rect);
+        (p.cx() - q.cx()).abs().max((p.cy() - q.cy()).abs()) > 0.04 * short
+            || (p.w - q.w).abs().max((p.h - q.h).abs()) > 0.08 * short
+    })
 }
 
 /// Automatic position of one element, before overrides.
@@ -55,6 +93,7 @@ pub(crate) struct Ctx<'a> {
     pub base: f32,
     /// Laying out in the small window of a banner.
     pub windowed: bool,
+    pub variant: Variant,
 }
 
 impl Ctx<'_> {
@@ -175,7 +214,13 @@ pub fn adapt_with(design: &Design, target: &Format, opts: Options<'_>) -> Adapta
         design,
         target,
         measurer: opts.measurer,
-        base: base_scale(source, target),
+        base: base_scale(source, target)
+            * match opts.variant {
+                Variant::Larger => 1.2,
+                Variant::Airy => 0.82,
+                _ => 1.0,
+            },
+        variant: opts.variant,
     };
     let over = |i: usize| {
         opts.overrides
@@ -318,6 +363,7 @@ fn windowed(
     (inner.width, inner.height, inner.safe) = (window.w, window.h, Insets::ZERO);
     let within = Ctx {
         windowed: true,
+        variant: ctx.variant,
         design: ctx.design,
         target: &inner,
         measurer: ctx.measurer,
@@ -442,7 +488,16 @@ fn layout(
         let placed = panels
             .iter()
             .find_map(|p| complement(ctx, p, r, edge))
-            .unwrap_or_else(|| panel_rect(ctx, r, edge, need));
+            .unwrap_or_else(|| {
+                let placed = panel_rect(ctx, r, edge, need);
+                // Photo halves change sides; header and footer bars stay.
+                let large = r.w * r.h >= 0.3 * source.width * source.height;
+                if ctx.variant == Variant::Swapped && large && !holds_content {
+                    other_side(target, placed)
+                } else {
+                    placed
+                }
+            });
         if holds_content {
             ground = Some(panels.len());
         } else {
@@ -608,6 +663,18 @@ struct Panel {
     edge: Edge,
     placed: Rect,
     placed_edge: Edge,
+}
+
+/// The same panel hugging the opposite edge.
+fn other_side(canvas: &Format, (r, edge): (Rect, Edge)) -> (Rect, Edge) {
+    let across = Rect::new(canvas.width - r.right(), r.y, r.w, r.h);
+    let down = Rect::new(r.x, canvas.height - r.bottom(), r.w, r.h);
+    match edge {
+        Edge::Left => (across, Edge::Right),
+        Edge::Right => (across, Edge::Left),
+        Edge::Top => (down, Edge::Bottom),
+        Edge::Bottom => (down, Edge::Top),
+    }
 }
 
 fn complement(ctx: &Ctx<'_>, other: &Panel, r: Rect, edge: Edge) -> Option<(Rect, Edge)> {

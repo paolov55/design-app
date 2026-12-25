@@ -38,6 +38,7 @@ pub mod textpath;
 mod textshape;
 pub mod trace;
 
+pub use adapt::LayoutOption;
 pub use align::{AlignTo, AlignX, AlignY, Alignment, Spread};
 pub use asset::Asset;
 pub use case::LetterCase;
@@ -51,8 +52,8 @@ pub use model::{Clip, Document, Format, FormatId, Layer, LayerId, LayerKind, Pla
 pub use outline::{PathOp, Warp};
 pub use props::{
     AreaText, ArrowKind, Blend, Cap, Color, FillStyle, Gradient, GradientKind, Join, LineStyle,
-    ListStyle, OnPath, PatternFill, Prop, Props, Rgba, Stop, StrokeAlign, TextAlign, Value,
-    WarpStyle,
+    ListStyle, OnPath, PatternFill, Prop, Props, Rgba, Stop, StrokeAlign, TextAlign, TypeFeatures,
+    Value, WarpStyle,
 };
 pub use props::{ExtraPaint, LineProfile, PaintKind, WIDTH_POINTS, Widths};
 pub use raster_tools;

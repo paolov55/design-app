@@ -28,6 +28,15 @@ pub fn describe(before: &Document, after: &Document) -> String {
         _ => return tr("Change formats").into(),
     }
 
+    let arranged = after.formats.iter().find(|f| {
+        before
+            .format(f.id)
+            .is_some_and(|was| was.arrangement != f.arrangement)
+    });
+    if let Some(format) = arranged {
+        return trf!("Change layout of {name}", name = format.name);
+    }
+
     let added: Vec<_> = after
         .layers
         .iter()
@@ -180,6 +189,7 @@ fn changing(prop: Prop) -> &'static str {
         Prop::Effects => noop("Change effects of {what}"),
         Prop::Appearance => noop("Change fills and lines of {what}"),
         Prop::OnPath => noop("Set text path of {what}"),
+        Prop::Features => noop("Change the type features of {what}"),
         Prop::List => noop("Change the list of {what}"),
         Prop::AreaText => noop("Set text shape of {what}"),
         Prop::Warp => noop("Warp {what}"),

@@ -36,6 +36,37 @@ pub enum ListStyle {
     Letters,
 }
 
+/// Choices a font offers beyond its plain letters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct TypeFeatures {
+    /// Small letters are drawn as small capitals, the font's own if it has
+    /// them.
+    pub small_caps: bool,
+    /// The font's alternate letter shapes, where it has any.
+    pub alternates: bool,
+    /// Keeps letters such as "fi" from joining into one shape.
+    pub no_ligatures: bool,
+}
+
+impl TypeFeatures {
+    /// One number for the three switches.
+    pub(crate) fn bits(self) -> u8 {
+        u8::from(self.small_caps)
+            | u8::from(self.alternates) << 1
+            | u8::from(self.no_ligatures) << 2
+    }
+
+    pub(crate) fn from_bits(bits: u8) -> Self {
+        TypeFeatures {
+            small_caps: bits & 1 != 0,
+            alternates: bits & 2 != 0,
+            no_ligatures: bits & 4 != 0,
+        }
+    }
+}
+
 macro_rules! blend_modes {
     ($($mode:ident),+ $(,)?) => {
         /// How a layer mixes with what is under it: Photoshop's modes, in its order.
@@ -556,6 +587,8 @@ properties! {
     /// Bullets or numbers before every line of the words that has something in
     /// it (lines are split with "\n"). The markers are not part of the text.
     List => list: ListStyle,
+    /// Small capitals, alternate letters and ligatures of a text.
+    Features => features: TypeFeatures,
     Warp => warp: WarpStyle,
     /// Bold, italic, underline, strikethrough or colour for some characters of a text, such as one word
     /// in a headline: `[{"start": 0, "end": 4, "bold": true}]`. `start` and
@@ -632,6 +665,7 @@ impl Default for Props {
             on_path: OnPath::default(),
             area: AreaText::default(),
             list: ListStyle::Off,
+            features: TypeFeatures::default(),
             warp: WarpStyle::default(),
         }
     }

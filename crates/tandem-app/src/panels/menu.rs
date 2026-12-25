@@ -496,6 +496,15 @@ pub fn menu_bar(
                         act(ui, label, "", text, Action::TextList(list));
                     }
                 });
+                submenu(ui, "OpenType", |ui| {
+                    for (label, feature) in [
+                        (noop("Small caps"), Feature::SmallCaps),
+                        (noop("Stylistic alternates"), Feature::Alternates),
+                        (noop("Ligatures on or off"), Feature::Ligatures),
+                    ] {
+                        act(ui, label, "", text, Action::ToggleFeature(feature));
+                    }
+                });
                 submenu(ui, noop("Change case"), |ui| {
                     for (label, case) in [
                         (noop("UPPERCASE"), LetterCase::Upper),

@@ -25,8 +25,10 @@ use super::image;
 
 mod appearance;
 mod layer_styles;
+mod layouts;
 pub use layer_styles::{EFFECTS, has_effect, toggle_effect};
 mod library;
+pub use layouts::Layouts;
 pub use library::Shelf;
 mod saved;
 
@@ -430,7 +432,7 @@ pub fn inspector(
         .auto_shrink(false)
         .show(ui, |ui| {
             if editor.selection.is_empty() {
-                format_inspector(ui, editor, canvas);
+                format_inspector(ui, editor, canvas, &mut state.layouts);
                 saved::section(ui, editor, state);
                 library::kit(ui, editor, &mut state.library);
                 recolour_section(ui, editor, state);
@@ -442,7 +444,12 @@ pub fn inspector(
         });
 }
 
-fn format_inspector(ui: &mut egui::Ui, editor: &mut Editor, canvas: &mut Canvas) {
+fn format_inspector(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    canvas: &mut Canvas,
+    arrangements: &mut Layouts,
+) {
     let id = editor.active;
     let Some(format) = editor.doc.format(id).cloned() else {
         return;
@@ -480,6 +487,7 @@ fn format_inspector(ui: &mut egui::Ui, editor: &mut Editor, canvas: &mut Canvas)
                 }
             }
         });
+    layouts::section(ui, editor, arrangements);
     ui.separator();
     heading(ui, "Background");
     let color = editor.doc.background_of(id);
@@ -587,6 +595,7 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::OnPath => noop("Text path"),
         Prop::AreaText => noop("Text shape"),
         Prop::List => noop("List"),
+        Prop::Features => noop("Type features"),
         Prop::Warp => noop("Warp"),
         Prop::Line => noop("Line style"),
         Prop::FillStyle => noop("Gradient"),
@@ -1325,6 +1334,17 @@ fn text_section(
     });
     if list != props.list {
         editor.set_selected(Value::List(list));
+    }
+    let mut features = props.features;
+    let mut ligatures = !features.no_ligatures;
+    let dotted = over(Prop::Features);
+    let small = ui.checkbox(&mut features.small_caps, tr("Small caps"));
+    dot(ui, &small, dotted);
+    ui.checkbox(&mut features.alternates, tr("Stylistic alternates"));
+    ui.checkbox(&mut ligatures, tr("Ligatures"));
+    features.no_ligatures = !ligatures;
+    if features != props.features {
+        editor.set_selected(Value::Features(features));
     }
     let mut tracking = props.tracking;
     let mut set_tracking = false;
