@@ -6,7 +6,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/smoke-probe.yml"
-      - "packaging/smoke_probe.py"
+      - "packaging/smoke.py"
 
 permissions:
   contents: read
@@ -29,11 +29,20 @@ jobs:
           $setup = @(Get-ChildItem installer -Recurse -Filter *-setup.exe)[0].FullName
           Start-Process $setup -ArgumentList '/S' -Wait
           Set-DisplayResolution -Width 1920 -Height 1080 -Force
-      - name: Press Save in different ways
+      - name: Run the smoke test five times
         shell: pwsh
-        run: python packaging/smoke_probe.py "$env:LOCALAPPDATA/Programs/Kinwell Design/kinwell-design.exe" shots
+        run: |
+          $exe = "$env:LOCALAPPDATA/Programs/Kinwell Design/kinwell-design.exe"
+          $failed = 0
+          foreach ($i in 1..5) {
+            python packaging/smoke.py $exe "shots/$i"
+            if ($LASTEXITCODE -ne 0) { $failed++ }
+          }
+          Write-Host "$failed of 5 runs failed"
+          if ($failed) { exit 1 }
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: smoke-probe
           path: shots
+          if-no-files-found: ignore

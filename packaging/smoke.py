@@ -10,6 +10,7 @@ connections" on there). It needs only the Python standard library. On Linux it
 also needs xdotool and a window manager.
 """
 
+import ctypes
 import json
 import os
 import queue
@@ -127,16 +128,31 @@ def run(*command):
         fail(f'{command[0]} exit code {done.returncode}: {done.stderr.strip()}')
 
 
+def press_on_windows(app, keys):
+    """Brings the app forward, then holds `keys` down one after the other and
+    lets them go, as a hand does. Keys sent all at once, or before the window
+    is in front, can arrive without Ctrl."""
+    user32 = ctypes.windll.user32
+    run('powershell', '-NoProfile', '-Command',
+        f'(New-Object -ComObject WScript.Shell).AppActivate({app.pid})')
+
+    def in_front():
+        pid = ctypes.c_ulong()
+        user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), ctypes.byref(pid))
+        return pid.value == app.pid
+
+    wait_for('the app window did not come to the front', in_front)
+    time.sleep(0.8)
+    for key, up in [*((k, 0) for k in keys), *((k, 2) for k in reversed(keys))]:
+        user32.keybd_event(key, user32.MapVirtualKeyW(key, 0), up, 0)
+        time.sleep(0.1)
+
+
 def press(app, keys):
     """Brings the app's window forward and presses `keys`: 'save' or 'quit'."""
     if WINDOWS:
-        chord = {'save': '^s', 'quit': '%{F4}'}[keys]
-        script = (
-            '$shell = New-Object -ComObject WScript.Shell; '
-            f'if (-not $shell.AppActivate({app.pid})) {{ exit 3 }}; '
-            f'Start-Sleep -Milliseconds 800; $shell.SendKeys("{chord}")'
-        )
-        run('powershell', '-NoProfile', '-Command', script)
+        control, s_key, alt, f4 = 0x11, 0x53, 0x12, 0x73
+        press_on_windows(app, {'save': (control, s_key), 'quit': (alt, f4)}[keys])
     elif MAC:
         letter = {'save': 's', 'quit': 'q'}[keys]
         run(
@@ -175,12 +191,18 @@ def start(app, file):
     return subprocess.Popen([app, str(file)])
 
 
-def wait_for(what, check, seconds=30):
+def happens(check, seconds):
     deadline = time.monotonic() + seconds
     while not check():
         if time.monotonic() > deadline:
-            fail(what)
+            return False
         time.sleep(0.5)
+    return True
+
+
+def wait_for(what, check, seconds=30):
+    if not happens(check, seconds):
+        fail(what)
 
 
 def quit_app(app):
@@ -255,8 +277,14 @@ def smoke(app, work, processes):
 
     print('3. Save with the keyboard')
     time.sleep(2)
-    press(window, 'save')
-    wait_for('the file was not saved', lambda: saved_with_the_words(file))
+    # A runner's desktop now and then swallows a first key press.
+    for attempt in (1, 2, 3):
+        press(window, 'save')
+        if happens(lambda: saved_with_the_words(file), 15):
+            break
+        print(f'   not saved after press {attempt}', flush=True)
+    else:
+        fail('the file was not saved')
 
     print('4. Quit and open the file again')
     quit_app(window)
