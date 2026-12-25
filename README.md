@@ -134,8 +134,8 @@ const SHAPES: [&str; 2] = [noop("Round"), noop("Square")]; // tr() where drawn
 
 Then add the English text as a key, with its translation, to every file in
 `crates/tandem-i18n/lang`. `cargo test -p tandem-i18n` fails and lists what is
-missing. Files not converted yet are listed in
-`crates/tandem-i18n/tests/pending.txt`.
+missing. The app's files are being converted; until then, the test that finds
+texts skipping `tr` is turned off.
 
 ## Installers
 

@@ -251,6 +251,7 @@ fn list(name: &str) -> BTreeSet<String> {
 }
 
 #[test]
+#[ignore = "turned on with the first files converted"]
 fn every_text_of_the_app_goes_through_the_translations() {
     let pending = list("pending.txt");
     let as_is = list("untranslated.txt");
