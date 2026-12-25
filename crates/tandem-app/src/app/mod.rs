@@ -15,6 +15,8 @@ use crate::{sample, theme};
 
 mod actions;
 mod brand_file;
+mod data_merge;
+pub(crate) use data_merge::export_from_file;
 mod chart;
 mod default_button;
 mod dialogs;
@@ -115,6 +117,8 @@ pub struct TandemApp {
     import_notes: Option<import::ImportNotes>,
     /// A brand file being saved or added.
     sharing: Option<brand_file::Sharing>,
+    /// A spreadsheet the design is being filled from.
+    data_merge: Option<data_merge::DataMerge>,
     missing_fonts: Option<fonts::MissingFonts>,
 }
 
@@ -134,13 +138,17 @@ impl TandemApp {
         // A file from other software is read once the window exists.
         let mut foreign = None;
         let mut together = Vec::new();
-        let mut brand = None;
+        // A brand file or a spreadsheet goes with the design, not in place of it.
+        let mut take = |ending: &str| {
+            let at = open.iter().position(|p| import::extension(p) == ending);
+            at.map(|at| open.remove(at))
+        };
+        let brand = take(brand_file::EXTENSION);
+        let spreadsheet = take("csv");
         if open.len() > 1 && open.iter().all(|p| import::can_import(p)) {
             together = open;
         } else if let Some(path) = open.pop() {
-            if import::extension(&path) == brand_file::EXTENSION {
-                brand = Some(path);
-            } else if import::can_import(&path) {
+            if import::can_import(&path) {
                 foreign = Some(path);
             } else if let Err(error) = editor.open(&path) {
                 editor.say(error);
@@ -191,10 +199,14 @@ impl TandemApp {
             importing: None,
             import_notes: None,
             sharing: None,
+            data_merge: None,
             missing_fonts: None,
         };
         if let Some(path) = brand {
             app.open_brand(&path);
+        }
+        if let Some(path) = spreadsheet {
+            app.open_spreadsheet(&path);
         }
         if let Some(path) = foreign {
             app.import_design(&cc.egui_ctx, path);
@@ -403,6 +415,7 @@ impl eframe::App for TandemApp {
         self.transform_each_dialog(&ctx);
         self.chart_dialog(&ctx);
         self.export_dialog(&ctx);
+        self.data_merge_dialog(&ctx);
         // Recovering waits for an import, which would replace what came back.
         if self.importing.is_none() && self.import_notes.is_none() && self.missing_fonts.is_none() {
             self.recovery_dialog(&ctx);

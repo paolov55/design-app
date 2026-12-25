@@ -28,6 +28,8 @@ const USAGE: &str = "Usage:
   tandem --export FOLDER design.tandem     write one PNG per format, without a window
   tandem --export FOLDER design.tandem --preset NAME
                                            write what an export preset says, e.g. print
+  tandem --export FOLDER design.tandem --data rows.csv [--preset NAME]
+                                           one set of files for each row of a CSV file
   tandem mcp-stdio [--port N]              for AI assistants: connect to the open editor";
 
 fn main() -> ExitCode {
@@ -37,6 +39,11 @@ fn main() -> ExitCode {
         ["--export", folder, file] => done(export(folder.into(), file.into(), None)),
         ["--export", folder, file, "--preset", preset] => {
             done(export(folder.into(), file.into(), Some(preset)))
+        }
+        ["--export", folder, file, "--data", data] => done(versions(folder, file, data, None)),
+        ["--export", folder, file, "--data", data, "--preset", preset]
+        | ["--export", folder, file, "--preset", preset, "--data", data] => {
+            done(versions(folder, file, data, Some(preset)))
         }
         // Started by an AI assistant; stdout carries the protocol, so print nothing else.
         ["mcp-stdio", rest @ ..] => {
@@ -72,6 +79,27 @@ fn done(result: Result<(), String>) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn versions(folder: &str, file: &str, data: &str, preset: Option<&str>) -> Result<(), String> {
+    let file = PathBuf::from(file);
+    let doc = io::open(&file)?;
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned());
+    let made = app::export_from_file(
+        preset,
+        doc,
+        data.as_ref(),
+        stem.as_deref().unwrap_or("design"),
+        folder.as_ref(),
+    )?;
+    for path in made.files {
+        println!("{}", path.display());
+    }
+    for problem in made.problems {
+        eprintln!("{problem}");
+    }
+    Ok(())
 }
 
 fn export(folder: PathBuf, file: PathBuf, preset: Option<&str>) -> Result<(), String> {

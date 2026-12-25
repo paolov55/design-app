@@ -15,6 +15,7 @@ pub mod groups;
 pub mod guides;
 pub mod history;
 pub mod io;
+pub mod merge;
 pub mod model;
 pub mod outline;
 pub mod photo;

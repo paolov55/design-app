@@ -41,6 +41,10 @@ const ALSO: &[(&str, &str)] = &[
     ("Subject", "select subject object"),
     ("Format", "artboard"),
     (
+        "Export from spreadsheet",
+        "data merge variables data sets bulk create csv",
+    ),
+    (
         "Select part of a picture",
         "marquee lasso magic wand object selection",
     ),
