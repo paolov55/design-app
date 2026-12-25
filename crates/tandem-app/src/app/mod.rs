@@ -278,18 +278,26 @@ impl eframe::App for TandemApp {
             .show(root, |ui| {
                 let presets: Vec<&str> = self.export_presets.offered().collect();
                 let recent = self.recent.files();
-                ui.horizontal_centered(|ui| {
-                    ui.add_space(6.0);
-                    self.icons.wordmark(ui, 18.0);
-                    ui.add_space(12.0);
-                    panels::menu_bar(
-                        ui,
-                        &self.editor,
-                        &self.canvas,
-                        &presets,
-                        recent,
-                        &mut actions,
-                    );
+                let bar = ui.max_rect();
+                let menus_end = ui
+                    .horizontal_centered(|ui| {
+                        ui.add_space(6.0);
+                        self.icons.wordmark(ui, 18.0);
+                        ui.add_space(12.0);
+                        panels::menu_bar(
+                            ui,
+                            &self.editor,
+                            &self.canvas,
+                            &presets,
+                            recent,
+                            &mut actions,
+                        )
+                    })
+                    .inner;
+                let mut rest = bar;
+                rest.min.x = menus_end + 8.0;
+                ui.scope_builder(egui::UiBuilder::new().max_rect(rest), |ui| {
+                    panels::header(ui, &self.editor, &mut self.icons, &mut actions);
                 });
                 if !self.keyed.is_empty() {
                     let ids = std::mem::take(&mut self.keyed);
@@ -310,13 +318,7 @@ impl eframe::App for TandemApp {
             .exact_size(40.0)
             .frame(bar(theme::PANEL))
             .show(root, |ui| {
-                panels::context_bar(
-                    ui,
-                    &mut self.editor,
-                    &mut self.icons,
-                    &mut self.panels,
-                    &mut actions,
-                );
+                panels::context_bar(ui, &mut self.editor, &mut self.icons, &mut self.panels);
             });
         egui::Panel::bottom("status")
             .exact_size(28.0)
@@ -364,6 +366,21 @@ impl eframe::App for TandemApp {
                     );
                 });
         }
+        // Over the canvas alone, and kept when the panels are hidden.
+        egui::Panel::top("scope")
+            .exact_size(56.0)
+            .show_separator_line(false)
+            .frame(egui::Frame::new().fill(theme::CANVAS))
+            .show(root, |ui| {
+                panels::scope_bar(
+                    ui,
+                    &mut self.editor,
+                    &mut self.canvas,
+                    &mut self.icons,
+                    &mut self.panels,
+                    &mut actions,
+                );
+            });
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::CANVAS))
             .show(root, |ui| {

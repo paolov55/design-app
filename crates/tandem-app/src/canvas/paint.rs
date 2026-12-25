@@ -160,40 +160,58 @@ impl Canvas {
             Scope::All => theme::SHARED,
             Scope::Format => theme::LOCAL,
         };
-        let formats: Vec<(FormatId, String, u32, u32, bool)> = editor
+        let formats: Vec<(FormatId, String, u32, u32, usize)> = editor
             .doc
             .formats
             .iter()
             .map(|f| {
-                let overridden = editor.doc.layers.iter().any(|l| l.is_custom(f.id));
-                (f.id, f.name.clone(), f.width, f.height, overridden)
+                let custom = editor.doc.layers.iter().filter(|l| l.is_custom(f.id));
+                (f.id, f.name.clone(), f.width, f.height, custom.count())
             })
             .collect();
         self.paint_guides(painter, editor);
         for (format, board) in self.boards(&editor.doc) {
-            let Some((_, name, w, h, overridden)) = formats.iter().find(|f| f.0 == format) else {
+            let Some((_, name, w, h, custom)) = formats.iter().find(|f| f.0 == format) else {
                 continue;
             };
             let screen = Rect::from_min_max(self.to_screen(board.min), self.to_screen(board.max));
             let active = format == editor.active;
-            let color = if active { accent } else { theme::TEXT };
+            let reached = active || editor.scope == Scope::All;
+            // A format the edit will not reach steps back.
+            if !reached {
+                painter.rect_filled(screen, 0.0, theme::CANVAS.gamma_multiply(0.55));
+            }
+            let color = match (reached, editor.scope) {
+                (false, _) => theme::DIM,
+                (true, Scope::Format) => theme::LOCAL,
+                (true, Scope::All) if active => theme::SHARED,
+                (true, Scope::All) => theme::TEXT,
+            };
             let named = painter.text(
-                screen.left_top() - vec2(0.0, 6.0),
+                screen.left_top() - vec2(0.0, 8.0),
                 Align2::LEFT_BOTTOM,
                 name,
-                theme::semibold(12.0),
+                theme::semibold(13.0),
                 color,
             );
             let sized = painter.text(
-                pos2(named.right() + 6.0, named.bottom()),
+                pos2(named.right() + 8.0, named.bottom() - 1.0),
                 Align2::LEFT_BOTTOM,
                 format!("{w} × {h}"),
-                FontId::proportional(12.0),
+                FontId::monospace(11.0),
                 theme::DIM,
             );
-            if *overridden {
-                let x = (screen.right() - 4.0).max(sized.right() + 8.0);
-                painter.circle_filled(pos2(x, sized.center().y), 3.5, theme::LOCAL);
+            if *custom > 0 {
+                let number = painter.layout_no_wrap(
+                    custom.to_string(),
+                    FontId::monospace(11.0),
+                    theme::LOCAL,
+                );
+                let x = (screen.right() - number.size().x).max(sized.right() + 14.0);
+                let bar = Rect::from_center_size(pos2(x - 6.0, sized.center().y), vec2(4.0, 11.0));
+                painter.rect_filled(bar, 2.0, theme::LOCAL);
+                let y = sized.center().y - number.size().y / 2.0;
+                painter.galley(pos2(x, y), number, theme::LOCAL);
             }
             if self.show_safe_zones
                 && let Some((top, bottom)) = story_safe_area(*w, *h)
@@ -370,26 +388,6 @@ impl Canvas {
                 _ => {}
             }
         }
-
-        // The scope, stated where the eyes are.
-        let label = match editor.scope {
-            Scope::All => "All formats".to_string(),
-            Scope::Format => format!("{} only", editor.format_name(editor.active)),
-        };
-        let galley = painter.layout_no_wrap(label, theme::semibold(12.0), theme::ON_ACCENT);
-        let pill = Rect::from_center_size(
-            pos2(
-                self.area.center().x,
-                self.area.top() + self.ruler_height() + 24.0,
-            ),
-            galley.size() + vec2(28.0, 10.0),
-        );
-        painter.rect_filled(pill, pill.height() / 2.0, accent);
-        painter.galley(
-            pill.center() - galley.size() / 2.0,
-            galley,
-            theme::ON_ACCENT,
-        );
 
         if editor.doc.layers.is_empty() {
             painter.text(

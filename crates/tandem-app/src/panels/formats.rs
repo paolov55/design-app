@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Align, Color32, FontId, Layout, Rect, Stroke, StrokeKind, pos2, vec2};
 use tandem_core::presets::PRESETS;
-use tandem_core::{Command, FormatId};
+use tandem_core::{Command, Document, FormatId};
 
 use crate::canvas::Canvas;
 use crate::editor::Editor;
@@ -23,27 +23,7 @@ pub(super) fn formats(
         heading(ui, "Formats");
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let plus = icons.button(ui, Icon::Plus, 22.0, false, "Add a format");
-            egui::Popup::menu(&plus).show(|ui| {
-                for (name, w, h) in PRESETS {
-                    if ui.button(format!("{name}   {w} × {h}")).clicked() {
-                        let made = editor.run_step([Command::AddFormat {
-                            name: (*name).into(),
-                            width: *w,
-                            height: *h,
-                        }]);
-                        if let Some(id) = made.first() {
-                            editor.active = *id;
-                            canvas.fit_requested = true;
-                        }
-                        ui.close();
-                    }
-                }
-                ui.separator();
-                if ui.button("Custom size…").clicked() {
-                    actions.push(Action::CustomFormat);
-                    ui.close();
-                }
-            });
+            egui::Popup::menu(&plus).show(|ui| add_format_menu(ui, editor, canvas, actions));
         });
     });
 
@@ -52,12 +32,7 @@ pub(super) fn formats(
         .formats
         .iter()
         .map(|f| {
-            let custom = editor
-                .doc
-                .layers
-                .iter()
-                .filter(|l| l.is_custom(f.id))
-                .count();
+            let custom = custom_count(&editor.doc, f.id);
             (f.id, f.name.clone(), f.width, f.height, custom)
         })
         .collect();
@@ -139,42 +114,88 @@ pub(super) fn formats(
                     state.renaming = Some((Renamed::Format(id), name.clone(), true));
                 }
                 response.context_menu(|ui| {
-                    if ui.button("Rename").clicked() {
-                        state.renaming = Some((Renamed::Format(id), name.clone(), true));
-                        ui.close();
-                    }
-                    if ui.button("Duplicate").clicked() {
-                        editor.run_step([Command::DuplicateFormat { id }]);
-                        canvas.fit_requested = true;
-                        ui.close();
-                    }
-                    ui.menu_button("Change size", |ui| {
-                        for (preset, w, h) in PRESETS {
-                            if ui.button(format!("{preset}   {w} × {h}")).clicked() {
-                                editor.run_step([Command::ResizeFormat {
-                                    id,
-                                    width: *w,
-                                    height: *h,
-                                }]);
-                                canvas.fit_requested = true;
-                                ui.close();
-                            }
-                        }
-                    });
-                    if ui.button("Export this format…").clicked() {
-                        actions.push(Action::ExportFormat(id));
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui
-                        .add_enabled(!only, egui::Button::new("Delete format"))
-                        .clicked()
-                    {
-                        editor.run_step([Command::RemoveFormat { id }]);
-                        canvas.fit_requested = true;
-                        ui.close();
-                    }
+                    format_menu(ui, editor, canvas, state, actions, (id, &name), only);
                 });
             }
         });
+}
+
+/// How many layers have their own adjustments in a format.
+pub(super) fn custom_count(doc: &Document, format: FormatId) -> usize {
+    doc.layers.iter().filter(|l| l.is_custom(format)).count()
+}
+
+/// The sizes a new format can have.
+pub(super) fn add_format_menu(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    canvas: &mut Canvas,
+    actions: &mut Vec<Action>,
+) {
+    for (name, w, h) in PRESETS {
+        if ui.button(format!("{name}   {w} × {h}")).clicked() {
+            let made = editor.run_step([Command::AddFormat {
+                name: (*name).into(),
+                width: *w,
+                height: *h,
+            }]);
+            if let Some(id) = made.first() {
+                editor.active = *id;
+                canvas.fit_requested = true;
+            }
+            ui.close();
+        }
+    }
+    ui.separator();
+    if ui.button("Custom size…").clicked() {
+        actions.push(Action::CustomFormat);
+        ui.close();
+    }
+}
+
+/// What can be done with a format: its right-click menu.
+pub(super) fn format_menu(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    canvas: &mut Canvas,
+    state: &mut PanelState,
+    actions: &mut Vec<Action>,
+    (id, name): (FormatId, &str),
+    only: bool,
+) {
+    if ui.button("Rename").clicked() {
+        state.renaming = Some((Renamed::Format(id), name.to_string(), true));
+        ui.close();
+    }
+    if ui.button("Duplicate").clicked() {
+        editor.run_step([Command::DuplicateFormat { id }]);
+        canvas.fit_requested = true;
+        ui.close();
+    }
+    ui.menu_button("Change size", |ui| {
+        for (preset, w, h) in PRESETS {
+            if ui.button(format!("{preset}   {w} × {h}")).clicked() {
+                editor.run_step([Command::ResizeFormat {
+                    id,
+                    width: *w,
+                    height: *h,
+                }]);
+                canvas.fit_requested = true;
+                ui.close();
+            }
+        }
+    });
+    if ui.button("Export this format…").clicked() {
+        actions.push(Action::ExportFormat(id));
+        ui.close();
+    }
+    ui.separator();
+    if ui
+        .add_enabled(!only, egui::Button::new("Delete format"))
+        .clicked()
+    {
+        editor.run_step([Command::RemoveFormat { id }]);
+        canvas.fit_requested = true;
+        ui.close();
+    }
 }
