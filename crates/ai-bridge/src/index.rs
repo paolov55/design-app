@@ -7,8 +7,9 @@ use std::collections::BTreeSet;
 use serde_json::{Map, Value, json};
 
 /// Parts of the app's answer that are not commands, given whole when asked for.
-const SECTIONS: [&str; 4] = [
+const SECTIONS: [&str; 5] = [
     "export_settings",
+    "layout_choices",
     "photo_filters",
     "photo_filter_data",
     "layer_effects",
@@ -149,6 +150,10 @@ pub fn answer(full: &Value, names: &[String]) -> Result<Value, String> {
         // Settings that the forms below only hint at.
         if property.is_some() && name == "effects" {
             sections.insert("layer_effects");
+        }
+        // Which ways of laying a format out this design offers.
+        if name == "arrange_format" {
+            sections.insert("layout_choices");
         }
     }
     if !unknown.is_empty() {

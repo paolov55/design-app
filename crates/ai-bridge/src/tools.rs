@@ -45,8 +45,8 @@ get_design's `brand_notes`, when there, are what the person wants kept to, such 
 fonts, tone and language: follow them unless the request says otherwise. \
 get_design also lists ruler guides and the layout grid; change them with app commands such as \
 add_guide and set_grid. \
-For tables, QR codes, charts, auto layout, gradients, shapes, text along a shape and anything \
-else edit_design has no operation for, read the index from list_app_commands, then the forms \
+For tables, QR codes, charts, auto layout, another layout for a format, gradients, shapes and \
+anything else edit_design has no operation for, read the index from list_app_commands, then the forms \
 of the names you need, and send those with the \"app\" operation. Pictures can only come \
 from the `pictures` list; if the one needed is not there, ask the person to add it in Kinwell Design's \
 AI assistant window under \"Pictures the AI may use\". \
