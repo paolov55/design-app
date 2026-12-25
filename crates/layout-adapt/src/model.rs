@@ -272,6 +272,9 @@ pub enum Variant {
     PictureFirst,
     /// Pictures below the rest of a column.
     PictureLast,
+    /// The main picture fills the format, with everything else on top. Keeping
+    /// the words readable, with a shade or light type, is the host's part.
+    PictureBehind,
     /// Type and everything else a size up.
     Larger,
     /// Everything a size down, with more room around it.
@@ -279,12 +282,13 @@ pub enum Variant {
 }
 
 impl Variant {
-    pub const ALL: [Variant; 7] = [
+    pub const ALL: [Variant; 8] = [
         Variant::Automatic,
         Variant::Swapped,
         Variant::OneColumn,
         Variant::PictureFirst,
         Variant::PictureLast,
+        Variant::PictureBehind,
         Variant::Larger,
         Variant::Airy,
     ];
