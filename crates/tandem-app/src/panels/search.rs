@@ -359,6 +359,7 @@ pub fn command_search(
 fn row(ui: &mut egui::Ui, line: &Line, marked: bool) -> egui::Response {
     let size = vec2(ui.available_width(), 28.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    super::widgets::named(&response, marked, tr(&line.name));
     if marked || response.hovered() {
         ui.painter().rect_filled(rect, 4.0, theme::ROW_ACTIVE);
     }

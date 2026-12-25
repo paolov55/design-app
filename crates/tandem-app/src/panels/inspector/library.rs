@@ -12,6 +12,7 @@ use tandem_core::{
 use super::{heading, pick_swatches};
 use crate::app::library::{Element, Library};
 use crate::editor::Editor;
+use crate::panels::widgets::called;
 use crate::theme;
 
 /// Side of an element's small picture, in points.
@@ -209,11 +210,11 @@ fn row(ui: &mut egui::Ui, editor: &mut Editor, shelf: &mut Shelf, element: &Elem
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let asked = shelf.deleting.as_ref() == Some(&element.file);
             let label = if asked { tr("Delete?") } else { "✖" };
-            if ui
-                .small_button(label)
-                .on_hover_text(tr("Delete from the library. Designs that use it keep it."))
-                .clicked()
-            {
+            let what = tr("Delete from the library. Designs that use it keep it.");
+            let button = ui.small_button(label);
+            // The cross alone would be read out as its shape.
+            let button = if asked { button } else { called(button, what) };
+            if button.on_hover_text(what).clicked() {
                 if asked {
                     shelf.library().remove(element);
                     shelf.thumbs.remove(&element.file);

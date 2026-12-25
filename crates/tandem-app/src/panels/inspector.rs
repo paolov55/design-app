@@ -470,8 +470,8 @@ fn pick_swatches(
                 egui::Stroke::new(1.0, edge),
                 egui::StrokeKind::Inside,
             );
-            let response =
-                response.on_hover_text(trf!("{a}\n{hint}", a = hex([r, g, b, a]), hint = tr(hint)));
+            let what = trf!("{a}\n{hint}", a = hex([r, g, b, a]), hint = tr(hint));
+            let response = called(response, &what).on_hover_text(what);
             if response.clicked() {
                 clicked = Some([r, g, b, a]);
             }
@@ -522,7 +522,11 @@ fn color_row(ui: &mut egui::Ui, label: &str, color: Rgba, overridden: bool) -> O
                 }
                 ui.data_mut(|d| d.remove::<String>(id));
             }
-            if color[3] > 0 && ui.small_button("✖").on_hover_text(tr("No color")).clicked() {
+            if color[3] > 0
+                && called(ui.small_button("✖"), tr("No color"))
+                    .on_hover_text(tr("No color"))
+                    .clicked()
+            {
                 out = Some([color[0], color[1], color[2], 0]);
             }
         });

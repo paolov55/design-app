@@ -26,6 +26,8 @@ mod image;
 mod inspector;
 mod layers;
 mod menu;
+#[cfg(test)]
+mod names;
 #[cfg(any(target_os = "macos", test))]
 mod native_menu;
 mod scope_bar;
@@ -236,6 +238,8 @@ pub enum Action {
     LabelColor(Option<LayerColor>),
     /// Opens the window that renames the selected layers.
     RenameLayers,
+    /// Draws the app's words and controls at this many percent.
+    InterfaceSize(u16),
     /// Puts one panel away, or back.
     TogglePart(Part),
     /// A saved workspace by its place in the list, or None for the shipped one.
@@ -370,6 +374,13 @@ pub(super) fn accent(scope: Scope) -> Color32 {
     }
 }
 
+/// The least height of the history: its heading and one step. Any less and it
+/// would be drawn over the layers.
+const HISTORY: f32 = 90.0;
+
+/// The height the formats and a few layers need above the history.
+const LEFT_WITHOUT_HISTORY: f32 = 420.0;
+
 pub fn left_panel(
     ui: &mut egui::Ui,
     editor: &mut Editor,
@@ -380,10 +391,13 @@ pub fn left_panel(
 ) {
     if !state.history.hidden {
         let tall = ui.available_height();
+        // In a short window, or with everything drawn large, the layers keep
+        // room for a few rows before the history takes its share.
+        let most = (tall - LEFT_WITHOUT_HISTORY).clamp(HISTORY, (tall * 0.6).max(HISTORY));
         egui::Panel::bottom("history")
             .resizable(true)
             .default_size((tall * 0.25).clamp(90.0, 220.0))
-            .size_range(60.0..=(tall * 0.6).max(60.0))
+            .size_range(HISTORY..=most)
             .frame(egui::Frame::new().inner_margin(egui::Margin {
                 top: 8,
                 ..Default::default()

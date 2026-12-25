@@ -226,6 +226,7 @@ fn double_click(tool: Tool) -> Option<(&'static str, Action)> {
 /// A line of the list that opens beside a button with several tools.
 fn choice(ui: &mut egui::Ui, icons: &mut Icons, entry: &Entry, on: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(210.0, 28.0), egui::Sense::click());
+    super::widgets::named(&response, on, tr(entry.name));
     if on || response.hovered() {
         ui.painter().rect_filled(rect, 4.0, theme::ROW_ACTIVE);
     }
