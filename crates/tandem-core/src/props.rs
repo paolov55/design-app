@@ -501,6 +501,59 @@ impl Default for TextWrap {
     }
 }
 
+/// A text or shape given depth and turned in space.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ThreeD {
+    /// How deep it is, in design units, up to 1000.
+    #[serde(deserialize_with = "usable_depth")]
+    pub depth: f32,
+    /// Degrees turned to the right about its upright axis, -75 to 75.
+    #[serde(deserialize_with = "usable_turn")]
+    pub turn: f32,
+    /// Degrees tipped back about its level axis, -75 to 75.
+    #[serde(deserialize_with = "usable_turn")]
+    pub tilt: f32,
+    /// The colour of its sides. Left out, the face's own colour in shadow.
+    pub side: Option<Color>,
+}
+
+impl ThreeD {
+    /// What a layer gets when it is first made 3D.
+    pub const START: ThreeD = ThreeD {
+        depth: 60.0,
+        turn: -24.0,
+        tilt: 14.0,
+        side: None,
+    };
+
+    /// The deepest a layer goes.
+    pub const DEEPEST: f32 = 1000.0;
+
+    pub fn is_on(&self) -> bool {
+        self.depth > 0.0 || self.turn != 0.0 || self.tilt != 0.0
+    }
+}
+
+fn usable<'de, D: serde::Deserializer<'de>>(d: D, least: f32, most: f32) -> Result<f32, D::Error> {
+    let value = f32::deserialize(d)?;
+    Ok(if value.is_finite() {
+        value.clamp(least, most)
+    } else {
+        0.0
+    })
+}
+
+fn usable_depth<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
+    usable(d, 0.0, ThreeD::DEEPEST)
+}
+
+fn usable_turn<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
+    let most = crate::threed::MOST_TURN;
+    usable(d, -most, most)
+}
+
 /// Declares the shared properties once and derives the matching override set.
 macro_rules! properties {
     ($( $(#[$schema:meta])* $variant:ident => $field:ident : $ty:ty ),+ $(,)?) => {
@@ -677,6 +730,8 @@ properties! {
     /// Makes the lines of every text this object lies over flow round it. Not
     /// for texts or adjustment layers.
     Wrap => wrap: TextWrap,
+    /// Depth and a turn in space for text and shapes, all zero for neither.
+    ThreeD => three_d: ThreeD,
     Warp => warp: WarpStyle,
     /// Bold, italic, underline, strikethrough or colour for some characters of a text, such as one word
     /// in a headline: `[{"start": 0, "end": 4, "bold": true}]`. `start` and
@@ -756,6 +811,7 @@ impl Default for Props {
             features: TypeFeatures::default(),
             warp: WarpStyle::default(),
             wrap: TextWrap::default(),
+            three_d: ThreeD::default(),
             around: Default::default(),
         }
     }

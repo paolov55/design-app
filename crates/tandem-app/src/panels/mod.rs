@@ -218,6 +218,8 @@ pub enum Action {
     ToggleFeature(Feature),
     /// Makes texts flow round the selected objects, or stops them.
     TextWrap(bool),
+    /// Makes the selected texts and shapes 3D, or flat again.
+    ThreeD(bool),
     /// Makes the selected text larger or smaller by this many points.
     TextSize(f32),
     TextAlign(tandem_core::TextAlign),
