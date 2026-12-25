@@ -471,6 +471,7 @@ impl Laid {
             rotation: self.rotation,
             custom: false,
             overrides: Overrides::default(),
+            styled: Overrides::default(),
             around: Default::default(),
         }
     }

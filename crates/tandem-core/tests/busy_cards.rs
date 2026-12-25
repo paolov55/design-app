@@ -4,7 +4,8 @@
 
 mod cards;
 
-use tandem_core::{Command, LayerKind, Rect, Scope, Target, TextEngine};
+use tandem_core::props::Value;
+use tandem_core::{Command, LayerKind, LayoutOption, Rect, Scope, Target, TextEngine};
 
 #[test]
 fn busy_cards_adapt_without_problems() {
@@ -45,6 +46,62 @@ fn every_offered_layout_is_as_sound_as_the_automatic_one() {
         }
     }
     assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// With the photo behind them, dark words turn light and the photo is shaded,
+/// in that format only and only while that layout is chosen.
+#[test]
+fn words_over_a_photo_are_made_readable() {
+    let (card, ids) = cards::adapted("recipe");
+    let story = ids[0];
+    let mut doc = card.doc;
+    let id = |doc: &tandem_core::Document, kind: LayerKind| {
+        let dark = |c: [u8; 4]| c[..3].iter().map(|&v| u32::from(v)).sum::<u32>() < 200;
+        doc.layers
+            .iter()
+            .find(|l| l.kind == kind && (kind != LayerKind::Text || dark(l.props(story).fill)))
+            .expect("layer")
+            .id
+    };
+    let (words, photo) = (id(&doc, LayerKind::Text), id(&doc, LayerKind::Image));
+    let look = |doc: &tandem_core::Document, format| {
+        let fill = doc.layer(words).expect("words").props(format).fill;
+        let effects = doc.layer(photo).expect("photo").props(format).effects;
+        (fill, effects.len())
+    };
+    let before = look(&doc, story);
+    assert!(
+        doc.layout_options(story)
+            .contains(&LayoutOption::PictureBehind)
+    );
+
+    doc.arrange_format(story, LayoutOption::PictureBehind);
+    assert_eq!(look(&doc, story), ([255, 255, 255, 255], before.1 + 1));
+    assert_eq!(look(&doc, card.feed), before);
+
+    // What the person sets for the format stays on top, also after a resize.
+    let target = Target {
+        format: story,
+        scope: Scope::Format,
+    };
+    let gold = [242, 184, 75, 255];
+    Command::Set {
+        id: words,
+        value: Value::Fill(gold),
+    }
+    .apply(&mut doc, target)
+    .expect("colour");
+    doc.resize_format(story, 1080, 1800);
+    assert_eq!(look(&doc, story), (gold, before.1 + 1));
+
+    let copy = doc.duplicate_format(story).expect("copy");
+    assert_eq!(
+        doc.format(copy).expect("copy").arrangement,
+        LayoutOption::PictureBehind
+    );
+
+    doc.arrange_format(story, LayoutOption::Automatic);
+    assert_eq!(look(&doc, story), (gold, before.1));
 }
 
 #[test]

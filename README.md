@@ -39,7 +39,8 @@ it offers that copy at the next start. Your own file is only written when you sa
 
 A format other than the one the design was made in can be arranged in more than one way.
 With nothing selected, **Layout** in the panel on the right shows each as a small picture,
-such as the two sides swapped, a single column or larger type. The format keeps the one
+such as the two sides swapped, a single column, larger type, or the photo behind the words
+(with a shade on it and light type so that they stay readable). The format keeps the one
 picked, and later changes to the design follow it.
 
 To start from designs made elsewhere, open a Photoshop, Illustrator, PDF or SVG file.

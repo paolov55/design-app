@@ -102,6 +102,10 @@ pub struct Placement {
     pub custom: bool,
     #[serde(default, skip_serializing_if = "Overrides::is_empty")]
     pub overrides: Overrides,
+    /// What the format's layout changes in the look here, such as light words
+    /// over a photo. `overrides` come on top.
+    #[serde(default, skip_serializing_if = "Overrides::is_empty")]
+    pub styled: Overrides,
     /// What a text keeps clear of here, worked out by `textwrap::refresh`.
     #[serde(skip)]
     pub around: Around,
@@ -138,7 +142,7 @@ impl Layer {
     pub fn props(&self, format: FormatId) -> Props {
         match self.placements.get(&format) {
             Some(p) => {
-                let mut props = self.shared.with(&p.overrides);
+                let mut props = self.shared.with(&p.styled).with(&p.overrides);
                 if props.is_in_area() {
                     props.area.ratio = p.rect.h / p.rect.w.max(1.0);
                 }
@@ -342,6 +346,7 @@ impl Document {
             rotation: p.rotation,
             custom: false,
             overrides: Overrides::default(),
+            styled: Overrides::default(),
             around: Around::default(),
         })
     }
@@ -419,6 +424,7 @@ impl Document {
                 p.overrides.clear(Prop::Outline);
             }
         }
+        self.dress(format);
     }
 
     pub fn remove_format(&mut self, id: FormatId) {
@@ -477,6 +483,7 @@ impl Document {
                 p.scale *= ratio;
             }
         }
+        self.dress(id);
     }
 
     /// Adds a layer drawn at `rect` in `home`, and lays it out in every format.
@@ -495,6 +502,7 @@ impl Document {
         for format in self.formats.clone() {
             if format.id != home {
                 self.make_room(&[id], home, &format);
+                self.dress(format.id);
             }
         }
         id
@@ -632,6 +640,7 @@ impl Document {
                 rotation: 0.0,
                 custom: false,
                 overrides: Overrides::default(),
+                styled: Overrides::default(),
                 around: Around::default(),
             },
         );
@@ -646,6 +655,7 @@ impl Document {
                         rotation: 0.0,
                         custom: false,
                         overrides: Overrides::default(),
+                        styled: Overrides::default(),
                         around: Around::default(),
                     },
                 );
@@ -864,6 +874,7 @@ impl Document {
         );
         if let Some(f) = self.format_mut(new) {
             f.background = source.background;
+            f.arrangement = source.arrangement;
         }
         for layer in &mut self.layers {
             if let Some(p) = layer.placements.get(&id).cloned() {
@@ -1348,6 +1359,7 @@ impl Document {
             p.custom = false;
             p.overrides = Overrides::default();
         }
+        self.dress(format);
     }
 }
 
