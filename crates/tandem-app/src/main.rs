@@ -5,6 +5,7 @@ mod ai;
 mod app;
 mod canvas;
 mod editor;
+mod heic;
 mod icons;
 mod image_edits;
 mod keymap;

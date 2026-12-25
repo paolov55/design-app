@@ -1068,6 +1068,8 @@
   "There is nothing to share yet. Save a colour, a text style or an element to the library first.": "এখনও শেয়ার করার কিছু নেই। আগে একটি রং, টেক্সট স্টাইল বা এলিমেন্ট লাইব্রেরিতে সেভ করুন।",
   "They could not be kept: {e}": "সেগুলো রাখা যায়নি: {e}",
   "Thin middle": "মাঝখান সরু",
+  "This HEIC photo could not be read.": "এই HEIC ছবিটি পড়া যায়নি।",
+  "This HEIC photo could not be read. Windows needs the HEIF and HEVC extensions from the Microsoft Store.": "এই HEIC ছবিটি পড়া যায়নি। Windows-এর জন্য Microsoft Store থেকে HEIF ও HEVC এক্সটেনশন দরকার।",
   "This computer has no folder to keep them in.": "সেগুলো রাখার জন্য এই কম্পিউটারে কোনো ফোল্ডার নেই।",
   "This computer has no folder to save the element in.": "এলিমেন্টটি সেভ করার জন্য এই কম্পিউটারে কোনো ফোল্ডার নেই।",
   "This design has no brand, so the file holds what is for every design.": "এই ডিজাইনের কোনো ব্র্যান্ড নেই, তাই ফাইলে সব ডিজাইনের জন্য যা আছে তা-ই রয়েছে।",
