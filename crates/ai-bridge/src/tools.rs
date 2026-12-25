@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::commands::{self, EditCommand};
-use crate::host::{DesignHost, HostError, HostHandle};
+use crate::host::{DesignHost, HostError, HostHandle, Versions};
 use crate::index;
 
 /// Undo labels of AI edits start with this; the AI may only undo those.
@@ -34,6 +34,8 @@ the problems an edit caused. After editing, call render_design and check every f
 that cannot see, such as poor contrast or text lost against a picture, and in tall story formats \
 other things in the top 14% or bottom 20%, which the platform covers. Fix what you find with \
 scope \"one\". \
+When the person wants many files that differ only in some words, pictures or colours, use \
+make_versions rather than editing the design over and over. \
 For photos, use the \"adjust_photo\" operation (brightness, warmth, black and white, crop, \
 straighten and so on) and look at the picture with view_picture before cropping. Its `look` \
 gives one of get_design's `looks`, so that several pictures can be made to match. \
@@ -257,6 +259,18 @@ pub fn catalogue() -> Vec<ToolSpec> {
             read_only: false,
         },
         ToolSpec {
+            name: "make_versions",
+            title: "Make a version for each row",
+            description: "Exports one version of the design for each row, such as a card for each \
+                          product or speaker, into a new folder inside the one the person chose \
+                          for the AI. A column fills every {{column}} written in a text and every \
+                          layer named like it: a text takes the words, an image layer the name of \
+                          a picture from `pictures`, a shape a colour as #RRGGBB. The design is \
+                          not changed. At most 25 rows a call. Only when the person asks for files.",
+            input_schema: schema::<Versions>(),
+            read_only: false,
+        },
+        ToolSpec {
             name: "list_templates",
             title: "List the templates",
             description: "Ready-made designs to start from.",
@@ -443,6 +457,9 @@ impl ToolRunner for HostHandle {
                 Box::new(move |h: &mut dyn DesignHost| {
                     json_output(h.export(&input.formats, input.settings.as_ref()))
                 }) as Work
+            }),
+            "make_versions" => parse::<Versions>(arguments).map(|input| {
+                Box::new(move |h: &mut dyn DesignHost| json_output(h.make_versions(&input))) as Work
             }),
             "list_templates" => parse::<NoInput>(arguments)
                 .map(|_| Box::new(|h: &mut dyn DesignHost| json_output(h.templates())) as Work),
