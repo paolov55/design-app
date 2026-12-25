@@ -495,6 +495,9 @@ impl TandemApp {
             return;
         }
         let pressed = |k: Key| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k));
+        // Matched on the key press itself: a quick Shift+letter can be let go
+        // again before the frame that reads it.
+        let shifted = |k: Key| ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, k));
         let shift = ctx.input(|i| i.modifiers.shift);
         if pressed(Key::Y) {
             self.editor.tool = Tool::MagicWand;
@@ -511,8 +514,12 @@ impl TandemApp {
         if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::R)) {
             self.editor.tool = Tool::Rotate;
         }
+        // Before P, which ignores an extra Shift.
+        if shifted(Key::P) {
+            self.editor.tool = Tool::Pencil;
+        }
         if pressed(Key::P) {
-            self.editor.tool = if shift { Tool::Pencil } else { Tool::Pen };
+            self.editor.tool = Tool::Pen;
         }
         // Before B, which ignores an extra Shift.
         if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::B)) {
@@ -523,26 +530,25 @@ impl TandemApp {
             self.editor.tool = Tool::Comment;
         }
         // Before I, which ignores an extra Shift.
-        if shift && pressed(Key::I) {
+        if shifted(Key::I) {
             self.editor.tool = Tool::Measure;
         }
         // Before K, which ignores an extra Shift.
-        if shift && pressed(Key::K) {
+        if shifted(Key::K) {
             self.editor.tool = Tool::Scissors;
         }
         // Before W, which ignores an extra Shift.
-        if shift && pressed(Key::W) {
+        if shifted(Key::W) {
             self.editor.tool = Tool::Width;
         }
-        if shift && pressed(Key::Backtick) {
+        if shifted(Key::Backtick) {
             self.editor.tool = Tool::Curvature;
         }
-        if shift && pressed(Key::M) {
+        if shifted(Key::M) {
             self.editor.tool = Tool::ShapeBuilder;
         }
         // Figma's key, before A, which ignores an extra Shift.
-        if shift
-            && pressed(Key::A)
+        if shifted(Key::A)
             && let Err(error) = self.editor.add_auto_layout()
         {
             self.editor.say(error);
