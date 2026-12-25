@@ -248,7 +248,11 @@ fn keep_lockups(
         let across = a.right().min(b.right()) - a.x.max(b.x);
         level > 0.5 * a.h.min(b.h) && across < 0.2 * a.w.min(b.w)
     };
-    groups.retain(|_, members| {
+    groups.retain(|&id, members| {
+        // A chart is a drawing made of parts, at any size.
+        if doc.group(id).is_some_and(|g| g.chart.is_some()) {
+            return true;
+        }
         let rects: Vec<_> = members.iter().map(|&i| elements[i].rect).collect();
         let Some(all) = rects.iter().copied().reduce(|a, b| a.union(&b)) else {
             return false;
@@ -272,7 +276,7 @@ pub(crate) fn layout(
     doc: &Document,
     source: FormatId,
     target: &Format,
-    without: Option<LayerId>,
+    without: &[LayerId],
 ) -> BTreeMap<LayerId, Laid> {
     let Some(from) = doc.format(source) else {
         return BTreeMap::new();
@@ -286,7 +290,7 @@ pub(crate) fn layout(
             continue;
         };
         let props = layer.props(source);
-        if Some(layer.id) == without || !props.visible {
+        if without.contains(&layer.id) || !props.visible {
             continue;
         }
         let p = placement.rect;
