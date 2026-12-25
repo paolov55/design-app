@@ -96,6 +96,15 @@ impl Document {
             }
         }
 
+        // Words are meant to run over the photo now, not round it.
+        let mut wrap = self.layers[picture].props(format).wrap;
+        if wrap.on
+            && let Some(p) = self.layers[picture].placements.get_mut(&format)
+        {
+            wrap.on = false;
+            p.styled.wrap = Some(wrap);
+        }
+
         let mut effects = self.layers[picture].props(format).effects;
         effects.push(Effect::GradientOverlay(shade(words, w, h)));
         if let Some(p) = self.layers[picture].placements.get_mut(&format) {

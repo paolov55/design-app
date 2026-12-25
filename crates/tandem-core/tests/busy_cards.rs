@@ -4,7 +4,7 @@
 
 mod cards;
 
-use tandem_core::props::Value;
+use tandem_core::props::{TextWrap, Value};
 use tandem_core::{Command, LayerKind, LayoutOption, Rect, Scope, Target, TextEngine};
 
 #[test]
@@ -102,6 +102,44 @@ fn words_over_a_photo_are_made_readable() {
 
     doc.arrange_format(story, LayoutOption::Automatic);
     assert_eq!(look(&doc, story), (gold, before.1));
+}
+
+/// A photo that pushes words aside must not do so from behind them, and what a
+/// format keeps clear of is up to date as soon as its layout is chosen.
+#[test]
+fn a_wrapping_photo_laid_behind_lets_the_words_over_it() {
+    let (card, ids) = cards::adapted("recipe");
+    let story = ids[0];
+    let mut doc = card.doc;
+    let photo = doc
+        .layers
+        .iter()
+        .find(|l| l.kind == LayerKind::Image)
+        .expect("photo")
+        .id;
+    let target = Target {
+        format: card.feed,
+        scope: Scope::All,
+    };
+    let wrap = TextWrap {
+        on: true,
+        gap: 24.0,
+    };
+    Command::Set {
+        id: photo,
+        value: Value::Wrap(wrap),
+    }
+    .apply(&mut doc, target)
+    .expect("wraps");
+    doc.arrange_format(story, LayoutOption::PictureBehind);
+    let words_wrap = |doc: &tandem_core::Document| {
+        doc.layers
+            .iter()
+            .filter(|l| l.kind == LayerKind::Text)
+            .any(|l| !l.placements[&story].around.is_empty())
+    };
+    assert!(!doc.layer(photo).expect("photo").props(story).wrap.on);
+    assert!(!words_wrap(&doc));
 }
 
 #[test]

@@ -425,6 +425,8 @@ impl Document {
             }
         }
         self.dress(format);
+        // So that a copy made to preview this is drawn right too.
+        crate::textwrap::refresh(self);
     }
 
     pub fn remove_format(&mut self, id: FormatId) {
