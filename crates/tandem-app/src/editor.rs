@@ -1633,6 +1633,21 @@ impl Editor {
         }
     }
 
+    /// Makes a symbol of the selected layers, named after the first of them.
+    pub fn make_symbol(&mut self) {
+        let ids = self.selection.clone();
+        let name = (ids.first())
+            .and_then(|&id| self.doc.layer(id))
+            .map(|l| l.name.clone())
+            .unwrap_or_default();
+        if !self
+            .run_step([Command::MakeSymbol { ids, name }])
+            .is_empty()
+        {
+            self.say("Made a symbol. Its copies change together with Update all copies.");
+        }
+    }
+
     pub fn copy(&mut self) -> bool {
         if self.selection.is_empty() {
             return false;
