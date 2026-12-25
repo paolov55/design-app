@@ -1,4 +1,4 @@
-# Builds Tandem and writes the installer and a portable zip to dist/.
+# Builds Kinwell Design and writes the installer and a portable zip to dist/.
 # Needs Rust and NSIS 3 (makensis).
 param(
     [string]$Target = 'x86_64-pc-windows-msvc',
@@ -17,7 +17,7 @@ $numeric = ($version -replace '[-+].*$', '') + '.0'
 if (-not $SkipBuild) {
     cargo build --release --locked --target $Target -p tandem-app
 }
-$binary = Join-Path $metadata.target_directory "$Target/release/tandem.exe"
+$binary = Join-Path $metadata.target_directory "$Target/release/kinwell-design.exe"
 if (-not (Test-Path $binary)) { throw "Missing $binary" }
 
 $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
@@ -34,7 +34,7 @@ $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force $dist | Out-Null
 $signScript = Join-Path $PSScriptRoot 'sign.ps1'
 $icons = Join-Path $root 'crates/tandem-icons/app-icon'
-$name = "Tandem-$version-windows-x64"
+$name = "KinwellDesign-$version-windows-x64"
 
 & $signScript $binary
 
@@ -44,8 +44,8 @@ $defines = @(
     "-DVERSION_NUMERIC=$numeric",
     "-DBINARY=$binary",
     "-DOUTFILE=$(Join-Path $dist "$name-setup.exe")",
-    "-DAPP_ICON=$(Join-Path $icons 'tandem.ico')",
-    "-DDOC_ICON=$(Join-Path $icons 'tandem-document.ico')"
+    "-DAPP_ICON=$(Join-Path $icons 'kinwell.ico')",
+    "-DDOC_ICON=$(Join-Path $icons 'kinwell-document.ico')"
 )
 if ($env:WINDOWS_SIGN_COMMAND) { $defines += "-DSIGN_SCRIPT=$signScript" }
 & $makensis -V2 @defines (Join-Path $PSScriptRoot 'installer.nsi')

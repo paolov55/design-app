@@ -1,5 +1,7 @@
 # tandem-icons
 
+`brand/kinwell.svg` is the Kinwell logo; the app icons use its "k".
+
 Original icon set and app icon for the Tandem editor, drawn from
 `design-app-docs/interface/interface.md`. It replaces `design-app-docs/interface/icons/`:
 the 23 names used there are unchanged.
@@ -64,11 +66,11 @@ Two formats of one design: a blue feed card and an orange story card.
 
 | File | For |
 |---|---|
-| `tandem.ico` | Windows executable and installer (16 to 256) |
-| `tandem.icns` | macOS `.app` bundle (16 to 1024, with the macOS margin from 64 up) |
-| `tandem-document.ico`, `.icns` | `.tandem` file association |
-| `png/tandem-<size>.png` | Window icon, Linux, store art |
-| `tandem.svg`, `tandem-mac.svg`, `tandem-<16..32>.svg` | Sources. The small ones are fitted to whole pixels |
+| `kinwell.ico` | Windows executable and installer (16 to 256) |
+| `kinwell.icns` | macOS `.app` bundle (16 to 1024, with the macOS margin from 64 up) |
+| `kinwell-document.ico`, `.icns` | `.kinwell` (and older `.tandem`) file association |
+| `png/kinwell-<size>.png` | Window icon, Linux, store art |
+| `kinwell.svg`, `kinwell-mac.svg`, `kinwell-<16..32>.svg` | Sources. The small ones are fitted to whole pixels |
 
 ## Commands
 

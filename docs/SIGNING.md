@@ -6,7 +6,7 @@ December 2026; check them again before paying.
 
 ## macOS: Apple Developer Program (US$99 a year)
 
-Without it, everyone who downloads Tandem has to allow it by hand in System
+Without it, everyone who downloads Kinwell Design has to allow it by hand in System
 Settings. There is no free way around this.
 
 1. Enrol at <https://developer.apple.com/programs/>. As an individual, your
@@ -57,15 +57,15 @@ the path goes, for example:
 signtool sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /sha1 <thumbprint> {file}
 ```
 
-The release workflow then signs `tandem.exe`, the uninstaller and the installer.
+The release workflow then signs `kinwell-design.exe`, the uninstaller and the installer.
 Installing the service's tool and signing in on the runner is one more workflow
 step, which depends on the service you choose.
 
 ## Before the first public release
 
-- **App identifier.** `app.tandem.desktop` in `packaging/macos/Info.plist` is a
+- **App identifier.** `app.kinwell.design` in `packaging/macos/Info.plist` is a
   placeholder. Use a domain you own, reversed, and do not change it afterwards.
-- **Publisher name.** The Windows installer says `Tandem`. A signed build shows
+- **Publisher name.** The Windows installer says `Kinwell Design`. A signed build shows
   the name on the certificate.
-- **Product name.** Other products are already called Tandem. Do a trademark
-  search before you publish under that name.
+- **Product name.** Do a trademark search for "Kinwell Design"
+  before you publish under that name.

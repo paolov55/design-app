@@ -1,5 +1,5 @@
 /target
 /dist
-*.tandem.tmp
+*.kinwell.tmp
 .DS_Store
 Thumbs.db

@@ -10,7 +10,11 @@ use crate::props::{LineProfile, LineStyle};
 use crate::render::render_format;
 use crate::text::TextEngine;
 
-pub const EXTENSION: &str = "tandem";
+pub const EXTENSION: &str = "kinwell";
+/// What designs were saved as while the app was called Tandem. They still open.
+pub const OLD_EXTENSION: &str = "tandem";
+/// Every extension a design of this app can have, the current one first.
+pub const EXTENSIONS: [&str; 2] = [EXTENSION, OLD_EXTENSION];
 // 2 added image edits, which older builds would silently drop. 3 added line
 // widths set by hand, and 4 extra fills and lines, which older builds would
 // drop. A design is saved with the lowest version that holds what is in it, so
@@ -60,9 +64,9 @@ pub fn from_json(json: &str) -> Result<Document, String> {
     // The version first, without building the rest: a design with photos is
     // large, and a second copy of it in memory is worth avoiding.
     let file: File<serde::de::IgnoredAny> =
-        serde_json::from_str(json).map_err(|e| format!("Not a Tandem file: {e}"))?;
+        serde_json::from_str(json).map_err(|e| format!("Not a Kinwell Design file: {e}"))?;
     if file.version > VERSION {
-        return Err("This file was made with a newer version of Tandem.".into());
+        return Err("This file was made with a newer version of Kinwell Design.".into());
     }
     let doc = serde_json::from_str::<File<Document>>(json)
         .map_err(|e| format!("The file is damaged: {e}"))?
@@ -75,7 +79,7 @@ pub fn from_json(json: &str) -> Result<Document, String> {
 
 /// Writes next to the target first, so a failed save keeps the old file.
 pub fn save(doc: &Document, path: &Path) -> Result<(), String> {
-    let temp = path.with_extension("tandem.tmp");
+    let temp = path.with_extension("kinwell.tmp");
     fs::write(&temp, to_json(doc)?).map_err(|e| e.to_string())?;
     fs::rename(&temp, path).map_err(|e| e.to_string())
 }

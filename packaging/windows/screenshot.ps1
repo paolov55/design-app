@@ -1,4 +1,4 @@
-# Installs Tandem, starts it with the example design and takes a picture of its
+# Installs Kinwell Design, starts it with the example design and takes a picture of its
 # window. Fails if the app does not open a window or does not stay open. Meant
 # for CI: it installs into the current user's profile.
 param(
@@ -9,13 +9,13 @@ $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
 
-# Hosted runners start at 1024x768, smaller than Tandem's smallest window.
+# Hosted runners start at 1024x768, smaller than the app's smallest window.
 try { Set-DisplayResolution -Width 1920 -Height 1080 -Force | Out-Null }
 catch { Write-Warning "Could not change the resolution: $_" }
 
 $install = Start-Process (Resolve-Path $Setup) -ArgumentList '/S' -Wait -PassThru
 if ($install.ExitCode -ne 0) { throw "Installer exit code $($install.ExitCode)" }
-$dir = Join-Path $env:LOCALAPPDATA 'Programs/Tandem'
+$dir = Join-Path $env:LOCALAPPDATA 'Programs/Kinwell Design'
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @'
@@ -29,7 +29,7 @@ public static class Win32 {
 }
 '@
 
-$app = Start-Process "$dir/tandem.exe" -ArgumentList '--sample' -PassThru `
+$app = Start-Process "$dir/kinwell-design.exe" -ArgumentList '--sample' -PassThru `
     -RedirectStandardError "$Out/windows-errors.txt" -RedirectStandardOutput "$Out/windows-output.txt"
 try {
     for ($i = 0; $i -lt 60 -and $app.MainWindowHandle -eq 0; $i++) {
@@ -41,9 +41,9 @@ try {
     $app.Refresh()
     if ($app.HasExited) {
         Get-Content "$Out/windows-errors.txt" | Write-Host
-        throw "Tandem closed by itself with exit code $($app.ExitCode)"
+        throw "Kinwell Design closed by itself with exit code $($app.ExitCode)"
     }
-    if ($app.MainWindowHandle -eq 0) { throw 'Tandem is running but has no window' }
+    if ($app.MainWindowHandle -eq 0) { throw 'Kinwell Design is running but has no window' }
     Write-Host "Window title: $($app.MainWindowTitle)"
 
     [Win32]::ShowWindow($app.MainWindowHandle, 3) | Out-Null # maximize

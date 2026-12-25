@@ -28,7 +28,7 @@ const MIN_TOKEN_LEN: usize = 32;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
-    #[error("port {0} is already in use, possibly by another Tandem window")]
+    #[error("port {0} is already in use, possibly by another Kinwell Design window")]
     PortInUse(u16),
     #[error("the access token is too short")]
     WeakToken,

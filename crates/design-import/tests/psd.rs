@@ -724,3 +724,101 @@ fn layer_styles_are_read() {
     assert_eq!(style.effects, [want]);
     assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
 }
+
+/// The file with blocks that belong to the whole document.
+fn with_global_block(file: Vec<u8>, key: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let read = |at: usize| u32::from_be_bytes(file[at..at + 4].try_into().unwrap()) as usize;
+    // Past the header, the empty color table and the resources.
+    let at = 26 + 4 + 4 + read(26 + 4);
+    let end = at + 4 + read(at);
+    let mut block = Out::default();
+    block.bytes(b"8BIM").bytes(key).sized(data);
+    let mut out = file[..at].to_vec();
+    out.extend(((read(at) + block.0.len()) as u32).to_be_bytes());
+    out.extend(&file[at + 4..end]);
+    out.extend(&block.0);
+    out.extend(&file[end..]);
+    out
+}
+
+/// A `Patt` block with one RGB pattern, a red pixel beside a blue one.
+fn pattern_block(id: &str) -> Vec<u8> {
+    let mut channels = Out::default();
+    channels.u32(0).u32(0).u32(1).u32(2).u32(3);
+    for values in [[255, 0], [0, 0], [0, 255]] {
+        let mut channel = Out::default();
+        channel.u32(8).u32(0).u32(0).u32(1).u32(2).u16(8).u8(0);
+        channel.bytes(&values);
+        channels.u32(1).sized(&channel.0);
+    }
+    // The two slots for masks are empty.
+    channels.u32(0).u32(0);
+    let mut pattern = Out::default();
+    pattern.u32(1).u32(3).u16(1).u16(2).unicode("Stripes");
+    pattern.u8(id.len() as u8).bytes(id.as_bytes());
+    pattern.u32(3).sized(&channels.0);
+    let mut block = Out::default();
+    block.sized(&pattern.0);
+    while block.0.len() % 4 != 0 {
+        block.u8(0);
+    }
+    block.0
+}
+
+#[test]
+fn a_pattern_overlay_becomes_a_layer_clipped_to_its_layer() {
+    let mut style = Out::default();
+    style.u32(0).u32(16).descriptor(1);
+    style
+        .id("patternFill")
+        .bytes(b"Objc")
+        .unicode("")
+        .id("patternFill")
+        .u32(4);
+    style.id("enab").bytes(b"bool").u8(1);
+    style.id("Opct").bytes(b"UntF").bytes(b"#Prc").f64(100.0);
+    style.id("Scl ").bytes(b"UntF").bytes(b"#Prc").f64(200.0);
+    style.id("Ptrn").bytes(b"Objc").descriptor(1);
+    style.id("Idnt").bytes(b"TEXT").unicode("stripes-1");
+    let mut card = pixels("card", 1, 2, 4, 4, [200, 0, 0, 255]);
+    card.blocks = vec![(b"lfx2", style.0), (b"iOpa", vec![0, 0, 0, 0])];
+    let file = psd(10, 10, &[card]);
+
+    let doc = import(&with_global_block(
+        file.clone(),
+        b"Patt",
+        &pattern_block("stripes-1"),
+    ));
+    assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+    let [card, pattern] = &doc.layers[..] else {
+        panic!("{:?}", doc.layers)
+    };
+    // The pattern covers the layer, so Fill has nothing left to hide.
+    assert_eq!(card.opacity, 1.0);
+    assert!(pattern.clipped && !card.clipped);
+    assert_eq!(pattern.name, "card pattern");
+    assert_eq!(pattern.bounds, Some(Rect::new(1.0, 2.0, 4.0, 4.0)));
+    let LayerKind::Shape(Shape {
+        fill:
+            Some(Paint::Pattern {
+                layers,
+                width,
+                height,
+                transform,
+            }),
+        ..
+    }) = &pattern.kind
+    else {
+        panic!("{:?}", pattern.kind)
+    };
+    assert_eq!((*width, *height, transform.a), (2.0, 1.0, 2.0));
+    let LayerKind::Image(tile) = &layers[0].kind else {
+        panic!()
+    };
+    assert_eq!(tile.rgba, [255, 0, 0, 255, 0, 0, 255, 255]);
+
+    // Without the pattern itself the effect is reported.
+    let doc = import(&file);
+    assert_eq!(doc.layers.len(), 1);
+    assert!(!doc.warnings.is_empty());
+}

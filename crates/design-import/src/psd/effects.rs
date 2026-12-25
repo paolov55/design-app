@@ -28,6 +28,44 @@ pub(super) struct Effects {
     pub dropped: Vec<&'static str>,
     /// Carried over without some detail.
     pub approximated: Vec<&'static str>,
+    /// Pattern overlays, which become layers of their own.
+    pub patterns: Vec<PatternOverlay>,
+}
+
+/// A pattern repeated over the layer.
+pub(super) struct PatternOverlay {
+    /// The id of a pattern stored in the file.
+    pub id: String,
+    pub opacity: f32,
+    pub blend: BlendMode,
+    /// Counter-clockwise, in degrees.
+    pub angle: f32,
+    pub scale: f32,
+    /// Whether the pattern moves with the layer.
+    pub linked: bool,
+    pub phase: (f64, f64),
+}
+
+fn pattern(d: &Descriptor) -> Option<PatternOverlay> {
+    let number = |key: &str, or: f64| d.number(key).unwrap_or(or);
+    let phase = d.object("phase");
+    let along = |key: &str| phase.and_then(|p| p.number(key)).unwrap_or(0.0);
+    Some(PatternOverlay {
+        id: d
+            .object("Ptrn")?
+            .text("Idnt")?
+            .trim_end_matches('\0')
+            .to_string(),
+        opacity: (number("Opct", 100.0) / 100.0).clamp(0.0, 1.0) as f32,
+        blend: d
+            .enumeration("Md")
+            .and_then(blend_mode)
+            .unwrap_or(BlendMode::Normal),
+        angle: number("Angl", 0.0) as f32,
+        scale: (number("Scl", 100.0) / 100.0).clamp(0.01, 100.0) as f32,
+        linked: d.bool("Algn") != Some(false),
+        phase: (along("Hrzn"), along("Vrtc")),
+    })
 }
 
 /// Kinds in the order Photoshop draws them, with the keys that hold them: a
@@ -78,6 +116,13 @@ pub(super) fn read(d: &Descriptor, light: Light) -> Effects {
         // Photoshop lists the topmost first.
         for item in items.into_iter().rev() {
             if item.bool("enab") != Some(true) {
+                continue;
+            }
+            if *name == "pattern overlay" {
+                match pattern(item) {
+                    Some(overlay) => out.patterns.push(overlay),
+                    None => out.dropped.push(name),
+                }
                 continue;
             }
             match effect(name, item, light, &mut out.approximated) {

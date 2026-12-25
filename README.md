@@ -1,4 +1,4 @@
-# Tandem
+# Kinwell Design
 
 A desktop design app for Windows and macOS, written in Rust, where one design is
 edited in several formats (feed, story, square and others) at the same time.
@@ -95,7 +95,7 @@ gradient overlays, and bevel. Their sizes follow each format's scale.
 
 * Prompts typed there use your own Anthropic API key, kept in the system's password store.
 * **Allow AI connections** lets an assistant on the same computer, such as Claude, edit
-  the open design over MCP. It is off each time Tandem starts.
+  the open design over MCP. It is off each time the app starts.
 
 Under **Pictures and export** the person adds pictures the AI may place and chooses a folder
 it may export to. It cannot open or write any other file.
@@ -107,7 +107,7 @@ Each change made by the AI is one undo step.
 | Path | Content |
 |---|---|
 | `crates/tandem-core` | Document model, commands, adaptation, renderer, file format, export |
-| `crates/tandem-app` | The `tandem` program: window, canvas, panels, shortcuts |
+| `crates/tandem-app` | The `kinwell-design` program: window, canvas, panels, shortcuts |
 | `crates/tandem-icons` | Icons and app icon |
 | `crates/tandem-macos-open` | Files opened from Finder on macOS |
 | `packaging` | Windows installer and macOS disk image |
@@ -115,7 +115,7 @@ Each change made by the AI is one undo step.
 | `crates/tandem-i18n` | The interface texts in every language (see Languages below) |
 | `vendor/epaint` | egui's text layout with right-to-left added (see its README-PATCH) |
 | `crates/layout-adapt` | Lays a design out in another format (no UI, no app types) |
-| `crates/design-export` | PNG, JPG, WebP, TIFF, GIF, AVIF, PDF, SVG and layered PSD (optionally with editable text and adjustment layers) export of every format at once, with ready-made and saved presets (File > Export with preset, or `tandem --export FOLDER design.tandem --preset NAME`), the last export repeated in one step, wide formats cut into carousel slides, one ZIP of the results, and the selection alone as a transparent PNG or an SVG (File > Export selection) |
+| `crates/design-export` | PNG, JPG, WebP, TIFF, GIF, AVIF, PDF, SVG and layered PSD (optionally with editable text and adjustment layers) export of every format at once, with ready-made and saved presets (File > Export with preset, or `kinwell-design --export FOLDER design.kinwell --preset NAME`), the last export repeated in one step, wide formats cut into carousel slides, one ZIP of the results, and the selection alone as a transparent PNG or an SVG (File > Export selection) |
 | `crates/raster-tools` | Photo editing: framing, adjustments, filters, masks, retouching, layer effects |
 | `crates/design-import` | Reads SVG, PSD, PDF, Illustrator and image files made in other software |
 | `crates/tandem-import` | Turns those files into Tandem designs, with artboards as formats |

@@ -1,4 +1,4 @@
-# Link the Microsoft C runtime statically so Tandem starts on a clean Windows
+# Link the Microsoft C runtime statically so Kinwell Design starts on a clean Windows
 # machine without the Visual C++ redistributable.
 # Note: setting the RUSTFLAGS environment variable replaces these flags.
 [target.'cfg(all(windows, target_env = "msvc"))']

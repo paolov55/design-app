@@ -206,7 +206,7 @@ fn write(copy: &Path, doc: &Document, source: Option<&Path>) -> Result<(), Strin
 }
 
 fn remove_files(copy: &Path) {
-    for extension in [io::EXTENSION, "path", "lock"] {
+    for extension in [io::EXTENSION, io::OLD_EXTENSION, "path", "lock"] {
         let _ = fs::remove_file(copy.with_extension(extension));
     }
 }
@@ -227,7 +227,12 @@ fn scan(folder: &Path) -> Vec<Orphan> {
                 Ok(()) => {}
                 Err(TryLockError::WouldBlock | TryLockError::Error(_)) => return None,
             }
-            let copy = path.with_extension(io::EXTENSION);
+            // A session of the app under its old name left the old extension.
+            let copy = io::EXTENSIONS
+                .map(|extension| path.with_extension(extension))
+                .into_iter()
+                .find(|copy| copy.exists())
+                .unwrap_or_else(|| path.with_extension(io::EXTENSION));
             let Ok(saved) = fs::metadata(&copy).and_then(|m| m.modified()) else {
                 drop(lock);
                 remove_files(&copy);
@@ -248,22 +253,64 @@ fn scan(folder: &Path) -> Vec<Orphan> {
     found
 }
 
-/// Where recovery copies live on this system.
-pub fn default_folder() -> Option<PathBuf> {
+/// The folder names of the app's own files: today's, and the one from when
+/// it was called Tandem.
+const HOME_NAMES: [&str; 2] = if cfg!(any(windows, target_os = "macos")) {
+    ["Kinwell Design", "Tandem"]
+} else {
+    ["kinwell-design", "tandem"]
+};
+
+/// The folder that holds every folder like the app's own.
+fn homes() -> Option<PathBuf> {
     let var = |name: &str| {
         std::env::var_os(name)
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
     };
     if cfg!(windows) {
-        Some(var("LOCALAPPDATA")?.join("Tandem").join("Recovery"))
+        var("LOCALAPPDATA")
     } else if cfg!(target_os = "macos") {
-        Some(var("HOME")?.join("Library/Application Support/Tandem/Recovery"))
+        Some(var("HOME")?.join("Library/Application Support"))
     } else {
-        var("XDG_STATE_HOME")
-            .or_else(|| Some(var("HOME")?.join(".local/state")))
-            .map(|base| base.join("tandem/recovery"))
+        var("XDG_STATE_HOME").or_else(|| Some(var("HOME")?.join(".local/state")))
     }
+}
+
+/// Where recovery copies live on this system.
+pub fn default_folder() -> Option<PathBuf> {
+    let name = if cfg!(any(windows, target_os = "macos")) {
+        "Recovery"
+    } else {
+        "recovery"
+    };
+    Some(homes()?.join(HOME_NAMES[0]).join(name))
+}
+
+/// Brings what was kept under the app's old name, such as brands, the library,
+/// settings and recovery copies, to where it is now looked for.
+pub fn bring_old_files() {
+    if let Some(homes) = homes() {
+        let [new, old] = HOME_NAMES.map(|name| homes.join(name));
+        move_missing(&old, &new);
+    }
+}
+
+/// Moves what is in `old` and not yet in `new`, folder by folder, and removes
+/// what is left empty. Anything that cannot be moved stays where it was, to be
+/// tried again at the next start.
+fn move_missing(old: &Path, new: &Path) {
+    if !new.exists() && fs::rename(old, new).is_ok() {
+        return;
+    }
+    if !old.is_dir() || !new.is_dir() {
+        return;
+    }
+    for entry in fs::read_dir(old).into_iter().flatten().flatten() {
+        move_missing(&entry.path(), &new.join(entry.file_name()));
+    }
+    // Fails while something is still in it, which is what is wanted.
+    let _ = fs::remove_dir(old);
 }
 
 fn age(saved: SystemTime) -> String {
@@ -385,7 +432,7 @@ impl TandemApp {
         let modal = egui::Modal::new(egui::Id::unique("recovery")).show(ctx, |ui| {
             ui.set_width(380.0);
             ui.label(egui::RichText::new("Recover unsaved work").font(theme::semibold(14.0)));
-            ui.label("Tandem closed before these changes were saved.");
+            ui.label("Kinwell Design closed before these changes were saved.");
             ui.add_space(8.0);
             egui::ScrollArea::vertical()
                 .max_height(240.0)
@@ -535,5 +582,31 @@ mod tests {
             .unwrap();
         assert_eq!(orphans[0].save_target(), None);
         fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod old_name_tests {
+    use super::*;
+
+    #[test]
+    fn files_kept_under_the_old_name_are_brought_along() {
+        let root = std::env::temp_dir().join(format!("kinwell-moved-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (old, new) = (root.join("tandem"), root.join("kinwell-design"));
+        fs::create_dir_all(old.join("library")).unwrap();
+        fs::write(old.join("brands.json"), "mine").unwrap();
+        fs::write(old.join("library/logo"), "drawn").unwrap();
+        // Made by the new app before the old files were reached.
+        fs::create_dir_all(new.join("library")).unwrap();
+        fs::write(new.join("recent.json"), "newer").unwrap();
+        fs::write(old.join("recent.json"), "older").unwrap();
+        move_missing(&old, &new);
+        let read = |name: &str| fs::read_to_string(new.join(name)).unwrap();
+        assert_eq!(read("brands.json"), "mine");
+        assert_eq!(read("library/logo"), "drawn");
+        assert_eq!(read("recent.json"), "newer");
+        assert!(old.join("recent.json").exists());
+        fs::remove_dir_all(root).unwrap();
     }
 }

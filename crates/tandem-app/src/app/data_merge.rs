@@ -152,7 +152,7 @@ fn read_table(path: &Path) -> Result<Table, String> {
     Table::parse(&bytes).map_err(|e| tr(&e).to_string())
 }
 
-/// `tandem --export FOLDER design --data rows.csv`.
+/// `kinwell-design --export FOLDER design --data rows.csv`.
 pub(crate) fn export_from_file(
     preset: Option<&str>,
     doc: Document,

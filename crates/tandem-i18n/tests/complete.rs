@@ -251,7 +251,9 @@ fn literals() -> Vec<Found> {
     files.sort();
     let mut found = Vec::new();
     for file in files {
-        let source = fs::read_to_string(&file).unwrap();
+        // As the compiler reads it: a Windows checkout ends lines with `\r\n`,
+        // which would otherwise end up inside texts written over several lines.
+        let source = fs::read_to_string(&file).unwrap().replace("\r\n", "\n");
         let tokens: TokenStream = source.parse().unwrap();
         let file = file.strip_prefix(root()).unwrap().to_path_buf();
         walk(tokens, None, false, &file, &mut found);

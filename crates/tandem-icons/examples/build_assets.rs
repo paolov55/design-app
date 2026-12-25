@@ -1,4 +1,4 @@
-//! Regenerates `app-icon/png/`, `tandem.ico`, `tandem.icns` and the document icons
+//! Regenerates `app-icon/png/`, `kinwell.ico`, `kinwell.icns` and the document icons
 //! from the SVG sources: `cargo run --features raster --example build_assets`.
 
 use std::{fs, io::Write, path::Path};
@@ -52,10 +52,10 @@ fn main() -> std::io::Result<()> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("app-icon");
     fs::create_dir_all(dir.join("png"))?;
     let read = |name: &str| fs::read_to_string(dir.join(name));
-    let large = read("tandem.svg")?;
-    let mac = read("tandem-mac.svg")?;
-    let doc = read("tandem-document.svg")?;
-    let small = [16, 20, 24, 32].map(|s| (s, read(&format!("tandem-{s}.svg")).unwrap()));
+    let large = read("kinwell.svg")?;
+    let mac = read("kinwell-mac.svg")?;
+    let doc = read("kinwell-document.svg")?;
+    let small = [16, 20, 24, 32].map(|s| (s, read(&format!("kinwell-{s}.svg")).unwrap()));
     // Whole multiples of a hand-fitted drawing stay on the pixel grid.
     let fitted = |size: u32| -> Option<&str> {
         let base = match size {
@@ -78,15 +78,18 @@ fn main() -> std::io::Result<()> {
     };
 
     let sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256];
-    fs::write(dir.join("tandem.ico"), ico(&sizes.map(|s| (s, windows(s)))))?;
     fs::write(
-        dir.join("tandem-document.ico"),
+        dir.join("kinwell.ico"),
+        ico(&sizes.map(|s| (s, windows(s)))),
+    )?;
+    fs::write(
+        dir.join("kinwell-document.ico"),
         ico(&[16, 32, 48, 256].map(|s| (s, png(&doc, s)))),
     )?;
     for s in [16, 32, 48, 64, 128, 256, 512, 1024] {
-        fs::write(dir.join(format!("png/tandem-{s}.png")), windows(s))?;
+        fs::write(dir.join(format!("png/kinwell-{s}.png")), windows(s))?;
     }
-    fs::write(dir.join("png/tandem-mac-1024.png"), apple(1024))?;
+    fs::write(dir.join("png/kinwell-mac-1024.png"), apple(1024))?;
 
     let tags = [
         ("icp4", 16),
@@ -101,11 +104,11 @@ fn main() -> std::io::Result<()> {
         ("ic10", 1024),
     ];
     fs::write(
-        dir.join("tandem.icns"),
+        dir.join("kinwell.icns"),
         icns(&tags.map(|(t, s)| (t, apple(s)))),
     )?;
     fs::write(
-        dir.join("tandem-document.icns"),
+        dir.join("kinwell-document.icns"),
         icns(&tags.map(|(t, s)| (t, png(&doc, s)))),
     )?;
     Ok(())
