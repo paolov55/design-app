@@ -17,6 +17,7 @@ use crate::{sample, theme};
 use workspace::Part;
 
 mod actions;
+mod auto_layout;
 mod brand_file;
 mod data_merge;
 pub(crate) use data_merge::export_from_file;

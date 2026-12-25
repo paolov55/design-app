@@ -437,6 +437,18 @@ pub fn menu_bar(
                 act(ui, "Table…", "", true, Action::Table);
                 let table = editor.selected_table().is_some();
                 act(ui, "Edit table…", "", table, Action::EditTable);
+                let can = editor.can_auto_layout();
+                act(ui, "Auto layout", "Shift+A", can, Action::AutoLayout);
+                let stacked = editor.selected_stack();
+                let stacked = stacked.and_then(|g| editor.doc.group(g));
+                let stacked = stacked.is_some_and(|g| g.auto.is_some());
+                act(
+                    ui,
+                    "Remove auto layout",
+                    "",
+                    stacked,
+                    Action::RemoveAutoLayout,
+                );
                 act(ui, "QR code…", "", true, Action::Qr);
                 let code = editor.selected_qr().is_some();
                 act(ui, "Edit QR code…", "", code, Action::EditQr);

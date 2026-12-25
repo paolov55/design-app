@@ -5,6 +5,7 @@ pub mod adjustment;
 pub mod align;
 pub mod appearance;
 pub mod asset;
+pub mod autolayout;
 pub mod brush;
 mod case;
 pub mod chart;
