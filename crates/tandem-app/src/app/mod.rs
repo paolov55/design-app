@@ -56,6 +56,7 @@ mod look_dialog;
 mod mac_menu;
 mod recent;
 mod recovery;
+mod rename;
 mod shortcuts;
 mod start_screen;
 mod tabs;
@@ -132,6 +133,7 @@ pub struct TandemApp {
     look_name: Option<String>,
     tabs: tabs::Tabs,
     find_replace: find_replace::FindReplace,
+    rename: rename::Rename,
     export_window: Option<export_window::ExportWindow>,
     export_options: export_window::ExportOptions,
     /// What "Export again" repeats.
@@ -233,6 +235,7 @@ impl TandemApp {
             look_name: None,
             tabs: Default::default(),
             find_replace: Default::default(),
+            rename: Default::default(),
             export_window: None,
             export_options,
             last_export,
@@ -551,6 +554,7 @@ impl TandemApp {
         self.grid_dialog(ctx);
         self.look_dialog(ctx);
         self.find_replace_dialog(ctx);
+        self.rename_dialog(ctx);
         self.distort_dialog(ctx);
         self.transform_each_dialog(ctx);
         self.chart_dialog(ctx);
