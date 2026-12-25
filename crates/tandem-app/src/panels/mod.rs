@@ -37,7 +37,7 @@ pub use context_menu::context_menu;
 pub use inspector::inspector;
 pub use inspector::{EFFECTS, has_effect, toggle_effect};
 pub use menu::menu_bar;
-pub use search::{Found, Outcome, Search, command_search, shortcut_list};
+pub use search::{Found, Outcome, Search, command_search, keyed, shortcut_list};
 pub use status::status_bar;
 pub use tool_rail::tool_rail;
 

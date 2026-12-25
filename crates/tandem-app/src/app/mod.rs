@@ -86,6 +86,8 @@ pub struct TandemApp {
     keymap: crate::keymap::Keymap,
     keys_path: Option<PathBuf>,
     change_keys: Option<change_keys::ChangeKeys>,
+    /// Commands whose own keys were just pressed.
+    keyed: Vec<String>,
     search: Option<panels::Search>,
     grid_open: bool,
     export_window: Option<export_window::ExportWindow>,
@@ -156,6 +158,7 @@ impl TandemApp {
             keymap,
             keys_path,
             change_keys: None,
+            keyed: Vec::new(),
             search: None,
             grid_open: false,
             export_window: None,
@@ -270,6 +273,20 @@ impl eframe::App for TandemApp {
                     recent,
                     &mut actions,
                 );
+                if !self.keyed.is_empty() {
+                    let ids = std::mem::take(&mut self.keyed);
+                    let editor = &self.editor;
+                    let found = panels::keyed(ui, editor, &self.canvas, &presets, recent, &ids);
+                    for found in found {
+                        match found {
+                            panels::Found::Run(action) => actions.push(action),
+                            panels::Found::Tool(Tool::Image) => {
+                                actions.push(panels::Action::PlaceImage)
+                            }
+                            panels::Found::Tool(tool) => self.editor.tool = tool,
+                        }
+                    }
+                }
             });
         egui::Panel::top("context")
             .exact_size(40.0)

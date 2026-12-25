@@ -157,7 +157,12 @@ pub fn menu_bar(
                         };
                         found.commands.push(command);
                     }
-                } else if item(ui, label, &crate::keymap::shown(ui.ctx(), keys), on) {
+                } else if item(
+                    ui,
+                    label,
+                    &crate::keymap::shown_for(ui.ctx(), keys, &Found::Run(action)),
+                    on,
+                ) {
                     actions.push(action);
                 }
             };
