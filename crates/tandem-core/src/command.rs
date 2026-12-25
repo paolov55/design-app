@@ -1224,6 +1224,7 @@ impl Command {
         };
         // Whatever changed the stack, groups stay whole.
         doc.tidy_groups();
+        crate::textwrap::refresh(doc);
         Ok(created)
     }
 }

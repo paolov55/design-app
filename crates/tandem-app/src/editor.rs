@@ -534,6 +534,8 @@ impl Editor {
     }
 
     fn touched(&mut self) {
+        // Commands do this themselves; this is for whatever else moves things.
+        tandem_core::textwrap::refresh(&mut self.doc);
         self.dirty = true;
         self.revision += 1;
     }
@@ -1685,6 +1687,29 @@ impl Editor {
         }
         self.set_selected(Value::Features(features));
         self.commit();
+    }
+
+    /// Turns text wrap on or off for the selected objects.
+    pub fn set_text_wrap(&mut self, on: bool) {
+        let format = self.active;
+        let commands: Vec<Command> = self
+            .selection
+            .iter()
+            .filter_map(|&id| {
+                let layer = self.doc.layer(id)?;
+                let takes = !matches!(layer.kind, LayerKind::Text | LayerKind::Adjustment);
+                let mut wrap = layer.props(format).wrap;
+                wrap.on = on;
+                takes.then_some(Command::Set {
+                    id,
+                    value: Value::Wrap(wrap),
+                })
+            })
+            .collect();
+        if commands.is_empty() {
+            return self.say(tr("Select a shape or a picture first."));
+        }
+        self.run_step(commands);
     }
 
     /// Rewrites the selected texts, or the characters selected while typing,

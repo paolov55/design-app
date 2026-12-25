@@ -373,6 +373,7 @@ pub fn fill(
             LayerKind::Text | LayerKind::Adjustment => {}
         }
     }
+    crate::textwrap::refresh(&mut filled);
     (filled, problems)
 }
 

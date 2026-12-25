@@ -65,6 +65,7 @@ fn plain(props: &Props, styled: bool) -> bool {
         && !props.is_in_area()
         && props.list == ListStyle::Off
         && props.features == TypeFeatures::default()
+        && props.around.is_empty()
         && !props.is_warped()
         && props
             .runs

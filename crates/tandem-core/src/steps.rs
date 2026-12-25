@@ -182,6 +182,7 @@ fn changing(prop: Prop) -> &'static str {
         Prop::OnPath => noop("Set text path of {what}"),
         Prop::Features => noop("Change the type features of {what}"),
         Prop::List => noop("Change the list of {what}"),
+        Prop::Wrap => noop("Change text wrap of {what}"),
         Prop::AreaText => noop("Set text shape of {what}"),
         Prop::Warp => noop("Warp {what}"),
         Prop::Asset => noop("Replace picture of {what}"),
