@@ -61,6 +61,11 @@ of Photoshop's blend modes.
 Image → Adjustments, has colour balance, photo filter, channel mixer, gradient map, black and
 white, posterize and threshold.
 
+**Image → Looks** (also in the picture panel) gives the selected pictures a ready-made style
+(warm, cool, vivid, soft matte, faded film, black and white), in place of their colour and light
+settings. **Save as look** keeps one picture's settings under a name, to give to others, so a
+series of posts matches. Brush work, masked adjustments, blurs and distortions stay as they were.
+
 **Hue/Saturation** can change one family of colours alone (reds, yellows, greens, cyans, blues
 or magentas), for example to shift a product's colour and leave the rest of the photo.
 

@@ -172,6 +172,7 @@ impl TandemApp {
             Action::FitIntoShape => self.editor.fit_into_top_shape(),
             Action::Combine(op) => self.editor.combine_selected(op),
             Action::Reshape(op) => self.editor.reshape_selected(op),
+            Action::Warp(shape) => self.editor.warp_selected(shape),
             Action::Blend => self.editor.blend_selected(),
             Action::Trace(trace) => self.editor.trace_selected(trace),
             Action::Join => self.editor.join_selected(),
@@ -222,11 +223,15 @@ impl TandemApp {
                 self.editor.run_step([Command::ClearGuides]);
             }
             Action::ToggleGrid => self.toggle_grid(),
+            Action::ApplyLook(at) => self.editor.apply_look(at),
+            Action::SaveLook => self.look_name = Some(String::new()),
+            Action::DeleteLook(at) => self.editor.delete_look(at),
             Action::GridSettings => {
                 self.show_grid();
                 self.grid_open = true;
             }
             Action::TogglePanels => self.show_panels = !self.show_panels,
+            Action::Guide => self.guide.show_again(),
             Action::Shortcuts => self.shortcuts_open = true,
             Action::ChangeShortcuts => self.change_keys = Some(Default::default()),
             Action::SearchCommands => self.search = Some(panels::Search::default()),
