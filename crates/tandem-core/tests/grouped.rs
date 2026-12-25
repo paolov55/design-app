@@ -1,0 +1,86 @@
+//! How the designer's groups count when a design is laid out in other formats.
+
+use tandem_core::{Document, FormatId, LayerId, LayerKind, Props, Rect};
+
+const WIDE: [(&str, u32, u32); 3] = [
+    ("Wide", 1920, 1080),
+    ("LinkedIn cover", 1584, 396),
+    ("Story", 1080, 1920),
+];
+
+fn feed() -> (Document, FormatId) {
+    let mut doc = Document::default();
+    let feed = doc.add_format("Feed", 1080, 1350);
+    (doc, feed)
+}
+
+fn text(
+    doc: &mut Document,
+    feed: FormatId,
+    text: &str,
+    [x, y, w]: [f32; 3],
+    font_size: f32,
+) -> LayerId {
+    let props = Props {
+        text: text.into(),
+        font_size,
+        line_height: 1.05,
+        ..Props::default()
+    };
+    let rect = Rect::new(x, y, w, font_size);
+    doc.add_layer(LayerKind::Text, feed, rect, props)
+}
+
+#[test]
+fn a_price_set_in_pieces_stays_together() {
+    let (mut doc, feed) = feed();
+    text(&mut doc, feed, "Weekend deal", [90.0, 110.0, 900.0], 100.0);
+    let pieces = [
+        ("R$", [200.0, 500.0, 110.0], 70.0),
+        ("49", [320.0, 480.0, 380.0], 260.0),
+        (",90", [680.0, 500.0, 160.0], 90.0),
+        ("each box", [680.0, 640.0, 200.0], 40.0),
+    ]
+    .map(|(words, r, size)| text(&mut doc, feed, words, r, size));
+    doc.group_layers(&pieces).expect("groups");
+    for (name, w, h) in WIDE {
+        let format = doc.add_format(name, w, h);
+        let at = |id: LayerId, f| doc.layer(id).expect("layer").placements[&f].clone();
+        let first = (at(pieces[0], feed), at(pieces[0], format));
+        let k = first.1.scale / first.0.scale;
+        for &piece in &pieces[1..] {
+            let (was, now) = (at(piece, feed).rect, at(piece, format).rect);
+            let dx = now.x - first.1.rect.x - k * (was.x - first.0.rect.x);
+            let dy = now.y - first.1.rect.y - k * (was.y - first.0.rect.y);
+            assert!(dx.abs() < 2.0 && dy.abs() < 2.0, "{name}: {dx} {dy}");
+        }
+    }
+}
+
+/// Where a headline and the words under it go, grouped or not.
+fn stacked(group: bool) -> Vec<Rect> {
+    let (mut doc, feed) = feed();
+    let words = [
+        ("Now open on Sundays", [90.0, 200.0, 900.0], 100.0),
+        (
+            "From eight in the morning until two",
+            [90.0, 360.0, 900.0],
+            44.0,
+        ),
+    ]
+    .map(|(words, r, size)| text(&mut doc, feed, words, r, size));
+    if group {
+        doc.group_layers(&words).expect("groups");
+    }
+    let mut placed = Vec::new();
+    for (name, w, h) in WIDE {
+        let format = doc.add_format(name, w, h);
+        placed.extend(words.map(|id| doc.layer(id).expect("layer").placements[&format].rect));
+    }
+    placed
+}
+
+#[test]
+fn stacked_texts_rewrap_even_when_grouped() {
+    assert_eq!(stacked(true), stacked(false));
+}
