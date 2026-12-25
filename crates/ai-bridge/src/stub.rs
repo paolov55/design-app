@@ -278,6 +278,7 @@ impl StubDocument {
                     placements,
                     groups: Vec::new(),
                     picture: None,
+                    qr: None,
                 });
                 report.created_layers.push(id);
             }

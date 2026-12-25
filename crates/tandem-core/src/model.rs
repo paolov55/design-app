@@ -305,15 +305,17 @@ impl Document {
     }
 
     pub fn layer(&self, id: LayerId) -> Option<&Layer> {
-        self.layers.iter().find(|l| l.id == id)
+        // From the top: ids are unique, and the layers just added (the ones
+        // worked on most, above all while a big file is opened) are there.
+        self.layers.iter().rfind(|l| l.id == id)
     }
 
     pub fn layer_mut(&mut self, id: LayerId) -> Option<&mut Layer> {
-        self.layers.iter_mut().find(|l| l.id == id)
+        self.layers.iter_mut().rfind(|l| l.id == id)
     }
 
     pub fn layer_index(&self, id: LayerId) -> Option<usize> {
-        self.layers.iter().position(|l| l.id == id)
+        self.layers.iter().rposition(|l| l.id == id)
     }
 
     pub fn asset(&self, id: u64) -> Option<&Arc<Asset>> {
@@ -1213,7 +1215,10 @@ impl Document {
             }
             &mut s.layers
         });
-        for layer in self.layers.iter_mut().chain(kept) {
+        // Only text shows a font, as `font_families` counts. Other layers are left
+        // alone, so that a locked one does not stop an assistant's replacement.
+        let layers = self.layers.iter_mut().chain(kept);
+        for layer in layers.filter(|l| l.kind == LayerKind::Text) {
             if layer.shared.font_family == from {
                 layer.shared.font_family = to.to_string();
             }
@@ -1918,6 +1923,16 @@ mod tests {
             Scope::Format,
             Value::FontFamily("Gone Condensed".into()),
         );
+        let shape = Props {
+            font_family: "Gone".into(),
+            ..Props::default()
+        };
+        let shape = doc.add_layer(
+            LayerKind::Rect,
+            feed,
+            Rect::new(0.0, 60.0, 100.0, 40.0),
+            shape,
+        );
         assert_eq!(
             doc.font_families().into_iter().collect::<Vec<_>>(),
             [("Gone".to_string(), 1), ("Gone Condensed".to_string(), 1)]
@@ -1928,6 +1943,7 @@ mod tests {
         let layer = doc.layer(id).unwrap();
         assert_eq!(layer.props(feed).font_family, "Inter");
         assert_eq!(layer.props(story).font_family, "Anton");
+        assert_eq!(doc.layer(shape).unwrap().shared.font_family, "Gone");
     }
 
     #[test]
