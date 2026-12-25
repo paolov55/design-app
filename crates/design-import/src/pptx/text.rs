@@ -196,21 +196,29 @@ pub(super) fn read(
         if bullet.is_none_or(|b| b.tag_name().name() != "buAutoNum") {
             numbers[level..].fill(0);
         }
-        if let Some(marker) = marker
-            && let Some((_, style)) = pieces.first()
-        {
-            push(&mut content, &mut runs, &marker, style.clone());
-        }
-        for (text, style) in pieces {
-            push(&mut content, &mut runs, &text, style);
-        }
-
         let paragraph_align = match all().find_map(|p| xml::attr(p, "algn")) {
             Some("ctr") => TextAlign::Center,
             Some("r") => TextAlign::Right,
             Some("just" | "dist" | "justLow" | "thaiDist") => TextAlign::Justify,
             _ => TextAlign::Left,
         };
+        // A sub-item sits further in. Centred and right-aligned lines have no
+        // left edge to sit in from.
+        let indent = if paragraph_align == TextAlign::Left {
+            "    ".repeat(level)
+        } else {
+            String::new()
+        };
+        let lead = indent + marker.as_deref().unwrap_or_default();
+        if !lead.is_empty()
+            && let Some((_, style)) = pieces.first()
+        {
+            push(&mut content, &mut runs, &lead, style.clone());
+        }
+        for (text, style) in pieces {
+            push(&mut content, &mut runs, &text, style);
+        }
+
         match align {
             None => align = Some(paragraph_align),
             Some(first) if first != paragraph_align => report.approximated(
