@@ -626,6 +626,7 @@ impl Editor {
             Some(old)
                 if old.invert
                     || old.density < 1.0
+                    || old.refine > 0.0
                     || (old.grow != 0.0 || old.feather > 0.0)
                         && !old
                             .parts

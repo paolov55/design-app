@@ -128,6 +128,14 @@ pub(super) fn adjustment_layer_section(
     });
 }
 
+const HAIR: &str = "The edge follows hair, fur and other fine outlines of the picture";
+
+fn refine_slider(value: &mut f32) -> egui::Slider<'_> {
+    egui::Slider::new(value, 0.0..=60.0)
+        .text("Refine edge")
+        .max_decimals(0)
+}
+
 /// A mask that fades a box out from its middle to the edge at `to` (0 top, 1 bottom).
 fn fade_box(to: f32) -> MaskSpec {
     let side = MASK_SIDE as f32;
@@ -483,9 +491,11 @@ fn selection_section(
             let softened = ui
                 .add(edge_slider(&mut feather, 0.0, "Soft edge"))
                 .changed();
-            if expanded || softened {
+            let mut refine = area.mask.refine;
+            let refined = ui.add(refine_slider(&mut refine)).on_hover_text(HAIR);
+            if expanded || softened || refined.changed() {
                 let mask = Arc::make_mut(&mut area.mask);
-                (mask.grow, mask.feather) = (grow, feather);
+                (mask.grow, mask.feather, mask.refine) = (grow, feather, refine);
             }
         }
     } else if ui.button("Select part…").on_hover_text("W").clicked() {
@@ -535,6 +545,17 @@ fn selection_section(
     if ui.add(edge_slider(&mut grow, -300.0, "Expand")).changed() {
         changed = Some(MaskSpec {
             grow,
+            ..mask.clone()
+        });
+    }
+    let mut refine = mask.refine;
+    if ui
+        .add(refine_slider(&mut refine))
+        .on_hover_text(HAIR)
+        .changed()
+    {
+        changed = Some(MaskSpec {
+            refine,
             ..mask.clone()
         });
     }

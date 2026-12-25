@@ -263,6 +263,10 @@ pub struct MaskSpec {
     /// Layer-mask density, 0..1: below 1 the hidden areas show through partly.
     #[serde(default = "one")]
     pub density: f32,
+    /// Refine Edge: within how many pixels the edge follows the picture's own;
+    /// see [`select::refine`].
+    #[serde(default)]
+    pub refine: f32,
 }
 
 impl Default for MaskSpec {
@@ -273,6 +277,7 @@ impl Default for MaskSpec {
             feather: 0.0,
             invert: false,
             density: 1.0,
+            refine: 0.0,
         }
     }
 }
@@ -333,6 +338,9 @@ impl MaskSpec {
                 &part.shape.render(reference, scale),
                 part.combine,
             );
+        }
+        if self.refine > 0.0 {
+            mask = select::refine(&mask, reference, self.refine * scale);
         }
         if self.grow.is_finite() && self.grow != 0.0 {
             mask = select::grow(&mask, self.grow * scale);
