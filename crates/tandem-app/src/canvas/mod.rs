@@ -16,6 +16,7 @@ mod corners;
 mod crop;
 mod curvature;
 mod free_distort;
+mod freeform;
 mod geometry;
 mod line_shapes;
 mod many;
