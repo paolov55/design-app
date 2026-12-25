@@ -18,7 +18,7 @@ use tandem_core::vector_tools::{self, Affine, Point};
 use tandem_core::{
     Asset, Clip, Command, Document, FillStyle, FormatId, Gradient, GradientKind, GroupId, History,
     LayerId, LayerKind, PathOp, Pattern, PatternFill, Props, Rect, Rgba, Scope, Target, TextEngine,
-    Trace, Value, Warp, WarpStyle, command, io, turn, wrap_degrees,
+    Trace, Value, Warp, WarpStyle, command, io, steps, turn, wrap_degrees,
 };
 
 use crate::image_edits::{Area, AreaShape, BrushSettings, CloneSource};
@@ -478,6 +478,32 @@ impl Editor {
     pub fn redo(&mut self) {
         self.commit();
         if self.history.redo(&mut self.doc) {
+            self.touched();
+            self.validate();
+        }
+    }
+
+    /// The steps in the undo history, oldest first. Step 0 is where it begins.
+    pub fn history_steps(&self) -> Vec<String> {
+        let current = self.pending.as_ref().unwrap_or(&self.doc);
+        let states: Vec<_> = self.history.states(current).collect();
+        let named = states.windows(2).map(|w| steps::describe(w[0], w[1]));
+        std::iter::once("Start".into()).chain(named).collect()
+    }
+
+    /// The step the document is at.
+    pub fn history_position(&self) -> usize {
+        self.history.position()
+    }
+
+    /// Changes whenever `history_steps` may.
+    pub fn history_version(&self) -> (u64, u64) {
+        (self.generation, self.history.version())
+    }
+
+    pub fn go_to_step(&mut self, step: usize) {
+        self.commit();
+        if step != self.history.position() && self.history.go_to(&mut self.doc, step) {
             self.touched();
             self.validate();
         }
