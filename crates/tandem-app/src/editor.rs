@@ -17,10 +17,10 @@ use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::vector_tools::paint::Color;
 use tandem_core::vector_tools::{self, Affine, Point};
 use tandem_core::{
-    Asset, Clip, Command, Document, FillStyle, FormatId, Freeform, Gradient, GradientKind, GroupId,
-    History, LayerId, LayerKind, LetterCase, PathOp, Pattern, PatternFill, Props, Rect, Rgba,
-    Scope, Target, TextEngine, Trace, Value, Warp, WarpStyle, command, io, steps, turn,
-    wrap_degrees,
+    Asset, Brush, Clip, Command, Document, FillStyle, FormatId, Freeform, Gradient, GradientKind,
+    GroupId, History, LayerId, LayerKind, LetterCase, PathOp, Pattern, PatternFill, Props, Rect,
+    Rgba, Scope, Target, TextEngine, ThreeD, Trace, Value, Warp, WarpStyle, command, io, steps,
+    turn, wrap_degrees,
 };
 
 use crate::image_edits::{Area, AreaShape, BrushSettings, CloneSource};
@@ -585,12 +585,18 @@ impl Editor {
         }
     }
 
-    /// The steps in the undo history, oldest first. Step 0 is where it begins.
-    pub fn history_steps(&self) -> Vec<String> {
+    /// The steps in the undo history, oldest first, each with the one format it
+    /// stayed in, if it did. Step 0 is where it begins.
+    pub fn history_steps(&self) -> Vec<(String, Option<FormatId>)> {
         let current = self.pending.as_ref().unwrap_or(&self.doc);
         let states: Vec<_> = self.history.states(current).collect();
-        let named = states.windows(2).map(|w| steps::describe(w[0], w[1]));
-        std::iter::once(tr("Start").into()).chain(named).collect()
+        let named = states.windows(2).map(|w| {
+            let only = steps::reach(w[0], w[1]);
+            (steps::describe(w[0], w[1]), only)
+        });
+        std::iter::once((tr("Start").into(), None))
+            .chain(named)
+            .collect()
     }
 
     /// The step the document is at.
@@ -1711,6 +1717,28 @@ impl Editor {
         self.commit();
     }
 
+    /// Gives the selected texts and shapes depth and a turn, or flattens them.
+    pub fn set_three_d(&mut self, on: bool) {
+        let value = Value::ThreeD(if on { ThreeD::START } else { ThreeD::default() });
+        let commands: Vec<Command> = self
+            .selection
+            .iter()
+            .filter(|&&id| {
+                self.doc
+                    .layer(id)
+                    .is_some_and(|l| tandem_core::threed::shows(ThreeD::START, l.kind))
+            })
+            .map(|&id| Command::Set {
+                id,
+                value: value.clone(),
+            })
+            .collect();
+        if commands.is_empty() {
+            return self.say(tr("Select a text or a shape first."));
+        }
+        self.run_step(commands);
+    }
+
     /// Turns text wrap on or off for the selected objects.
     pub fn set_text_wrap(&mut self, on: bool) {
         let format = self.active;
@@ -1965,11 +1993,34 @@ impl Editor {
         let Some(clip) = self.clipboard.clone() else {
             return;
         };
-        let offset = if in_place { 0.0 } else { PASTE_OFFSET };
+        let offset = if in_place || !self.would_hide(&clip) {
+            0.0
+        } else {
+            PASTE_OFFSET
+        };
         self.selection = self.run_step([Command::Paste {
             clip: Box::new(clip),
             offset,
         }]);
+    }
+
+    /// Whether a paste in place would land a copy exactly on what it was
+    /// copied from, or on an earlier paste of it. Only then is it moved aside:
+    /// into another design it keeps its place.
+    fn would_hide(&self, clip: &Clip) -> bool {
+        let mut trial = self.doc.clone();
+        let pasted = trial.paste(clip, 0.0);
+        pasted.iter().any(|&id| {
+            let Some(new) = trial.layer(id) else {
+                return false;
+            };
+            (self.doc.layers.iter()).any(|old| {
+                old.kind == new.kind
+                    && old.name == new.name
+                    && old.placements.get(&self.active).map(|p| p.rect)
+                        == new.placements.get(&self.active).map(|p| p.rect)
+            })
+        })
     }
 
     /// Illustrator's Paste in Front and Paste in Back: pastes where the copy
@@ -2622,6 +2673,17 @@ fn covers(
             return true;
         }
     }
+    if brushed_at(layer, format, r, x, y) {
+        return true;
+    }
+    // The walls of a 3D layer stick out of its box.
+    if let Some(p) = layer.placements.get(&format) {
+        let three = layer.props(format).three_d;
+        let seen = tandem_core::threed::reach(three, r, p.scale);
+        if tandem_core::threed::shows(three, layer.kind) && seen.contains(x, y) {
+            return true;
+        }
+    }
     if layer.kind == LayerKind::Path {
         let near = Rect::new(
             r.x - reach,
@@ -2710,6 +2772,27 @@ fn see_through(width: u32, height: u32) -> Result<Vec<u8>, String> {
 }
 
 /// Whether a point is on the fill or the line of a path layer.
+fn brushed_at(layer: &tandem_core::Layer, format: FormatId, rect: Rect, x: f32, y: f32) -> bool {
+    let props = layer.props(format);
+    let Some(placement) = layer.placements.get(&format) else {
+        return false;
+    };
+    let width = props.stroke_width * placement.scale;
+    if props.line.brush == Brush::None || width <= 0.0 || props.stroke[3] == 0 {
+        return false;
+    }
+    let line = match (layer.kind, &props.outline) {
+        (LayerKind::Path, Some(unit)) => outline::place(unit, rect),
+        (LayerKind::Rect | LayerKind::Ellipse, _) => {
+            outline::shape_in(layer.kind, rect, props.corner_radius * placement.scale)
+        }
+        _ => return false,
+    };
+    let at = Point::new(f64::from(x), f64::from(y));
+    let covered = tandem_core::brush::area(&line, props.line.brush, width);
+    tandem_core::vector_tools::kurbo::Shape::winding(&covered, at) != 0
+}
+
 fn path_hit(
     layer: &tandem_core::Layer,
     format: FormatId,
@@ -2735,6 +2818,34 @@ fn path_hit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_paste_is_moved_aside_only_from_what_it_would_hide() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let id = editor
+            .add_layer(
+                LayerKind::Rect,
+                Rect::new(0.0, 0.0, 90.0, 60.0),
+                Props::default(),
+            )
+            .unwrap();
+        editor.selection = vec![id];
+        assert!(editor.copy());
+        let x = |editor: &Editor| {
+            editor.doc.layer(editor.selection[0]).unwrap().placements[&editor.active]
+                .rect
+                .x
+        };
+
+        editor.paste(false);
+        assert_eq!(x(&editor), PASTE_OFFSET);
+
+        editor.replace_document(Document::new_social(), None);
+        editor.paste(false);
+        assert_eq!(x(&editor), 0.0);
+        editor.paste(false);
+        assert_eq!(x(&editor), PASTE_OFFSET);
+    }
 
     #[test]
     fn paste_in_front_and_back_sit_beside_the_selection_as_one_step() {

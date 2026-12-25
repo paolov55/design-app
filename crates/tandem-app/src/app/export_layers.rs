@@ -9,8 +9,8 @@ use tandem_core::raster_tools::{BlendMode, Effect, Op};
 use tandem_core::render::{Part, adjustment_reach, layer_rect, render_format, render_layer};
 use tandem_core::vector_tools::FillRule;
 use tandem_core::{
-    Blend, Cap, Document, FillStyle, Format, Join, Layer, LayerKind, LineProfile, ListStyle, Prop,
-    Props, StrokeAlign, TextAlign, TextEngine, TypeFeatures,
+    Blend, Brush, Cap, Document, FillStyle, Format, Join, Layer, LayerKind, LineProfile, ListStyle,
+    Prop, Props, StrokeAlign, TextAlign, TextEngine, TypeFeatures,
 };
 use tandem_i18n::{tr, trf};
 
@@ -66,6 +66,7 @@ fn plain(props: &Props, styled: bool) -> bool {
         && props.list == ListStyle::Off
         && props.features == TypeFeatures::default()
         && props.around.is_empty()
+        && !props.three_d.is_on()
         && !props.is_warped()
         && props
             .runs
@@ -432,6 +433,7 @@ fn shape_layer(doc: &Document, layer: &Layer, format: &Format, scale: f32) -> Op
         layer.kind,
         LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path
     ) || props.fill_style != FillStyle::Solid
+        || props.three_d.is_on()
         || !props.appearance.is_empty()
         || props.mask.is_some()
         || !matches!(props.fill[3], 0 | 255)
@@ -451,7 +453,8 @@ fn shape_layer(doc: &Document, layer: &Layer, format: &Format, scale: f32) -> Op
     if stroked
         && (line.start_arrow.is_some()
             || line.end_arrow.is_some()
-            || line.profile != LineProfile::Uniform)
+            || line.profile != LineProfile::Uniform
+            || line.brush != Brush::None)
     {
         return None;
     }

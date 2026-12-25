@@ -38,6 +38,10 @@ sed "s/@VERSION@/$version/g" packaging/macos/Info.plist >"$app/Contents/Info.pli
 cp crates/tandem-icons/app-icon/kinwell.icns \
   crates/tandem-icons/app-icon/kinwell-document.icns "$app/Contents/Resources/"
 printf 'APPL????' >"$app/Contents/PkgInfo"
+mkdir "$app/Contents/Resources/licenses"
+while read -r as from; do
+  [[ -z $as || $as == '#'* ]] || cp "$from" "$app/Contents/Resources/licenses/$as"
+done <packaging/licenses.txt
 plutil -lint "$app/Contents/Info.plist"
 
 if [[ $identity == - ]]; then

@@ -18,7 +18,7 @@ use vector_tools::{Affine, FillRule, Path, Point, Rect as KRect};
 
 use crate::geom::Rect;
 use crate::model::{Document, FormatId, LayerId, LayerKind, Scope};
-use crate::props::{FillStyle, LineStyle, Prop, Props, Value};
+use crate::props::{Brush, FillStyle, LineStyle, Prop, Props, Value};
 use crate::text::TextEngine;
 
 /// What a shape has become in each format; none where nothing is left of it.
@@ -204,8 +204,13 @@ impl PathOp {
         Ok(match *self {
             PathOp::Offset { distance } => offset(path, length(distance), Join::Miter, 4.0)?,
             PathOp::OutlineStroke => {
-                let style = props.line.stroke_style(props.stroke_width * scale, scale);
-                outline(path, &style)?
+                let width = props.stroke_width * scale;
+                if props.line.brush != Brush::None {
+                    let covered = crate::brush::area(path, props.line.brush, width);
+                    vector_tools::boolean::unite(&[Path::from_bez(&covered)])?
+                } else {
+                    outline(path, &props.line.stroke_style(width, scale))?
+                }
             }
             PathOp::Simplify { tolerance } => simplify(
                 path,

@@ -15,11 +15,11 @@ use crate::model::{Document, FormatId, Layer, LayerKind, Placement};
 use crate::photo;
 use crate::props::{
     Blend, Cap, FillStyle, Freeform, Gradient, GradientKind, Join, LineStyle, PatternFill, Props,
-    Rgba,
+    Rgba, ThreeD,
 };
 use crate::text::TextEngine;
+use crate::threed;
 use raster_tools::blend::blend_at;
-use vector_tools::stroke::render_outline;
 
 /// The box a layer occupies in a format. Text boxes grow with their content.
 pub fn layer_rect(text: &mut TextEngine, layer: &Layer, format: FormatId) -> Option<Rect> {
@@ -333,9 +333,8 @@ fn stroke_line(
     let line = props.line;
     let width = props.stroke_width * scale;
     if !line.is_plain() {
-        let style = line.stroke_style(width, scale);
         // If the geometry cannot be built, a plain line still shows.
-        if let Ok(shape) = render_outline(outline, &style) {
+        if let Some(shape) = line.area(outline, width, scale) {
             if let Some(path) = skia_path(&vector_tools::Path::from_bez(&shape)) {
                 target.fill_path(&path, paint, FillRule::Winding, view, None);
             }
@@ -722,11 +721,23 @@ fn draw_own(
         let Some(outline) = &props.outline else {
             return;
         };
-        let placed = crate::outline::place(outline, rect);
-        let Some(path) = skia_path(&placed) else {
+        let mut placed = crate::outline::place(outline, rect);
+        let Some(mut path) = skia_path(&placed) else {
             return;
         };
-        let rule = if crate::outline::even_odd(&placed) {
+        let even_odd = crate::outline::even_odd(&placed);
+        if props.three_d.is_on() {
+            let face = if filled { props.fill } else { props.stroke };
+            let side = threed::side_color(props.three_d, face);
+            let (front, walls) = in_space(props.three_d, &path, rect, scale, side);
+            draw_walls(walls, &painted, target, view);
+            placed = threed::outline(&front);
+            let Some(seen) = threed::skia(&front) else {
+                return;
+            };
+            path = seen;
+        }
+        let rule = if even_odd {
             FillRule::EvenOdd
         } else {
             FillRule::Winding
@@ -743,7 +754,7 @@ fn draw_own(
     if kind == LayerKind::Text {
         let size = props.font_size * scale;
         // Text on a path is built in format pixels, other text from its box.
-        let (paths, at) = if props.is_on_path() {
+        let (mut paths, at) = if props.is_on_path() {
             (
                 crate::textpath::coloured_on_path(text, props, size, rect),
                 view,
@@ -752,6 +763,27 @@ fn draw_own(
             let at = view.pre_translate(rect.x, rect.y);
             (text.coloured_paths(props, size, rect.w), at)
         };
+        if props.three_d.is_on() {
+            let camera = if props.is_on_path() {
+                let middle = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+                threed::Camera::new(props.three_d, middle, rect.w, rect.h, scale)
+            } else {
+                let height = text.height(props, size, rect.w);
+                let middle = (rect.w / 2.0, height / 2.0);
+                threed::Camera::new(props.three_d, middle, rect.w, height, scale)
+            };
+            let face = if filled { props.fill } else { props.stroke };
+            let mut walls = Vec::new();
+            for (colour, path) in &mut paths {
+                let contours = threed::contours(path);
+                let side = threed::side_color(props.three_d, colour.unwrap_or(face));
+                camera.sides(&contours, side, &mut walls);
+                if let Some(front) = threed::skia(&camera.front(&contours)) {
+                    *path = front;
+                }
+            }
+            draw_walls(walls, &painted, target, at);
+        }
         // Outline behind the fill, so it does not eat into the letters.
         if stroked {
             let outline = Stroke {
@@ -772,9 +804,21 @@ fn draw_own(
         return;
     }
 
-    let Some(path) = shape(kind, rect, props.corner_radius * scale) else {
+    let Some(mut path) = shape(kind, rect, props.corner_radius * scale) else {
         return;
     };
+    // The outline of a shape seen in space, for its line to follow.
+    let mut seen = None;
+    if props.three_d.is_on() && matches!(kind, LayerKind::Rect | LayerKind::Ellipse) {
+        let face = if filled { props.fill } else { props.stroke };
+        let side = threed::side_color(props.three_d, face);
+        let (front, walls) = in_space(props.three_d, &path, rect, scale, side);
+        draw_walls(walls, &painted, target, view);
+        let Some(turned) = threed::skia(&front) else {
+            return;
+        };
+        (path, seen) = (turned, Some(threed::outline(&front)));
+    }
     if kind == LayerKind::Adjustment {
         // It has nothing to show alone, only what it does to `target`.
         return;
@@ -829,8 +873,47 @@ fn draw_own(
         if props.line == LineStyle::default() {
             target.stroke_path(&path, &stroke_paint, &stroke, view, None);
         } else {
-            let outline = crate::outline::shape_in(kind, rect, props.corner_radius * scale);
+            let outline = seen.unwrap_or_else(|| {
+                crate::outline::shape_in(kind, rect, props.corner_radius * scale)
+            });
             stroke_line(&outline, props, scale, &stroke_paint, target, view);
+        }
+    }
+}
+
+/// The front of a shape that fills `rect`, seen in space, and its walls.
+fn in_space(
+    three: ThreeD,
+    path: &Path,
+    rect: Rect,
+    scale: f32,
+    side: Rgba,
+) -> (Vec<threed::Contour>, Vec<threed::Side>) {
+    let middle = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+    let camera = threed::Camera::new(three, middle, rect.w, rect.h, scale);
+    let contours = threed::contours(path);
+    let mut walls = Vec::new();
+    camera.sides(&contours, side, &mut walls);
+    (camera.front(&contours), walls)
+}
+
+/// Paints the walls of a 3D layer, under its front.
+fn draw_walls(
+    walls: Vec<threed::Side>,
+    painted: &dyn Fn(Rgba) -> Paint<'static>,
+    target: &mut PixmapMut<'_>,
+    view: Transform,
+) {
+    // A hair of a line in the same colour closes the seams between walls.
+    let seam = Stroke {
+        width: 0.7,
+        ..Stroke::default()
+    };
+    for (color, path) in threed::painted(walls) {
+        let paint = painted(color);
+        target.fill_path(&path, &paint, FillRule::Winding, view, None);
+        if color[3] == 255 {
+            target.stroke_path(&path, &paint, &seam, view, None);
         }
     }
 }

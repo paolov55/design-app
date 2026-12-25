@@ -1,0 +1,13 @@
+# Licence texts that both installers ship in a "licenses" folder:
+# the name it gets there, then where it is in this repository.
+U2-Netp-LICENSE.txt crates/subject-model/model/LICENSE
+U2-Netp-NOTICE.txt crates/subject-model/model/NOTICE
+Fonts-and-photos.md crates/tandem-templates/LICENSES.md
+Anton-OFL.txt assets/fonts/Anton-OFL.txt
+DMSerifDisplay-OFL.txt assets/fonts/DMSerifDisplay-OFL.txt
+Inter-LICENSE.txt assets/fonts/Inter-LICENSE.txt
+JetBrainsMono-OFL.txt assets/fonts/JetBrainsMono-OFL.txt
+Noto-OFL.txt assets/fonts/Noto-OFL.txt
+Poppins-OFL.txt assets/fonts/Poppins-OFL.txt
+Urbanist-OFL.txt assets/fonts/Urbanist-OFL.txt
+Vazirmatn-OFL.txt assets/fonts/Vazirmatn-OFL.txt

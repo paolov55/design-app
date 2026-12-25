@@ -8,6 +8,7 @@ use crate::geom::Rect;
 use crate::model::LayerKind;
 use crate::props::{Join, PaintKind, Props, Rgba};
 use crate::text::TextEngine;
+use crate::threed;
 
 /// More than this many are not drawn.
 pub const MAX_EXTRAS: usize = 16;
@@ -33,7 +34,10 @@ pub fn extras(
     if props.appearance.is_empty() || kind == LayerKind::Adjustment {
         return Vec::new();
     }
-    let own = own_outlines(kind, props, rect, scale, text);
+    let mut own = own_outlines(kind, props, rect, scale, text);
+    if props.three_d.is_on() && kind != LayerKind::Image {
+        own = in_space(kind, props, rect, scale, text, &own);
+    }
     let letters = kind == LayerKind::Text;
     let mut out = Vec::new();
     for extra in props.appearance.iter().take(MAX_EXTRAS) {
@@ -73,6 +77,28 @@ pub fn extras(
         }
     }
     out
+}
+
+/// `own` as the front of a 3D layer is seen.
+fn in_space(
+    kind: LayerKind,
+    props: &Props,
+    rect: Rect,
+    scale: f32,
+    text: &mut TextEngine,
+    own: &[Path],
+) -> Vec<Path> {
+    // The same box as the layer itself is seen in.
+    let mut area = rect;
+    if kind == LayerKind::Text && !props.is_on_path() {
+        area.h = text.height(props, props.font_size * scale, rect.w);
+    }
+    let middle = (area.x + area.w / 2.0, area.y + area.h / 2.0);
+    let camera = threed::Camera::new(props.three_d, middle, area.w, area.h, scale);
+    own.iter()
+        .filter_map(crate::render::skia_path)
+        .map(|path| threed::outline(&camera.front(&threed::contours(&path))))
+        .collect()
 }
 
 /// The shape of the layer, or of its letters.

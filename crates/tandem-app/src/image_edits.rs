@@ -9,7 +9,7 @@ use serde_json::json;
 use tandem_core::raster_tools::{
     Adjustment, Brush, Combine, EditStack, Filter, Framing, Kind, LiquifyMode, MaskPart, MaskShape,
     MaskSpec, Op, Param, Point, Rect, Retouch, Step, Stroke, StrokePoint, auto_contrast, auto_tone,
-    catalog, create_step, suggest_focus,
+    catalog, create_step, select, suggest_focus,
 };
 use tandem_core::{
     Asset, Command, FormatId, LayerId, LayerKind, Prop, Props, Scope, Target, Value, photo,
@@ -845,28 +845,44 @@ impl Editor {
         let (framing, focus) = (props.framing, props.focus);
         match op {
             ImageOp::RemoveBackground => {
+                // A plain backdrop is taken away by its colour; anything busier
+                // is left to what Select subject finds.
+                let plain = select::plain_rim(&photo::source(asset), BACKGROUND_TOLERANCE);
                 // A mask that is there already, such as a fade, stays.
                 let mut mask = match &props.mask {
                     Some(old) if !old.invert => (**old).clone(),
                     _ => {
                         // Trim the rim of background colour around the subject.
                         let rim = asset.width().max(asset.height()) as f32 / 2000.0;
-                        MaskSpec {
-                            grow: -rim,
-                            feather: rim,
-                            ..MaskSpec::default()
+                        if plain {
+                            MaskSpec {
+                                grow: -rim,
+                                feather: rim,
+                                ..MaskSpec::default()
+                            }
+                        } else {
+                            MaskSpec::default()
                         }
                     }
                 };
-                let cut = |p: &MaskPart| matches!(p.shape, MaskShape::NotBackground { .. });
+                let cut = |p: &MaskPart| {
+                    matches!(
+                        p.shape,
+                        MaskShape::NotBackground { .. } | MaskShape::Subject
+                    )
+                };
                 if !mask.parts.iter().any(cut) {
                     let combine = if mask.parts.is_empty() {
                         Combine::Replace
                     } else {
                         Combine::Intersect
                     };
-                    let shape = MaskShape::NotBackground {
-                        tolerance: BACKGROUND_TOLERANCE,
+                    let shape = if plain {
+                        MaskShape::NotBackground {
+                            tolerance: BACKGROUND_TOLERANCE,
+                        }
+                    } else {
+                        MaskShape::Subject
                     };
                     mask.parts.push(MaskPart { combine, shape });
                     self.set_mask(id, Some(mask));

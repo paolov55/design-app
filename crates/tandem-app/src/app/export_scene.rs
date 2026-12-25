@@ -17,12 +17,11 @@ use tandem_core::render::{
 };
 use tandem_core::text::{FAKE_ITALIC_DEGREES, FontId, TextPiece};
 use tandem_core::textpath::{coloured_on_path, glyphs_on_path};
-use tandem_core::vector_tools::stroke::render_outline;
 use tandem_core::vector_tools::{Path as VectorPath, PathEl};
 use tandem_core::{
-    Asset, Blend, Cap, Document, FillStyle, Format, Freeform, Gradient, GradientKind, Join, Layer,
-    LayerKind, LineProfile, LineStyle, PatternFill, Props, Rect, Rgba, StrokeAlign, TextAlign,
-    TextEngine, outline, photo, turn,
+    Asset, Blend, Brush, Cap, Document, FillStyle, Format, Freeform, Gradient, GradientKind, Join,
+    Layer, LayerKind, LineProfile, LineStyle, PatternFill, Props, Rect, Rgba, StrokeAlign,
+    TextAlign, TextEngine, outline, photo, turn,
 };
 
 /// Builds scenes, sharing fonts and images between formats.
@@ -641,8 +640,9 @@ impl SceneBuilder {
     ) -> Option<Node> {
         let placement = layer.placements.get(&format.id)?;
         let props = layer.props(format.id);
-        if (pattern_of(doc, &props).is_some() || freeform_of(&props).is_some())
-            && pattern_needs_picture(layer.kind, &props, placement.rect)
+        let filled_by_picture = pattern_of(doc, &props).is_some() || freeform_of(&props).is_some();
+        if tandem_core::threed::shows(props.three_d, layer.kind)
+            || filled_by_picture && pattern_needs_picture(layer.kind, &props, placement.rect)
         {
             return self.pattern_picture(doc, format, layer, &props, text);
         }
@@ -719,9 +719,12 @@ impl SceneBuilder {
             view,
         );
         let mut node = picture_node(&layer.name, &pixels);
-        let why = match freeform_of(props) {
-            Some(_) => tr("its freeform gradient made it a picture in PDF and SVG"),
-            None => tr("its pattern fill made it a picture in PDF and SVG"),
+        let why = if tandem_core::threed::shows(props.three_d, layer.kind) {
+            tr("its 3D made it a picture in PDF and SVG")
+        } else if freeform_of(props).is_some() {
+            tr("its freeform gradient made it a picture in PDF and SVG")
+        } else {
+            tr("its pattern fill made it a picture in PDF and SVG")
         };
         self.note(&layer.name, why);
         if !props.effects.is_empty() {
@@ -955,14 +958,14 @@ impl SceneBuilder {
             let plain_enough = line.align == StrokeAlign::Center
                 && line.start_arrow.is_none()
                 && line.end_arrow.is_none()
-                && line.profile == LineProfile::Uniform;
+                && line.profile == LineProfile::Uniform
+                && line.brush == Brush::None;
             if plain_enough {
                 if dash > 0.0 {
                     stroke.dash = vec![dash, if gap > 0.0 { gap } else { dash }];
                 }
             } else {
-                let style = line.stroke_style(width, scale);
-                if let Ok(expanded) = render_outline(path, &style) {
+                if let Some(expanded) = line.area(path, width, scale) {
                     self.note(name, tr("its line became a shape in PDF and SVG"));
                     let expanded = VectorPath::from_bez(&expanded);
                     return Some(Node::new(

@@ -25,6 +25,8 @@ rfd.workspace = true
 tandem-icons = { path = "../tandem-icons", features = ["raster"] }
 tandem-macos-open = { path = "../tandem-macos-open" }
 tandem-cursor = { path = "../tandem-cursor" }
+# Reads what a font file says about its licence.
+ttf-parser = "0.25"
 
 [build-dependencies]
 winresource = "0.1"
