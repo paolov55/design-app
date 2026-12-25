@@ -115,7 +115,7 @@ impl Document {
             .map(|l| l.placements.clone())
             .unwrap_or_default();
         if let Some(layer) = self.layer_mut(code) {
-            layer.name = "QR code".into();
+            layer.name = tr("QR code").into();
             for (f, p) in layer.placements.iter_mut() {
                 if let Some(there) = behind.get(f) {
                     p.rect = inside(there.rect, squares);
@@ -124,7 +124,7 @@ impl Document {
             }
         }
         if let Some(layer) = self.layer_mut(back) {
-            layer.name = "QR background".into();
+            layer.name = tr("QR background").into();
         }
         let made = vec![back, code];
         if scope == Scope::Format {
@@ -135,7 +135,7 @@ impl Document {
         }
         let group = self.group_layers(&made)?;
         if let Some(group) = self.groups.iter_mut().find(|g| g.id == group) {
-            group.name = "QR code".into();
+            group.name = tr("QR code").into();
         }
         Ok(made)
     }
@@ -148,7 +148,7 @@ impl Document {
         scope: Scope,
         text: &str,
     ) -> Result<(), String> {
-        let layer = self.layer(id).ok_or("The layer disappeared")?;
+        let layer = self.layer(id).ok_or(tr("The layer disappeared"))?;
         if layer.kind != LayerKind::Path {
             return Err(tr("Only a QR code can be given new words.").into());
         }

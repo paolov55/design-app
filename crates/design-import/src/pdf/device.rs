@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use tandem_i18n::{tr, trf};
 
 use hayro_interpret::font::GlyphRun;
 use hayro_interpret::hayro_syntax::object::Dict;
@@ -176,9 +177,9 @@ impl<'b, 'o> Builder<'b, 'o> {
             self.report.dropped(
                 "pdf.too-many-layers",
                 None,
-                format!(
-                    "Only the first {} objects were imported.",
-                    self.shared.options.max_layers
+                trf!(
+                    "Only the first {count} objects were imported.",
+                    count = self.shared.options.max_layers
                 ),
             );
             return None;
@@ -228,7 +229,7 @@ impl<'b, 'o> Builder<'b, 'o> {
             self.report.dropped(
                 "pdf.soft-mask",
                 None,
-                "An opacity mask or soft fade was not applied.",
+                tr("An opacity mask or soft fade was not applied."),
             );
         }
         // A group's mask is not applied again to what is inside it.
@@ -618,7 +619,11 @@ impl<'b, 'o> Builder<'b, 'o> {
             self.report.dropped(
                 "pdf.image-too-large",
                 None,
-                format!("An image of {width} × {height} pixels was too large to import."),
+                trf!(
+                    "An image of {width} × {height} pixels was too large to import.",
+                    width,
+                    height
+                ),
             );
         }
         fits
@@ -815,7 +820,7 @@ impl<'a> Device<'a> for Builder<'_, '_> {
                 self.report.dropped(
                     "pdf.invisible-text",
                     None,
-                    "Invisible text (such as a scan's text layer) was not imported.",
+                    tr("Invisible text (such as a scan's text layer) was not imported."),
                 );
                 return;
             }
@@ -856,7 +861,7 @@ impl<'a> Device<'a> for Builder<'_, '_> {
                         None => self.report.dropped(
                             "pdf.glyph",
                             None,
-                            "Some characters could not be read and are missing.",
+                            tr("Some characters could not be read and are missing."),
                         ),
                     }
                     continue;
@@ -906,7 +911,7 @@ impl<'a> Device<'a> for Builder<'_, '_> {
             self.report.rasterized(
                 "pdf.text-outlined",
                 None,
-                "Some text could not be read as letters and became shapes.",
+                tr("Some text could not be read as letters and became shapes."),
             );
             let props = DrawProps {
                 transform: Affine::IDENTITY,
@@ -992,7 +997,7 @@ impl<'a> Device<'a> for Builder<'_, '_> {
                     self.report.dropped(
                         "pdf.patterned-mask",
                         None,
-                        "A patterned one color image was not imported.",
+                        tr("A patterned one color image was not imported."),
                     );
                 }
             }
@@ -1005,9 +1010,10 @@ impl<'a> Device<'a> for Builder<'_, '_> {
                 self.image(raster, place, mode);
                 self.close(mask);
             }
-            None => self
-                .report
-                .dropped("pdf.image-data", None, "Some images could not be read."),
+            None => {
+                self.report
+                    .dropped("pdf.image-data", None, tr("Some images could not be read."))
+            }
         }
     }
 }

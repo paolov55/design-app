@@ -5,6 +5,7 @@ use tandem_core::render::render_format;
 use tandem_core::{Command, Scope, Value};
 use tandem_i18n::{tr, trf};
 
+use super::workspace::Part;
 use crate::editor::Editor;
 use crate::panels::{Action, TextStyle};
 
@@ -209,6 +210,9 @@ impl TandemApp {
             }
             Action::ToggleSnapping => self.canvas.snapping = !self.canvas.snapping,
             Action::Language(choice) => crate::language::choose(choice),
+            Action::ToggleUpdateCheck => {
+                crate::updates::set_enabled(!crate::updates::enabled());
+            }
             Action::FindReplace => {
                 self.canvas.finish_text_editing(&mut self.editor);
                 self.find_replace.open = true;
@@ -216,7 +220,18 @@ impl TandemApp {
             Action::CloseTab => self.request_leave(ctx, Leaving::CloseTab),
             Action::NextTab => self.step_tab(true),
             Action::PreviousTab => self.step_tab(false),
-            Action::ToggleHistory => self.panels.toggle_history(),
+            // With its panel away, asking for the history brings both back.
+            Action::ToggleHistory => {
+                if self.show_panels && self.workspaces.layout().layers {
+                    self.panels.toggle_history();
+                } else {
+                    if !self.workspaces.layout().layers {
+                        self.workspaces.toggle(Part::Layers, self.show_panels);
+                    }
+                    self.show_panels = true;
+                    self.panels.show_history(true);
+                }
+            }
             Action::ToggleRulers => self.canvas.show_rulers = !self.canvas.show_rulers,
             Action::ToggleOutlineView => self.canvas.outline_view = !self.canvas.outline_view,
             Action::ToggleGuides => self.canvas.show_guides = !self.canvas.show_guides,
@@ -233,6 +248,17 @@ impl TandemApp {
                 self.grid_open = true;
             }
             Action::TogglePanels => self.show_panels = !self.show_panels,
+            Action::TogglePart(part) => {
+                self.workspaces.toggle(part, self.show_panels);
+                self.show_panels = true;
+            }
+            Action::Workspace(which) => {
+                let layout = self.workspaces.choose(which);
+                self.panels.show_history(layout.history);
+                self.show_panels = true;
+            }
+            Action::SaveWorkspace => self.workspaces.start_naming(),
+            Action::DeleteWorkspace(at) => self.workspaces.delete(at),
             Action::Guide => self.guide.show_again(),
             Action::Shortcuts => self.shortcuts_open = true,
             Action::ChangeShortcuts => self.change_keys = Some(Default::default()),

@@ -10,6 +10,7 @@ use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::{LetterCase, ListStyle, PathOp, TextAlign};
 
+use crate::app::workspace::Part;
 use crate::canvas::Canvas;
 use crate::editor::{Editor, Same};
 use crate::image_edits::ImageOp;
@@ -766,6 +767,47 @@ pub fn menu_bar(
                     true,
                     Action::TogglePanels,
                 );
+                let shown = crate::app::workspace::shown(ui.ctx());
+                for (part, on, hide, show) in [
+                    (
+                        Part::Tools,
+                        shown.tools,
+                        noop("Hide tools"),
+                        noop("Show tools"),
+                    ),
+                    (
+                        Part::Layers,
+                        shown.layers,
+                        noop("Hide layers panel"),
+                        noop("Show layers panel"),
+                    ),
+                    (
+                        Part::Properties,
+                        shown.properties,
+                        noop("Hide properties panel"),
+                        noop("Show properties panel"),
+                    ),
+                ] {
+                    act(ui, pick(on, hide, show), "", true, Action::TogglePart(part));
+                }
+                submenu(ui, "Workspace", |ui| {
+                    let mark = |on: bool| if on { "✔" } else { "" };
+                    let usual = mark(shown.usual);
+                    act(ui, "Default", usual, true, Action::Workspace(None));
+                    for (at, name) in shown.saved.iter().enumerate() {
+                        let chosen = mark(shown.chosen == Some(at));
+                        act(ui, name, chosen, true, Action::Workspace(Some(at)));
+                    }
+                    separator(ui);
+                    act(ui, "Save workspace…", "", true, Action::SaveWorkspace);
+                    ui.add_enabled_ui(!shown.saved.is_empty(), |ui| {
+                        submenu(ui, "Delete workspace", |ui| {
+                            for (at, name) in shown.saved.iter().enumerate() {
+                                act(ui, name, "", true, Action::DeleteWorkspace(at));
+                            }
+                        });
+                    });
+                });
                 act(ui, "AI assistant", "", true, Action::Assistant);
                 separator(ui);
                 submenu(ui, "Language", |ui| {
@@ -781,6 +823,15 @@ pub fn menu_bar(
                 act(ui, "Search commands…", "Ctrl+K", true, search);
                 act(ui, "Keyboard shortcuts", "", true, Action::Shortcuts);
                 act(ui, "Getting started", "", true, Action::Guide);
+                separator(ui);
+                let mark = if crate::updates::enabled() { "✔" } else { "" };
+                act(
+                    ui,
+                    "Check for new versions when the app starts",
+                    mark,
+                    true,
+                    Action::ToggleUpdateCheck,
+                );
             });
             end = ui.cursor().left();
         });

@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use tandem_i18n::{tr, trf};
 
 use serde::{Deserialize, Serialize};
 
@@ -135,19 +136,28 @@ pub fn to_json(doc: &Document) -> Result<String, String> {
     .map_err(|e| e.to_string())
 }
 
+/// The longest side a format can be resized to.
+const MAX_SIDE: u32 = 16_000;
+
 pub fn from_json(json: &str) -> Result<Document, String> {
     // The version first, without building the rest: a design with photos is
     // large, and a second copy of it in memory is worth avoiding.
-    let file: File<serde::de::IgnoredAny> =
-        serde_json::from_str(json).map_err(|e| format!("Not a Kinwell Design file: {e}"))?;
+    let file: File<serde::de::IgnoredAny> = serde_json::from_str(json)
+        .map_err(|e| trf!("Not a Kinwell Design file: {error}", error = e))?;
     if file.version > VERSION {
-        return Err("This file was made with a newer version of Kinwell Design.".into());
+        return Err(tr("This file was made with a newer version of Kinwell Design.").into());
     }
     let mut doc = serde_json::from_str::<File<Document>>(json)
-        .map_err(|e| format!("The file is damaged: {e}"))?
+        .map_err(|e| trf!("The file is damaged: {error}", error = e))?
         .document;
     if doc.formats.is_empty() {
-        return Err("The file has no formats.".into());
+        return Err(tr("The file has no formats.").into());
+    }
+    // A damaged file must not ask for more memory than there is, which would
+    // end the app and everything open in it.
+    for format in &mut doc.formats {
+        format.width = format.width.clamp(1, MAX_SIDE);
+        format.height = format.height.clamp(1, MAX_SIDE);
     }
     // Widths and weights outside what letters can be drawn at are pulled in.
     let width = |v: f32| v.clamp(0.5, 2.0);
@@ -170,8 +180,13 @@ pub fn from_json(json: &str) -> Result<Document, String> {
 /// Writes next to the target first, so a failed save keeps the old file.
 pub fn save(doc: &Document, path: &Path) -> Result<(), String> {
     let temp = path.with_extension("kinwell.tmp");
-    fs::write(&temp, to_json(doc)?).map_err(|e| e.to_string())?;
-    fs::rename(&temp, path).map_err(|e| e.to_string())
+    let json = to_json(doc)?;
+    let written = fs::write(&temp, json).and_then(|()| fs::rename(&temp, path));
+    written.map_err(|e| {
+        // A half-written copy is of no use to anyone, and takes up room.
+        let _ = fs::remove_file(&temp);
+        e.to_string()
+    })
 }
 
 pub fn open(path: &Path) -> Result<Document, String> {
@@ -207,7 +222,7 @@ pub fn export_png(
     let mut written: Vec<PathBuf> = Vec::new();
     for format in &doc.formats {
         let pixmap = render_format(doc, format.id, text, factor)
-            .ok_or_else(|| format!("{} is too large to export", format.name))?;
+            .ok_or_else(|| trf!("{name} is too large to export", name = format.name))?;
         let base = format!("{name}-{}", slug(&format.name));
         let mut path = folder.join(format!("{base}.png"));
         let mut n = 2;
@@ -228,6 +243,30 @@ mod tests {
     use crate::geom::Rect;
     use crate::model::LayerKind;
     use crate::props::Widths;
+
+    #[test]
+    fn a_save_that_fails_leaves_no_copy_behind() {
+        let folder = std::env::temp_dir().join(format!("tandem-save-{}", std::process::id()));
+        // A folder where the file should go makes the last step fail.
+        let target = folder.join("design.kinwell");
+        fs::create_dir_all(target.join("in the way")).unwrap();
+        assert!(save(&Document::new_social(), &target).is_err());
+        let left: Vec<_> = fs::read_dir(&folder)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(left, ["design.kinwell"]);
+    }
+
+    #[test]
+    fn impossible_format_sizes_are_brought_within_reach() {
+        let mut doc = Document::new_social();
+        (doc.formats[0].width, doc.formats[0].height) = (4_000_000, 0);
+        let opened = from_json(&to_json(&doc).unwrap()).unwrap();
+        assert_eq!(opened.formats[0].size(), (MAX_SIDE as f32, 1.0));
+        assert_eq!(opened.formats[1].size(), doc.formats[1].size());
+    }
 
     #[test]
     fn only_designs_with_hand_set_widths_need_the_newer_version() {

@@ -3,6 +3,7 @@
 //! A text path is stored on the text layer in its box's units, so it adapts to
 //! every format and can differ per format like any property.
 
+use tandem_i18n::{tr, trf};
 use tiny_skia::{Path as SkPath, PathBuilder, PathSegment, Transform};
 use vector_tools::kurbo::BezPath;
 use vector_tools::stroke::{Align as StrokeAlign, Join};
@@ -165,12 +166,12 @@ impl Document {
     /// "Create outlines": turns a text layer into a path layer that looks the
     /// same in every format. The words can no longer be edited.
     pub fn create_outlines(&mut self, id: LayerId, text: &mut TextEngine) -> Result<(), String> {
-        let layer = self.layer(id).ok_or("The layer disappeared")?;
+        let layer = self.layer(id).ok_or(tr("The layer disappeared"))?;
         if layer.kind != LayerKind::Text {
-            return Err("Only text can be outlined.".into());
+            return Err(tr("Only text can be outlined.").into());
         }
         if layer.locked {
-            return Err(format!("{} is locked.", layer.name));
+            return Err(trf!("{name} is locked.", name = layer.name));
         }
         let looks: Vec<Props> = layer.placements.keys().map(|&f| layer.props(f)).collect();
         let mut colours: Vec<Rgba> = Vec::new();
@@ -231,7 +232,7 @@ impl Document {
         text: &mut TextEngine,
         only: Option<Option<Rgba>>,
     ) -> Result<(), String> {
-        let layer = self.layer(id).ok_or("The layer disappeared")?;
+        let layer = self.layer(id).ok_or(tr("The layer disappeared"))?;
         let home = layer.home;
         let letters: Vec<Outlined> = layer
             .placements
@@ -269,9 +270,9 @@ impl Document {
             .chain(&letters)
             .find_map(|l| l.1.as_ref())
             .map(|(unit, _)| unit.clone())
-            .ok_or("There is no text to outline.")?;
+            .ok_or(tr("There is no text to outline."))?;
 
-        let layer = self.layer_mut(id).ok_or("The layer disappeared")?;
+        let layer = self.layer_mut(id).ok_or(tr("The layer disappeared"))?;
         layer.kind = LayerKind::Path;
         layer.shared.outline = Some(shared.clone());
         layer.shared.on_path = OnPath::default();
@@ -312,16 +313,16 @@ impl Document {
     /// Moves the shape of `path` onto the text layer `text`, in every format,
     /// and removes the shape's own layer.
     pub fn text_on_path(&mut self, text: LayerId, path: LayerId) -> Result<(), String> {
-        let layer = self.layer(text).ok_or("The layer disappeared")?;
+        let layer = self.layer(text).ok_or(tr("The layer disappeared"))?;
         if layer.kind != LayerKind::Text {
-            return Err("Pick a text layer and a shape or path.".into());
+            return Err(tr("Pick a text layer and a shape or path.").into());
         }
-        let shape = self.layer(path).ok_or("The layer disappeared")?;
+        let shape = self.layer(path).ok_or(tr("The layer disappeared"))?;
         if matches!(shape.kind, LayerKind::Text | LayerKind::Image) {
-            return Err("Text can only follow a shape or path.".into());
+            return Err(tr("Text can only follow a shape or path.").into());
         }
         if layer.locked || shape.locked {
-            return Err("Unlock both layers first.".into());
+            return Err(tr("Unlock both layers first.").into());
         }
         let home = shape.home;
         let lines: Vec<_> = self
@@ -338,10 +339,10 @@ impl Document {
             .find(|l| l.0 == home)
             .or_else(|| lines.first())
             .map(|l| l.1.0.clone())
-            .ok_or("That path is empty.")?;
+            .ok_or(tr("That path is empty."))?;
 
         self.remove_layers(&[path]);
-        let layer = self.layer_mut(text).ok_or("The layer disappeared")?;
+        let layer = self.layer_mut(text).ok_or(tr("The layer disappeared"))?;
         layer.shared.on_path = OnPath {
             path: shared.clone(),
             ..OnPath::default()

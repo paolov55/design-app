@@ -1,8 +1,10 @@
-; Per-user installer for Kinwell Design. No administrator rights needed.
+﻿; Per-user installer for Kinwell Design. No administrator rights needed.
 ; Built by package.ps1, which passes VERSION, VERSION_NUMERIC, BINARY, OUTFILE,
 ; APP_ICON, DOC_ICON, LICENSES and REMOVE_LICENSES (and SIGN_SCRIPT when signing
 ; is configured). Always pass whole paths: do not join them with "/" in this
 ; file.
+; Keep this file as UTF-8 with a byte order mark, or makensis garbles the
+; texts that are not in Latin letters.
 
 Unicode true
 ManifestDPIAware true
@@ -49,7 +51,48 @@ VIAddVersionKey "LegalCopyright" ""
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
+; The installer speaks the language of Windows, and English where it has none of
+; these (NSIS comes without Bengali and Urdu). No dialog asks, so a silent
+; install stays silent.
 !insertmacro MUI_LANGUAGE "English"
+!insertmacro MUI_LANGUAGE "SimpChinese"
+!insertmacro MUI_LANGUAGE "Hindi"
+!insertmacro MUI_LANGUAGE "Spanish"
+!insertmacro MUI_LANGUAGE "Arabic"
+!insertmacro MUI_LANGUAGE "French"
+!insertmacro MUI_LANGUAGE "PortugueseBR"
+!insertmacro MUI_LANGUAGE "Indonesian"
+!insertmacro MUI_LANGUAGE "Russian"
+
+LangString CloseToContinue ${LANG_ENGLISH} "Close ${APP} to continue."
+LangString CloseToContinue ${LANG_SIMPCHINESE} "请关闭 ${APP} 后继续。"
+LangString CloseToContinue ${LANG_HINDI} "जारी रखने के लिए ${APP} बंद करें।"
+LangString CloseToContinue ${LANG_SPANISH} "Cierra ${APP} para continuar."
+LangString CloseToContinue ${LANG_ARABIC} "أغلق ${APP} للمتابعة."
+LangString CloseToContinue ${LANG_FRENCH} "Fermez ${APP} pour continuer."
+LangString CloseToContinue ${LANG_PORTUGUESEBR} "Feche o ${APP} para continuar."
+LangString CloseToContinue ${LANG_INDONESIAN} "Tutup ${APP} untuk melanjutkan."
+LangString CloseToContinue ${LANG_RUSSIAN} "Закройте ${APP}, чтобы продолжить."
+
+LangString StillRunning ${LANG_ENGLISH} "${APP} is still running."
+LangString StillRunning ${LANG_SIMPCHINESE} "${APP} 仍在运行。"
+LangString StillRunning ${LANG_HINDI} "${APP} अभी भी चल रहा है।"
+LangString StillRunning ${LANG_SPANISH} "${APP} sigue abierto."
+LangString StillRunning ${LANG_ARABIC} "لا يزال ${APP} قيد التشغيل."
+LangString StillRunning ${LANG_FRENCH} "${APP} est toujours ouvert."
+LangString StillRunning ${LANG_PORTUGUESEBR} "O ${APP} ainda está aberto."
+LangString StillRunning ${LANG_INDONESIAN} "${APP} masih berjalan."
+LangString StillRunning ${LANG_RUSSIAN} "Программа ${APP} всё ещё запущена."
+
+LangString DesignFile ${LANG_ENGLISH} "${APP} design"
+LangString DesignFile ${LANG_SIMPCHINESE} "${APP} 设计文件"
+LangString DesignFile ${LANG_HINDI} "${APP} डिज़ाइन"
+LangString DesignFile ${LANG_SPANISH} "Diseño de ${APP}"
+LangString DesignFile ${LANG_ARABIC} "تصميم ${APP}"
+LangString DesignFile ${LANG_FRENCH} "Design ${APP}"
+LangString DesignFile ${LANG_PORTUGUESEBR} "Design do ${APP}"
+LangString DesignFile ${LANG_INDONESIAN} "Desain ${APP}"
+LangString DesignFile ${LANG_RUSSIAN} "Макет ${APP}"
 
 ; A running program cannot be overwritten, so ask the user to close it first.
 !macro RequireClosed un
@@ -59,9 +102,9 @@ VIAddVersionKey "LegalCopyright" ""
     ClearErrors
     FileOpen $0 "$INSTDIR\${EXE}" a
     IfErrors 0 close
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Close ${APP} to continue." /SD IDCANCEL IDRETRY retry
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(CloseToContinue)" /SD IDCANCEL IDRETRY retry
     SetErrorLevel 1
-    Abort "${APP} is still running."
+    Abort "$(StillRunning)"
     close:
     FileClose $0
     done:
@@ -105,7 +148,7 @@ Section "Install"
   WriteRegStr HKCU "Software\${APP}" "InstallDir" "$INSTDIR"
 
   ; Documents
-  WriteRegStr HKCU "Software\Classes\${PROGID}" "" "${APP} design"
+  WriteRegStr HKCU "Software\Classes\${PROGID}" "" "$(DesignFile)"
   WriteRegStr HKCU "Software\Classes\${PROGID}\DefaultIcon" "" "$INSTDIR\kinwell-document.ico"
   WriteRegStr HKCU "Software\Classes\${PROGID}\shell\open\command" "" '"$INSTDIR\${EXE}" "%1"'
   WriteRegStr HKCU "Software\Classes\${EXT}" "" "${PROGID}"

@@ -7,6 +7,7 @@
 //! value keeps that.
 
 use serde::{Deserialize, Serialize};
+use tandem_i18n::{tr, trf};
 
 use crate::model::{Document, FormatId, LayerId, LayerKind, Scope, keep_runs};
 use crate::props::{FillStyle, Prop, Props, Rgba, Value};
@@ -115,9 +116,9 @@ impl TextStyle {
             Value::Tracking(v) if v.is_finite() => self.tracking = v.clamp(-1000.0, 10_000.0),
             Value::Fill(v) => self.color = *v,
             other => {
-                return Err(format!(
-                    "A text style cannot hold that value of {:?}.",
-                    other.prop()
+                return Err(trf!(
+                    "A text style cannot hold that value of {property}.",
+                    property = format!("{:?}", other.prop())
                 ));
             }
         }
@@ -131,7 +132,7 @@ impl TextStyle {
 }
 
 fn missing_style(id: u64) -> String {
-    format!("There is no text style {id}.")
+    trf!("There is no text style {id}.", id)
 }
 
 impl Document {
@@ -140,9 +141,9 @@ impl Document {
     }
 
     fn text_layer(&self, id: LayerId, format: FormatId) -> Result<Props, String> {
-        let layer = self.layer(id).ok_or(format!("There is no layer {id}."))?;
+        let layer = self.layer(id).ok_or(trf!("There is no layer {id}.", id))?;
         if layer.kind != LayerKind::Text {
-            return Err("Only text takes a text style.".into());
+            return Err(tr("Only text takes a text style.").into());
         }
         Ok(layer.props(format))
     }

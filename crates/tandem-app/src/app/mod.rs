@@ -14,6 +14,7 @@ use crate::icons::Icons;
 use crate::looks::Looks;
 use crate::panels::{self, PanelState};
 use crate::{sample, theme};
+use workspace::Part;
 
 mod actions;
 mod brand_file;
@@ -61,6 +62,7 @@ mod tabs;
 pub(crate) use recovery::bring_old_files;
 pub(crate) use recovery::default_folder as recovery_folder;
 mod templates;
+pub(crate) mod workspace;
 
 /// The bar with the logo and the menus.
 pub(crate) const MENU_HEIGHT: f32 = 44.0;
@@ -101,6 +103,7 @@ pub struct TandemApp {
     icons: Icons,
     panels: PanelState,
     show_panels: bool,
+    workspaces: workspace::Workspaces,
     leaving: Option<Leaving>,
     quitting: bool,
     custom_format: Option<CustomFormat>,
@@ -205,6 +208,7 @@ impl TandemApp {
             icons: Icons::default(),
             panels: PanelState::default(),
             show_panels: true,
+            workspaces: workspace::Workspaces::start(),
             leaving: None,
             quitting: false,
             custom_format: None,
@@ -258,6 +262,8 @@ impl TandemApp {
         if let Some(path) = foreign {
             app.import_design(&cc.egui_ctx, path);
         }
+        let layout = app.workspaces.layout();
+        app.panels.show_history(layout.history);
         app
     }
 }
@@ -292,6 +298,74 @@ impl TandemApp {
     }
 }
 
+impl TandemApp {
+    /// The tools and the two panels beside the canvas, as the workspace has them.
+    fn side_panels(
+        &mut self,
+        root: &mut egui::Ui,
+        side: &egui::Frame,
+        actions: &mut Vec<panels::Action>,
+    ) {
+        let layout = self.workspaces.layout();
+        if layout.tools {
+            egui::Panel::left("tools")
+                .exact_size(RAIL_WIDTH)
+                .resizable(false)
+                .frame(egui::Frame::new().fill(theme::PANEL))
+                .show(root, |ui| {
+                    panels::tool_rail(ui, &mut self.editor, &mut self.icons, actions);
+                });
+        }
+        let narrow = root.ctx().content_rect().width() < 1280.0;
+        if layout.layers {
+            let usual = if narrow { 208.0 } else { 264.0 };
+            let mut panel = egui::Panel::left("layers")
+                .default_size(usual)
+                .size_range(180.0..=360.0)
+                .resizable(true)
+                .frame(*side);
+            if let Some(width) = self.workspaces.width_to_set(Part::Layers, usual) {
+                panel = panel.exact_size(width);
+            }
+            let shown = panel.show(root, |ui| {
+                panels::left_panel(
+                    ui,
+                    &mut self.editor,
+                    &mut self.canvas,
+                    &mut self.icons,
+                    &mut self.panels,
+                    actions,
+                );
+            });
+            let width = shown.response.rect.width();
+            self.workspaces.saw_width(Part::Layers, width, usual);
+        }
+        if layout.properties {
+            let usual = if narrow { 260.0 } else { 280.0 };
+            let mut panel = egui::Panel::right("inspector")
+                .default_size(usual)
+                .size_range(240.0..=380.0)
+                .resizable(true)
+                .frame(*side);
+            if let Some(width) = self.workspaces.width_to_set(Part::Properties, usual) {
+                panel = panel.exact_size(width);
+            }
+            let shown = panel.show(root, |ui| {
+                panels::inspector(
+                    ui,
+                    &mut self.editor,
+                    &mut self.canvas,
+                    &mut self.icons,
+                    &mut self.panels,
+                    actions,
+                );
+            });
+            let width = shown.response.rect.width();
+            self.workspaces.saw_width(Part::Properties, width, usual);
+        }
+    }
+}
+
 impl eframe::App for TandemApp {
     // Also runs while the window is hidden, so assistants are served then too.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -320,6 +394,7 @@ impl eframe::App for TandemApp {
     fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = root.ctx().clone();
         self.editor.validate();
+        self.workspaces.publish(&ctx, self.show_panels);
 
         let unsaved = self.editor.dirty || self.tabs.unsaved().is_some();
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && unsaved {
@@ -418,44 +493,7 @@ impl eframe::App for TandemApp {
                 panels::status_bar(ui, &self.editor, &mut self.canvas, &mut actions);
             });
         if self.show_panels {
-            egui::Panel::left("tools")
-                .exact_size(RAIL_WIDTH)
-                .resizable(false)
-                .frame(egui::Frame::new().fill(theme::PANEL))
-                .show(root, |ui| {
-                    panels::tool_rail(ui, &mut self.editor, &mut self.icons, &mut actions);
-                });
-            let narrow = root.ctx().content_rect().width() < 1280.0;
-            egui::Panel::left("layers")
-                .default_size(if narrow { 208.0 } else { 264.0 })
-                .size_range(180.0..=360.0)
-                .resizable(true)
-                .frame(side)
-                .show(root, |ui| {
-                    panels::left_panel(
-                        ui,
-                        &mut self.editor,
-                        &mut self.canvas,
-                        &mut self.icons,
-                        &mut self.panels,
-                        &mut actions,
-                    );
-                });
-            egui::Panel::right("inspector")
-                .default_size(if narrow { 260.0 } else { 280.0 })
-                .size_range(240.0..=380.0)
-                .resizable(true)
-                .frame(side)
-                .show(root, |ui| {
-                    panels::inspector(
-                        ui,
-                        &mut self.editor,
-                        &mut self.canvas,
-                        &mut self.icons,
-                        &mut self.panels,
-                        &mut actions,
-                    );
-                });
+            self.side_panels(root, &side, &mut actions);
         }
         self.tab_strip(root, &mut actions);
         // Over the canvas alone, and kept when the panels are hidden.
@@ -498,6 +536,7 @@ impl eframe::App for TandemApp {
             self.run(&ctx, action);
         }
         self.windows(&ctx);
+        self.workspaces.keep(&ctx, self.panels.history_shown());
     }
 }
 
@@ -517,6 +556,7 @@ impl TandemApp {
         self.chart_dialog(ctx);
         self.table_dialog(ctx);
         self.qr_dialog(ctx);
+        self.workspaces.dialog(ctx);
         self.export_dialog(ctx);
         self.data_merge_dialog(ctx);
         // Recovering waits for an import, which would replace what came back.

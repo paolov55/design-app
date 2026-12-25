@@ -2,6 +2,7 @@
 //! traced separately from what each format shows of the picture.
 
 use std::sync::Arc;
+use tandem_i18n::{tr, trf};
 
 use serde::{Deserialize, Serialize};
 use tiny_skia::Pixmap;
@@ -377,16 +378,16 @@ impl Document {
         format: FormatId,
         scope: Scope,
     ) -> Result<Vec<LayerId>, String> {
-        let index = self.layer_index(id).ok_or("The layer disappeared")?;
+        let index = self.layer_index(id).ok_or(tr("The layer disappeared"))?;
         let layer = self.layers[index].clone();
         if layer.kind != LayerKind::Image {
-            return Err("Only pictures can be traced.".into());
+            return Err(tr("Only pictures can be traced.").into());
         }
         if layer.locked {
-            return Err(format!("{} is locked.", layer.name));
+            return Err(trf!("{name} is locked.", name = layer.name));
         }
         if self.clipped_above(index) > 0 {
-            return Err("Release the clipping mask on this picture first.".into());
+            return Err(tr("Release the clipping mask on this picture first.").into());
         }
         // The format whose view gives the colours and the shared outline.
         let lead = match scope {
@@ -415,9 +416,10 @@ impl Document {
                 .asset
                 .and_then(|a| self.assets.iter().find(|r| r.0.id == a))
                 .map(|r| r.0.clone())
-                .ok_or("That picture is missing.")?;
+                .ok_or(tr("That picture is missing."))?;
             let (w, h) = (placement.rect.w, placement.rect.h);
-            let picture = view(&asset, &props, w, h).ok_or("That picture could not be read.")?;
+            let picture =
+                view(&asset, &props, w, h).ok_or(tr("That picture could not be read."))?;
             let same = seen
                 .iter()
                 .find(|(p, _)| p.width() == picture.width() && p.data() == picture.data());
@@ -435,10 +437,10 @@ impl Document {
             done.push((f, outlines));
         }
         let Some((_, shared)) = done.first().cloned() else {
-            return Err("The picture does not show in this format.".into());
+            return Err(tr("The picture does not show in this format.").into());
         };
         if shared.iter().all(Option::is_none) {
-            return Err("There is nothing to trace in this picture.".into());
+            return Err(tr("There is nothing to trace in this picture.").into());
         }
 
         let mut made = Vec::new();

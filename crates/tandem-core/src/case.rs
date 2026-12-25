@@ -1,6 +1,7 @@
 //! "Change case": rewrites the letters of a text, keeping the style of each.
 
 use serde::{Deserialize, Serialize};
+use tandem_i18n::tr;
 
 use crate::model::{Document, FormatId, LayerId, LayerKind, Scope};
 use crate::props::Value;
@@ -87,9 +88,11 @@ impl Document {
         format: FormatId,
         scope: Scope,
     ) -> Result<(), String> {
-        let layer = self.layer(id).ok_or("The layer disappeared")?;
+        let layer = self
+            .layer(id)
+            .ok_or_else(|| tr("The layer disappeared").to_string())?;
         if layer.kind != LayerKind::Text {
-            return Err("Only text has letters to change.".into());
+            return Err(tr("Only text has letters to change.").into());
         }
         // Chart labels come from the chart's own figures.
         if layer.locked || layer.chart_part.is_some() {

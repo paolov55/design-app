@@ -6,6 +6,7 @@ use crate::encode::{self, JpegOptions, JpegPixels, PngMeta, TiffPixels};
 use crate::error::ExportError;
 use crate::raster::Raster;
 use crate::report::{Note, NoteKind, Notes};
+use tandem_i18n::{tr, trf};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -129,9 +130,9 @@ pub fn encode_image(
     let mut target = settings.color.target()?;
     let cmyk_capable = matches!(settings.format, ImageFormat::Jpeg | ImageFormat::Tiff);
     if matches!(target.model, Model::Cmyk) && !cmyk_capable {
-        return Err(ExportError::Invalid(format!(
-            "{} can't store CMYK; use JPG, TIFF or PDF",
-            settings.format.extension().to_uppercase()
+        return Err(ExportError::Invalid(trf!(
+            "{format} can't store CMYK; use JPG, TIFF or PDF",
+            format = settings.format.extension().to_uppercase()
         )));
     }
 
@@ -142,10 +143,10 @@ pub fn encode_image(
         notes.changed(
             NoteKind::Color,
             None,
-            format!(
-                "{} was saved in sRGB instead of \"{}\"",
-                settings.format.extension().to_uppercase(),
-                target.name
+            trf!(
+                "{format} was saved in sRGB instead of \"{profile}\"",
+                format = settings.format.extension().to_uppercase(),
+                profile = target.name
             ),
         );
         target = ColorProfile::Srgb.target()?;
@@ -159,7 +160,7 @@ pub fn encode_image(
         notes.lost(
             NoteKind::Transparency,
             None,
-            "GIF has no partial transparency; soft edges and see-through areas became solid or empty",
+            tr("GIF has no partial transparency; soft edges and see-through areas became solid or empty"),
         );
     }
 
@@ -170,16 +171,19 @@ pub fn encode_image(
         || (settings.format == ImageFormat::Tiff && matches!(target.model, Model::Cmyk));
     if flattens && raster.has_transparency() {
         let [r, g, b] = settings.matte;
-        let why = if settings.format == ImageFormat::Jpeg {
-            "JPG has no transparency"
+        let color = format!("#{r:02X}{g:02X}{b:02X}");
+        let message = if settings.format == ImageFormat::Jpeg {
+            trf!(
+                "JPG has no transparency; see-through areas were filled with {color}",
+                color
+            )
         } else {
-            "CMYK TIFF is written without transparency"
+            trf!(
+                "CMYK TIFF is written without transparency; see-through areas were filled with {color}",
+                color
+            )
         };
-        notes.lost(
-            NoteKind::Transparency,
-            None,
-            format!("{why}; see-through areas were filled with #{r:02X}{g:02X}{b:02X}"),
-        );
+        notes.lost(NoteKind::Transparency, None, message);
         flattened = raster.flattened(settings.matte);
         source = &flattened;
     }
@@ -206,12 +210,12 @@ pub fn encode_image(
             notes.changed(
                 NoteKind::Resolution,
                 None,
-                format!(
-                    "made {} x {} px (from {} x {}) to meet the size limit",
-                    current.width(),
-                    current.height(),
-                    source.width(),
-                    source.height()
+                trf!(
+                    "made {width} x {height} px (from {from_width} x {from_height}) to meet the size limit",
+                    width = current.width(),
+                    height = current.height(),
+                    from_width = source.width(),
+                    from_height = source.height()
                 ),
             );
         }
@@ -222,19 +226,20 @@ pub fn encode_image(
         notes.lost(
             NoteKind::SizeTarget,
             None,
-            format!(
-                "the file is {}, over the {} limit",
-                human_size(attempt.bytes.len() as u64),
-                human_size(limit)
+            trf!(
+                "the file is {size}, over the {limit} limit",
+                size = human_size(attempt.bytes.len() as u64),
+                limit = human_size(limit)
             ),
         );
     }
     if let Some(n) = attempt.reduced_colors {
         let why = if settings.format == ImageFormat::Gif && n == 256 {
-            "GIF holds 256 colors; gradients and photos may look grainy".to_string()
+            tr("GIF holds 256 colors; gradients and photos may look grainy").to_string()
         } else {
-            format!(
-                "reduced to {n} colors to meet the size limit; gradients and photos may show bands"
+            trf!(
+                "reduced to {n} colors to meet the size limit; gradients and photos may show bands",
+                n
             )
         };
         notes.changed(NoteKind::Color, None, why);
@@ -245,9 +250,10 @@ pub fn encode_image(
         notes.info(
             NoteKind::SizeTarget,
             None,
-            format!(
-                "quality lowered from {} to {q} to meet the size limit",
-                settings.quality
+            trf!(
+                "quality lowered from {from} to {to} to meet the size limit",
+                from = settings.quality,
+                to = q
             ),
         );
     }
@@ -263,14 +269,17 @@ pub fn encode_image(
         notes.lost(
             NoteKind::Dpi,
             None,
-            format!("{name} files don't carry a print resolution (DPI)"),
+            trf!("{name} files don't carry a print resolution (DPI)", name),
         );
     }
     if cmyk_capable && matches!(target.model, Model::Cmyk) {
         notes.info(
             NoteKind::Color,
             None,
-            format!("converted to CMYK with \"{}\"", target.name),
+            trf!(
+                "converted to CMYK with \"{profile}\"",
+                profile = target.name
+            ),
         );
     }
 

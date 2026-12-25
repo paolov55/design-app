@@ -27,6 +27,8 @@ tandem-macos-open = { path = "../tandem-macos-open" }
 tandem-cursor = { path = "../tandem-cursor" }
 # Reads what a font file says about its licence.
 ttf-parser = "0.25"
+# Asks whether a newer version has been published.
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls"] }
 
 # The Mac's own menu bar.
 [target.'cfg(target_os = "macos")'.dependencies]
