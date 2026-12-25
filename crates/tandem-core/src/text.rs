@@ -109,6 +109,10 @@ fn small_capitals(text: &str) -> Vec<(Cow<'_, str>, bool)> {
         }
     }
     cut(text.len(), start, small);
+    // A line with no words is still a line.
+    if parts.is_empty() {
+        parts.push((Cow::Borrowed(text), false));
+    }
     parts
 }
 
@@ -969,6 +973,20 @@ mod feature_tests {
             engine.path(&plain, 100.0, 2000.0).unwrap().bounds(),
             engine.path(&small, 100.0, 2000.0).unwrap().bounds()
         );
+    }
+
+    #[test]
+    fn small_capitals_take_empty_text_and_blank_lines() {
+        let mut engine = TextEngine::bundled_only();
+        let mut words = props(TypeFeatures {
+            small_caps: true,
+            ..TypeFeatures::default()
+        });
+        words.text = String::new();
+        assert!(engine.path(&words, 100.0, 2000.0).is_none());
+        words.text = "One\n\nTwo".into();
+        words.list = ListStyle::Bullets;
+        assert!(engine.path(&words, 100.0, 2000.0).is_some());
     }
 
     #[test]

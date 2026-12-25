@@ -7,7 +7,7 @@ use tandem_core::vector_tools::effects::Warp;
 use tandem_core::vector_tools::kurbo::Affine;
 use tandem_core::vector_tools::text_path::distance_at;
 use tandem_core::vector_tools::{Path, Point};
-use tandem_core::{Props, Rect, StyleRun, TextEngine};
+use tandem_core::{ListStyle, Props, Rect, StyleRun, TextEngine, TypeFeatures};
 
 use crate::shapes::{affine, outline_of};
 
@@ -109,6 +109,11 @@ pub(crate) struct Block {
 
 impl Block {
     pub fn new(engine: &mut TextEngine, text: &di::Text) -> Option<Block> {
+        let listed = as_list(text);
+        let (text, list) = match &listed {
+            Some((text, list)) => (text, *list),
+            None => (text, ListStyle::Off),
+        };
         // The layer takes the style of most of the letters; other words get
         // runs of their own.
         let letters = |style: &di::TextStyle| -> usize {
@@ -139,6 +144,8 @@ impl Block {
             strikethrough: style.strikethrough,
             align,
             tracking: tracking(style),
+            features: features(style),
+            list,
             line_height: text
                 .line_height
                 .map_or(1.2, |h| (h as f32 / size).clamp(0.5, 4.0)),
@@ -388,6 +395,8 @@ fn shares_layer(a: &di::TextStyle, b: &di::TextStyle) -> bool {
         && a.stroke == b.stroke
         && a.letter_spacing == b.letter_spacing
         && a.rise == b.rise
+        && a.small_caps == b.small_caps
+        && a.no_ligatures == b.no_ligatures
 }
 
 /// Whether two styles look the same in the app.
@@ -402,6 +411,8 @@ fn looks_like(a: &di::TextStyle, b: &di::TextStyle) -> bool {
         && a.stroke == b.stroke
         && a.letter_spacing == b.letter_spacing
         && a.rise == b.rise
+        && a.small_caps == b.small_caps
+        && a.no_ligatures == b.no_ligatures
 }
 
 /// How far a line of one style moves the pen.
@@ -419,6 +430,7 @@ fn advance(engine: &mut TextEngine, text: &di::Text) -> f64 {
         underline: style.underline,
         strikethrough: style.strikethrough,
         tracking: tracking(style),
+        features: features(style),
         ..Props::default()
     };
     engine
@@ -426,6 +438,67 @@ fn advance(engine: &mut TextEngine, text: &di::Text) -> f64 {
         .iter()
         .map(|(width, _)| f64::from(*width))
         .sum()
+}
+
+fn features(style: &di::TextStyle) -> TypeFeatures {
+    TypeFeatures {
+        small_caps: style.small_caps,
+        no_ligatures: style.no_ligatures,
+        ..TypeFeatures::default()
+    }
+}
+
+/// The text without the markers typed at the start of its lines, and the kind
+/// of list they make, so that the app keeps the list up as it is edited. Only
+/// when every line with words has the next marker of one kind.
+fn as_list(text: &di::Text) -> Option<(di::Text, ListStyle)> {
+    if text.align != di::TextAlign::Left || text.path.is_some() || text.warp.is_some() {
+        return None;
+    }
+    let mut at = 0;
+    let mut markers: Vec<(usize, usize)> = Vec::new();
+    let mut list = ListStyle::Off;
+    for line in text.content.split('\n') {
+        if !line.trim().is_empty() {
+            let number = markers.len() + 1;
+            let letter = char::from(b'a' + u8::try_from(markers.len()).ok()?.min(25));
+            let kinds = [
+                (ListStyle::Bullets, "• ".to_string()),
+                (ListStyle::Dashes, "– ".to_string()),
+                (ListStyle::Numbers, format!("{number}. ")),
+                (ListStyle::Letters, format!("{letter}. ")),
+            ];
+            let (kind, marker) = kinds.iter().find(|(kind, marker)| {
+                (list == ListStyle::Off || *kind == list)
+                    && line.starts_with(marker.as_str())
+                    && !line[marker.len()..].trim().is_empty()
+            })?;
+            list = *kind;
+            markers.push((at, marker.len()));
+        }
+        at += line.len() + 1;
+    }
+    // One line that starts like this may be no list at all.
+    if markers.len() < 2 || markers.len() > 26 && list == ListStyle::Letters {
+        return None;
+    }
+    // Where a position of the old text is in the new one.
+    let moved = |old: usize| {
+        let gone: usize = markers
+            .iter()
+            .map(|&(start, length)| old.saturating_sub(start).min(length))
+            .sum();
+        old - gone
+    };
+    let mut out = text.clone();
+    for &(start, length) in markers.iter().rev() {
+        out.content.replace_range(start..start + length, "");
+    }
+    for run in &mut out.runs {
+        (run.start, run.end) = (moved(run.start), moved(run.end));
+    }
+    out.runs.retain(|run| run.start < run.end);
+    Some((out, list))
 }
 
 /// Thousandths of the font size, so it follows the text when resized.
@@ -467,9 +540,13 @@ fn measure(engine: &mut TextEngine, props: &Props, size: f32) -> f32 {
 
 /// Distance from the top of a text box to the first baseline.
 fn baseline(engine: &mut TextEngine, props: &Props, size: f32) -> f32 {
+    // Lines under or through the letters would count as part of them.
     let probe = Props {
         text: "H".into(),
         align: TextAlign::Left,
+        underline: false,
+        strikethrough: false,
+        list: ListStyle::Off,
         ..props.clone()
     };
     engine
