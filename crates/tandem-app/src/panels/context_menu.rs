@@ -1,8 +1,8 @@
 //! Right-click menus for the canvas and the layers list.
 
 use eframe::egui::{self};
-use tandem_core::LayerKind;
-use tandem_i18n::tr;
+use tandem_core::{LayerId, LayerKind};
+use tandem_i18n::{tr, trf};
 
 use crate::editor::Editor;
 
@@ -10,9 +10,16 @@ use super::menu::item;
 use super::*;
 
 /// What the other design tools put under the right button: the clipboard, the
-/// stacking order, grouping and visibility of what is selected.
-pub fn context_menu(ui: &mut egui::Ui, editor: &Editor, actions: &mut Vec<Action>) {
+/// stacking order, grouping and visibility of what is selected. `under` is the
+/// layers below the pointer on the canvas, topmost first.
+pub fn context_menu(
+    ui: &mut egui::Ui,
+    editor: &Editor,
+    under: &[LayerId],
+    actions: &mut Vec<Action>,
+) {
     let selected = !editor.selection.is_empty();
+    select_layer(ui, editor, under, actions);
     let mut act = |ui: &mut egui::Ui, label: &str, keys: &str, on: bool, action: Action| {
         if item(ui, label, keys, on) {
             actions.push(action);
@@ -102,4 +109,38 @@ pub fn context_menu(ui: &mut egui::Ui, editor: &Editor, actions: &mut Vec<Action
     ui.separator();
     act(ui, "Reset to shared", "", true, Action::ResetToShared);
     act(ui, "Apply to all formats", "", true, Action::ApplyToAll);
+}
+
+/// Photoshop's and Figma's way to reach a layer that others cover. Left out
+/// when the only layer there is already selected.
+fn select_layer(ui: &mut egui::Ui, editor: &Editor, under: &[LayerId], actions: &mut Vec<Action>) {
+    let worth = match under {
+        [] => false,
+        [only] => !editor.selection.contains(only),
+        _ => true,
+    };
+    if !worth {
+        return;
+    }
+    ui.menu_button(tr("Select layer"), |ui| {
+        for &id in under {
+            let Some(layer) = editor.doc.layer(id) else {
+                continue;
+            };
+            // A layer's name is the person's own, so it is not translated.
+            let name = if layer.locked {
+                trf!("{name} (locked)", name = layer.name)
+            } else {
+                layer.name.clone()
+            };
+            let button = egui::Button::new(name)
+                .selected(editor.selection.contains(&id))
+                .min_size(egui::vec2(220.0, 0.0));
+            if ui.add(button).clicked() {
+                actions.push(Action::SelectLayer(id));
+                ui.close();
+            }
+        }
+    });
+    ui.separator();
 }

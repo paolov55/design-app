@@ -98,9 +98,14 @@ pub fn straighten_crop(src_w: u32, src_h: u32, angle: f32, aspect: f32) -> Rect 
     Rect::new((sw - w) / 2.0, (sh - h) / 2.0, w, h)
 }
 
-/// Guesses where the subject is (0..1 across and down) from local contrast and colour, as a
-/// starting focus for [`Framing::cover`]. Falls back to the centre on flat images.
+/// Guesses where the subject is (0..1 across and down), as a starting focus for
+/// [`Framing::cover`]: from the model (the `ai-cutout` feature), and where it sees
+/// nothing, from local contrast and colour. Falls back to the centre on flat images.
 pub fn suggest_focus(image: &Image) -> Point {
+    #[cfg(feature = "ai-cutout")]
+    if let Some(at) = crate::subject::focus(image) {
+        return at;
+    }
     if image.width < 3 || image.height < 3 {
         return Point::new(0.5, 0.5);
     }

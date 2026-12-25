@@ -235,6 +235,8 @@ pub enum Action {
     SelectInverse,
     /// Adds or removes a layer effect, by its place in `EFFECTS`.
     Effect(usize),
+    /// Selects one layer, whatever it is grouped in.
+    SelectLayer(tandem_core::LayerId),
     /// Selects the next layer up or down.
     SelectStep {
         up: bool,
