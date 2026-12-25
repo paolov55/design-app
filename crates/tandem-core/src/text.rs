@@ -10,11 +10,12 @@ use tiny_skia::{Path, PathBuilder, PathSegment, Point};
 
 use vector_tools::effects::warp_within;
 
-use crate::props::{Props, Rgba, TextAlign, WarpStyle};
+use crate::props::{ListStyle, Props, Rgba, TextAlign, WarpStyle};
 use crate::runs::{self, CharStyle};
 
 mod area;
 mod caret;
+mod list;
 mod pieces;
 pub use caret::{CaretLine, line_of, offset_at};
 pub use pieces::{FAKE_ITALIC_DEGREES, FontFile, FontId, TextPiece};
@@ -49,6 +50,26 @@ struct Run {
     /// The baseline.
     line_y: f32,
     line_height: f32,
+    /// The room a list keeps for its markers.
+    indent: f32,
+    /// A bullet or number, whose letters are no part of the text.
+    marker: bool,
+}
+
+impl Run {
+    /// A line with nothing on it where this one is.
+    fn empty(&self) -> Run {
+        Run {
+            glyphs: Vec::new(),
+            text: self.text.clone(),
+            base: self.base,
+            line_top: self.line_top,
+            line_y: self.line_y,
+            line_height: self.line_height,
+            indent: self.indent,
+            marker: self.marker,
+        }
+    }
 }
 
 pub struct TextEngine {
@@ -239,6 +260,9 @@ impl TextEngine {
         if props.is_in_area() {
             return self.flow(props, size, width).runs;
         }
+        if props.list != ListStyle::Off {
+            return self.listed(props, size, width);
+        }
         let buffer = self.layout(props, size, width);
         // Where each paragraph starts in the whole text.
         let mut paragraphs = Vec::new();
@@ -258,6 +282,8 @@ impl TextEngine {
                     line_top: run.line_top,
                     line_y: run.line_y,
                     line_height: run.line_height,
+                    indent: 0.0,
+                    marker: false,
                 })
             })
             .collect()
@@ -268,6 +294,11 @@ impl TextEngine {
     pub fn height(&mut self, props: &Props, size: f32, width: f32) -> f32 {
         if props.is_in_area() {
             return width * props.area.ratio();
+        }
+        if props.list != ListStyle::Off {
+            let lines = self.listed(props, size, width);
+            let words = lines.iter().filter(|run| !run.marker);
+            return words.map(|run| run.line_height).sum();
         }
         let buffer = self.layout(props, size, width);
         let total: f32 = buffer.layout_runs().map(|run| run.line_height).sum();
@@ -399,7 +430,7 @@ impl TextEngine {
         if marks.iter().all(|m| *m == (false, false)) {
             return bars;
         }
-        for run in lines {
+        for run in lines.iter().filter(|run| !run.marker) {
             let visible = |g: &LayoutGlyph| {
                 run.text
                     .get(g.start..g.end)

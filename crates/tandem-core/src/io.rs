@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::model::Document;
-use crate::props::{LineProfile, LineStyle};
+use crate::props::{LineProfile, LineStyle, ListStyle};
 use crate::render::render_format;
 use crate::text::TextEngine;
 
@@ -16,10 +16,10 @@ pub const OLD_EXTENSION: &str = "tandem";
 /// Every extension a design of this app can have, the current one first.
 pub const EXTENSIONS: [&str; 2] = [EXTENSION, OLD_EXTENSION];
 // 2 added image edits, which older builds would silently drop. 3 added line
-// widths set by hand, 4 extra fills and lines, and 5 text in a shape, which
-// older builds would drop. A design is saved with the lowest version that holds what is in it, so
+// widths set by hand, 4 extra fills and lines, 5 text in a shape and 6 lists,
+// which older builds would drop. A design is saved with the lowest version that holds what is in it, so
 // that older builds can still open the rest.
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 
 fn version_of(doc: &Document) -> u32 {
     let custom = |line: LineStyle| matches!(line.profile, LineProfile::Custom(_));
@@ -48,6 +48,16 @@ fn version_of(doc: &Document) -> u32 {
                     .is_some_and(|a| !a.path.is_empty())
             })
     });
+    let needs_6 = doc.layers.iter().any(|layer| {
+        layer.shared.list != ListStyle::Off
+            || layer
+                .placements
+                .values()
+                .any(|p| p.overrides.list.is_some_and(|l| l != ListStyle::Off))
+    });
+    if needs_6 {
+        return 6;
+    }
     match (needs_5, needs_4, needs_3) {
         (true, ..) => 5,
         (false, true, _) => 4,

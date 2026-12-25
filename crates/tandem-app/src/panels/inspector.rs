@@ -586,6 +586,7 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::Mask => noop("Mask"),
         Prop::OnPath => noop("Text path"),
         Prop::AreaText => noop("Text shape"),
+        Prop::List => noop("List"),
         Prop::Warp => noop("Warp"),
         Prop::Line => noop("Line style"),
         Prop::FillStyle => noop("Gradient"),
@@ -1313,6 +1314,17 @@ fn text_section(
     }
     if set_leading {
         editor.set_selected(Value::LineHeight(leading));
+    }
+    let mut list = props.list;
+    ui.horizontal(|ui| {
+        choice(ui, "list", &mut list, &super::menu::LISTS_MENU);
+        if over(Prop::List) {
+            let response = ui.label("");
+            dot(ui, &response, true);
+        }
+    });
+    if list != props.list {
+        editor.set_selected(Value::List(list));
     }
     let mut tracking = props.tracking;
     let mut set_tracking = false;

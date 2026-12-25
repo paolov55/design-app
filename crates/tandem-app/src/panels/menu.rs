@@ -8,7 +8,7 @@ use eframe::egui::{self, vec2};
 use tandem_core::raster_tools::catalog;
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
-use tandem_core::{LetterCase, PathOp, TextAlign};
+use tandem_core::{LetterCase, ListStyle, PathOp, TextAlign};
 
 use crate::canvas::Canvas;
 use crate::editor::{Editor, Same};
@@ -101,6 +101,15 @@ fn read_through(
         found.trail.pop();
     }
 }
+
+/// The kinds of list, as the menu and the text panel name them.
+pub(super) const LISTS_MENU: [(ListStyle, &str); 5] = [
+    (ListStyle::Off, noop("No list")),
+    (ListStyle::Bullets, noop("Bulleted list")),
+    (ListStyle::Dashes, noop("Dashed list")),
+    (ListStyle::Numbers, noop("Numbered list")),
+    (ListStyle::Letters, noop("Lettered list")),
+];
 
 /// A menu inside a menu. Use this rather than `menu_button`, so that the
 /// search finds what is in it.
@@ -482,6 +491,11 @@ pub fn menu_bar(
                 ] {
                     act(ui, label, keys, text, Action::TextStyle(style));
                 }
+                submenu(ui, noop("Bullets and numbering"), |ui| {
+                    for (list, label) in LISTS_MENU {
+                        act(ui, label, "", text, Action::TextList(list));
+                    }
+                });
                 submenu(ui, noop("Change case"), |ui| {
                     for (label, case) in [
                         (noop("UPPERCASE"), LetterCase::Upper),
