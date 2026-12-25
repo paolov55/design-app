@@ -1965,11 +1965,34 @@ impl Editor {
         let Some(clip) = self.clipboard.clone() else {
             return;
         };
-        let offset = if in_place { 0.0 } else { PASTE_OFFSET };
+        let offset = if in_place || !self.would_hide(&clip) {
+            0.0
+        } else {
+            PASTE_OFFSET
+        };
         self.selection = self.run_step([Command::Paste {
             clip: Box::new(clip),
             offset,
         }]);
+    }
+
+    /// Whether a paste in place would land a copy exactly on what it was
+    /// copied from, or on an earlier paste of it. Only then is it moved aside:
+    /// into another design it keeps its place.
+    fn would_hide(&self, clip: &Clip) -> bool {
+        let mut trial = self.doc.clone();
+        let pasted = trial.paste(clip, 0.0);
+        pasted.iter().any(|&id| {
+            let Some(new) = trial.layer(id) else {
+                return false;
+            };
+            (self.doc.layers.iter()).any(|old| {
+                old.kind == new.kind
+                    && old.name == new.name
+                    && old.placements.get(&self.active).map(|p| p.rect)
+                        == new.placements.get(&self.active).map(|p| p.rect)
+            })
+        })
     }
 
     /// Illustrator's Paste in Front and Paste in Back: pastes where the copy
@@ -2735,6 +2758,34 @@ fn path_hit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_paste_is_moved_aside_only_from_what_it_would_hide() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let id = editor
+            .add_layer(
+                LayerKind::Rect,
+                Rect::new(0.0, 0.0, 90.0, 60.0),
+                Props::default(),
+            )
+            .unwrap();
+        editor.selection = vec![id];
+        assert!(editor.copy());
+        let x = |editor: &Editor| {
+            editor.doc.layer(editor.selection[0]).unwrap().placements[&editor.active]
+                .rect
+                .x
+        };
+
+        editor.paste(false);
+        assert_eq!(x(&editor), PASTE_OFFSET);
+
+        editor.replace_document(Document::new_social(), None);
+        editor.paste(false);
+        assert_eq!(x(&editor), 0.0);
+        editor.paste(false);
+        assert_eq!(x(&editor), PASTE_OFFSET);
+    }
 
     #[test]
     fn paste_in_front_and_back_sit_beside_the_selection_as_one_step() {
