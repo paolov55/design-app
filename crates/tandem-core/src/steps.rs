@@ -99,6 +99,9 @@ pub fn describe(before: &Document, after: &Document) -> String {
         if was.name != now.name {
             return trf!("Rename {what}", what = was.name);
         }
+        if changed.iter().all(|(was, now)| given_back(was, now)) {
+            return trf!("Reset {what}", what = named(&layers));
+        }
         return fill(tr(verb(was, now)), &[("what", named(&layers))]);
     }
 
@@ -199,6 +202,15 @@ pub fn reach(before: &Document, after: &Document) -> Option<FormatId> {
         1 => touched.first().copied(),
         _ => None,
     }
+}
+
+/// Whether all that happened to a layer is that formats with their own version
+/// went back to the shared one.
+fn given_back(was: &Layer, now: &Layer) -> bool {
+    let formats = now.placements.keys();
+    let mut moved = formats.filter(|f| was.placements.get(f) != now.placements.get(f));
+    let back = |f: &FormatId| was.is_custom(*f) && !now.is_custom(*f);
+    was.shared == now.shared && moved.next().is_some_and(back) && moved.all(back)
 }
 
 fn named(layers: &[&Layer]) -> String {
