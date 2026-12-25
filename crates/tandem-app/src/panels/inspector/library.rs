@@ -26,7 +26,7 @@ pub struct Shelf {
 }
 
 impl Shelf {
-    fn library(&mut self) -> &mut Library {
+    pub(crate) fn library(&mut self) -> &mut Library {
         self.library
             .get_or_insert_with(|| Library::load(Library::default_folder()))
     }

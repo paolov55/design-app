@@ -116,7 +116,7 @@ Each change made by the AI is one undo step.
 | `crates/design-import` | Reads SVG, PSD, PDF, Illustrator and image files made in other software |
 | `crates/tandem-import` | Turns those files into Tandem designs, with artboards as formats |
 | `crates/ai-bridge` | AI access: local MCP server and in-app prompt (see its README) |
-| `assets/fonts` | Bundled fonts (Inter, Poppins, Anton, DM Serif Display; SIL Open Font License) |
+| `assets/fonts` | Bundled fonts (Inter, Poppins, Anton, DM Serif Display for designs; Urbanist and JetBrains Mono for the interface; SIL Open Font License) |
 
 ## Installers
 
