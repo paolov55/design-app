@@ -1,6 +1,7 @@
 //! Remove object (AI): asks before fetching the model, shows the download, runs the
 //! network away from the window and adds what it drew as a step of the picture.
 
+use super::dialog;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -11,7 +12,6 @@ use tandem_core::{Asset, Command, FormatId, LayerId, photo};
 use tandem_i18n::{noop, tr, trf};
 
 use crate::model_store::{self, Failure, REMOVAL};
-use crate::theme;
 
 use super::*;
 
@@ -177,9 +177,9 @@ impl TandemApp {
         let mut close = false;
         let mut allow = false;
         let enter = super::default_button::entered(ctx, "removal");
-        let modal = egui::Modal::new(egui::Id::unique("removal")).show(ctx, |ui| {
+        let modal = dialog::modal("removal").show(ctx, |ui| {
             ui.set_width(340.0);
-            ui.label(egui::RichText::new(tr("Remove object (AI)")).font(theme::semibold(14.0)));
+            dialog::title(ui, tr("Remove object (AI)"));
             match &removal {
                 Removal::Ask(_) => {
                     let (size, host) = (megabytes(REMOVAL.bytes), inpaint_model::HOST);
@@ -194,8 +194,8 @@ impl TandemApp {
                     );
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        allow = ui.button(tr("Download")).clicked();
-                        close = ui.button(tr("Cancel")).clicked();
+                        allow = ui.add(dialog::primary(tr("Download"))).clicked();
+                        close = ui.add(dialog::secondary(tr("Cancel"))).clicked();
                     });
                 }
                 Removal::Downloading { done, .. } => {
@@ -204,7 +204,7 @@ impl TandemApp {
                     ui.label(trf!("Downloading {got} of {size}", got, size));
                     ui.add(egui::ProgressBar::new(done as f32 / REMOVAL.bytes as f32));
                     ui.add_space(8.0);
-                    close = ui.button(tr("Cancel")).clicked();
+                    close = dialog::alone(ui, dialog::secondary(tr("Cancel"))).clicked();
                     ctx.request_repaint_after(std::time::Duration::from_millis(200));
                 }
                 Removal::Working { .. } => {
@@ -213,7 +213,7 @@ impl TandemApp {
                         ui.label(tr("Removing the object. This takes a few seconds."));
                     });
                     ui.add_space(8.0);
-                    close = ui.button(tr("Cancel")).clicked();
+                    close = dialog::alone(ui, dialog::secondary(tr("Cancel"))).clicked();
                 }
                 Removal::Failed(failure) => {
                     ui.label(tr(match failure {
@@ -228,12 +228,13 @@ impl TandemApp {
                     }));
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if matches!(failure, Failure::Wrong) && ui.button(tr("Delete model")).clicked()
+                        if matches!(failure, Failure::Wrong)
+                            && ui.add(dialog::secondary(tr("Delete model"))).clicked()
                         {
                             delete_model();
                             close = true;
                         }
-                        close |= ui.button(tr("Close")).clicked();
+                        close |= ui.add(dialog::primary(tr("Close"))).clicked();
                     });
                 }
             }

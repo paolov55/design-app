@@ -1,6 +1,8 @@
 //! Small widgets shared by the side panels.
 
-use eframe::egui::{self, Color32, CornerRadius, FontId, Key, Rect, RichText, Sense, pos2, vec2};
+use eframe::egui::{
+    self, Align, Color32, CornerRadius, FontId, Key, Layout, Rect, RichText, Sense, pos2, vec2,
+};
 use tandem_i18n::tr;
 use unicode_normalization::UnicodeNormalization;
 
@@ -202,5 +204,199 @@ pub(super) fn mark(painter: &egui::Painter, at: egui::Pos2, link: Link) {
             painter.circle_filled(at - half, 2.25, theme::SHARED);
             painter.circle_filled(at + half, 2.25, theme::SHARED);
         }
+    }
+}
+
+/// A setting drawn as the mockups draw it: its name and value over a thin track that
+/// fills from `zero`. The value takes typed sums; a double click goes back to `zero`.
+pub(super) struct TrackSlider<'a> {
+    pub label: &'a str,
+    pub range: std::ops::RangeInclusive<f32>,
+    pub zero: f32,
+    pub decimals: usize,
+    pub suffix: &'a str,
+    /// Teal for every format, orange for a value one format has to itself.
+    pub accent: Color32,
+    pub own: bool,
+    /// What other formats have instead, such as "Story −8".
+    pub others: String,
+}
+
+impl TrackSlider<'_> {
+    /// True when the value changed.
+    pub fn show(self, ui: &mut egui::Ui, value: &mut f32) -> bool {
+        // The name sits right on its track, so a column of them reads in pairs.
+        let changed = ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            self.rows(ui, value)
+        });
+        changed.inner
+    }
+
+    fn rows(self, ui: &mut egui::Ui, value: &mut f32) -> bool {
+        let (min, max) = (*self.range.start(), *self.range.end());
+        let before = *value;
+        let signed = min < 0.0;
+        let (decimals, suffix) = (self.decimals, self.suffix);
+        let mut name = None;
+        ui.horizontal(|ui| {
+            name = Some(ui.label(RichText::new(self.label).color(theme::SOFT)).id);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let color = if self.own { theme::LOCAL } else { theme::TEXT };
+                ui.visuals_mut().override_text_color = Some(color);
+                ui.style_mut().override_font_id = Some(FontId::monospace(12.0));
+                ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+                ui.add(
+                    crate::sums::drag(value)
+                        .range(min..=max)
+                        .speed((max - min) / 300.0)
+                        .custom_formatter(move |v, _| {
+                            format!("{}{suffix}", signed_number(v, decimals, signed))
+                        }),
+                );
+                if !self.others.is_empty() {
+                    ui.style_mut().override_font_id = None;
+                    ui.visuals_mut().override_text_color = None;
+                    ui.add(
+                        egui::Label::new(RichText::new(&self.others).small().color(theme::LOCAL))
+                            .truncate(),
+                    );
+                }
+            });
+        });
+
+        let (rect, mut response) =
+            ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::click_and_drag());
+        if let Some(name) = name {
+            response = response.labelled_by(name);
+        }
+        let knob = 6.0;
+        let (left, right) = (rect.left() + knob, rect.right() - knob);
+        let at = |v: f32| left + (right - left) * ((v - min) / (max - min)).clamp(0.0, 1.0);
+        let step = 10f32.powi(-(decimals as i32));
+        let round = |v: f32| (v / step).round() * step;
+        if (response.clicked() || response.dragged())
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            let along = ((pointer.x - left) / (right - left)).clamp(0.0, 1.0);
+            *value = round(min + along * (max - min));
+        }
+        if response.double_clicked() {
+            *value = self.zero;
+        }
+        if response.has_focus() {
+            // Keep the arrows for the slider instead of moving the focus or a layer.
+            ui.memory_mut(|m| {
+                let keep = egui::EventFilter {
+                    horizontal_arrows: true,
+                    ..Default::default()
+                };
+                m.set_focus_lock_filter(response.id, keep);
+            });
+            let arrows = ui.input(|i| {
+                i.num_presses(Key::ArrowRight) as f32 - i.num_presses(Key::ArrowLeft) as f32
+            });
+            if arrows != 0.0 {
+                *value = round(*value + arrows * step).clamp(min, max);
+            }
+        }
+        let shown = *value;
+        response
+            .widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), shown as f64, self.label));
+
+        let painter = ui.painter();
+        let y = rect.center().y;
+        let line = |from: f32, to: f32, color: Color32| {
+            painter.rect_filled(
+                Rect::from_min_max(pos2(from, y - 1.0), pos2(to, y + 1.0)),
+                CornerRadius::same(1),
+                color,
+            );
+        };
+        line(left, right, theme::OUTLINE);
+        let (zero, now) = (at(self.zero), at(*value));
+        line(zero.min(now), zero.max(now), self.accent);
+        let ring = if response.hovered() || response.has_focus() {
+            self.accent
+        } else {
+            theme::PANEL
+        };
+        painter.circle(
+            pos2(now, y),
+            knob - 1.0,
+            theme::TEXT,
+            egui::Stroke::new(2.0, ring),
+        );
+        *value != before
+    }
+}
+
+/// `v` with a real minus sign, and a plus where the range goes both ways.
+pub(super) fn signed_number(v: f64, decimals: usize, signed: bool) -> String {
+    let text = format!("{v:.decimals$}");
+    let zero = text.chars().all(|c| matches!(c, '-' | '0' | '.'));
+    match text.strip_prefix('-') {
+        Some(rest) if zero => rest.to_string(),
+        Some(rest) => format!("−{rest}"),
+        None if signed && !zero => format!("+{text}"),
+        None => text,
+    }
+}
+
+#[cfg(test)]
+mod slider_tests {
+    use super::*;
+
+    /// A click on the track moves the value there.
+    #[test]
+    fn the_track_takes_a_click() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(256.0, 100.0));
+        let mut value = 0.0;
+        let mut track = Rect::NOTHING;
+        let mut frame = |events: Vec<egui::Event>, value: &mut f32| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let slider = TrackSlider {
+                    label: "Contrast",
+                    range: -100.0..=100.0,
+                    zero: 0.0,
+                    decimals: 0,
+                    suffix: "",
+                    accent: theme::SHARED,
+                    own: false,
+                    others: String::new(),
+                };
+                slider.show(ui, value);
+                track = ui.min_rect();
+            });
+            output.textures_delta.clear();
+            track
+        };
+        let area = frame(Vec::new(), &mut value);
+        let at = pos2(area.right() - 7.0, area.bottom() - 9.0);
+        frame(vec![egui::Event::PointerMoved(at)], &mut value);
+        for pressed in [true, false] {
+            let press = egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            frame(vec![press], &mut value);
+        }
+        assert!(value > 90.0, "{value} in {area:?}");
+    }
+
+    #[test]
+    fn values_carry_their_sign() {
+        assert_eq!(signed_number(-8.0, 0, true), "−8");
+        assert_eq!(signed_number(12.0, 0, true), "+12");
+        assert_eq!(signed_number(-0.001, 2, true), "0.00");
+        assert_eq!(signed_number(50.0, 0, false), "50");
     }
 }

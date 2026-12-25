@@ -13,6 +13,7 @@ use unicode_linebreak::linebreaks;
 use layout_adapt as engine;
 pub use layout_adapt::Variant as LayoutOption;
 
+use crate::asset::Level;
 use crate::geom::Rect;
 use crate::model::{Document, Format, FormatId, LayerId, LayerKind};
 use crate::photo;
@@ -228,12 +229,8 @@ fn engine_format(f: &Format) -> engine::Format {
 
 /// A copy of a picture small enough to count quickly, large enough to keep
 /// thin letters.
-fn small_copy(doc: &Document, asset: u64) -> Option<&tiny_skia::Pixmap> {
-    let a = doc.asset(asset)?;
-    a.mips
-        .iter()
-        .find(|m| m.width().max(m.height()) <= 256)
-        .or_else(|| a.mips.last())
+fn small_copy(doc: &Document, asset: u64) -> Option<Level<'_>> {
+    Some(doc.asset(asset)?.within(256))
 }
 
 /// How much of a picture shows nothing at all.
@@ -250,11 +247,9 @@ fn clear_share(doc: &Document, asset: u64) -> f32 {
 fn is_logo(doc: &Document, asset: u64, rect: Rect, canvas: (f32, f32)) -> bool {
     let small = rect.w * rect.h < 0.08 * canvas.0 * canvas.1;
     small
-        && doc.asset(asset).is_some_and(|a| {
-            a.mips
-                .last()
-                .is_some_and(|m| m.pixels().iter().any(|p| p.alpha() < 250))
-        })
+        && doc
+            .asset(asset)
+            .is_some_and(|a| a.within(0).pixels().iter().any(|p| p.alpha() < 250))
 }
 
 /// Marks the groups that are one object to the eye (a price set in pieces,

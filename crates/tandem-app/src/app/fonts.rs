@@ -1,6 +1,7 @@
 //! Offers to replace fonts that a design uses and this computer lacks, as after
 //! opening someone else's file.
 
+use super::dialog;
 use std::collections::BTreeMap;
 use tandem_i18n::{tr, trf};
 
@@ -8,7 +9,6 @@ use eframe::egui;
 use tandem_core::Command;
 
 use crate::editor::Editor;
-use crate::theme;
 
 use super::*;
 
@@ -51,11 +51,9 @@ impl TandemApp {
         let layers = missing(&self.editor);
         let families = self.editor.text.families();
         let (mut replace, mut keep) = (false, false);
-        let modal = egui::Modal::new(egui::Id::unique("missing-fonts")).show(ctx, |ui| {
+        let modal = dialog::modal("missing-fonts").show(ctx, |ui| {
             ui.set_width(440.0);
-            ui.label(
-                egui::RichText::new(tr("Some fonts are not installed")).font(theme::semibold(14.0)),
-            );
+            dialog::title(ui, tr("Some fonts are not installed"));
             ui.add_space(4.0);
             ui.label(tr(
                 "Text in them shows in another font until you choose a replacement.",
@@ -99,9 +97,9 @@ impl TandemApp {
             ui.horizontal(|ui| {
                 let chosen = dialog.fonts.iter().any(|(_, instead)| instead.is_some());
                 replace = ui
-                    .add_enabled(chosen, egui::Button::new(tr("Replace")))
+                    .add_enabled(chosen, dialog::primary(tr("Replace")))
                     .clicked();
-                keep = ui.button(tr("Keep all")).clicked();
+                keep = ui.add(dialog::secondary(tr("Keep all"))).clicked();
             });
         });
         if replace {

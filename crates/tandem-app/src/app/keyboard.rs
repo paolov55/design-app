@@ -68,6 +68,7 @@ impl TandemApp {
             || self.find_replace.open
             || self.rename.open
             || self.versions.open
+            || self.preview.open
             || self.grid_open
             || self.look_name.is_some()
             || self.export_window.is_some()
