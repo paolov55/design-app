@@ -11,6 +11,7 @@ use crate::sample;
 
 use super::import::{can_import, extension};
 use super::*;
+use crate::heic;
 use crate::palette;
 
 pub(super) fn file_name(path: &Path) -> String {
@@ -77,13 +78,16 @@ impl TandemApp {
     /// File > Place: any image or design file, added to the current design.
     pub(super) fn pick_and_place(&mut self, ctx: &egui::Context) {
         let picked = rfd::FileDialog::new()
-            .add_filter(tr("Images and designs"), tandem_import::EXTENSIONS)
+            .add_filter(
+                tr("Images and designs"),
+                &[tandem_import::EXTENSIONS, &IMAGE_TYPES].concat(),
+            )
             .pick_file();
         let Some(path) = picked else {
             return;
         };
         if IMAGE_TYPES.contains(&extension(&path).as_str()) {
-            let data = std::fs::read(&path).map_err(|e| e.to_string());
+            let data = heic::read_picture(&path);
             self.place_image_or_fill(&file_name(&path), data, None);
         } else {
             self.import_picture(ctx, path, None);
@@ -205,7 +209,7 @@ impl TandemApp {
             .add_filter(tr("Images"), &IMAGE_TYPES)
             .pick_file()?;
         let name = file_name(&path);
-        Some((name, std::fs::read(&path).map_err(|e| e.to_string())))
+        Some((name, heic::read_picture(&path)))
     }
 
     pub(super) fn place_image(
@@ -301,7 +305,12 @@ impl TandemApp {
                 if let Some((format, ..)) = at {
                     self.editor.active = format;
                 }
-                self.place_image_or_fill(&file_name(&path), file.bytes(), at.map(|a| (a.1, a.2)));
+                let data = if heic::is_heic(&path) {
+                    heic::read_picture(&path)
+                } else {
+                    file.bytes()
+                };
+                self.place_image_or_fill(&file_name(&path), data, at.map(|a| (a.1, a.2)));
             } else if can_import(&path) {
                 // Onto an artboard places the file; anywhere else opens it.
                 match at {

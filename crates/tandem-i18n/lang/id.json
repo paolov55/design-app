@@ -1107,6 +1107,8 @@
   "There is nothing to share yet. Save a colour, a text style or an element to the library first.": "Belum ada yang bisa dibagikan. Simpan dulu warna, gaya teks, atau elemen ke pustaka.",
   "They could not be kept: {e}": "Tidak dapat disimpan: {e}",
   "Thin middle": "Tengah tipis",
+  "This HEIC photo could not be read.": "Foto HEIC ini tidak dapat dibaca.",
+  "This HEIC photo could not be read. Windows needs the HEIF and HEVC extensions from the Microsoft Store.": "Foto HEIC ini tidak dapat dibaca. Windows memerlukan ekstensi HEIF dan HEVC dari Microsoft Store.",
   "This computer has no folder to keep them in.": "Komputer ini tidak punya folder untuk menyimpannya.",
   "This computer has no folder to save the element in.": "Komputer ini tidak punya folder untuk menyimpan elemen.",
   "This design has no brand, so the file holds what is for every design.": "Desain ini tidak punya brand, jadi file berisi yang berlaku untuk semua desain.",

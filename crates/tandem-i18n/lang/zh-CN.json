@@ -1107,6 +1107,8 @@
   "There is nothing to share yet. Save a colour, a text style or an element to the library first.": "暂无可共享的内容。请先将颜色、文字样式或元素存储到库。",
   "They could not be kept: {e}": "无法保留它们：{e}",
   "Thin middle": "中间变细",
+  "This HEIC photo could not be read.": "无法读取这张 HEIC 照片。",
+  "This HEIC photo could not be read. Windows needs the HEIF and HEVC extensions from the Microsoft Store.": "无法读取这张 HEIC 照片。Windows 需要从 Microsoft Store 安装 HEIF 和 HEVC 扩展。",
   "This computer has no folder to keep them in.": "本机没有可用于保留它们的文件夹。",
   "This computer has no folder to save the element in.": "本机没有可用于存储该元素的文件夹。",
   "This design has no brand, so the file holds what is for every design.": "此设计没有品牌，因此文件包含的是所有设计通用的内容。",

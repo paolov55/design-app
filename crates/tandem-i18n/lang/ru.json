@@ -1107,6 +1107,8 @@
   "There is nothing to share yet. Save a colour, a text style or an element to the library first.": "Пока нечем поделиться. Сначала сохраните в библиотеку цвет, стиль текста или элемент.",
   "They could not be kept: {e}": "Не удалось их сохранить: {e}",
   "Thin middle": "Тонкая середина",
+  "This HEIC photo could not be read.": "Не удалось прочитать это фото HEIC.",
+  "This HEIC photo could not be read. Windows needs the HEIF and HEVC extensions from the Microsoft Store.": "Не удалось прочитать это фото HEIC. Windows нужны расширения HEIF и HEVC из Microsoft Store.",
   "This computer has no folder to keep them in.": "На этом компьютере нет папки для их хранения.",
   "This computer has no folder to save the element in.": "На этом компьютере нет папки для сохранения элемента.",
   "This design has no brand, so the file holds what is for every design.": "У этого дизайна нет бренда, поэтому в файле то, что относится ко всем дизайнам.",
