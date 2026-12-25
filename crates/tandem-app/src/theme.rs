@@ -103,9 +103,9 @@ pub fn apply(ctx: &egui::Context) {
         style.spacing.button_padding = egui::vec2(9.0, 4.0);
         style.spacing.interact_size.y = 24.0;
         for (text_style, size) in [
-            (egui::TextStyle::Body, 13.5),
-            (egui::TextStyle::Button, 13.5),
-            (egui::TextStyle::Small, 12.0),
+            (egui::TextStyle::Body, 13.0),
+            (egui::TextStyle::Button, 13.0),
+            (egui::TextStyle::Small, 11.5),
             (egui::TextStyle::Monospace, 12.0),
             (egui::TextStyle::Heading, 16.0),
         ] {
