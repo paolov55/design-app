@@ -314,6 +314,9 @@ pub enum FillStyle {
     Gradient(Gradient),
     /// A picture of the design repeated over the inside, instead of `fill`.
     Pattern(PatternFill),
+    /// Colours set at points of the box that blend into one another, instead
+    /// of `fill`.
+    Freeform(Freeform),
 }
 
 impl FillStyle {
@@ -324,6 +327,63 @@ impl FillStyle {
             _ => None,
         }
     }
+}
+
+/// A freeform gradient, as in Illustrator: each point gives its colour to what
+/// is near it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Freeform {
+    /// 1 to 16 points.
+    #[serde(deserialize_with = "usable_points")]
+    pub points: Vec<ColorPoint>,
+}
+
+/// One colour of a freeform gradient.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ColorPoint {
+    /// Across the layer's box: 0 is its left edge and 1 its right.
+    pub x: f32,
+    /// Down the layer's box: 0 is its top and 1 its bottom.
+    pub y: f32,
+    pub color: Color,
+}
+
+impl Freeform {
+    /// The most points one fill holds.
+    pub const POINTS: usize = 16;
+
+    /// Four points to start from, going from one colour to another.
+    pub fn between(start: Color, end: Color) -> Self {
+        let mix = |t: u16| {
+            let (a, b) = (start.0, end.0);
+            Color(std::array::from_fn(|i| {
+                ((u16::from(a[i]) * (100 - t) + u16::from(b[i]) * t + 50) / 100) as u8
+            }))
+        };
+        let point = |x, y, color| ColorPoint { x, y, color };
+        Freeform {
+            points: vec![
+                point(0.15, 0.2, start),
+                point(0.85, 0.15, mix(35)),
+                point(0.2, 0.85, mix(65)),
+                point(0.8, 0.8, end),
+            ],
+        }
+    }
+}
+
+/// Drops what no file or assistant should be able to put in a fill: points that
+/// are nowhere, and more of them than can be drawn quickly.
+fn usable_points<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<ColorPoint>, D::Error> {
+    let mut points = Vec::<ColorPoint>::deserialize(d)?;
+    points.retain(|p| p.x.is_finite() && p.y.is_finite());
+    points.truncate(Freeform::POINTS);
+    for p in &mut points {
+        (p.x, p.y) = (p.x.clamp(-1.0, 2.0), p.y.clamp(-1.0, 2.0));
+    }
+    Ok(points)
 }
 
 /// How a picture tiles over a shape. The tiles start at the top left corner of
