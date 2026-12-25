@@ -19,10 +19,13 @@ use crate::geom::Rect;
 use crate::model::{Document, FormatId, LayerKind, Placement};
 use crate::photo;
 use crate::props::{FillStyle, Overrides, Props, Rgba};
+use raster_tools::Framing;
 
 /// What the shade multiplies the photo by at its darkest: white type on the
 /// palest photo still stands out by more than 4.5 to 1.
 const SHADE: [u8; 3] = [105, 105, 105];
+/// The focus nobody has moved.
+const CENTRE: [f32; 2] = [0.5, 0.5];
 
 impl Document {
     /// Sets what `format`'s layout changes in the look of its layers.
@@ -32,6 +35,7 @@ impl Document {
                 p.styled = Overrides::default();
             }
         }
+        self.keep_in_view(format);
         let Some(f) = self.format(format) else {
             return;
         };
@@ -126,6 +130,53 @@ impl Document {
 }
 
 impl Document {
+    /// Where the layout cuts much off a picture and nobody said which part to
+    /// keep, moves the crop to the face or other subject it would have cut.
+    pub(crate) fn keep_in_view(&mut self, format: FormatId) {
+        for i in 0..self.layers.len() {
+            let layer = &self.layers[i];
+            if layer.kind != LayerKind::Image || self.chosen_focus(i, format) != CENTRE {
+                continue;
+            }
+            let props = layer.props(format);
+            let Some(area) = layer.placements.get(&format).map(|p| p.rect) else {
+                continue;
+            };
+            if !props.visible || props.framing != Framing::default() {
+                continue;
+            }
+            let Some(asset) = props.asset.and_then(|a| self.asset(a)) else {
+                continue;
+            };
+            let (w, h) = (asset.width() as f32, asset.height() as f32);
+            let (frame, picture) = (area.w / area.h.max(1.0), w / h.max(1.0));
+            let lost = 1.0 - (frame / picture).min(picture / frame);
+            if lost.is_nan() || lost < 0.12 {
+                continue;
+            }
+            let subject = subject_of(asset, CENTRE);
+            // Nothing stood out: the middle is as good a guess as any.
+            if subject.points.is_empty() {
+                continue;
+            }
+            let shown = photo::shown(asset.width(), asset.height(), &props.framing, CENTRE, frame);
+            let crop = shown.crop_or_full(asset.width(), asset.height());
+            let head = subject.head;
+            let kept = |from: f32, len: f32, start: f32, part: f32| {
+                ((from + len).min(start + part) - from.max(start)).max(0.0) / len.max(1.0)
+            };
+            let across = kept(head.x * w, head.w * w, crop.x, crop.w);
+            let down = kept(head.y * h, head.h * h, crop.y, crop.h);
+            if across * down >= 0.9 {
+                continue;
+            }
+            let (x, y) = head.center();
+            if let Some(p) = self.layers[i].placements.get_mut(&format) {
+                p.styled.focus = Some([x, y]);
+            }
+        }
+    }
+
     /// A small dark button would be lost on the shade: it turns white, and the
     /// words on it take its colour.
     fn lift_buttons(&mut self, format: FormatId, picture: usize) {
@@ -179,7 +230,7 @@ impl Document {
     /// Keeps the subject in the crop, where nobody said which part to keep.
     fn look_at_subject(&mut self, format: FormatId, picture: usize) {
         let focus = self.chosen_focus(picture, format);
-        if focus != [0.5, 0.5] {
+        if focus != CENTRE {
             return;
         }
         let asset = self.layers[picture].props(format).asset;

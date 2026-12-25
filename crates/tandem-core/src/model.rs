@@ -358,6 +358,7 @@ impl Document {
                 self.layers[i].placements.insert(id, placement);
             }
         }
+        self.dress(id);
         id
     }
 
@@ -1129,17 +1130,36 @@ impl Document {
         let Some(layer) = self.layer_mut(id) else {
             return;
         };
+        let prop = value.prop();
         match scope {
             Scope::All => {
                 // The format being looked at must show the new value too.
                 if let Some(p) = layer.placements.get_mut(&format) {
-                    p.overrides.clear(value.prop());
+                    p.overrides.clear(prop);
                 }
                 layer.shared.set(value);
             }
             Scope::Format => {
                 if let Some(p) = layer.placements.get_mut(&format) {
                     p.overrides.set(value);
+                }
+            }
+        }
+        // Where a layout looked in a picture is no longer where to look once
+        // a person says otherwise or the picture is another one.
+        if matches!(prop, Prop::Focus | Prop::Asset) {
+            let formats: Vec<FormatId> = layer
+                .placements
+                .iter_mut()
+                .filter(|(f, _)| scope == Scope::All || **f == format)
+                .map(|(&f, p)| {
+                    p.styled.focus = None;
+                    f
+                })
+                .collect();
+            if prop == Prop::Asset {
+                for format in formats {
+                    self.keep_in_view(format);
                 }
             }
         }
