@@ -321,6 +321,7 @@ fn build(
         frame,
         line_height: leading,
         warp: None,
+        anchor: Default::default(),
         gradient: None,
         path: None,
     };

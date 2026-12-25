@@ -1,11 +1,13 @@
 //! Builds a document from artboards, joining the layers they have in common so
 //! that one edit reaches every format.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tandem_i18n::Lang;
 use tandem_i18n::tr;
 
 use tandem_core::FillStyle;
+use tandem_core::textwrap;
 use tandem_core::vector_tools::{Path, Point};
 use tandem_core::{
     Asset, Command, Document, FormatId, LayerId, LayerKind, Prop, Scope, Target, Value,
@@ -204,7 +206,7 @@ fn asset(item: &Item) -> Result<Option<Arc<Asset>>, String> {
 
 impl Builder {
     fn run(&mut self, format: FormatId, scope: Scope, command: Command) -> Result<u64, String> {
-        let created = command.apply(&mut self.doc, Target { format, scope })?;
+        let created = command.apply_unwrapped(&mut self.doc, Target { format, scope })?;
         Ok(created.first().copied().unwrap_or_default())
     }
 
@@ -359,32 +361,42 @@ impl Builder {
     /// Makes the source file's groups, innermost first. A group of one layer
     /// is just a wrapper, and one whose layers ended up apart in the shared
     /// stack is left out, since grouping would change what covers what.
-    fn group(&mut self) -> Result<(), String> {
+    fn group(&mut self) {
         let mut groups = std::mem::take(&mut self.groups);
         groups.sort_by_key(|g| std::cmp::Reverse(g.path.len()));
-        let format = self.formats[0];
-        let mut made: Vec<Vec<LayerId>> = Vec::new();
+        let places: HashMap<LayerId, usize> = self
+            .doc
+            .layers
+            .iter()
+            .enumerate()
+            .map(|(i, layer)| (layer.id, i))
+            .collect();
+        let mut made = HashSet::new();
+        let mut runs = Vec::new();
         for group in groups {
             let at: Vec<usize> = group
                 .layers
                 .iter()
-                .filter_map(|id| self.doc.layers.iter().position(|l| l.id == *id))
+                .filter_map(|id| places.get(id).copied())
                 .collect();
-            let (Some(low), Some(high)) = (at.iter().min(), at.iter().max()) else {
+            let (Some(&low), Some(&high)) = (at.iter().min(), at.iter().max()) else {
                 continue;
             };
-            if at.len() < 2 || high - low + 1 != at.len() || made.contains(&group.layers) {
+            if at.len() < 2 || high - low + 1 != at.len() || !made.insert((low, high)) {
                 continue;
             }
-            let ids = group.layers.clone();
-            let id = self.run(format, Scope::All, Command::Group { ids })?;
-            let name = group.name;
-            self.run(format, Scope::All, Command::RenameGroup { id, name })?;
-            made.push(group.layers);
+            runs.push((group.name, low..high + 1));
         }
-        Ok(())
+        // Thousands of groups would make every later edit slow. The outer ones
+        // are kept.
+        let extra = runs.len().saturating_sub(MAX_GROUPS);
+        runs.drain(..extra);
+        self.doc.group_runs(runs);
     }
 }
+
+/// Most groups kept from one file.
+const MAX_GROUPS: usize = 1000;
 
 fn close(a: &Value, b: &Value) -> bool {
     match (a, b) {
@@ -454,7 +466,8 @@ pub(crate) fn document(mut boards: Vec<Board>) -> Result<Document, String> {
     for shared in merge(&mut boards) {
         builder.add(&shared)?;
     }
-    builder.group()?;
+    builder.group();
+    textwrap::refresh(&mut builder.doc);
     // A lone canvas shares its guides with formats added later, each keeping
     // its distance to the nearest edge or the middle.
     let scope = if boards.len() == 1 {

@@ -43,6 +43,7 @@ async fn an_mcp_client_reads_edits_and_sees_the_design() {
             "get_layer",
             "view_picture",
             "export_design",
+            "make_versions",
             "list_templates",
             "start_from_template"
         ]

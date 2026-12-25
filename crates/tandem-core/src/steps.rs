@@ -137,6 +137,11 @@ pub fn describe(before: &Document, after: &Document) -> String {
             before.symbols.len() != after.symbols.len(),
             noop("Change symbols"),
         ),
+        (
+            (before.symbols.iter().map(|s| &s.variants))
+                .ne(after.symbols.iter().map(|s| &s.variants)),
+            noop("Change variants"),
+        ),
         (before.brand != after.brand, noop("Change brand")),
     ];
     let found = other.iter().find(|(changed, _)| *changed);
