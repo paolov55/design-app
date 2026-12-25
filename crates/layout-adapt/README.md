@@ -80,7 +80,10 @@ seven formats. `cargo test -p layout-adapt` covers the behaviour above.
 - The rules are heuristics, tested on simple card designs. Dense or unusual
   compositions will need overrides.
 - Text inside a group (for example a label on a button) scales with the group
-  and does not rewrap, except for a text with accent bars beside it. Rotated
+  and does not rewrap, except for a text with accent bars beside it. The app
+  passes on only the designer's small groups that have pieces side by side (a
+  price set in pieces, stars beside their score); other groups are for tidying
+  the layer list and are ignored. Rotated
   elements scale uniformly.
 - A `TextMeasurer` should wrap the way the renderer does, also between words
   written without spaces (Chinese, Japanese). The engine leaves one pixel to
