@@ -26,6 +26,7 @@ pub mod repeat;
 pub mod runs;
 pub mod scale;
 pub mod shapebuild;
+pub mod steps;
 pub mod styles;
 pub mod swatches;
 pub mod symbols;

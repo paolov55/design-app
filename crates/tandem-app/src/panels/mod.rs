@@ -171,6 +171,7 @@ pub enum Action {
     ToggleSafeZones,
     ToggleSnapping,
     ToggleRulers,
+    ToggleHistory,
     ToggleGuides,
     LockGuides,
     ClearGuides,

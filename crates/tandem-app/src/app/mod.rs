@@ -37,6 +37,7 @@ mod change_keys;
 mod files;
 mod fonts;
 mod grid;
+mod history_window;
 mod import;
 mod keyboard;
 pub(crate) mod library;
@@ -96,6 +97,7 @@ pub struct TandemApp {
     keyed: Vec<String>,
     search: Option<panels::Search>,
     grid_open: bool,
+    history: history_window::HistoryWindow,
     export_window: Option<export_window::ExportWindow>,
     export_options: export_window::ExportOptions,
     /// What "Export again" repeats.
@@ -173,6 +175,7 @@ impl TandemApp {
             keyed: Vec::new(),
             search: None,
             grid_open: false,
+            history: Default::default(),
             export_window: None,
             export_options,
             last_export,
@@ -388,6 +391,7 @@ impl eframe::App for TandemApp {
         for action in actions {
             self.run(&ctx, action);
         }
+        self.history_window(&ctx);
         self.command_search(&ctx);
         self.template_picker(&ctx);
         self.change_keys_window(&ctx);
