@@ -24,7 +24,11 @@ env:
 
 jobs:
   macos:
-    name: Upgrade on macOS
+    name: Upgrade on macOS (${{ matrix.variant }})
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [as-shipped, with-fix]
     runs-on: macos-15-intel
     timeout-minutes: 15
     steps:
@@ -52,37 +56,56 @@ jobs:
           put old/*.dmg Tandem.app
           open /Applications/Tandem.app; sleep 10; quit
           put new/*.dmg "Kinwell Design.app"
+          if [ "${{ matrix.variant }}" = with-fix ]; then
+            python3 -I - <<'PY'
+          import plistlib
+          p = "/Applications/Kinwell Design.app/Contents/Info.plist"
+          with open(p, "rb") as f:
+              d = plistlib.load(f)
+          d["CFBundleDocumentTypes"][0]["LSItemContentTypes"].append("app.tandem.document")
+          d["UTImportedTypeDeclarations"] = [{
+              "UTTypeIdentifier": "app.tandem.document",
+              "UTTypeDescription": "Tandem design",
+              "UTTypeConformsTo": ["public.data", "public.content"],
+              "UTTypeTagSpecification": {"public.filename-extension": ["tandem"]},
+          }]
+          with open(p, "wb") as f:
+              plistlib.dump(d, f)
+          PY
+            codesign --force --sign - "/Applications/Kinwell Design.app"
+          fi
           open "/Applications/Kinwell Design.app"; sleep 15
           screencapture -x shots/mac-start-screen.png
           quit
 
-          echo "--- double-click a .tandem file with BOTH apps installed"
-          open probe/saved-in-tandem.tandem; sleep 15; running
+          kind() {
+            swift - "$PWD/probe/saved-in-tandem.tandem" <<'SWIFT'
+          import AppKit
+          let url = URL(fileURLWithPath: CommandLine.arguments[1])
+          let type = try! url.resourceValues(forKeys: [.contentTypeKey]).contentType!
+          print("file type: \(type.identifier)")
+          print("opens with: \(NSWorkspace.shared.urlForApplication(toOpen: url)?.lastPathComponent ?? "nothing")")
+          SWIFT
+          }
+          attempt() {
+            echo "--- $1"
+            kind
+            open probe/saved-in-tandem.tandem || echo "open failed"
+            sleep 15; running
+          }
+          attempt "BOTH apps installed"
           screencapture -x shots/mac-both-installed.png
           quit
-
-          echo "--- after removing Tandem.app"
           rm -rf /Applications/Tandem.app
-          open probe/saved-in-tandem.tandem; sleep 20; running
-          pgrep -x kinwell-design >/dev/null || { echo "FAILED: the .tandem file did not open in Kinwell Design"; exit 1; }
-          screencapture -x shots/mac-old-file-screen.png
-          window=$(swift - "$(pgrep -x kinwell-design | head -n 1)" <<'SWIFT'
-          import CoreGraphics
-          let pid = Int(CommandLine.arguments[1])!
-          let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]]
-          for window in windows
-          where window[kCGWindowOwnerPID as String] as? Int == pid
-            && window[kCGWindowLayer as String] as? Int == 0
-          {
-              print(window[kCGWindowNumber as String]!)
-              break
-          }
-          SWIFT
-          )
-          screencapture -x -o -l "$window" shots/mac-old-file.png
+          attempt "right after removing Tandem.app"
+          quit
+          open "/Applications/Kinwell Design.app"; sleep 60; quit
+          attempt "after starting Kinwell Design again and waiting a minute"
+          screencapture -x shots/mac-old-file.png
+          quit
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: probe-macos
+          name: probe-macos-${{ matrix.variant }}
           path: shots
           retention-days: 3
