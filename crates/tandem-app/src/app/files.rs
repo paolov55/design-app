@@ -68,6 +68,7 @@ impl TandemApp {
             .add_filter(tr("Kinwell design"), &io::EXTENSIONS)
             .add_filter(tr("Photoshop"), &["psd", "psb"])
             .add_filter(tr("PDF and Illustrator"), &["pdf", "ai"])
+            .add_filter("PowerPoint", &["pptx"])
             .add_filter("SVG", &["svg", "svgz"]);
         match self.editor.path.as_ref().and_then(|p| p.parent()) {
             Some(folder) => dialog.set_directory(folder),
@@ -288,7 +289,7 @@ impl TandemApp {
         let paths: Vec<PathBuf> = files.iter().map(|f| f.path().to_path_buf()).collect();
         let opens = |path: &PathBuf| {
             let extension = extension(path);
-            matches!(extension.as_str(), "psd" | "psb")
+            matches!(extension.as_str(), "psd" | "psb" | "pptx")
                 || (at.is_none() && can_import(path) && !IMAGE_TYPES.contains(&extension.as_str()))
         };
         if paths.len() > 1 && paths.iter().all(opens) {
@@ -299,7 +300,7 @@ impl TandemApp {
             let path = file.path().to_path_buf();
             let extension = extension(&path);
             let at = pointer.and_then(|p| self.canvas.drop_target(&self.editor.doc, p));
-            let layered = matches!(extension.as_str(), "psd" | "psb");
+            let layered = matches!(extension.as_str(), "psd" | "psb" | "pptx");
             if palette::is_palette(&path) {
                 palette::open(&mut self.editor, &path);
             } else if extension == brand_file::EXTENSION {
@@ -362,7 +363,7 @@ pub(super) fn placeable_hovering(ctx: &egui::Context) -> bool {
         i.raw.hovered_files.iter().any(|f| {
             f.path.as_deref().is_some_and(|path| {
                 let extension = extension(path);
-                !matches!(extension.as_str(), "psd" | "psb")
+                !matches!(extension.as_str(), "psd" | "psb" | "pptx")
                     && (IMAGE_TYPES.contains(&extension.as_str()) || can_import(path))
             })
         })
