@@ -948,10 +948,7 @@ fn layer_inspector(
         let mut percent = scale / unit * 100.0;
         let before = percent;
         if field(ui, "Scale", &mut percent, 5.0..=2000.0, false, "%") && before > 0.0 {
-            editor.run(Command::ScaleLengths {
-                id,
-                factor: percent / before,
-            });
+            scale_layer(editor, id, percent / before);
         }
     }
 
@@ -1544,6 +1541,40 @@ fn effect_color(ui: &mut egui::Ui, id: &str, color: &mut [u8; 3]) {
         ui.push_id(id, |ui| ui.color_edit_button_srgb(color));
         ui.label(tr("Color"));
     });
+}
+
+/// The Scale field: the box and everything drawn in it grow about its middle,
+/// as with the Scale tool.
+fn scale_layer(editor: &mut Editor, id: LayerId, factor: f32) {
+    editor.run(Command::Scale {
+        ids: vec![id],
+        anchor: (0.5, 0.5),
+        factor: (factor, factor),
+    });
+}
+
+#[cfg(test)]
+mod scale_field_tests {
+    use super::*;
+    use tandem_core::{LayerKind, Props, Rect, TextEngine};
+
+    #[test]
+    fn the_scale_field_resizes_the_box_about_its_middle() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let id = editor
+            .add_layer(
+                LayerKind::Rect,
+                Rect::new(100.0, 200.0, 80.0, 40.0),
+                Props::default(),
+            )
+            .unwrap();
+        let format = editor.active;
+        let before = editor.doc.layer(id).unwrap().placements[&format].clone();
+        scale_layer(&mut editor, id, 2.0);
+        let after = editor.doc.layer(id).unwrap().placements[&format].clone();
+        assert_eq!(after.rect, Rect::new(60.0, 180.0, 160.0, 80.0));
+        assert_eq!(after.scale, before.scale * 2.0);
+    }
 }
 
 #[cfg(test)]
