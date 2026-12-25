@@ -368,6 +368,9 @@ pub struct Editor {
     pub distorting: Option<LayerId>,
     /// Ready-made and saved looks for pictures.
     pub looks: Looks,
+    /// The panel asked to remove the selected object with the model; the window does it.
+    #[cfg(feature = "ai-remove")]
+    pub removal_asked: bool,
     pub brush: BrushSettings,
     /// Where the clone stamp and healing brush copy from.
     pub clone_from: Option<CloneSource>,
@@ -433,6 +436,8 @@ impl Editor {
             masking: None,
             distorting: None,
             looks: Looks::default(),
+            #[cfg(feature = "ai-remove")]
+            removal_asked: false,
             brush: BrushSettings::default(),
             clone_from: None,
             copied: None,
