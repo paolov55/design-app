@@ -336,6 +336,16 @@ pub fn catalog() -> Vec<Tool> {
         ),
         filter(
             "Noise",
+            "reduce_noise",
+            "Reduce Noise",
+            B,
+            vec![
+                num("strength", "Strength", 0.0, 100.0, 40.0),
+                num("color", "Color noise", 0.0, 100.0, 60.0),
+            ],
+        ),
+        filter(
+            "Noise",
             "median",
             "Median",
             I,

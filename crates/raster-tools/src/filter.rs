@@ -18,6 +18,14 @@ fn five() -> f32 {
 fn ten() -> u32 {
     10
 }
+fn forty() -> f32 {
+    40.0
+}
+
+fn sixty() -> f32 {
+    60.0
+}
+
 fn fifty() -> f32 {
     50.0
 }
@@ -74,6 +82,14 @@ pub enum Filter {
         monochrome: bool,
         #[serde(default)]
         seed: u32,
+    },
+    /// Smooths grain while keeping edges: `strength` for brightness and `color` for the
+    /// blotches of colour, each 0..100.
+    ReduceNoise {
+        #[serde(default = "forty")]
+        strength: f32,
+        #[serde(default = "sixty")]
+        color: f32,
     },
     /// Removes specks and dust while keeping edges. Radius up to 50.
     Median {
@@ -354,6 +370,10 @@ impl Filter {
             }
             Filter::AddNoise { amount, .. } => *amount = finite(*amount, 0.0, 100.0, 5.0),
             Filter::Median { radius: r } => radius(r, 1.0),
+            Filter::ReduceNoise { strength, color } => {
+                *strength = finite(*strength, 0.0, 100.0, 40.0);
+                *color = finite(*color, 0.0, 100.0, 60.0);
+            }
             Filter::Vignette {
                 amount,
                 midpoint,
@@ -449,6 +469,9 @@ impl Filter {
                     }
                 });
                 out
+            }
+            Filter::ReduceNoise { strength, color } => {
+                crate::noise::reduce(image, strength, color, scale)
             }
             Filter::Median { radius } => {
                 median(image, (radius * scale).round().clamp(0.0, 50.0) as usize)
