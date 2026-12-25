@@ -15,3 +15,11 @@ Recovery
 Tandem
 "{layer}": {why}
 {}: {why}
+open font license
+apache license
+ubuntu font licence
+{stem} {number}.{extension}
+{stem} package
+{stem} package {n}
+Pictures
+Fonts
