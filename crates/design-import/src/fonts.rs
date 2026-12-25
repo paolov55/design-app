@@ -31,6 +31,11 @@ const WEIGHTS: &[(&str, u16)] = &[
 ];
 
 pub(crate) fn parse(name: &str) -> FontName {
+    // PDF writers add how the letters are numbered to the name.
+    let name = name
+        .strip_suffix("-Identity-H")
+        .or_else(|| name.strip_suffix("-Identity-V"))
+        .unwrap_or(name);
     // Windows fonts whose PostScript names hide the family name.
     let name = match name {
         "ArialMT" => "Arial",
@@ -107,6 +112,9 @@ mod tests {
         assert_eq!((f.family.as_str(), f.weight), ("Arial", Some(700)));
         let f = parse("Montserrat-Italic");
         assert_eq!((f.weight, f.italic), (Some(400), Some(true)));
+        let f = parse("Inter-Bold-Identity-H");
+        assert_eq!((f.family.as_str(), f.weight), ("Inter", Some(700)));
+        assert_eq!(f.postscript_name.as_deref(), Some("Inter-Bold"));
         assert_eq!(parse("PT-Serif").family, "PT-Serif");
         assert_eq!(parse("Helvetica Neue").family, "Helvetica Neue");
     }
