@@ -38,6 +38,7 @@ pub mod text;
 pub mod textpath;
 mod textshape;
 pub mod textwrap;
+pub mod threed;
 pub mod trace;
 
 pub use adapt::LayoutOption;
@@ -55,7 +56,7 @@ pub use outline::{PathOp, Warp};
 pub use props::{
     AreaText, ArrowKind, Blend, Cap, Color, ColorPoint, FillStyle, Freeform, Gradient,
     GradientKind, Join, LineStyle, ListStyle, OnPath, PatternFill, Prop, Props, Rgba, Stop,
-    StrokeAlign, TextAlign, TextWrap, TypeFeatures, Value, WarpStyle,
+    StrokeAlign, TextAlign, TextWrap, ThreeD, TypeFeatures, Value, WarpStyle,
 };
 pub use props::{ExtraPaint, LineProfile, PaintKind, WIDTH_POINTS, Widths};
 pub use raster_tools;

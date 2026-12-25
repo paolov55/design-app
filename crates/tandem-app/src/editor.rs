@@ -19,7 +19,7 @@ use tandem_core::vector_tools::{self, Affine, Point};
 use tandem_core::{
     Asset, Clip, Command, Document, FillStyle, FormatId, Freeform, Gradient, GradientKind, GroupId,
     History, LayerId, LayerKind, LetterCase, PathOp, Pattern, PatternFill, Props, Rect, Rgba,
-    Scope, Target, TextEngine, Trace, Value, Warp, WarpStyle, command, io, steps, turn,
+    Scope, Target, TextEngine, ThreeD, Trace, Value, Warp, WarpStyle, command, io, steps, turn,
     wrap_degrees,
 };
 
@@ -1711,6 +1711,28 @@ impl Editor {
         self.commit();
     }
 
+    /// Gives the selected texts and shapes depth and a turn, or flattens them.
+    pub fn set_three_d(&mut self, on: bool) {
+        let value = Value::ThreeD(if on { ThreeD::START } else { ThreeD::default() });
+        let commands: Vec<Command> = self
+            .selection
+            .iter()
+            .filter(|&&id| {
+                self.doc
+                    .layer(id)
+                    .is_some_and(|l| tandem_core::threed::shows(ThreeD::START, l.kind))
+            })
+            .map(|&id| Command::Set {
+                id,
+                value: value.clone(),
+            })
+            .collect();
+        if commands.is_empty() {
+            return self.say(tr("Select a text or a shape first."));
+        }
+        self.run_step(commands);
+    }
+
     /// Turns text wrap on or off for the selected objects.
     pub fn set_text_wrap(&mut self, on: bool) {
         let format = self.active;
@@ -2619,6 +2641,14 @@ fn covers(
         let at = tandem_core::vector_tools::Point::new(f64::from(x), f64::from(y));
         let extras = appearance::extras(layer.kind, &layer.props(format), p.rect, p.scale, text);
         if extras.iter().any(|e| e.path.contains(at)) {
+            return true;
+        }
+    }
+    // The walls of a 3D layer stick out of its box.
+    if let Some(p) = layer.placements.get(&format) {
+        let three = layer.props(format).three_d;
+        let seen = tandem_core::threed::reach(three, r, p.scale);
+        if tandem_core::threed::shows(three, layer.kind) && seen.contains(x, y) {
             return true;
         }
     }

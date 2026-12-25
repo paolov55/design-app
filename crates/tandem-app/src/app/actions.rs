@@ -32,6 +32,7 @@ impl TandemApp {
             Action::PlaceImage => self.pick_and_place(ctx),
             Action::SaveBrand => self.save_brand(),
             Action::ExportSpreadsheet => self.pick_spreadsheet(),
+            Action::Package => self.pick_package_folder(),
             Action::OpenBrand => self.pick_brand_file(),
             Action::ReplaceImage => self.replace_image(),
             Action::PatternPicture => {
@@ -135,6 +136,7 @@ impl TandemApp {
             }
             Action::ToggleFeature(feature) => self.editor.toggle_feature(feature),
             Action::TextWrap(on) => self.editor.set_text_wrap(on),
+            Action::ThreeD(on) => self.editor.set_three_d(on),
             Action::ChangeCase(case) => self.editor.change_case(case),
             Action::TextStyle(style) => self.toggle_style(match style {
                 TextStyle::Bold => Value::Bold,

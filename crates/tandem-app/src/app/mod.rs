@@ -33,6 +33,8 @@ mod export_sizes;
 mod export_window;
 mod export_zip;
 mod find_replace;
+mod package;
+pub(crate) use package::package;
 mod transform_each;
 
 pub(crate) use export_cli::export_with_preset;

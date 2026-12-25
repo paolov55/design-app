@@ -641,8 +641,9 @@ impl SceneBuilder {
     ) -> Option<Node> {
         let placement = layer.placements.get(&format.id)?;
         let props = layer.props(format.id);
-        if (pattern_of(doc, &props).is_some() || freeform_of(&props).is_some())
-            && pattern_needs_picture(layer.kind, &props, placement.rect)
+        let filled_by_picture = pattern_of(doc, &props).is_some() || freeform_of(&props).is_some();
+        if tandem_core::threed::shows(props.three_d, layer.kind)
+            || filled_by_picture && pattern_needs_picture(layer.kind, &props, placement.rect)
         {
             return self.pattern_picture(doc, format, layer, &props, text);
         }
@@ -719,9 +720,12 @@ impl SceneBuilder {
             view,
         );
         let mut node = picture_node(&layer.name, &pixels);
-        let why = match freeform_of(props) {
-            Some(_) => tr("its freeform gradient made it a picture in PDF and SVG"),
-            None => tr("its pattern fill made it a picture in PDF and SVG"),
+        let why = if tandem_core::threed::shows(props.three_d, layer.kind) {
+            tr("its 3D made it a picture in PDF and SVG")
+        } else if freeform_of(props).is_some() {
+            tr("its freeform gradient made it a picture in PDF and SVG")
+        } else {
+            tr("its pattern fill made it a picture in PDF and SVG")
         };
         self.note(&layer.name, why);
         if !props.effects.is_empty() {
