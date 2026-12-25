@@ -62,6 +62,7 @@ const ALSO: &[(&str, &str)] = &[
     (noop("Healing"), noop("spot healing remove tool")),
     (noop("Clone stamp"), noop("rubber stamp")),
     (noop("Measure"), noop("ruler tool")),
+    (noop("Comment"), noop("note annotation tool")),
     (noop("Hand"), "pan"),
     (
         noop("Save to library"),

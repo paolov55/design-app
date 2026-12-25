@@ -414,3 +414,40 @@ fn liquify_swells_draws_in_and_turns_under_one_click() {
     );
     assert_ne!(right.pixel(37, 23), left.pixel(37, 23));
 }
+
+#[test]
+fn a_redrawn_region_is_laid_back_where_it_came_from() {
+    let source = textured(320, 240);
+    let region = MaskSpec::new(MaskShape::Ellipse {
+        rect: Rect::new(100.0, 80.0, 60.0, 40.0),
+    });
+    let redraw = redraw_input(&source, &source, &region, 64).expect("something is picked");
+    assert_eq!(redraw.rgb.len(), 64 * 64);
+    assert!(redraw.hole.iter().any(|&h| h) && !redraw.hole.iter().all(|&h| h));
+    // A model that paints everything green.
+    let step = redraw.step(&vec![[0, 200, 0]; 64 * 64]).unwrap();
+    let out = run(&step, &source, 1.0);
+    assert_eq!(out.pixel(130, 100), [0, 200, 0, 255]);
+    assert_eq!(out.pixel(10, 10), source.pixel(10, 10));
+    assert_eq!(out.pixel(200, 100), source.pixel(200, 100));
+    // It lands in the same place at preview size, and survives being saved.
+    let text = serde_json::to_string(&step).unwrap();
+    let read: Retouch = serde_json::from_str(&text).unwrap();
+    assert_eq!(read, step);
+    let half = textured(160, 120);
+    assert_eq!(run(&read, &half, 0.5).pixel(65, 50), [0, 200, 0, 255]);
+}
+
+#[test]
+fn a_patch_that_is_not_one_changes_nothing() {
+    let source = textured(64, 64);
+    for png in ["", "not base64 !", "AAAA"] {
+        let step = Retouch::Patch {
+            region: MaskSpec::new(MaskShape::All),
+            rect: Rect::new(0.0, 0.0, 64.0, 64.0),
+            png: std::sync::Arc::<str>::from(png).into(),
+        };
+        assert!(run(&step, &source, 1.0) == source);
+    }
+    assert!(redraw_input(&source, &source, &MaskSpec::new(MaskShape::All), 32).is_none());
+}

@@ -53,6 +53,6 @@ pub use geom::{Point, Rect};
 pub use image::{Image, Mask};
 pub use mask::{MaskPart, MaskShape, MaskSpec};
 pub use paint::{Brush, Stroke, StrokePoint};
-pub use retouch::{LiquifyMode, Retouch};
+pub use retouch::{LiquifyMode, Redraw, Retouch, redraw_input};
 pub use select::Combine;
 pub use transform::{Framing, cover_crop, straighten_crop, suggest_focus};
