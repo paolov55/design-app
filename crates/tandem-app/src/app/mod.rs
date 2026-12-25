@@ -152,7 +152,7 @@ impl TandemApp {
         let start = (open.is_empty() && !show_sample).then(Default::default);
         // A file from other software is read once the window exists.
         let mut foreign = None;
-        let mut together = Vec::new();
+        let mut several = Vec::new();
         // A brand file or a spreadsheet goes with the design, not in place of it.
         let mut take = |ending: &str| {
             let at = open.iter().position(|p| import::extension(p) == ending);
@@ -160,8 +160,8 @@ impl TandemApp {
         };
         let brand = take(brand_file::EXTENSION);
         let spreadsheet = take("csv");
-        if open.len() > 1 && open.iter().all(|p| import::can_import(p)) {
-            together = open;
+        if open.len() > 1 {
+            several = open;
         } else if let Some(path) = open.pop() {
             if crate::palette::is_palette(&path) {
                 crate::palette::open(&mut editor, &path);
@@ -225,6 +225,9 @@ impl TandemApp {
             data_merge: None,
             missing_fonts: None,
         };
+        if !several.is_empty() {
+            app.open_paths(&cc.egui_ctx, several);
+        }
         if let Some(path) = brand {
             app.open_brand(&path);
         }
@@ -233,8 +236,6 @@ impl TandemApp {
         }
         if let Some(path) = foreign {
             app.import_design(&cc.egui_ctx, path);
-        } else if !together.is_empty() {
-            app.import_together(&cc.egui_ctx, together);
         }
         app
     }
