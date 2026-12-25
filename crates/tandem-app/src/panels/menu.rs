@@ -490,11 +490,13 @@ pub fn menu_bar(
                     act(ui, "Fit into top shape", "", pair, Action::FitIntoShape);
                 });
                 submenu(ui, "Warp", |ui| {
-                    let bend = editor.warp.1;
+                    let can = !editor.bendable().is_empty();
                     for (shape, label) in WARPS {
-                        let op = PathOp::Warp { shape, bend };
-                        act(ui, label, "", selected, Action::Reshape(op));
+                        act(ui, label, "", can, Action::Warp(Some(shape)));
                     }
+                    ui.separator();
+                    let bent = editor.is_bent();
+                    act(ui, "Remove warp", "", bent, Action::Warp(None));
                 });
                 for (label, horizontal) in [
                     (noop("Flip horizontal"), true),

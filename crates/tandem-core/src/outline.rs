@@ -316,6 +316,31 @@ struct Combined {
     custom: bool,
 }
 
+/// A warped rectangle, ellipse or path as it is drawn: the settings of a path
+/// layer with the bent outline. The warp is laid over the layer on the way to
+/// the screen and the files, so that the shape under it stays as it was and
+/// the warp can be changed or taken off.
+pub fn bent(kind: LayerKind, props: &Props, rect: Rect, scale: f32) -> Option<Props> {
+    if !props.is_warped() || rect.w <= 0.0 || rect.h <= 0.0 {
+        return None;
+    }
+    let flat = match kind {
+        LayerKind::Path => place(props.outline.as_ref()?, rect),
+        LayerKind::Rect | LayerKind::Ellipse => shape_in(kind, rect, props.corner_radius * scale),
+        LayerKind::Text | LayerKind::Image | LayerKind::Adjustment => return None,
+    };
+    let warped = vector_tools::effects::warp(&flat, props.warp.shape, f64::from(props.warp.bend));
+    let unit = warped.transformed(
+        Affine::scale_non_uniform(1.0 / f64::from(rect.w), 1.0 / f64::from(rect.h))
+            * Affine::translate((-f64::from(rect.x), -f64::from(rect.y))),
+    );
+    let mut props = props.clone();
+    props.outline = Some(unit);
+    props.warp.bend = 0.0;
+    props.corner_radius = 0.0;
+    Some(props)
+}
+
 impl Document {
     /// The outline a rectangle, ellipse or path layer has in a format, in its
     /// pixels.

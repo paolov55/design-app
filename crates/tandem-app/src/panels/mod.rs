@@ -162,6 +162,8 @@ pub enum Action {
     ConvertToPath,
     Combine(BooleanOp),
     Reshape(PathOp),
+    /// Bends the selected texts and shapes, or straightens them.
+    Warp(Option<Warp>),
     /// Opens the settings of a Distort effect.
     Distort(PathOp),
     /// Opens Transform Each on the selection.

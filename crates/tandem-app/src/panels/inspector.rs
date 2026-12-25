@@ -986,7 +986,13 @@ fn layer_inspector(
         });
         pair(ui, |a, b| {
             moved |= field(a, "W", &mut w, 1.0..=20000.0, false, "");
-            if layer.kind == LayerKind::Text && !props.is_on_path() && !props.is_in_area() {
+            // Words and shapes bend as a live effect, which can be changed or taken off.
+            let bends = match layer.kind {
+                LayerKind::Text => !props.is_on_path() && !props.is_in_area(),
+                LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path => true,
+                LayerKind::Image | LayerKind::Adjustment => false,
+            };
+            if bends {
                 b.add_enabled_ui(false, |b| field(b, "H", &mut h, 1.0..=20000.0, false, ""));
             } else {
                 moved |= field(b, "H", &mut h, 1.0..=20000.0, false, "");
@@ -1213,7 +1219,13 @@ fn layer_inspector(
         wrap_section(ui, editor, props.wrap, over(Prop::Wrap));
     }
 
-    if layer.kind == LayerKind::Text && !props.is_on_path() && !props.is_in_area() {
+    // Words and shapes bend as a live effect, which can be changed or taken off.
+    let bends = match layer.kind {
+        LayerKind::Text => !props.is_on_path() && !props.is_in_area(),
+        LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path => true,
+        LayerKind::Image | LayerKind::Adjustment => false,
+    };
+    if bends {
         ui.separator();
         heading(ui, "Warp");
         let mut warp = props.warp;
@@ -1222,7 +1234,7 @@ fn layer_inspector(
         ui.horizontal(|ui| {
             choice(ui, "warp", &mut warp.shape, &WARPS);
         });
-        // Picking a shape for straight text bends it, so that it shows.
+        // Picking a shape while straight bends it, so that it shows.
         if warp.shape != props.warp.shape && warp.bend == 0.0 {
             warp.bend = editor.warp.1;
             changed = true;
@@ -1246,25 +1258,6 @@ fn layer_inspector(
         }
         if changed {
             editor.set_selected(Value::Warp(warp));
-        }
-    } else if !matches!(layer.kind, LayerKind::Image | LayerKind::Text) {
-        ui.separator();
-        heading(ui, "Warp");
-        let (mut shape, bend) = editor.warp;
-        let mut percent = bend * 100.0;
-        ui.horizontal(|ui| {
-            choice(ui, "warp", &mut shape, &WARPS);
-            ui.add(
-                crate::sums::drag(&mut percent)
-                    .range(-100.0..=100.0)
-                    .prefix(tr("Bend  "))
-                    .suffix("%"),
-            );
-        });
-        editor.warp = (shape, percent / 100.0);
-        if ui.button(tr("Apply warp")).clicked() {
-            let bend = percent / 100.0;
-            actions.push(Action::Reshape(PathOp::Warp { shape, bend }));
         }
     }
 
