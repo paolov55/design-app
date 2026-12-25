@@ -150,6 +150,7 @@ impl TandemApp {
             egui::ScrollArea::vertical()
                 .max_height(height)
                 .min_scrolled_height(height)
+                .auto_shrink([false, false])
                 .show(ui, |ui| {
                     egui::Grid::new("key-rows")
                         .striped(true)
