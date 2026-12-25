@@ -27,6 +27,7 @@ mod thumbs;
 mod tone;
 mod tool_rail;
 mod widgets;
+pub(crate) use widgets::was_shown;
 
 use formats::formats;
 use layers::layers;

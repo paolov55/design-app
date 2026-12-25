@@ -38,6 +38,7 @@ impl TandemApp {
         let before = grid;
         let mut remove = false;
         let mut done = false;
+        let enter = super::default_button::entered(ctx, "grid");
         let modal = egui::Modal::new(egui::Id::unique("grid")).show(ctx, |ui| {
             ui.set_width(260.0);
             ui.label(egui::RichText::new("Layout grid").font(theme::semibold(14.0)));
@@ -71,7 +72,7 @@ impl TandemApp {
         } else if grid != before {
             self.editor.run(Command::SetGrid { grid: Some(grid) });
         }
-        if done || remove || modal.should_close() {
+        if done || remove || enter || modal.should_close() {
             self.grid_open = false;
         }
     }
