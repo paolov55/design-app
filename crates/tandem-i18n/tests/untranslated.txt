@@ -6,6 +6,7 @@ Adobe RGB (1998)
 Cmd
 Ctrl
 Display P3
+PowerPoint
 is not installed, so another one is used
 {} {} {name} {english} {other}
 Brand: {}\n{notes}

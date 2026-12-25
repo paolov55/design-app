@@ -22,7 +22,7 @@ use xml::Node;
 /// English Metric Units, which the format measures in, to a pixel.
 const EMU_PER_PX: f64 = 9525.0;
 /// Most slides opened from one file.
-const MAX_SLIDES: usize = 100;
+const MAX_SLIDES: usize = 50;
 /// Deepest groups inside groups.
 const MAX_GROUPS: usize = 32;
 const MAX_XML_DEPTH: usize = 256;
@@ -31,8 +31,15 @@ const GAP: f64 = 100.0;
 
 /// Whether a zip file is a presentation.
 pub(crate) fn looks_like_pptx(data: &[u8]) -> bool {
-    ZipArchive::new(Cursor::new(data))
-        .is_ok_and(|zip| zip.index_for_name("ppt/presentation.xml").is_some())
+    match ZipArchive::new(Cursor::new(data)) {
+        Ok(zip) => zip.index_for_name("ppt/presentation.xml").is_some(),
+        // A presentation cut short still says what it was, and is then called
+        // damaged and not unknown.
+        Err(_) => {
+            const NAME: &[u8] = b"ppt/presentation.xml";
+            data.windows(NAME.len()).any(|w| w == NAME)
+        }
+    }
 }
 
 /// What a part points at, by the id it uses.
@@ -888,7 +895,14 @@ impl Reader<'_, '_> {
         // A line has nothing inside.
         let open = matches!(
             kind,
-            "line" | "straightConnector1" | "bentConnector2" | "bentConnector3"
+            "line"
+                | "straightConnector1"
+                | "bentConnector2"
+                | "bentConnector3"
+                | "curvedConnector3"
+                | "arc"
+                | "leftBrace"
+                | "rightBrace"
         );
         (
             (!open).then(|| shape.clone()),

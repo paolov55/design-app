@@ -117,6 +117,11 @@ impl Guides {
     }
 }
 
+fn curve(c: (f64, f64), d: (f64, f64), p: (f64, f64)) -> PathSegment {
+    let point = |(x, y)| Point { x, y };
+    PathSegment::CubicTo(point(c), point(d), point(p))
+}
+
 /// Points given as shares of the box, joined by straight lines.
 fn polygon(points: &[(f64, f64)], w: f64, h: f64) -> Geometry {
     let mut path: Vec<PathSegment> = points
@@ -256,7 +261,79 @@ pub(super) fn preset(name: &str, adjust: Option<Node<'_>>, w: f64, h: f64) -> Op
         "star16" => regular(16, Some(adj("adj", 37_500.0)), w, h),
         "star24" => regular(24, Some(adj("adj", 37_500.0)), w, h),
         "star32" => regular(32, Some(adj("adj", 37_500.0)), w, h),
-        "rightArrow" | "leftArrow" | "upArrow" | "downArrow" | "leftRightArrow" => {
+        "flowChartManualInput" => polygon(&[(0.0, 0.2), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)], w, h),
+        "flowChartMerge" => polygon(&[(0.0, 0.0), (1.0, 0.0), (0.5, 1.0)], w, h),
+        "flowChartDelay" => {
+            let (rx, ry) = (w / 2.0, h / 2.0);
+            let mut path = vec![
+                PathSegment::MoveTo(Point { x: 0.0, y: 0.0 }),
+                PathSegment::LineTo(Point { x: rx, y: 0.0 }),
+            ];
+            arc((rx, 0.0), (rx, ry), -PI / 2.0, PI, |c, d, p| {
+                path.push(curve(c, d, p));
+            });
+            path.push(PathSegment::LineTo(Point { x: 0.0, y: h }));
+            path.push(PathSegment::Close);
+            Geometry::Path(path)
+        }
+        "pie" | "arc" => {
+            let pie = name == "pie";
+            let degrees = |v: f64| (v * 100_000.0 / 60_000.0).to_radians();
+            let from = degrees(adj("adj1", if pie { 0.0 } else { 16_200_000.0 }));
+            let to = degrees(adj("adj2", if pie { 16_200_000.0 } else { 0.0 }));
+            let sweep = (to - from).rem_euclid(TAU);
+            let (rx, ry) = (w / 2.0, h / 2.0);
+            let t = (rx * from.sin()).atan2(ry * from.cos());
+            let start = (rx + rx * t.cos(), ry + ry * t.sin());
+            let at = Point {
+                x: start.0,
+                y: start.1,
+            };
+            let mut path = if pie {
+                vec![
+                    PathSegment::MoveTo(Point { x: rx, y: ry }),
+                    PathSegment::LineTo(at),
+                ]
+            } else {
+                vec![PathSegment::MoveTo(at)]
+            };
+            arc(start, (rx, ry), from, sweep, |c, d, p| {
+                path.push(curve(c, d, p));
+            });
+            if pie {
+                path.push(PathSegment::Close);
+            }
+            Geometry::Path(path)
+        }
+        "leftBrace" | "rightBrace" => {
+            let turn = (short * 0.083).min(h / 4.0);
+            let (end, tip) = if name == "leftBrace" {
+                (w, 0.0)
+            } else {
+                (0.0, w)
+            };
+            let (middle, half) = (w / 2.0, h / 2.0);
+            let p = |x, y| Point { x, y };
+            Geometry::Path(vec![
+                PathSegment::MoveTo(p(end, 0.0)),
+                PathSegment::QuadTo(p(middle, 0.0), p(middle, turn)),
+                PathSegment::LineTo(p(middle, half - turn)),
+                PathSegment::QuadTo(p(middle, half), p(tip, half)),
+                PathSegment::QuadTo(p(middle, half), p(middle, half + turn)),
+                PathSegment::LineTo(p(middle, h - turn)),
+                PathSegment::QuadTo(p(middle, h), p(end, h)),
+            ])
+        }
+        "curvedConnector3" => {
+            let x = w * adj("adj1", 50_000.0);
+            Geometry::Path(vec![
+                PathSegment::MoveTo(Point { x: 0.0, y: 0.0 }),
+                curve((x / 2.0, 0.0), (x, h / 4.0), (x, h / 2.0)),
+                curve((x, h * 0.75), ((x + w) / 2.0, h), (w, h)),
+            ])
+        }
+        "rightArrow" | "leftArrow" | "upArrow" | "downArrow" | "leftRightArrow"
+        | "stripedRightArrow" => {
             let upright = matches!(name, "upArrow" | "downArrow");
             let (along, across) = if upright { (h, w) } else { (w, h) };
             let shaft = (1.0 - adj("adj1", 50_000.0).clamp(0.0, 1.0)) / 2.0;
