@@ -230,6 +230,7 @@ impl TandemApp {
                 self.grid_open = true;
             }
             Action::TogglePanels => self.show_panels = !self.show_panels,
+            Action::Guide => self.guide.show_again(),
             Action::Shortcuts => self.shortcuts_open = true,
             Action::ChangeShortcuts => self.change_keys = Some(Default::default()),
             Action::SearchCommands => self.search = Some(panels::Search::default()),

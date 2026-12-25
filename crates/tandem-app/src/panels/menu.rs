@@ -775,6 +775,7 @@ pub fn menu_bar(
                 let search = Action::SearchCommands;
                 act(ui, "Search commands…", "Ctrl+K", true, search);
                 act(ui, "Keyboard shortcuts", "", true, Action::Shortcuts);
+                act(ui, "Getting started", "", true, Action::Guide);
             });
             end = ui.cursor().left();
         });

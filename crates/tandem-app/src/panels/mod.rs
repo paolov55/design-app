@@ -251,6 +251,8 @@ pub enum Action {
     SelectStep {
         up: bool,
     },
+    /// Shows the first-use guide again.
+    Guide,
     /// Opens the window for choosing other keys.
     ChangeShortcuts,
     /// Opens the search for tools and commands.

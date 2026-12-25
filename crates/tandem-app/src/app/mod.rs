@@ -45,6 +45,7 @@ mod change_keys;
 mod files;
 mod fonts;
 mod grid;
+mod guide;
 mod import;
 mod keyboard;
 pub(crate) mod library;
@@ -118,6 +119,7 @@ pub struct TandemApp {
     keyed: Vec<String>,
     search: Option<panels::Search>,
     grid_open: bool,
+    guide: guide::Guide,
     /// The menus, in the Mac's own menu bar.
     #[cfg(target_os = "macos")]
     mac_menu: mac_menu::MacMenu,
@@ -218,6 +220,7 @@ impl TandemApp {
             keyed: Vec::new(),
             search: None,
             grid_open: false,
+            guide: guide::Guide::start(),
             #[cfg(target_os = "macos")]
             mac_menu: mac_menu::MacMenu::new(&cc.egui_ctx),
             look_name: None,
@@ -453,7 +456,7 @@ impl eframe::App for TandemApp {
         }
         self.tab_strip(root, &mut actions);
         // Over the canvas alone, and kept when the panels are hidden.
-        egui::Panel::top("scope")
+        let scope = egui::Panel::top("scope")
             .exact_size(56.0)
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(theme::CANVAS))
@@ -485,6 +488,8 @@ impl eframe::App for TandemApp {
                     start_buttons(ui.ctx(), canvas.rect, &mut actions);
                 }
             });
+
+        self.guide.show(&ctx, scope.response.rect);
 
         for action in actions {
             self.run(&ctx, action);
