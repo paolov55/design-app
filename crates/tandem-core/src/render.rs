@@ -693,7 +693,12 @@ fn draw_own(
     // A gradient or pattern is laid over the layer's box; text is drawn from
     // its corner.
     let area = if kind == LayerKind::Text && !props.is_on_path() {
-        Rect::new(0.0, 0.0, rect.w, rect.h)
+        // Over all the lines, which may run past the box as it was drawn.
+        let height = match props.fill_style {
+            FillStyle::Solid => rect.h,
+            _ => text.height(props, props.font_size * scale, rect.w),
+        };
+        Rect::new(0.0, 0.0, rect.w, height)
     } else {
         rect
     };

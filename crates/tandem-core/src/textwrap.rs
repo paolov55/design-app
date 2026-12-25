@@ -119,6 +119,30 @@ fn outlines(doc: &Document, format: FormatId, text: &mut TextEngine) -> Vec<Outl
             &mut alone.as_mut(),
             Transform::from_scale(k, k),
         );
+        // A clipped object covers only what its mask lets show.
+        let mask = (index > 0 && layer.clipped)
+            .then(|| (0..index).rev().find(|&i| !doc.layers[i].clipped))
+            .flatten();
+        if let Some(mask) = mask {
+            let Some(mut shape) = Pixmap::new(alone.width(), alone.height()) else {
+                continue;
+            };
+            render_layer(
+                doc,
+                &doc.layers[mask],
+                format,
+                Part::Shape,
+                text,
+                &mut shape.as_mut(),
+                Transform::from_scale(k, k),
+            );
+            let inside = shape.data().chunks_exact(4);
+            for (pixel, inside) in alone.data_mut().chunks_exact_mut(4).zip(inside) {
+                if inside[3] <= 8 {
+                    pixel.fill(0);
+                }
+            }
+        }
         let gap = (wrap.gap * placement.scale).clamp(0.0, 2000.0);
         let rows = alone
             .data()
@@ -300,6 +324,28 @@ mod tests {
         wrap(&mut doc, at, shape, false);
         assert_eq!(doc.layer(text), before.layer(text));
         assert!(!crate::io::to_json(&doc).unwrap().contains("\"version\":7"));
+    }
+
+    #[test]
+    fn a_clipped_object_pushes_words_only_where_it_shows() {
+        let (mut doc, at, text, shape) = design();
+        wrap(&mut doc, at, shape, true);
+        let (narrow, _) = right_edge(&doc, at, text);
+        // Clipped to a mask that lets only its far right show.
+        let mask = Command::AddLayer {
+            kind: LayerKind::Rect,
+            rect: Rect::new(900.0, 0.0, 100.0, 400.0),
+            props: Default::default(),
+            name: None,
+        };
+        let mask = mask.apply(&mut doc, at).unwrap()[0];
+        let from = doc.layers.iter().position(|l| l.id == mask).unwrap();
+        let moved = doc.layers.remove(from);
+        let to = doc.layers.iter().position(|l| l.id == shape).unwrap();
+        doc.layers.insert(to, moved);
+        doc.layer_mut(shape).unwrap().clipped = true;
+        refresh(&mut doc);
+        assert!(right_edge(&doc, at, text).0 > narrow);
     }
 
     #[test]

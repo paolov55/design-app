@@ -295,6 +295,10 @@ impl TextEngine {
                 y += task.line * 0.25;
                 continue;
             }
+            // Words read from the right leave the marker's room on that side.
+            let rtl = task.props.list != ListStyle::Off
+                && first.glyphs.first().is_some_and(|g| g.level.is_rtl());
+            let left = if rtl { left - task.indent.width } else { left };
             let glyphs: Vec<LayoutGlyph> = first
                 .glyphs
                 .iter()

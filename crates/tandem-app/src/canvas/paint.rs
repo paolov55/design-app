@@ -334,6 +334,9 @@ impl Canvas {
         self.paint_corners(painter, editor, accent);
         self.paint_many(painter, editor, accent);
         self.paint_vector(painter, editor, accent);
+        if editor.tool == Tool::Gradient {
+            self.paint_freeform(painter, editor, accent);
+        }
         self.paint_tape(painter, editor, accent);
         self.paint_pivot(painter, editor, accent);
 

@@ -1873,14 +1873,15 @@ impl Editor {
     }
 
     /// The first selected layer that a freeform gradient fills in `format`.
-    pub fn freeform(&self, format: FormatId) -> Option<Freeformed> {
+    pub fn freeform(&mut self, format: FormatId) -> Option<Freeformed> {
         self.unlocked_selection().into_iter().find_map(|id| {
             let layer = self.doc.layer(id)?;
             let placed = layer.placements.get(&format)?;
+            let rect = layer_rect(&mut self.text, layer, format)?;
             match layer.props(format).fill_style {
                 FillStyle::Freeform(fill) if layer.kind != LayerKind::Image => Some(Freeformed {
                     id,
-                    rect: placed.rect,
+                    rect,
                     rotation: placed.rotation,
                     fill,
                 }),
@@ -1911,7 +1912,11 @@ impl Editor {
                 continue;
             }
             let props = layer.props(format);
-            let gradient = gradient_along(&props, placed.rect, placed.rotation, from, to);
+            let rotation = placed.rotation;
+            let Some(rect) = layer_rect(&mut self.text, layer, format) else {
+                continue;
+            };
+            let gradient = gradient_along(&props, rect, rotation, from, to);
             let value = Value::FillStyle(FillStyle::Gradient(gradient));
             self.run(Command::Set { id, value });
         }

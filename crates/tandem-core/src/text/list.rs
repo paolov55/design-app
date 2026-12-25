@@ -202,6 +202,25 @@ mod tests {
     }
 
     #[test]
+    fn right_to_left_markers_stay_inside_a_shape() {
+        let mut engine = TextEngine::bundled_only();
+        let mut props = listed(ListStyle::Bullets, "שלום עולם", TextAlign::Left);
+        let mut shape = vector_tools::kurbo::BezPath::new();
+        shape.move_to((0.0, 0.0));
+        shape.line_to((1.0, 0.0));
+        shape.line_to((1.0, 1.0));
+        shape.line_to((0.0, 1.0));
+        shape.close_path();
+        props.area.path = vector_tools::Path::from_bez(&shape);
+        props.area.top = true;
+        let lines = engine.lines(&props, 40.0, 500.0);
+        assert!(lines.iter().any(|l| l.marker));
+        let glyphs = lines.iter().flat_map(|l| &l.glyphs);
+        let right = glyphs.map(|g| g.x + g.w).fold(0.0, f32::max);
+        assert!(right <= 500.5, "{right}");
+    }
+
+    #[test]
     fn markers_hang_beside_the_first_line_of_each_item() {
         let mut engine = TextEngine::bundled_only();
         let props = listed(ListStyle::Numbers, WORDS, TextAlign::Left);
