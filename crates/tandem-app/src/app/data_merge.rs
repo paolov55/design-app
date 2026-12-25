@@ -1,4 +1,4 @@
-//! File > Export from spreadsheet: every row of a CSV file fills the design,
+//! File > Export from spreadsheet: every row of a CSV or Excel file fills the design,
 //! and each filled design is exported in every format.
 
 use super::dialog;
@@ -317,7 +317,10 @@ impl TandemApp {
     pub(super) fn pick_spreadsheet(&mut self) {
         self.canvas.finish_text_editing(&mut self.editor);
         let picked = rfd::FileDialog::new()
-            .add_filter(tr("Spreadsheet (CSV)"), &["csv", "tsv", "txt"])
+            .add_filter(
+                tr("Spreadsheet (Excel or CSV)"),
+                &["xlsx", "csv", "tsv", "txt"],
+            )
             .pick_file();
         if let Some(path) = picked {
             self.open_spreadsheet(&path);

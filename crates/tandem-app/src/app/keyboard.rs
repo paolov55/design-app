@@ -66,6 +66,8 @@ impl TandemApp {
             || self.shortcuts_open
             || self.change_keys.is_some()
             || self.find_replace.open
+            || self.rename.open
+            || self.versions.open
             || self.grid_open
             || self.look_name.is_some()
             || self.export_window.is_some()
@@ -85,6 +87,10 @@ impl TandemApp {
         // Escape in the box that searches the layers empties it, and leaves
         // the selection alone.
         if ctx.input(|i| i.key_pressed(Key::Escape)) && self.panels.escape_search() {
+            return;
+        }
+        // And in a comment's card closes it, dropping what was typed.
+        if ctx.input(|i| i.key_pressed(Key::Escape)) && self.canvas.drop_comment_card() {
             return;
         }
         if closes_a_menu(ctx) {
@@ -511,6 +517,10 @@ impl TandemApp {
         if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::B)) {
             self.editor.tool = Tool::BlobBrush;
         }
+        // Before C, which ignores an extra Shift.
+        if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::C)) {
+            self.editor.tool = Tool::Comment;
+        }
         // Before I, which ignores an extra Shift.
         if shift && pressed(Key::I) {
             self.editor.tool = Tool::Measure;
@@ -528,6 +538,13 @@ impl TandemApp {
         }
         if shift && pressed(Key::M) {
             self.editor.tool = Tool::ShapeBuilder;
+        }
+        // Figma's key, before A, which ignores an extra Shift.
+        if shift
+            && pressed(Key::A)
+            && let Err(error) = self.editor.add_auto_layout()
+        {
+            self.editor.say(error);
         }
         // Illustrator's Artboard tool, before O, which ignores an extra Shift.
         // Matched on the key press itself, so a quick tap of Shift still counts.

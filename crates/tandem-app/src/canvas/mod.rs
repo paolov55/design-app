@@ -11,6 +11,7 @@ use crate::theme;
 mod area;
 mod brush;
 mod bucket;
+mod comments;
 mod corner_pins;
 mod corners;
 mod crop;
@@ -101,6 +102,12 @@ pub(super) enum Drag {
     ZoomBox {
         start: Pos2,
     },
+    /// Holding a comment's pin, at `moved` once dragged.
+    Comment {
+        id: u64,
+        start: Pos2,
+        moved: Option<(f32, f32)>,
+    },
     /// Turning a layer about `center` (screen), from the pointer angle `from`.
     Rotate {
         base: Box<Document>,
@@ -182,6 +189,7 @@ pub struct Canvas {
     pub zoom_to: Option<f32>,
     pub fit_selection_requested: bool,
     pub show_safe_zones: bool,
+    pub show_comments: bool,
     pub snapping: bool,
     pub show_rulers: bool,
     pub show_guides: bool,
@@ -205,6 +213,8 @@ pub struct Canvas {
     measures: Vec<smart::Measure>,
     /// The Measure tool's line.
     tape: Option<measure::Tape>,
+    /// The card of the comment being written or read.
+    pub(crate) comment: Option<comments::Card>,
     /// The Rotate and Scale tools' centre, once one was clicked or used.
     pivot: Option<pivot_tools::Pivot>,
     /// Where the shape being drawn starts and ends, once snapped.
@@ -228,6 +238,7 @@ impl Default for Canvas {
             fit_selection_requested: false,
             under_menu: Vec::new(),
             show_safe_zones: true,
+            show_comments: true,
             snapping: true,
             show_rulers: false,
             show_guides: true,
@@ -243,6 +254,7 @@ impl Default for Canvas {
             guides: Vec::new(),
             measures: Vec::new(),
             tape: None,
+            comment: None,
             pivot: None,
             drawing: None,
             area: Rect::ZERO,
@@ -274,6 +286,7 @@ impl Canvas {
     pub fn reset(&mut self) {
         self.drag = Drag::None;
         self.editing = None;
+        self.comment = None;
         self.vector = vector::VectorState::default();
         self.textures.clear();
         self.fit_requested = true;
@@ -489,6 +502,8 @@ impl Canvas {
         self.paint_rulers(&painter, editor);
         self.paint_text_editing(ui, &painter, editor);
         self.text_box(ui.ctx(), editor);
+        self.paint_comments(&painter, editor);
+        self.comment_card(ui.ctx(), editor);
         response
     }
 

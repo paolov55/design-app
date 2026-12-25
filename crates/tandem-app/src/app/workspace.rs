@@ -88,6 +88,9 @@ pub(super) struct Workspaces {
     /// Panels whose width is still to be set from the layout.
     set_layers: bool,
     set_properties: bool,
+    /// For each side panel, how wide it was and how wide it usually would be
+    /// when last drawn.
+    seen: [Option<(f32, f32)>; 2],
     /// The name being typed for a new one.
     naming: Option<String>,
 }
@@ -115,6 +118,7 @@ impl Workspaces {
             path,
             set_layers: true,
             set_properties: true,
+            seen: [None; 2],
             naming: None,
         }
     }
@@ -149,24 +153,39 @@ impl Workspaces {
         *on = !(visible && *on);
     }
 
-    /// The width to give a side panel this once, after a layout was chosen.
+    /// The width to give a side panel this once: after a layout was chosen,
+    /// or when one left at its usual width has a new usual, as in a window
+    /// made narrower.
     pub(super) fn width_to_set(&mut self, part: Part, usual: f32) -> Option<f32> {
         let current = &self.kept.current;
-        let (pending, width) = match part {
-            Part::Layers => (&mut self.set_layers, current.layers_width),
-            Part::Properties => (&mut self.set_properties, current.properties_width),
+        let (at, pending, own) = match part {
+            Part::Layers => (0, &mut self.set_layers, current.layers_width),
+            Part::Properties => (1, &mut self.set_properties, current.properties_width),
             Part::Tools => return None,
         };
-        std::mem::take(pending).then(|| width.unwrap_or(usual))
+        if own.is_none() && self.seen[at].is_some_and(|(_, before)| before != usual) {
+            *pending = true;
+        }
+        if !std::mem::take(pending) {
+            return None;
+        }
+        // The change this makes is not the person's.
+        self.seen[at] = None;
+        Some(own.unwrap_or(usual))
     }
 
-    /// Notes how wide a side panel came out.
-    pub(super) fn saw_width(&mut self, part: Part, width: f32, usual: f32) {
-        let own = ((width - usual).abs() > 0.5).then(|| width.round());
-        match part {
-            Part::Layers => self.kept.current.layers_width = own,
-            Part::Properties => self.kept.current.properties_width = own,
-            Part::Tools => {}
+    /// Notes how wide a side panel came out. Only a change made `by_hand`, by
+    /// dragging its edge, is kept: a panel also widens to hold what is in it.
+    pub(super) fn saw_width(&mut self, part: Part, width: f32, usual: f32, by_hand: bool) {
+        let (at, own) = match part {
+            Part::Layers => (0, &mut self.kept.current.layers_width),
+            Part::Properties => (1, &mut self.kept.current.properties_width),
+            Part::Tools => return,
+        };
+        let moved = self.seen[at].is_some_and(|(before, _)| (before - width).abs() > 0.5);
+        self.seen[at] = Some((width, usual));
+        if moved && by_hand {
+            *own = ((width - usual).abs() > 0.5).then(|| width.round());
         }
     }
 
@@ -279,7 +298,8 @@ mod tests {
         let mut first = Workspaces::load(Some(path.clone()));
         assert_eq!(first.layout(), Layout::default());
         first.toggle(Part::Properties, true);
-        first.saw_width(Part::Layers, 320.2, 264.0);
+        first.saw_width(Part::Layers, 264.0, 264.0, false);
+        first.saw_width(Part::Layers, 320.2, 264.0, true);
         first.save_as("  Drawing ");
         let drawing = first.layout();
         assert_eq!(drawing.layers_width, Some(320.0));
@@ -300,6 +320,24 @@ mod tests {
         next.delete(0);
         assert!(next.kept.saved.is_empty());
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn only_a_width_dragged_by_hand_is_kept() {
+        let mut workspaces = Workspaces::load(None);
+        assert_eq!(workspaces.width_to_set(Part::Layers, 264.0), Some(264.0));
+        workspaces.saw_width(Part::Layers, 264.0, 264.0, false);
+        // What it holds made it a little wider.
+        workspaces.saw_width(Part::Layers, 265.0, 264.0, false);
+        assert_eq!(workspaces.layout().layers_width, None);
+        // The window was made narrow, so the panel follows.
+        assert_eq!(workspaces.width_to_set(Part::Layers, 208.0), Some(208.0));
+        workspaces.saw_width(Part::Layers, 208.0, 208.0, true);
+        assert_eq!(workspaces.layout().layers_width, None);
+        workspaces.saw_width(Part::Layers, 300.0, 208.0, true);
+        assert_eq!(workspaces.layout().layers_width, Some(300.0));
+        // A width of one's own stays when the usual one changes.
+        assert_eq!(workspaces.width_to_set(Part::Layers, 264.0), None);
     }
 
     #[test]

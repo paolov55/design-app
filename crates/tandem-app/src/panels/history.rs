@@ -45,6 +45,8 @@ pub(super) fn history(
     let mut go = None;
     egui::ScrollArea::vertical()
         .id_salt("history")
+        // Never taller than the room there is.
+        .min_scrolled_height(ROW)
         .auto_shrink(false)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;

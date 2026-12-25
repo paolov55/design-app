@@ -12,6 +12,15 @@ use crate::props::Prop;
 
 /// What changed going from `before` to `after`.
 pub fn describe(before: &Document, after: &Document) -> String {
+    // A comment changes nothing else, so it is looked for first.
+    if before.comments != after.comments && before.formats == after.formats {
+        let (was, is) = (before.comments.len(), after.comments.len());
+        return match is.cmp(&was) {
+            std::cmp::Ordering::Greater => tr("Add comment").into(),
+            std::cmp::Ordering::Less => tr("Delete comment").into(),
+            std::cmp::Ordering::Equal => tr("Change comment").into(),
+        };
+    }
     let formats = |doc: &Document| doc.formats.iter().map(|f| f.id).collect::<Vec<_>>();
     let added: Vec<_> = after
         .formats
@@ -66,6 +75,13 @@ pub fn describe(before: &Document, after: &Document) -> String {
         std::cmp::Ordering::Greater => return tr("Group").into(),
         std::cmp::Ordering::Less => return tr("Ungroup").into(),
         std::cmp::Ordering::Equal => {}
+    }
+    let stacks = |doc: &Document| {
+        let auto = |g: &crate::groups::Group| g.auto.clone();
+        doc.groups.iter().map(auto).collect::<Vec<_>>()
+    };
+    if stacks(before) != stacks(after) {
+        return tr("Change auto layout").into();
     }
     let order = |doc: &Document| doc.layers.iter().map(|l| l.id).collect::<Vec<_>>();
     if order(before) != order(after) {

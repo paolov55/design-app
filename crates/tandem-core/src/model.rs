@@ -18,6 +18,7 @@ use crate::geom::{Rect, wrap_degrees};
 use crate::groups::{Group, GroupId};
 use crate::guides::{Grid, Guide};
 use crate::props::{FillStyle, Overrides, Prop, Props, Rgba, Value};
+use crate::review::{Comment, SavedVersion};
 use crate::runs::{self, CharStyle, StyleRun};
 use crate::styles::TextStyle;
 use crate::swatches::Swatch;
@@ -245,7 +246,13 @@ pub struct Document {
     /// Elements used in several places; see `symbols`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub symbols: Vec<Symbol>,
-    next_id: u64,
+    /// Remarks pinned to points; see `review`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub comments: Vec<Comment>,
+    /// Kept apart from the rest by `io`, and left alone by undo.
+    #[serde(skip)]
+    pub versions: Vec<SavedVersion>,
+    pub(crate) next_id: u64,
 }
 
 impl Default for Document {
@@ -262,6 +269,8 @@ impl Default for Document {
             swatches: Vec::new(),
             text_styles: Vec::new(),
             symbols: Vec::new(),
+            comments: Vec::new(),
+            versions: Vec::new(),
             next_id: 1,
         }
     }
@@ -501,6 +510,7 @@ impl Document {
         self.dress(format);
         crate::adapt::with_text(|text| self.lay_tables_in(format, text));
         // So that a copy made to preview this is drawn right too.
+        crate::autolayout::restack_format(self, format);
         crate::textwrap::refresh(self);
     }
 
@@ -509,6 +519,7 @@ impl Document {
             return;
         }
         self.formats.retain(|f| f.id != id);
+        self.comments.retain(|c| c.format != id);
         self.guides.retain(|g| g.format != Some(id));
         let fallback = self.formats[0].id;
         for layer in &mut self.layers {
@@ -1011,6 +1022,11 @@ impl Document {
         }
         // Charts and tables have the same room in the copy.
         for group in &mut self.groups {
+            if let Some(auto) = &mut group.auto
+                && let Some(&stack) = auto.own.get(&id)
+            {
+                auto.own.insert(new, stack);
+            }
             if let Some(table) = &mut group.table
                 && let Some(&room) = table.boxes.get(&id)
             {

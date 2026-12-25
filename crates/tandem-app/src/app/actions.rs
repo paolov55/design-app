@@ -170,6 +170,19 @@ impl TandemApp {
             Action::EditChart => self.open_edit_chart(),
             Action::Table => self.open_table(),
             Action::EditTable => self.open_edit_table(),
+            Action::AutoLayout => {
+                if let Err(error) = self.editor.add_auto_layout() {
+                    self.editor.say(error);
+                }
+            }
+            Action::RemoveAutoLayout => {
+                if let Some(group) = self.editor.selected_stack()
+                    && let Err(error) = self.editor.set_stack(group, None)
+                {
+                    self.editor.say(error);
+                }
+                self.editor.commit();
+            }
             Action::Qr => self.open_qr(),
             Action::EditQr => self.open_edit_qr(),
             Action::FitIntoShape => self.editor.fit_into_top_shape(),
@@ -205,6 +218,9 @@ impl TandemApp {
             Action::Zoom100 => self.canvas.zoom_to = Some(1.0 / ctx.pixels_per_point()),
             Action::FitAll => self.canvas.fit_requested = true,
             Action::FitSelection => self.canvas.fit_selection_requested = true,
+            Action::ToggleComments => {
+                self.canvas.show_comments = !self.canvas.show_comments;
+            }
             Action::ToggleSafeZones => {
                 self.canvas.show_safe_zones = !self.canvas.show_safe_zones;
             }
@@ -248,6 +264,12 @@ impl TandemApp {
                 self.grid_open = true;
             }
             Action::TogglePanels => self.show_panels = !self.show_panels,
+            Action::InterfaceSize(percent) => crate::interface_size::choose(ctx, percent),
+            Action::RenameLayers => self.rename.open = !self.editor.selection.is_empty(),
+            Action::Versions => {
+                self.editor.commit();
+                self.versions.open = true;
+            }
             Action::LabelColor(label) => {
                 let ids = self.editor.selection.clone();
                 if !ids.is_empty() {

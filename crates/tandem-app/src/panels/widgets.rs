@@ -4,6 +4,7 @@ use eframe::egui::{
     self, Align, Color32, CornerRadius, FontId, Key, Layout, Rect, RichText, Sense, pos2, vec2,
 };
 use tandem_i18n::tr;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::theme;
 
@@ -19,6 +20,37 @@ pub(super) fn heading(ui: &mut egui::Ui, title: &str) {
 
 /// How tall a row of the formats and layers lists is.
 pub(super) const ROW_HEIGHT: f32 = 28.0;
+
+/// Text as a search compares it: in lower case and without accents, so that
+/// "codigo" finds "Código". Only the accents of Latin, Greek and Cyrillic come
+/// off; the vowel signs of other scripts are letters of their own.
+pub(super) fn folded(text: &str) -> String {
+    text.nfd()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Gives a control that is painted by hand its name for a screen reader, which
+/// only egui's own widgets have by themselves.
+pub(super) fn named(response: &egui::Response, on: bool, name: &str) {
+    let role = egui::Role::Button;
+    response.widget_info(|| egui::WidgetInfo::selected(role, response.enabled(), on, name));
+}
+
+/// Names a button whose face does not say what it does, such as a cross or a
+/// picture, and hands it back.
+pub(super) fn called(response: egui::Response, name: &str) -> egui::Response {
+    let role = egui::Role::Button;
+    response.widget_info(|| egui::WidgetInfo::labeled(role, response.enabled(), name));
+    response
+}
+
+/// The same for one that switches something on and off.
+pub(super) fn named_switch(response: &egui::Response, on: bool, name: &str) {
+    let role = egui::Role::CheckBox;
+    response.widget_info(|| egui::WidgetInfo::selected(role, response.enabled(), on, name));
+}
 
 pub(super) fn row(ui: &mut egui::Ui, fill: Color32) -> (Rect, egui::Response) {
     tall_row(ui, fill, ROW_HEIGHT)
@@ -97,6 +129,15 @@ pub(crate) fn was_shown(ctx: &egui::Context, id: egui::Id) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_search_ignores_case_and_accents() {
+        assert_eq!(folded("Código QR"), "codigo qr");
+        assert_eq!(folded("RETÂNGULO"), folded("retangulo"));
+        assert_eq!(folded("Ça dépend"), "ca depend");
+        // A vowel sign is not an accent.
+        assert_ne!(folded("की"), folded("क"));
+    }
 
     #[test]
     fn typing_in_a_rename_replaces_the_name() {
