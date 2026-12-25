@@ -115,6 +115,8 @@ pub enum Action {
     SelectAll,
     /// Selects what stands out from the backdrop of the selected picture.
     SelectSubject,
+    /// Crops the picture to what is selected of it.
+    CropToSelection,
     SelectSame(crate::editor::Same),
     Deselect,
     Forward,

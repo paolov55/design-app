@@ -644,6 +644,17 @@ impl Canvas {
                 points,
                 step,
             } => self.update_paint(editor, *format, *id, points, step, pos),
+            Drag::Outline {
+                format,
+                id,
+                start,
+                moved,
+            } => {
+                *moved |= (pos - *start).length() >= DRAG_START;
+                if *moved {
+                    self.move_outline(editor, *format, *id, *start, pos);
+                }
+            }
             Drag::NewFormat { .. } | Drag::ZoomBox { .. } | Drag::Crop { .. } | Drag::None => {}
         }
         self.drag = drag;
@@ -719,6 +730,8 @@ impl Canvas {
                 combine,
                 points,
             } => self.end_area(editor, format, id, combine, points, pos),
+            // A click inside the selection lets go of it, as anywhere else.
+            Drag::Outline { moved: false, .. } => editor.deselect_area(),
             Drag::Paint {
                 format,
                 id,

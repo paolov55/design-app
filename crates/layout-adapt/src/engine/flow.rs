@@ -1307,6 +1307,13 @@ fn union_bounds(blocks: &[&Block]) -> Rect {
         .unwrap_or_default()
 }
 
+/// Whether a text is written from right to left, going by its first letter.
+fn right_to_left(text: &str) -> bool {
+    text.chars().find(|c| c.is_alphabetic()).is_some_and(
+        |c| matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}'),
+    )
+}
+
 /// Splits a card of words alone in two for a wide canvas: the headline and
 /// what leads into it on the left, what follows on the right. Returns nothing
 /// unless there is enough after the headline to hold a column.
@@ -1348,7 +1355,17 @@ fn columns<'a>(
     let quieter = rest.iter().all(|row| size(row) * 1.5 <= headline);
     // Enough to hold a column: a few rows, or one tall thing like a timeline.
     let enough = rest.len() >= 2 || (!rest.is_empty() && r.h >= 0.5 * src.h);
-    (enough && quieter && r.h >= 0.75 * l.h && r.h >= 0.35 * src.h).then_some((left, right))
+    // Arabic and Hebrew are read from the right, so the headline goes there.
+    let leftward = left
+        .iter()
+        .flat_map(|b| &b.members)
+        .any(|&i| matches!(&ctx.el(i).kind, ElementKind::Text(t) if right_to_left(&t.content)));
+    let pair = if leftward {
+        (right, left)
+    } else {
+        (left, right)
+    };
+    (enough && quieter && r.h >= 0.75 * l.h && r.h >= 0.35 * src.h).then_some(pair)
 }
 
 /// Moves the second of two columns under the first, for a canvas too narrow to

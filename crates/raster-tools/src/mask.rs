@@ -69,6 +69,12 @@ pub enum MaskShape {
     Nested {
         mask: Box<MaskSpec>,
     },
+    /// A selection dragged elsewhere: `mask` shifted by `(x, y)` pixels.
+    Moved {
+        mask: Box<MaskSpec>,
+        x: f32,
+        y: f32,
+    },
     /// Painted with the brush.
     Brush {
         stroke: Stroke,
@@ -86,6 +92,18 @@ pub enum MaskShape {
         height: u32,
         data: String,
     },
+}
+
+/// `mask` moved `dx` right and `dy` down; what comes in from outside is empty.
+fn shifted(mask: &Mask, dx: i64, dy: i64) -> Mask {
+    let mut out = Mask::new(mask.width, mask.height);
+    out.for_each(|x, y, v| {
+        let (x, y) = (i64::from(x) - dx, i64::from(y) - dy);
+        if (0..i64::from(mask.width)).contains(&x) && (0..i64::from(mask.height)).contains(&y) {
+            *v = mask.data[(y * i64::from(mask.width) + x) as usize];
+        }
+    });
+    out
 }
 
 impl MaskShape {
@@ -157,6 +175,11 @@ impl MaskShape {
             MaskShape::ColorRange { color, fuzziness } => {
                 select::color_range(reference, *color, *fuzziness)
             }
+            MaskShape::Moved { mask, x, y } => shifted(
+                &mask.render(reference, scale),
+                (x * scale).round() as i64,
+                (y * scale).round() as i64,
+            ),
             MaskShape::Subject => subject::subject(reference),
             MaskShape::NotBackground { tolerance } => {
                 let mut kept = select::not_background(reference, *tolerance);
@@ -270,6 +293,34 @@ impl MaskSpec {
     }
 
     /// Renders at the size of `reference`, which is the source image scaled by `scale`.
+    /// The same selection moved by `(x, y)` pixels.
+    pub fn moved(&self, x: f32, y: f32) -> MaskSpec {
+        let (mask, x, y) = match self.parts.as_slice() {
+            // Moved before: the two moves add up.
+            [
+                MaskPart {
+                    combine: Combine::Replace,
+                    shape: MaskShape::Moved { mask, x: a, y: b },
+                },
+            ] if *self
+                == MaskSpec {
+                    parts: self.parts.clone(),
+                    ..MaskSpec::default()
+                } =>
+            {
+                (mask.clone(), a + x, b + y)
+            }
+            _ => (Box::new(self.clone()), x, y),
+        };
+        MaskSpec {
+            parts: vec![MaskPart {
+                combine: Combine::Replace,
+                shape: MaskShape::Moved { mask, x, y },
+            }],
+            ..MaskSpec::default()
+        }
+    }
+
     pub fn render(&self, reference: &Image, scale: f32) -> Mask {
         // A mask that starts by removing something starts from "everything".
         let full = self
