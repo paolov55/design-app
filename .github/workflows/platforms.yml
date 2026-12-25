@@ -90,6 +90,10 @@ jobs:
       - name: Start the installed app and take a screenshot
         shell: pwsh
         run: ./packaging/windows/screenshot.ps1 (Get-Item dist/*-setup.exe).FullName
+      - name: Create, edit, save, reopen and export in the installed app
+        timeout-minutes: 10
+        shell: pwsh
+        run: python packaging/smoke.py "$env:LOCALAPPDATA/Programs/Kinwell Design/kinwell-design.exe" dist/screenshots
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -137,6 +141,9 @@ jobs:
           hdiutil verify dist/*.dmg
       - name: Start the installed app and take a screenshot
         run: bash packaging/macos/screenshot.sh
+      - name: Create, edit, save, reopen and export in the installed app
+        timeout-minutes: 10
+        run: python3 packaging/smoke.py "/Applications/Kinwell Design.app/Contents/MacOS/kinwell-design" dist/screenshots
       - uses: actions/upload-artifact@v7
         if: always()
         with:
