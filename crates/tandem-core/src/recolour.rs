@@ -10,16 +10,18 @@ fn swapped(color: Rgba, from: Rgba, to: Rgba) -> Option<Rgba> {
 }
 
 fn swapped_fill(style: &FillStyle, from: Rgba, to: Rgba) -> Option<FillStyle> {
-    let FillStyle::Gradient(gradient) = style else {
-        return None;
-    };
-    let mut changed = gradient.clone();
-    for stop in &mut changed.stops {
-        if let Some(c) = swapped(stop.color.0, from, to) {
-            stop.color = Color(c);
+    let mut changed = style.clone();
+    let swap = |color: &mut Color| {
+        if let Some(c) = swapped(color.0, from, to) {
+            *color = Color(c);
         }
+    };
+    match &mut changed {
+        FillStyle::Gradient(g) => g.stops.iter_mut().for_each(|s| swap(&mut s.color)),
+        FillStyle::Freeform(f) => f.points.iter_mut().for_each(|p| swap(&mut p.color)),
+        FillStyle::Solid | FillStyle::Pattern(_) => {}
     }
-    (changed != *gradient).then_some(FillStyle::Gradient(changed))
+    (changed != *style).then_some(changed)
 }
 
 /// The properties of `props` that the change touches, with their new values.
