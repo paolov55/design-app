@@ -128,6 +128,7 @@ fn main() {
             saturation: 10.0,
             lightness: 0.0,
             colorize: false,
+            ranges: Default::default(),
         },
     ] {
         let id = doc.add_layer(

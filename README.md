@@ -61,6 +61,9 @@ of Photoshop's blend modes.
 Image → Adjustments, has colour balance, photo filter, channel mixer, gradient map, black and
 white, posterize and threshold.
 
+**Hue/Saturation** can change one family of colours alone (reds, yellows, greens, cyans, blues
+or magentas), for example to shift a product's colour and leave the rest of the photo.
+
 **Image → New adjustment layer** adds one as a layer instead, which changes everything below
 it. Its opacity, blend mode and box say how much and where; it can fade towards the top or
 bottom, or be limited to the layer under it. With one selected, the eraser keeps it off what you

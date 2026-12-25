@@ -162,12 +162,19 @@ fn hue_saturation(mut r: Reader<'_>) -> Result<(Adjustment, bool)> {
     let mut n = || r.i16().map(f32::from);
     let tint = [n()?, n()?, n()?];
     let master = [n()?, n()?, n()?];
-    // Six color ranges: four limits, then three settings.
-    let mut ranges = false;
-    for _ in 0..6 {
-        for i in 0..7 {
-            ranges |= n()? != 0.0 && i >= 4;
+    // Six color ranges: four limits, then three settings. Ranges moved away from
+    // Photoshop's own limits are read at the usual ones, and reported.
+    let mut ranges = [[0.0; 3]; 6];
+    let mut moved = false;
+    for (at, range) in ranges.iter_mut().enumerate() {
+        let mut limits = [0.0; 4];
+        for limit in &mut limits {
+            *limit = n()?;
         }
+        *range = [n()?, n()?, n()?];
+        let centre = at as f32 * 60.0;
+        let usual = [-45.0, -15.0, 15.0, 45.0].map(|d: f32| (centre + d).rem_euclid(360.0));
+        moved |= *range != [0.0; 3] && limits != usual;
     }
     let [hue, saturation, lightness] = if colorize { tint } else { master };
     Ok((
@@ -176,8 +183,9 @@ fn hue_saturation(mut r: Reader<'_>) -> Result<(Adjustment, bool)> {
             saturation,
             lightness,
             colorize,
+            ranges: if colorize { Default::default() } else { ranges },
         },
-        ranges && !colorize,
+        moved && !colorize,
     ))
 }
 

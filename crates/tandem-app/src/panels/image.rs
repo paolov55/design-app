@@ -807,23 +807,27 @@ fn sliders(ui: &mut egui::Ui, editor: &mut Editor, id: LayerId, props: &Props) {
         saturation: 0.0,
         lightness: 0.0,
         colorize: false,
+        ranges: Default::default(),
     });
-    let (mut hue, saturation, lightness, colorize) = match current(&tool) {
+    let (mut hue, saturation, lightness, colorize, ranges) = match current(&tool) {
         Some(Op::Adjust(Adjustment::HueSaturation {
             hue,
             saturation,
             lightness,
             colorize,
-        })) => (hue, saturation, lightness, colorize),
-        _ => (0.0, 0.0, 0.0, false),
+            ranges,
+        })) => (hue, saturation, lightness, colorize, ranges),
+        _ => (0.0, 0.0, 0.0, false, Default::default()),
     };
     if slider(ui, "Hue", &mut hue, -180.0, 180.0) {
-        let neutral = hue == 0.0 && saturation == 0.0 && lightness == 0.0 && !colorize;
+        let plain = hue == 0.0 && saturation == 0.0 && lightness == 0.0 && !colorize;
+        let neutral = plain && ranges == [[0.0; 3]; 6];
         let op = Op::Adjust(Adjustment::HueSaturation {
             hue,
             saturation,
             lightness,
             colorize,
+            ranges,
         });
         set(editor, op, neutral);
     }
