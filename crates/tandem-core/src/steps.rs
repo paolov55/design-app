@@ -12,6 +12,15 @@ use crate::props::Prop;
 
 /// What changed going from `before` to `after`.
 pub fn describe(before: &Document, after: &Document) -> String {
+    // A comment changes nothing else, so it is looked for first.
+    if before.comments != after.comments && before.formats == after.formats {
+        let (was, is) = (before.comments.len(), after.comments.len());
+        return match is.cmp(&was) {
+            std::cmp::Ordering::Greater => tr("Add comment").into(),
+            std::cmp::Ordering::Less => tr("Delete comment").into(),
+            std::cmp::Ordering::Equal => tr("Change comment").into(),
+        };
+    }
     let formats = |doc: &Document| doc.formats.iter().map(|f| f.id).collect::<Vec<_>>();
     let added: Vec<_> = after
         .formats

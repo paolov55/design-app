@@ -63,6 +63,7 @@ mod rename;
 mod shortcuts;
 mod start_screen;
 mod tabs;
+mod versions;
 pub(crate) use recovery::bring_old_files;
 pub(crate) use recovery::default_folder as recovery_folder;
 mod templates;
@@ -140,6 +141,7 @@ pub struct TandemApp {
     tabs: tabs::Tabs,
     find_replace: find_replace::FindReplace,
     rename: rename::Rename,
+    versions: versions::Versions,
     export_window: Option<export_window::ExportWindow>,
     export_options: export_window::ExportOptions,
     /// What "Export again" repeats.
@@ -245,6 +247,7 @@ impl TandemApp {
             tabs: Default::default(),
             find_replace: Default::default(),
             rename: Default::default(),
+            versions: Default::default(),
             export_window: None,
             export_options,
             last_export,
@@ -572,6 +575,7 @@ impl TandemApp {
         self.removal_dialog(ctx);
         self.find_replace_dialog(ctx);
         self.rename_dialog(ctx);
+        self.versions_dialog(ctx);
         self.distort_dialog(ctx);
         self.transform_each_dialog(ctx);
         self.chart_dialog(ctx);

@@ -107,6 +107,7 @@ pub fn context_bar(
                 Tool::ShapeBuilder => tr("Drag across shapes to merge them. Alt erases."),
                 Tool::BlobBrush => tr("Drag to paint a filled shape."),
                 Tool::Measure => tr("Drag to measure. Shift keeps to 45 degree steps."),
+                Tool::Comment => tr("Click to pin a comment. Drag a pin to move it."),
                 Tool::Gradient => {
                     tr("Select layers, then drag across them. Shift for 45 degree steps.")
                 }

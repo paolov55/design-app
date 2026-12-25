@@ -219,6 +219,8 @@ pub enum Action {
     FitAll,
     FitSelection,
     ToggleSafeZones,
+    ToggleComments,
+    Versions,
     ToggleSnapping,
     /// The language to speak; `None` follows the computer.
     Language(Option<tandem_i18n::Lang>),
