@@ -982,3 +982,23 @@ fn raised_characters_stay_raised() {
     assert!(two.x > one.x + 50.0, "{tops:?}");
     assert!(two.y < one.y - 10.0, "{tops:?}");
 }
+
+#[test]
+fn the_group_around_the_whole_design_is_not_kept() {
+    let source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="500" height="500">
+            <g id="Card">
+                <rect width="500" height="500" fill="#fff"/>
+                <g id="Button">
+                    <rect x="100" y="400" width="300" height="60" fill="#c00"/>
+                    <circle cx="130" cy="430" r="20" fill="#000"/>
+                </g>
+            </g>
+        </svg>"##,
+    );
+    let doc = convert_document(&source, "x", &mut TextEngine::bundled_only())
+        .unwrap()
+        .document;
+    let names: Vec<_> = doc.groups.iter().map(|g| g.name.as_str()).collect();
+    assert_eq!(names, ["Button"]);
+}

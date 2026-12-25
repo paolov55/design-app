@@ -108,6 +108,7 @@ pub(crate) fn boards(
         let area = di::Rect::new(0.0, 0.0, doc.width, doc.height);
         let mut items = Vec::new();
         converter.siblings(&doc.layers, area, &start, &mut items);
+        unwrap_frame(&mut items);
         return vec![Board {
             name: canvas_name(doc.width, doc.height, name),
             width: side(doc.width),
@@ -154,6 +155,7 @@ pub(crate) fn boards(
                     adjust::color(&stack, color)
                 })
         });
+        unwrap_frame(&mut items);
         boards.push(Board {
             name: layer.name.clone(),
             width: side(area.width),
@@ -164,6 +166,21 @@ pub(crate) fn boards(
         });
     }
     boards
+}
+
+/// A group around everything on a canvas is the frame the design was drawn in,
+/// as Figma writes it. Kept, a click on any layer would take the whole design.
+fn unwrap_frame(items: &mut [Item]) {
+    while items.len() > 1
+        && let Some(outer) = items[0].groups.first().map(|g| g.0)
+        && items
+            .iter()
+            .all(|item| item.groups.first().is_some_and(|g| g.0 == outer))
+    {
+        for item in items.iter_mut() {
+            item.groups.remove(0);
+        }
+    }
 }
 
 /// The guides that cross `area`, measured from its top left corner.
