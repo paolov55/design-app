@@ -20,6 +20,9 @@ pub(crate) struct Editable {
     pub rotation: f32,
     /// Lengths are document pixels.
     pub props: Props,
+    /// For a pattern fill, maps its tile to the box before turning, measured
+    /// from the box's top left corner.
+    pub tiles: Option<Affine>,
 }
 
 /// `None` when only a picture can show the shape faithfully.
@@ -29,7 +32,12 @@ pub(crate) fn editable(layer: &di::Layer, shape: &di::Shape) -> Option<Editable>
     let (fill_solid, gradient) = match &shape.fill {
         None => ([0; 4], None),
         Some(di::Paint::Solid(c)) => (rgba(*c), None),
+        Some(di::Paint::Pattern { .. }) => ([0; 4], None),
         Some(paint) => ([0; 4], Some(paint)),
+    };
+    let pattern = match &shape.fill {
+        Some(di::Paint::Pattern { transform, .. }) => Some(affine(transform)),
+        _ => None,
     };
     let mut props = Props {
         fill: fill_solid,
@@ -70,7 +78,8 @@ pub(crate) fn editable(layer: &di::Layer, shape: &di::Shape) -> Option<Editable>
         }
         None => {
             // A shape with nothing to show is left out rather than kept.
-            if fill_solid[3] == 0 && gradient.is_none() && props.stroke_width <= 0.0 {
+            let empty = fill_solid[3] == 0 && gradient.is_none() && pattern.is_none();
+            if empty && props.stroke_width <= 0.0 {
                 return None;
             }
             let mut path = Path::from_bez(&(t * outline_of(&shape.geometry)));
@@ -107,6 +116,8 @@ pub(crate) fn editable(layer: &di::Layer, shape: &di::Shape) -> Option<Editable>
         props.fill = gradient.stops.first().map_or([0; 4], |s| s.color.0);
         props.fill_style = FillStyle::Gradient(gradient);
     }
+    let tiles = pattern
+        .map(|pattern| Affine::translate((-rect.x, -rect.y)) * turned.inverse() * t * pattern);
     let corners = turned.transform_rect_bbox(tandem_core::vector_tools::kurbo::Rect::new(
         rect.x,
         rect.y,
@@ -119,6 +130,7 @@ pub(crate) fn editable(layer: &di::Layer, shape: &di::Shape) -> Option<Editable>
         bounds: di::Rect::new(corners.x0, corners.y0, corners.width(), corners.height()),
         rotation: rotation as f32,
         props,
+        tiles,
     })
 }
 
@@ -191,7 +203,7 @@ fn primitive(
     }
 }
 
-fn outline_of(geometry: &di::Geometry) -> BezPath {
+pub(crate) fn outline_of(geometry: &di::Geometry) -> BezPath {
     let mut path = BezPath::new();
     let point = |p: &di::Point| Point::new(p.x, p.y);
     match geometry {
@@ -337,7 +349,7 @@ fn miter_matters(path: &BezPath, limit: f64) -> bool {
 }
 
 /// The app's gradients are laid over the layer's box and do not repeat.
-fn gradient_of(paint: &di::Paint, to_box: Affine) -> Option<Gradient> {
+pub(crate) fn gradient_of(paint: &di::Paint, to_box: Affine) -> Option<Gradient> {
     let stops = |stops: &[di::GradientStop]| -> Option<Vec<Stop>> {
         let mut out: Vec<Stop> = stops
             .iter()
@@ -350,7 +362,7 @@ fn gradient_of(paint: &di::Paint, to_box: Affine) -> Option<Gradient> {
         (out.len() >= 2).then_some(out)
     };
     let (kind, stops) = match paint {
-        di::Paint::Solid(_) => return None,
+        di::Paint::Solid(_) | di::Paint::Pattern { .. } => return None,
         di::Paint::LinearGradient {
             start,
             end,

@@ -1,13 +1,17 @@
 //! Editing state and commands, independent of the widgets that trigger them.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
+use tandem_i18n::{tr, trf};
 
 use tandem_core::align::{AlignTo, AlignX, AlignY, Spread};
+use tandem_core::appearance;
 use tandem_core::outline;
 use tandem_core::photo;
 use tandem_core::render::layer_rect;
+use tandem_core::runs;
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::vector_tools::paint::Color;
@@ -15,7 +19,7 @@ use tandem_core::vector_tools::{self, Affine, Point};
 use tandem_core::{
     Asset, Clip, Command, Document, FillStyle, FormatId, Gradient, GradientKind, GroupId, History,
     LayerId, LayerKind, PathOp, Pattern, PatternFill, Props, Rect, Rgba, Scope, Target, TextEngine,
-    Trace, Value, Warp, WarpStyle, command, io, turn,
+    Trace, Value, Warp, WarpStyle, command, io, steps, turn, wrap_degrees,
 };
 
 use crate::image_edits::{Area, AreaShape, BrushSettings, CloneSource};
@@ -23,6 +27,12 @@ use crate::image_edits::{Area, AreaShape, BrushSettings, CloneSource};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Move,
+    /// Turns the selection about a chosen centre.
+    Rotate,
+    /// Resizes the selection about a chosen centre.
+    Scale,
+    /// Mirrors the selection across a chosen line.
+    Reflect,
     Format,
     Text,
     Rect,
@@ -44,19 +54,43 @@ pub enum Tool {
     Heal,
     /// Edits the anchors and handles of a path.
     Node,
+    /// Selects what a loop drawn by hand takes in.
+    Lasso,
+    /// Selects everything of the colour clicked.
+    MagicWand,
     Pen,
     Line,
     Pencil,
+    /// Smooths the part of a path it is dragged along.
+    Smooth,
+    /// Rubs out the part of a path it is dragged along.
+    PathEraser,
+    /// Draws a smooth curve through clicked points.
+    Curvature,
+    Width,
     Polygon,
     Star,
+    /// A quarter of an ellipse.
+    Arc,
+    Spiral,
+    /// A rectangle divided into cells.
+    Grid,
+    /// Rings and spokes.
+    PolarGrid,
     /// Cuts shapes along a drawn line.
     Knife,
+    /// Cuts a path where its outline is clicked.
+    Scissors,
     /// Merges or erases the areas of overlapping shapes dragged across.
     ShapeBuilder,
     /// Picks up colours and styles from the design.
     Eyedropper,
+    /// Reads distances and angles.
+    Measure,
     /// Lays a gradient over the selected layers along a drag.
     Gradient,
+    /// Fills the area clicked with the paint colour.
+    PaintBucket,
     Hand,
     Zoom,
 }
@@ -169,6 +203,15 @@ pub struct ShapeSettings {
     pub points: u32,
     /// Inner radius of a star as a fraction of the outer one.
     pub inner: f32,
+    /// Cells of a rectangular grid.
+    pub columns: u32,
+    pub rows: u32,
+    /// Circles and dividing lines of a polar grid.
+    pub rings: u32,
+    pub spokes: u32,
+    pub turns: f32,
+    /// How much closer a spiral is to its centre after each quarter turn.
+    pub decay: f32,
 }
 
 impl Default for ShapeSettings {
@@ -177,12 +220,97 @@ impl Default for ShapeSettings {
             sides: 6,
             points: 5,
             inner: 0.5,
+            columns: 4,
+            rows: 4,
+            rings: 4,
+            spokes: 8,
+            turns: 3.0,
+            decay: 0.8,
         }
     }
 }
 
+/// How a copy differs from what it was copied from.
+struct CopyStep {
+    /// How far its middle moved.
+    by: (f32, f32),
+    degrees: f32,
+    /// How much its width and height grew.
+    factor: (f32, f32),
+}
+
 /// Offset of pasted and duplicated layers, in design units.
 const PASTE_OFFSET: f32 = 24.0;
+
+/// What belongs to one document, kept while another one is being worked on.
+/// Tools, brushes and the clipboard are the person's, and stay in the `Editor`.
+pub struct Shelf {
+    doc: Document,
+    active: FormatId,
+    selection: Vec<LayerId>,
+    entered: Option<GroupId>,
+    scope: Scope,
+    area: Option<Area>,
+    last_area: Option<Area>,
+    masking: Option<LayerId>,
+    clone_from: Option<CloneSource>,
+    copied: Option<(Vec<LayerId>, Vec<LayerId>)>,
+    reveal: Option<u64>,
+    path: Option<PathBuf>,
+    name: Option<String>,
+    dirty: bool,
+    history: History,
+    pending: Option<Document>,
+    was_dirty: bool,
+    blank: bool,
+}
+
+impl Shelf {
+    /// A new, untouched design.
+    pub fn blank() -> Self {
+        let doc = Document::new_social();
+        Shelf {
+            active: doc.formats[0].id,
+            doc,
+            selection: Vec::new(),
+            entered: None,
+            scope: Scope::All,
+            area: None,
+            last_area: None,
+            masking: None,
+            clone_from: None,
+            copied: None,
+            reveal: None,
+            path: None,
+            name: None,
+            dirty: false,
+            history: History::default(),
+            pending: None,
+            was_dirty: false,
+            blank: true,
+        }
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    pub fn title(&self) -> String {
+        title(self.path.as_deref(), self.name.as_deref())
+    }
+}
+
+/// What a design is called: its file, or else the name it came in with.
+fn title(path: Option<&Path>, name: Option<&str>) -> String {
+    path.and_then(Path::file_name)
+        .map(|n| n.to_string_lossy().into_owned())
+        .or_else(|| name.map(String::from))
+        .unwrap_or_else(|| tr("Untitled").into())
+}
 
 pub struct Editor {
     pub doc: Document,
@@ -194,12 +322,27 @@ pub struct Editor {
     pub active: FormatId,
     pub scope: Scope,
     pub tool: Tool,
+    /// Characters selected while typing on the canvas. Bold, italic, the lines,
+    /// fill, font and size then change only those.
+    pub text_range: Option<(LayerId, Range<usize>)>,
     pub shape: ShapeSettings,
     /// The selected part of a picture, and how the next one is drawn.
     pub area: Option<Area>,
+    /// The part last let go of, for Reselect.
+    pub last_area: Option<Area>,
     pub area_shape: AreaShape,
     /// How far from the clicked colour the magic wand reaches, 0 to 255.
     pub tolerance: u8,
+    /// The same for Quick select, which wants less: it follows many colours.
+    pub quick_tolerance: u8,
+    /// Whether the magic wand keeps to what is joined to the click.
+    pub contiguous: bool,
+    /// How far from the clicked colour Colour range still selects.
+    pub fuzziness: f32,
+    /// The picture whose mask the brush and eraser paint, instead of the picture.
+    pub masking: Option<LayerId>,
+    /// The picture whose corners are being dragged, to distort it.
+    pub distorting: Option<LayerId>,
     pub brush: BrushSettings,
     /// Where the clone stamp and healing brush copy from.
     pub clone_from: Option<CloneSource>,
@@ -227,6 +370,8 @@ pub struct Editor {
     /// What an unsaved design is called, such as the file it was imported from.
     pub name: Option<String>,
     pub dirty: bool,
+    /// Started as a new design, which opening another may take the place of.
+    pub blank: bool,
     /// Changes whenever the document does, to know when to draw again.
     pub revision: u64,
     pub status: Option<(String, Instant)>,
@@ -250,11 +395,18 @@ impl Editor {
             entered: None,
             active,
             scope: Scope::All,
+            text_range: None,
             tool: Tool::Move,
             shape: ShapeSettings::default(),
             area: None,
+            last_area: None,
             area_shape: AreaShape::default(),
             tolerance: 32,
+            quick_tolerance: 16,
+            contiguous: true,
+            fuzziness: 40.0,
+            masking: None,
+            distorting: None,
             brush: BrushSettings::default(),
             clone_from: None,
             copied: None,
@@ -270,6 +422,7 @@ impl Editor {
             path: None,
             name: None,
             dirty: false,
+            blank: false,
             revision: 1,
             status: None,
             generation: 0,
@@ -281,7 +434,8 @@ impl Editor {
     }
 
     pub fn say(&mut self, message: impl Into<String>) {
-        self.status = Some((message.into(), Instant::now()));
+        let message = message.into();
+        self.status = Some((tr(&message).to_string(), Instant::now()));
     }
 
     // ----- history -------------------------------------------------------
@@ -407,6 +561,32 @@ impl Editor {
         }
     }
 
+    /// The steps in the undo history, oldest first. Step 0 is where it begins.
+    pub fn history_steps(&self) -> Vec<String> {
+        let current = self.pending.as_ref().unwrap_or(&self.doc);
+        let states: Vec<_> = self.history.states(current).collect();
+        let named = states.windows(2).map(|w| steps::describe(w[0], w[1]));
+        std::iter::once(tr("Start").into()).chain(named).collect()
+    }
+
+    /// The step the document is at.
+    pub fn history_position(&self) -> usize {
+        self.history.position()
+    }
+
+    /// Changes whenever `history_steps` may.
+    pub fn history_version(&self) -> (u64, u64) {
+        (self.generation, self.history.version())
+    }
+
+    pub fn go_to_step(&mut self, step: usize) {
+        self.commit();
+        if step != self.history.position() && self.history.go_to(&mut self.doc, step) {
+            self.touched();
+            self.validate();
+        }
+    }
+
     pub fn can_undo(&self) -> bool {
         self.pending.is_some() || self.history.can_undo()
     }
@@ -516,13 +696,64 @@ impl Editor {
         }
     }
 
+    pub fn put_text_in_shape(&mut self) {
+        let Some((text, shape)) = self.text_and_path() else {
+            self.say("Select one text layer and one shape or closed path.");
+            return;
+        };
+        self.run_step([Command::TextInShape { text, shape }]);
+        if self.doc.layer(shape).is_none() {
+            self.selection = vec![text];
+            self.note_shared_only("Text in a shape");
+        }
+    }
+
+    pub fn release_text_from_shape(&mut self) {
+        let format = self.active;
+        let commands: Vec<Command> = self
+            .selection
+            .iter()
+            .filter(|id| {
+                self.doc
+                    .layer(**id)
+                    .is_some_and(|l| l.props(format).is_in_area())
+            })
+            .map(|id| Command::ReleaseTextInShape { id: *id })
+            .collect();
+        if !commands.is_empty() {
+            self.run_step(commands);
+        }
+    }
+
+    /// Whether some words of a text in a shape are hidden in one format.
+    pub(crate) fn text_overflows(&mut self, id: LayerId, format: FormatId) -> bool {
+        let Some(layer) = self.doc.layer(id) else {
+            return false;
+        };
+        let Some(p) = layer.placements.get(&format) else {
+            return false;
+        };
+        let props = layer.props(format);
+        let size = props.font_size * p.scale;
+        self.text.overflows(&props, size, p.rect.w)
+    }
+
     /// The colour showing at a point of a format, photos included.
-    fn color_at(&mut self, format: FormatId, x: f32, y: f32) -> Option<Rgba> {
+    pub(crate) fn color_at(&mut self, format: FormatId, x: f32, y: f32) -> Option<Rgba> {
         let mut pixel = tiny_skia::Pixmap::new(1, 1)?;
         let view = tiny_skia::Transform::from_translate(-x.floor(), -y.floor());
         tandem_core::render::render(&self.doc, format, &mut self.text, &mut pixel.as_mut(), view);
         let c = pixel.pixel(0, 0)?.demultiply();
         Some([c.red(), c.green(), c.blue(), 255])
+    }
+
+    /// Alt+click with the Brush: paints from now on with the colour at a point of
+    /// `format`.
+    pub fn pick_paint(&mut self, format: FormatId, x: f32, y: f32) {
+        let Some([r, g, b, _]) = self.color_at(format, x, y) else {
+            return;
+        };
+        self.brush.color = [r, g, b];
     }
 
     /// The eyedropper: paints the selection with the colour at a point of
@@ -565,6 +796,7 @@ impl Editor {
                 set(Value::Stroke(look.stroke));
                 set(Value::StrokeWidth(look.stroke_width));
                 set(Value::Line(look.line));
+                set(Value::Appearance(look.appearance.clone()));
                 set(Value::Opacity(look.opacity));
                 set(Value::BlendMode(look.blend));
                 if *kind == LayerKind::Text && layer.kind == LayerKind::Text {
@@ -572,6 +804,8 @@ impl Editor {
                     set(Value::FontSize(look.font_size));
                     set(Value::Bold(look.bold));
                     set(Value::Italic(look.italic));
+                    set(Value::Underline(look.underline));
+                    set(Value::Strikethrough(look.strikethrough));
                     set(Value::LineHeight(look.line_height));
                     set(Value::Tracking(look.tracking));
                 }
@@ -622,6 +856,7 @@ impl Editor {
                 if props.stroke_width > 0.0 {
                     add(props.stroke);
                 }
+                props.appearance.iter().for_each(|e| add(e.color));
             }
         }
         used.sort_by_key(|u| std::cmp::Reverse(u.1));
@@ -680,6 +915,42 @@ impl Editor {
             for value in [
                 Value::Fill(fill),
                 Value::Stroke(props.fill),
+                Value::StrokeWidth(width),
+            ] {
+                commands.push(Command::Set { id, value });
+            }
+        }
+        if !commands.is_empty() {
+            self.run_step(commands);
+        }
+    }
+
+    /// D: white shapes with a black line and black text, as Illustrator resets
+    /// them; with a brush in hand, black paint, as in Photoshop.
+    pub fn default_colors(&mut self) {
+        const BLACK: Rgba = [0, 0, 0, 255];
+        match self.tool {
+            Tool::Brush => return self.brush.color = [0; 3],
+            Tool::BlobBrush => return self.brush.blob = [0; 3],
+            _ => {}
+        }
+        let mut commands = Vec::new();
+        for &id in &self.selection {
+            let Some(layer) = self.doc.layer(id) else {
+                continue;
+            };
+            let (fill, width) = match layer.kind {
+                LayerKind::Image | LayerKind::Adjustment => continue,
+                LayerKind::Text => (BLACK, 0.0),
+                _ => ([255; 4], 4.0),
+            };
+            if layer.locked {
+                continue;
+            }
+            for value in [
+                Value::FillStyle(FillStyle::Solid),
+                Value::Fill(fill),
+                Value::Stroke(BLACK),
                 Value::StrokeWidth(width),
             ] {
                 commands.push(Command::Set { id, value });
@@ -766,6 +1037,18 @@ impl Editor {
         let rect = layer.placements.get(&format)?.rect;
         let unit = layer.props(format).outline?;
         Some(outline::place(&unit, rect))
+    }
+
+    /// The shape a text flows in, where it shows in one format.
+    pub fn area_outline(&self, id: LayerId, format: FormatId) -> Option<vector_tools::Path> {
+        let layer = self.doc.layer(id)?;
+        let props = layer.props(format);
+        if !props.is_in_area() {
+            return None;
+        }
+        let rect = layer.placements.get(&format)?.rect;
+        let path = outline::place(&props.area.path, rect);
+        Some(self.turned_path(id, format, path, 1.0))
     }
 
     /// `placed_path`, turned the way the layer shows.
@@ -904,7 +1187,10 @@ impl Editor {
         let mut ids = self.unlocked_selection();
         ids.retain(|id| {
             let kind = self.doc.layer(*id).map(|l| l.kind);
-            !matches!(kind, None | Some(LayerKind::Text | LayerKind::Image))
+            !matches!(
+                kind,
+                None | Some(LayerKind::Text | LayerKind::Image | LayerKind::Adjustment)
+            )
         });
         ids
     }
@@ -940,6 +1226,25 @@ impl Editor {
             return;
         }
         let made = self.run_step([Command::Join { ids }]);
+        if !made.is_empty() {
+            self.selection = made;
+        }
+    }
+
+    /// Bends the rest of the selection to fill the shape on top of it.
+    pub fn fit_into_top_shape(&mut self) {
+        let mut ids: Vec<LayerId> = self
+            .doc
+            .layers
+            .iter()
+            .map(|l| l.id)
+            .filter(|id| self.selection.contains(id))
+            .collect();
+        let Some(shape) = ids.pop().filter(|_| !ids.is_empty()) else {
+            self.say("Select what to fit, and a shape above it.");
+            return;
+        };
+        let made = self.run_step([Command::FitIntoShape { ids, shape }]);
         if !made.is_empty() {
             self.selection = made;
         }
@@ -1007,14 +1312,14 @@ impl Editor {
             .map(|(id, ..)| Command::TraceImage { id, trace })
             .collect();
         if commands.is_empty() {
-            self.say("Select a picture first.");
+            self.say(tr("Select a picture first."));
             return;
         }
         let made = self.run_step(commands);
         if !made.is_empty() {
-            self.say(format!(
-                "Traced into {} shapes. The picture is hidden under them.",
-                made.len()
+            self.say(trf!(
+                "Traced into {made} shapes. The picture is hidden under them.",
+                made = made.len()
             ));
             self.selection = made;
         }
@@ -1049,14 +1354,13 @@ impl Editor {
             width: self.brush.size,
             color: [r, g, b, 255],
         }]);
-        // With nothing selected it stays so, for the next stroke to join any.
-        if selected {
+        // With nothing selected it stays so, for the next stroke to join any. A
+        // selection the paint did not merge with is let go, so that the next
+        // fill or Delete cannot hit it by surprise.
+        if made.iter().any(|id| self.selection.contains(id)) {
             self.selection.retain(|id| self.doc.layer(*id).is_some());
-            for id in made {
-                if !self.selection.contains(&id) {
-                    self.selection.push(id);
-                }
-            }
+        } else if !made.is_empty() {
+            self.selection.clear();
         }
     }
 
@@ -1236,10 +1540,10 @@ impl Editor {
             .apply(doc, target)
         })?;
         self.commit();
-        let id = *created.first().ok_or("The image was not added")?;
+        let id = *created.first().ok_or(tr("The image was not added"))?;
         self.selection = vec![id];
         if let Some(shape) = shape {
-            self.say(format!("Placed inside {shape}. Undo to take it out."));
+            self.say(trf!("Placed inside {shape}. Undo to take it out.", shape));
         }
         Ok(id)
     }
@@ -1266,7 +1570,7 @@ impl Editor {
         let asset = Asset::decode(name, data)?;
         let (iw, ih) = size.unwrap_or((asset.width() as f32, asset.height() as f32));
         let Some(format) = self.doc.format(self.active) else {
-            return Err("No format selected".into());
+            return Err(tr("No format selected").into());
         };
         let (fw, fh) = format.size();
         let fit = (fw * 0.8 / iw).min(fh * 0.8 / ih).min(1.0);
@@ -1277,6 +1581,18 @@ impl Editor {
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned());
         self.place_picture(asset, rect, title)
+    }
+
+    /// The layer whose mask the brush and eraser paint: the only one selected, an
+    /// adjustment layer or the picture the mask is being brushed on.
+    pub fn painted_mask(&self) -> Option<LayerId> {
+        let [id] = self.selection[..] else {
+            return None;
+        };
+        let paints = matches!(self.tool, Tool::Brush | Tool::Eraser);
+        let layer = self.doc.layer(id).filter(|_| paints)?;
+        let brushed = self.masking == Some(id) && layer.props(self.active).mask.is_some();
+        ((layer.kind == LayerKind::Adjustment || brushed) && !layer.locked).then_some(id)
     }
 
     /// Adds a see-through picture that covers the active format, to paint on.
@@ -1291,15 +1607,24 @@ impl Editor {
     }
 
     fn new_paint_layer(&mut self) -> Result<LayerId, String> {
-        let format = self.doc.format(self.active).ok_or("No format selected")?;
+        let format = self
+            .doc
+            .format(self.active)
+            .ok_or(tr("No format selected"))?;
         let (width, height) = format.size();
         let data = see_through(width.round() as u32, height.round() as u32)?;
+        let (before, after) = tr("Paint {number}")
+            .split_once("{number}")
+            .unwrap_or_default();
         let number = 1
             + (self.doc.layers.iter())
-                .filter_map(|l| l.name.strip_prefix("Paint ")?.parse::<u32>().ok())
+                .filter_map(|l| {
+                    let rest = l.name.strip_prefix(before)?;
+                    rest.strip_suffix(after)?.parse::<u32>().ok()
+                })
                 .max()
                 .unwrap_or(0);
-        let name = format!("Paint {number}");
+        let name = trf!("Paint {number}", number);
         self.place_picture(
             Asset::decode(&name, data)?,
             Rect::new(0.0, 0.0, width, height),
@@ -1324,19 +1649,100 @@ impl Editor {
             .apply(doc, target)
         })?;
         self.commit();
-        let id = *created.first().ok_or("The image was not added")?;
+        let id = *created.first().ok_or(tr("The image was not added"))?;
         self.selection = vec![id];
         Ok(id)
     }
 
     /// Sets a property on every selected layer, following the scope.
     pub fn set_selected(&mut self, value: Value) {
+        if self.style_range(&value) {
+            return;
+        }
         for id in self.selection.clone() {
             self.run(Command::Set {
                 id,
                 value: value.clone(),
             });
         }
+    }
+
+    /// The characters selected on the canvas, when they are in the one layer
+    /// that is selected.
+    fn selected_characters(&self) -> Option<(LayerId, Range<usize>)> {
+        self.text_range
+            .clone()
+            .filter(|(id, range)| self.selection == [*id] && !range.is_empty())
+    }
+
+    /// Applies a style to the selected characters only. False
+    /// when none are selected or `value` is something else.
+    fn style_range(&mut self, value: &Value) -> bool {
+        let Some((id, range)) = self.selected_characters() else {
+            return false;
+        };
+        let Some(props) = self.doc.layer(id).map(|l| l.props(self.active)) else {
+            return false;
+        };
+        // What the layer has already needs no run.
+        let changed = |run: bool, layer: bool| (run != layer).then_some(run);
+        let runs = |change: &dyn Fn(&mut tandem_core::CharStyle)| {
+            runs::restyled(&props.runs, &props.text, range.start, range.end, change)
+        };
+        let runs = match *value {
+            Value::Bold(on) => runs(&|s| s.bold = changed(on, props.bold)),
+            Value::Italic(on) => runs(&|s| s.italic = changed(on, props.italic)),
+            Value::Underline(on) => runs(&|s| s.underline = changed(on, props.underline)),
+            Value::Strikethrough(on) => {
+                runs(&|s| s.strikethrough = changed(on, props.strikethrough))
+            }
+            Value::Fill(c) => runs(&|s| s.fill = (c != props.fill).then_some(c)),
+            Value::FontFamily(ref font) => {
+                runs(&|s| s.font = (*font != props.font_family).then(|| font.clone()))
+            }
+            // Kept as a multiple, so that it scales with each format.
+            Value::FontSize(size) => {
+                let k = size / props.font_size.max(0.01);
+                runs(&|s| s.scale = ((k - 1.0).abs() > 0.001).then_some(k))
+            }
+            // Choosing a colour asks for a plain fill first; the layer's
+            // gradient stays for the other words.
+            Value::FillStyle(FillStyle::Solid) => return true,
+            _ => return false,
+        };
+        if runs != props.runs {
+            self.run(Command::Set {
+                id,
+                value: Value::Runs(runs),
+            });
+        }
+        true
+    }
+
+    /// `props` with the style as the selected characters have it,
+    /// for the controls that show and toggle them.
+    pub fn shown_style(&self, mut props: Props) -> Props {
+        let Some((_, range)) = self.selected_characters() else {
+            return props;
+        };
+        let styles = runs::per_char(&props.runs, props.text.chars().count());
+        let Some(styles) = styles.get(range).filter(|s| !s.is_empty()) else {
+            return props;
+        };
+        props.bold = styles.iter().all(|s| s.bold.unwrap_or(props.bold));
+        props.italic = styles.iter().all(|s| s.italic.unwrap_or(props.italic));
+        props.underline = styles
+            .iter()
+            .all(|s| s.underline.unwrap_or(props.underline));
+        props.strikethrough = styles
+            .iter()
+            .all(|s| s.strikethrough.unwrap_or(props.strikethrough));
+        props.fill = styles[0].fill.unwrap_or(props.fill);
+        if let Some(font) = &styles[0].font {
+            props.font_family.clone_from(font);
+        }
+        props.font_size *= styles[0].scale.unwrap_or(1.0);
+        props
     }
 
     /// Fills the selected shapes and text with a picture of the design,
@@ -1407,9 +1813,25 @@ impl Editor {
         self.run_step([Command::Delete { ids }]);
         if self.scope == Scope::Format {
             let name = self.format_name(self.active);
-            self.say(format!(
-                "Hidden in {name} only. Switch to All formats to delete."
+            self.say(trf!(
+                "Hidden in {name} only. Switch to All formats to delete.",
+                name
             ));
+        }
+    }
+
+    /// Makes a symbol of the selected layers, named after the first of them.
+    pub fn make_symbol(&mut self) {
+        let ids = self.selection.clone();
+        let name = (ids.first())
+            .and_then(|&id| self.doc.layer(id))
+            .map(|l| l.name.clone())
+            .unwrap_or_default();
+        if !self
+            .run_step([Command::MakeSymbol { ids, name }])
+            .is_empty()
+        {
+            self.say("Made a symbol. Its copies change together with Update all copies.");
         }
     }
 
@@ -1430,6 +1852,48 @@ impl Editor {
             clip: Box::new(clip),
             offset,
         }]);
+    }
+
+    /// Illustrator's Paste in Front and Paste in Back: pastes where the copy
+    /// was, just above the topmost selected layer or just below the bottommost.
+    /// A group or a clipped run is not split. With nothing selected the copy
+    /// goes to the front or the back of everything.
+    pub fn paste_beside(&mut self, front: bool) {
+        let Some(clip) = self.clipboard.clone() else {
+            return;
+        };
+        let mut beside = Vec::new();
+        for &id in &self.selection {
+            match self.doc.group_path(id).first() {
+                Some(&group) => beside.extend(self.doc.group_members(group)),
+                None => beside.push(id),
+            }
+        }
+        let layers = &self.doc.layers;
+        let mut indexes = (0..layers.len()).filter(|&i| beside.contains(&layers[i].id));
+        let at = if front {
+            let mut at = indexes.next_back().map_or(layers.len(), |top| top + 1);
+            while layers.get(at).is_some_and(|l| l.clipped) {
+                at += 1;
+            }
+            at
+        } else {
+            let mut at = indexes.next().unwrap_or(0);
+            while at > 0 && layers.get(at).is_some_and(|l| l.clipped) {
+                at -= 1;
+            }
+            at
+        };
+        self.commit();
+        let made = self.run(Command::Paste {
+            clip: Box::new(clip),
+            offset: 0.0,
+        });
+        for (i, &id) in made.iter().enumerate() {
+            self.run(Command::MoveLayer { id, to: at + i });
+        }
+        self.commit();
+        self.selection = made;
     }
 
     /// Adds the layers of another design to the active format, centred, at
@@ -1465,9 +1929,85 @@ impl Editor {
         }]);
     }
 
+    /// Turns layers together about a point of the active format, without
+    /// finishing the undo step.
+    pub(crate) fn turn_layers(&mut self, ids: &[LayerId], about: (f32, f32), degrees: f32) {
+        if degrees == 0.0 {
+            return;
+        }
+        let format = self.active;
+        for &id in ids {
+            let Some(rect) = self.rect(id, format) else {
+                continue;
+            };
+            let at = rect.center();
+            let to = turn(at, about, degrees);
+            let turned = wrap_degrees(self.rotation(id, format) + degrees);
+            self.run(Command::SetRotation {
+                id,
+                degrees: turned,
+            });
+            let (dx, dy) = (to.0 - at.0, to.1 - at.1);
+            self.run(Command::Translate { id, dx, dy });
+        }
+    }
+
+    /// Mirrors layers across a line through `about` at `axis` degrees, in the
+    /// active format, without finishing the undo step. Shapes and paths are
+    /// flipped; text and pictures move to the mirrored place and stay readable.
+    pub(crate) fn reflect_layers(&mut self, ids: &[LayerId], about: (f32, f32), axis: f32) {
+        let format = self.active;
+        for &id in ids {
+            let (Some(rect), Some(layer)) = (self.rect(id, format), self.doc.layer(id)) else {
+                continue;
+            };
+            let kind = layer.kind;
+            let at = rect.center();
+            let across = turn((at.0, 2.0 * about.1 - at.1), about, 2.0 * axis);
+            let degrees = self.rotation(id, format);
+            let turned = match kind {
+                LayerKind::Path | LayerKind::Rect | LayerKind::Ellipse => {
+                    // Flipping top to bottom or side to side gives turns half a
+                    // circle apart: take whichever leaves the shape more upright.
+                    let by_top = wrap_degrees(2.0 * axis - degrees);
+                    let sideways = by_top.abs() > 90.0;
+                    if let Some(path) = self.placed_path(id, format)
+                        && let Some(bounds) = path.bounds()
+                    {
+                        let middle = bounds.center().to_vec2();
+                        let flip = if sideways {
+                            Affine::scale_non_uniform(-1.0, 1.0)
+                        } else {
+                            Affine::scale_non_uniform(1.0, -1.0)
+                        };
+                        let about = Affine::translate(middle) * flip * Affine::translate(-middle);
+                        self.run(Command::SetOutline {
+                            id,
+                            path: Box::new(path.transformed(about)),
+                        });
+                    }
+                    if sideways {
+                        wrap_degrees(by_top - 180.0)
+                    } else {
+                        by_top
+                    }
+                }
+                _ => wrap_degrees(-degrees),
+            };
+            if turned != degrees {
+                self.run(Command::SetRotation {
+                    id,
+                    degrees: turned,
+                });
+            }
+            let (dx, dy) = (across.0 - at.0, across.1 - at.1);
+            self.run(Command::Translate { id, dx, dy });
+        }
+    }
+
     /// Copies the selection. When the selection is a copy that has since been
-    /// moved, the next one goes the same step further, as Illustrator's
-    /// Transform Again does.
+    /// moved, turned or resized, the next one goes the same step further, as
+    /// Illustrator's Transform Again does.
     pub fn duplicate(&mut self) {
         let ids = self.in_stack_order(&self.selection);
         if ids.is_empty() {
@@ -1480,8 +2020,27 @@ impl Editor {
             ids: ids.clone(),
             offset,
         });
-        for (&id, (dx, dy)) in made.iter().zip(steps.into_iter().flatten()) {
+        for (&id, step) in made.iter().zip(steps.into_iter().flatten()) {
+            // The step turns and shrinks with the object, which keeps copies
+            // on their ring and a shrinking row in line.
+            let (sx, sy) = step.factor;
+            let by = (step.by.0 * sx, step.by.1 * sy);
+            let (dx, dy) = turn(by, (0.0, 0.0), step.degrees);
+            if step.factor != (1.0, 1.0) {
+                self.run(Command::Scale {
+                    ids: vec![id],
+                    anchor: (0.5, 0.5),
+                    factor: step.factor,
+                });
+            }
             self.run(Command::Translate { id, dx, dy });
+            if step.degrees != 0.0 {
+                let turned = wrap_degrees(self.rotation(id, self.active) + step.degrees);
+                self.run(Command::SetRotation {
+                    id,
+                    degrees: turned,
+                });
+            }
         }
         self.commit();
         self.remember_copies(ids, made.clone());
@@ -1499,25 +2058,57 @@ impl Editor {
         self.copied = Some((sources, copies));
     }
 
-    /// How far each of `ids` has moved from the layer it was copied from, if
-    /// they are the last copies and have been moved without being resized.
-    fn copy_steps(&self, ids: &[LayerId]) -> Option<Vec<(f32, f32)>> {
+    /// Whether the selection is the last copy made of `sources`.
+    pub(crate) fn selection_copies(&self, sources: &[LayerId]) -> bool {
+        self.copied.as_ref().is_some_and(|(from, to)| {
+            *from == self.in_stack_order(sources) && *to == self.selection
+        })
+    }
+
+    /// What changed between each of `ids` and the layer it was copied from, if
+    /// they are the last copies.
+    fn copy_steps(&self, ids: &[LayerId]) -> Option<Vec<CopyStep>> {
         let (sources, copies) = self.copied.as_ref()?;
         if copies != ids || sources.len() != ids.len() {
             return None;
         }
         let at = |id: LayerId| Some(self.doc.layer(id)?.placements.get(&self.active)?.rect);
-        let steps: Vec<(f32, f32)> = sources
+        // Rounding in a move is not a change of size.
+        let grown = |from: f32, to: f32| {
+            if (from - to).abs() < 0.5 || from <= 0.0 {
+                1.0
+            } else {
+                to / from
+            }
+        };
+        let steps: Vec<CopyStep> = sources
             .iter()
             .zip(copies)
             .map(|(&source, &copy)| {
                 let (from, to) = (at(source)?, at(copy)?);
-                let same = (from.w - to.w).abs() < 0.5 && (from.h - to.h).abs() < 0.5;
-                same.then_some((to.x - from.x, to.y - from.y))
+                let (a, b) = (from.center(), to.center());
+                let turned = self.rotation(copy, self.active) - self.rotation(source, self.active);
+                let (mut sx, mut sy) = (grown(from.w, to.w), grown(from.h, to.h));
+                // A flat line has no height to measure; it grew as its length did.
+                if from.h <= 1.5 {
+                    sy = sx;
+                } else if from.w <= 1.5 {
+                    sx = sy;
+                }
+                Some(CopyStep {
+                    by: (b.0 - a.0, b.1 - a.1),
+                    degrees: wrap_degrees(turned),
+                    factor: (sx, sy),
+                })
             })
             .collect::<Option<_>>()?;
-        let moved = steps.iter().any(|(x, y)| x.abs() > 0.01 || y.abs() > 0.01);
-        moved.then_some(steps)
+        let changed = steps.iter().any(|s| {
+            s.by.0.abs() > 0.01
+                || s.by.1.abs() > 0.01
+                || s.degrees.abs() > 0.01
+                || s.factor != (1.0, 1.0)
+        });
+        changed.then_some(steps)
     }
 
     pub fn select_all(&mut self) {
@@ -1595,7 +2186,10 @@ impl Editor {
 
     pub(crate) fn note_shared_only(&mut self, what: &str) {
         if self.scope == Scope::Format {
-            self.say(format!("{what} is always shared by all formats."));
+            self.say(trf!(
+                "{what} is always shared by all formats.",
+                what = tr(what)
+            ));
         }
     }
 
@@ -1673,6 +2267,14 @@ impl Editor {
     /// Makes the selected text larger or smaller, each layer from its own size.
     pub fn step_font_size(&mut self, step: f32) {
         let format = self.active;
+        if let Some((id, _)) = self.selected_characters()
+            && let Some(props) = self.doc.layer(id).map(|l| l.props(format))
+        {
+            let size = (self.shown_style(props).font_size + step).max(1.0);
+            self.style_range(&Value::FontSize(size));
+            self.commit();
+            return;
+        }
         let commands: Vec<Command> = self
             .selection
             .iter()
@@ -1686,6 +2288,24 @@ impl Editor {
         if !commands.is_empty() {
             self.run_step(commands);
         }
+    }
+
+    /// Moves the letter spacing of the selected text by `tracking` thousandths,
+    /// or its line spacing by `leading` lines.
+    pub fn step_spacing(&mut self, tracking: f32, leading: f32) {
+        let format = self.active;
+        let first = self.selection.first().and_then(|id| self.doc.layer(*id));
+        let Some(props) = first.map(|l| l.props(format)) else {
+            return;
+        };
+        let value = if tracking != 0.0 {
+            Value::Tracking((props.tracking + tracking).clamp(-200.0, 1000.0))
+        } else {
+            let lines = ((props.line_height + leading) * 100.0).round() / 100.0;
+            Value::LineHeight(lines.clamp(0.5, 4.0))
+        };
+        self.set_selected(value);
+        self.commit();
     }
 
     pub fn set_opacity(&mut self, opacity: f32) {
@@ -1791,6 +2411,46 @@ impl Editor {
         self.revision += 1;
         self.generation += 1;
         self.dirty = false;
+        self.blank = false;
+    }
+
+    /// The design the app starts with gives way to the first one opened,
+    /// unless it is a file the person asked for.
+    pub fn start_blank(&mut self) {
+        self.blank = self.path.is_none();
+    }
+
+    /// Whether nothing would be lost if another design took this one's place.
+    pub fn untouched(&self) -> bool {
+        self.blank && !self.dirty && !self.can_undo() && !self.can_redo()
+    }
+
+    /// Puts the document away into `shelf` and takes out the one that was there.
+    pub fn swap_shelf(&mut self, shelf: &mut Shelf) {
+        use std::mem::swap;
+        swap(&mut self.doc, &mut shelf.doc);
+        swap(&mut self.active, &mut shelf.active);
+        swap(&mut self.selection, &mut shelf.selection);
+        swap(&mut self.entered, &mut shelf.entered);
+        swap(&mut self.scope, &mut shelf.scope);
+        swap(&mut self.area, &mut shelf.area);
+        swap(&mut self.last_area, &mut shelf.last_area);
+        swap(&mut self.masking, &mut shelf.masking);
+        swap(&mut self.clone_from, &mut shelf.clone_from);
+        swap(&mut self.copied, &mut shelf.copied);
+        swap(&mut self.reveal, &mut shelf.reveal);
+        swap(&mut self.path, &mut shelf.path);
+        swap(&mut self.name, &mut shelf.name);
+        swap(&mut self.dirty, &mut shelf.dirty);
+        swap(&mut self.history, &mut shelf.history);
+        swap(&mut self.pending, &mut shelf.pending);
+        swap(&mut self.was_dirty, &mut shelf.was_dirty);
+        swap(&mut self.blank, &mut shelf.blank);
+        self.text_range = None;
+        // Never the same twice, so nothing drawn or said about the other
+        // design is taken to be about this one.
+        self.revision += 1;
+        self.generation += 1;
     }
 
     pub fn open(&mut self, path: &Path) -> Result<(), String> {
@@ -1808,12 +2468,7 @@ impl Editor {
     }
 
     pub fn title(&self) -> String {
-        self.path
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .map(|n| n.to_string_lossy().into_owned())
-            .or_else(|| self.name.clone())
-            .unwrap_or_else(|| "Untitled".into())
+        title(self.path.as_deref(), self.name.as_deref())
     }
 
     pub fn stem(&self) -> String {
@@ -1841,6 +2496,14 @@ fn covers(
     // Test a turned layer in its own upright frame.
     let degrees = layer.placements.get(&format).map_or(0.0, |p| p.rotation);
     let (x, y) = turn((x, y), r.center(), -degrees);
+    // Extra lines and fills can be picked where they stand out of the shape.
+    if let Some(p) = layer.placements.get(&format) {
+        let at = tandem_core::vector_tools::Point::new(f64::from(x), f64::from(y));
+        let extras = appearance::extras(layer.kind, &layer.props(format), p.rect, p.scale, text);
+        if extras.iter().any(|e| e.path.contains(at)) {
+            return true;
+        }
+    }
     if layer.kind == LayerKind::Path {
         let near = Rect::new(
             r.x - reach,
@@ -1923,7 +2586,8 @@ fn unpainted(
 
 /// A PNG of the given size with nothing in it.
 fn see_through(width: u32, height: u32) -> Result<Vec<u8>, String> {
-    let empty = tiny_skia::Pixmap::new(width.max(1), height.max(1)).ok_or("Format too large")?;
+    let empty =
+        tiny_skia::Pixmap::new(width.max(1), height.max(1)).ok_or(tr("Format too large"))?;
     empty.encode_png().map_err(|e| e.to_string())
 }
 
@@ -1953,6 +2617,61 @@ fn path_hit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paste_in_front_and_back_sit_beside_the_selection_as_one_step() {
+        let mut e = editor();
+        let [a, b, c] = [(); 3].map(|()| rect(&mut e));
+        let order = |e: &Editor| e.doc.layers.iter().map(|l| l.id).collect::<Vec<_>>();
+        e.selection = vec![a];
+        assert!(e.copy());
+        e.selection = vec![b];
+        e.paste_beside(true);
+        let [front] = e.selection[..] else {
+            panic!("one layer pasted");
+        };
+        assert_eq!(order(&e), vec![a, b, front, c]);
+        // Where the original is, not moved over.
+        let placed = |id| e.doc.layer(id).unwrap().placements[&e.active].rect;
+        assert_eq!(placed(front), placed(a));
+        e.undo();
+        assert_eq!(order(&e), vec![a, b, c]);
+        e.selection = vec![b];
+        e.paste_beside(false);
+        let back = e.selection[0];
+        assert_eq!(order(&e), vec![a, back, b, c]);
+    }
+
+    #[test]
+    fn the_selection_is_fitted_into_its_top_shape_in_one_step() {
+        let mut e = editor();
+        let [a, b] = [(); 2].map(|()| rect(&mut e));
+        // The order of picking does not matter, only which is on top.
+        e.selection = vec![b, a];
+        e.fit_into_top_shape();
+        assert_eq!(e.selection, vec![a]);
+        assert!(e.doc.layer(b).is_none());
+        e.undo();
+        assert!(e.doc.layer(b).is_some());
+    }
+
+    #[test]
+    fn a_blob_stroke_lets_go_of_a_selection_it_did_not_join() {
+        let mut e = editor();
+        let rect = Rect::new(20.0, 20.0, 80.0, 80.0);
+        let button = e
+            .add_layer(LayerKind::Rect, rect, Props::default())
+            .unwrap();
+        e.selection = vec![button];
+        e.blob(vec![(300.0, 300.0), (400.0, 300.0)]);
+        assert!(e.selection.is_empty());
+        let painted = e.doc.layers.last().unwrap().id;
+        assert_ne!(painted, button);
+        // A stroke that runs into selected paint keeps it selected.
+        e.selection = vec![painted];
+        e.blob(vec![(380.0, 300.0), (480.0, 300.0)]);
+        assert_eq!(e.selection, vec![painted]);
+    }
 
     #[test]
     fn a_pasted_design_lands_centred_in_the_active_format() {
@@ -2016,6 +2735,37 @@ mod tests {
         // Elsewhere than on the shape, a dropped picture stands on its own.
         e.selection = vec![shape];
         assert_eq!(e.frame_for(Some((-500.0, -500.0))), None);
+    }
+
+    #[test]
+    fn each_shelved_design_keeps_its_own_history_and_unsaved_work() {
+        let mut editor = editor();
+        editor.run_step([Command::SetBackground {
+            color: [1, 2, 3, 255],
+        }]);
+        let (doc_revision, generation) = (editor.revision, editor.generation);
+        let mut shelf = Shelf::blank();
+        editor.swap_shelf(&mut shelf);
+        assert!(editor.untouched() && !editor.dirty && !editor.can_undo());
+        assert!(shelf.dirty());
+        // Nothing drawn or said about the first design passes for this one.
+        assert!(editor.revision > doc_revision && editor.generation > generation);
+        editor.undo();
+        editor.swap_shelf(&mut shelf);
+        assert!(editor.dirty && !shelf.dirty());
+        editor.undo();
+        assert_ne!(editor.doc.background, [1, 2, 3, 255]);
+    }
+
+    #[test]
+    fn only_a_design_with_no_file_gives_way_at_the_start() {
+        let mut editor = editor();
+        editor.start_blank();
+        assert!(editor.untouched());
+        // As after `tandem poster.tandem`, such as from a double click.
+        editor.path = Some("poster.tandem".into());
+        editor.start_blank();
+        assert!(!editor.untouched());
     }
 
     fn editor() -> Editor {
@@ -2580,5 +3330,101 @@ mod tests {
         assert_eq!(e.ink_for(spot), [255, 255, 255, 255]);
         let below = Rect::new(100.0, 900.0, 300.0, 100.0);
         assert_eq!(e.ink_for(below), [20, 20, 20, 255]);
+    }
+
+    #[test]
+    fn bold_and_fill_reach_only_the_selected_characters() {
+        let mut e = editor();
+        let props = Props {
+            text: "Big sale".into(),
+            fill: [0, 0, 0, 255],
+            ..Props::default()
+        };
+        let area = Rect::new(100.0, 100.0, 800.0, 130.0);
+        let id = e.add_layer(LayerKind::Text, area, props).unwrap();
+        e.commit();
+        let look = |e: &Editor| e.doc.layer(id).unwrap().props(e.active);
+
+        e.text_range = Some((id, 4..8));
+        e.set_selected(Value::Bold(true));
+        e.set_selected(Value::FillStyle(FillStyle::Solid));
+        e.set_selected(Value::Fill([255, 0, 0, 255]));
+        assert!(!look(&e).bold);
+        assert_eq!(look(&e).fill, [0, 0, 0, 255]);
+        let shown = e.shown_style(look(&e));
+        assert!(shown.bold);
+        assert_eq!(shown.fill, [255, 0, 0, 255]);
+
+        // Toggling off what the controls show leaves no run behind.
+        e.set_selected(Value::Bold(!shown.bold));
+        e.set_selected(Value::Fill([0, 0, 0, 255]));
+        assert!(look(&e).runs.is_empty());
+
+        // A single word can be struck through.
+        e.set_selected(Value::Strikethrough(true));
+        assert!(!look(&e).strikethrough && e.shown_style(look(&e)).strikethrough);
+        e.set_selected(Value::Strikethrough(false));
+        assert!(look(&e).runs.is_empty());
+
+        // With nothing selected inside the text, the layer changes as before.
+        e.text_range = None;
+        e.set_selected(Value::Bold(true));
+        assert!(look(&e).bold);
+    }
+
+    #[test]
+    fn size_and_font_reach_only_the_selected_characters() {
+        let mut e = editor();
+        let props = Props {
+            text: "50% off".into(),
+            font_size: 100.0,
+            ..Props::default()
+        };
+        let area = Rect::new(100.0, 100.0, 800.0, 130.0);
+        let id = e.add_layer(LayerKind::Text, area, props).unwrap();
+        e.commit();
+        let look = |e: &Editor| e.doc.layer(id).unwrap().props(e.active);
+
+        e.text_range = Some((id, 0..3));
+        e.set_selected(Value::FontSize(180.0));
+        e.set_selected(Value::FontFamily("Anton".into()));
+        e.step_font_size(20.0);
+        let shown = e.shown_style(look(&e));
+        assert_eq!(
+            (shown.font_size, shown.font_family.as_str()),
+            (200.0, "Anton")
+        );
+        assert_eq!(look(&e).font_size, 100.0);
+        assert_eq!(look(&e).runs[0].scale, Some(2.0));
+
+        // A new size for the whole layer keeps the word twice as large, and a
+        // new font for it takes over the word's.
+        e.text_range = None;
+        e.set_selected(Value::FontSize(50.0));
+        e.set_selected(Value::FontFamily("Inter".into()));
+        let run = &look(&e).runs[0];
+        assert_eq!((run.scale, run.font.as_deref()), (Some(2.0), None));
+    }
+
+    #[test]
+    fn spacing_steps_from_the_keyboard_stay_in_range() {
+        let mut e = editor();
+        let props = Props {
+            text: "Sale".into(),
+            line_height: 1.2,
+            ..Props::default()
+        };
+        let area = Rect::new(100.0, 100.0, 800.0, 130.0);
+        let id = e.add_layer(LayerKind::Text, area, props).unwrap();
+        e.commit();
+        let look = |e: &Editor| e.doc.layer(id).unwrap().props(e.active);
+
+        e.step_spacing(20.0, 0.0);
+        e.step_spacing(20.0, 0.0);
+        e.step_spacing(0.0, -0.05);
+        assert_eq!((look(&e).tracking, look(&e).line_height), (40.0, 1.15));
+        e.step_spacing(-900.0, 0.0);
+        e.step_spacing(0.0, 9.0);
+        assert_eq!((look(&e).tracking, look(&e).line_height), (-200.0, 4.0));
     }
 }

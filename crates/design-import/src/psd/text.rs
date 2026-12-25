@@ -1,6 +1,6 @@
 //! Photoshop text layers (`TySh`).
 
-use super::descriptor;
+use super::descriptor::{self, Descriptor};
 use super::engine::{self, Data};
 use super::pixels::cmyk_to_rgb;
 use super::reader::Reader;
@@ -10,6 +10,46 @@ use crate::types::*;
 
 const MAX_CHARS: usize = 100_000;
 const MAX_RUNS: usize = 2_000;
+
+/// The warp of a text layer, if it has one the app can show.
+fn warp(w: &Descriptor, report: &mut Report, at: At<'_>) -> Option<Warp> {
+    let style = w.enumeration("warpStyle").filter(|s| *s != "warpNone")?;
+    let vertical = w.enumeration("warpRotate") == Some("Vrtc");
+    // Photoshop's two bent arches look alike; inflating is close to bulging.
+    let shape = match style {
+        "warpArc" | "warpArch" => Some(WarpShape::Arc),
+        "warpArcLower" => Some(WarpShape::ArcLower),
+        "warpArcUpper" => Some(WarpShape::ArcUpper),
+        "warpBulge" | "warpInflate" => Some(WarpShape::Bulge),
+        "warpFlag" => Some(WarpShape::Flag),
+        "warpWave" => Some(WarpShape::Wave),
+        "warpRise" => Some(WarpShape::Rise),
+        "warpSqueeze" => Some(WarpShape::Squeeze),
+        _ => None,
+    };
+    let bend = w.number("warpValue").unwrap_or(0.0) / 100.0;
+    let tilted = ["warpPerspective", "warpPerspectiveOther"]
+        .iter()
+        .any(|key| w.number(key).is_some_and(|v| v != 0.0));
+    let shape = shape.filter(|_| !vertical && bend.is_finite());
+    if shape.is_none() {
+        report.approximated(
+            "psd.text-warp",
+            Some(at),
+            "Warped text was imported without the warp.",
+        );
+    } else if tilted {
+        report.approximated(
+            "psd.text-warp",
+            Some(at),
+            "The distortion added to a warp was not imported.",
+        );
+    }
+    Some(Warp {
+        shape: shape?,
+        bend: bend.clamp(-1.0, 1.0),
+    })
+}
 
 /// Editable text and the transform that places its local origin. `cmyk` is
 /// the document's profile for colors given as inks.
@@ -39,18 +79,11 @@ pub(super) fn read(
     r.u16().ok()?; // Text version.
     let text = descriptor::read_versioned(&mut r).ok()?;
     // Warp follows the text descriptor.
-    let warped = r
+    let warp = r
         .u16()
         .ok()
         .and_then(|_| descriptor::read_versioned(&mut r).ok())
-        .is_some_and(|w| w.enumeration("warpStyle").is_some_and(|s| s != "warpNone"));
-    if warped {
-        report.approximated(
-            "psd.text-warp",
-            Some(at),
-            "Warped text was imported without the warp.",
-        );
-    }
+        .and_then(|w| warp(&w, report, at));
     if text.enumeration("Ornt").is_some_and(|o| o == "Vrtc") {
         report.approximated(
             "psd.text-vertical",
@@ -60,7 +93,9 @@ pub(super) fn read(
     }
     let engine = text.data("EngineData").and_then(engine::parse);
     let plain = text.text("Txt").map(str::to_string);
-    build(engine.as_ref(), plain, transform, cmyk, report, at)
+    let (mut text, placed) = build(engine.as_ref(), plain, transform, cmyk, report, at)?;
+    text.warp = warp;
+    Some((text, placed))
 }
 
 /// Settings of one style run; missing keys fall back to the document default.
@@ -284,6 +319,9 @@ fn build(
         align,
         frame,
         line_height: leading,
+        warp: None,
+        gradient: None,
+        path: None,
     };
     let mut placed = transform.then_inner(&origin);
     // A plain scale is folded into the sizes, so that the font size shown
@@ -303,6 +341,7 @@ fn scale_text(text: &mut Text, s: f64) {
     for run in &mut text.runs {
         run.style.size *= s;
         run.style.letter_spacing *= s;
+        run.style.rise *= s;
         if let Some(stroke) = &mut run.style.stroke {
             stroke.width *= s;
         }
@@ -324,15 +363,14 @@ fn style(sheet: &Sheet<'_>, fonts: &[&str], report: &mut Report, at: At<'_>) -> 
         .filter(|n| !n.is_empty())
         .unwrap_or("sans-serif");
     let font = crate::fonts::parse(name);
-    let size = sheet.number("FontSize").unwrap_or(12.0);
-    if sheet.number("BaselineShift").is_some_and(|v| v != 0.0)
-        || sheet.number("FontBaseline").is_some_and(|v| v != 0.0)
-    {
-        report.approximated(
-            "psd.text-baseline",
-            Some(at),
-            "Raised or lowered characters were moved to the baseline.",
-        );
+    let mut size = sheet.number("FontSize").unwrap_or(12.0);
+    let mut rise = sheet.number("BaselineShift").unwrap_or(0.0);
+    // Superscript and subscript shrink the characters and move them by a
+    // third of the size, as Photoshop does unless the file says otherwise.
+    let position = sheet.number("FontBaseline").unwrap_or(0.0) as i64;
+    if position == 1 || position == 2 {
+        rise += if position == 1 { size } else { -size } / 3.0;
+        size *= 0.583;
     }
     let stretched = |key| sheet.number(key).is_some_and(|v| (v - 1.0).abs() > 0.001);
     if stretched("HorizontalScale") || stretched("VerticalScale") {
@@ -378,6 +416,7 @@ fn style(sheet: &Sheet<'_>, fonts: &[&str], report: &mut Report, at: At<'_>) -> 
         letter_spacing: sheet.number("Tracking").unwrap_or(0.0) / 1000.0 * size,
         underline: sheet.flag("Underline"),
         strikethrough: sheet.flag("Strikethrough"),
+        rise,
     };
     (style, caps == 2)
 }

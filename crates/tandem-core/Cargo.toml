@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 unicode-segmentation.workspace = true
+unicode-linebreak.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 schemars = { version = "1.2", optional = true }
@@ -15,7 +16,6 @@ image.workspace = true
 layout-adapt = { path = "../layout-adapt", default-features = false }
 vector-tools = { path = "../vector-tools" }
 raster-tools = { path = "../raster-tools" }
-vtracer = "1.0"
 
 [features]
 # JSON schema of the commands, so AI clients can use any of them.

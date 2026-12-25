@@ -4,6 +4,7 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use tandem_i18n::{noop, tr, trf};
 
 use design_export::{ColorProfile, OnExisting};
 use serde::{Deserialize, Serialize};
@@ -80,6 +81,44 @@ pub(super) fn recall(path: &Path) -> Option<(ExportOptions, Option<PathBuf>)> {
     Some((options, folder))
 }
 
+/// Sets the file types and sizes of a starter.
+type Choose = fn(&mut ExportOptions);
+
+/// Presets that come with Tandem, so that there is something to pick before any
+/// is saved. Each says which files are written.
+const STARTERS: [(&str, Choose); 5] = [
+    (noop("Social media (PNG)"), |_| {}),
+    (noop("Web (small WebP)"), |o| {
+        (o.png, o.webp, o.quality) = (false, true, 80);
+    }),
+    (noop("Ads (JPG under 150 KB)"), |o| {
+        (o.png, o.jpg, o.limit_size, o.limit_kb) = (false, true, true, 150);
+    }),
+    (noop("Print (PDF with bleed and crop marks)"), |o| {
+        (o.png, o.pdf, o.pdf_bleed_mm, o.pdf_crop_marks) = (false, true, 3.0, true);
+    }),
+    (noop("Hand-off (PSD and SVG)"), |o| {
+        (o.png, o.psd, o.svg) = (false, true, true);
+    }),
+];
+
+/// A starter's choice of files. Where they go, their names and colors, and how
+/// this design is cut and printed stay as they are in `current`.
+fn starter(current: &ExportOptions, set: Choose) -> ExportOptions {
+    let mut options = ExportOptions {
+        folder: current.folder.clone(),
+        color: current.color.clone(),
+        pattern: current.pattern.clone(),
+        on_existing: current.on_existing,
+        slides: current.slides,
+        slide_width: current.slide_width,
+        pdf_dpi: current.pdf_dpi,
+        ..ExportOptions::default()
+    };
+    set(&mut options);
+    options
+}
+
 #[derive(Default)]
 pub(crate) struct Presets {
     list: Vec<Preset>,
@@ -131,7 +170,7 @@ impl Presets {
                 true
             }
             Err(e) => {
-                self.problem = Some(format!("Your export presets could not be read: {e}"));
+                self.problem = Some(trf!("Your export presets could not be read: {e}", e));
                 false
             }
         }
@@ -145,7 +184,7 @@ impl Presets {
         }
         edit(&mut self.list);
         let Some(path) = &self.path else {
-            self.problem = Some("Presets will be forgotten when Tandem closes.".into());
+            self.problem = Some(tr("Presets will be forgotten when Kinwell Design closes.").into());
             return;
         };
         let write = || {
@@ -159,13 +198,21 @@ impl Presets {
         };
         self.problem = write()
             .err()
-            .map(|e: std::io::Error| format!("Your export presets could not be saved: {e}"));
+            .map(|e: std::io::Error| trf!("Your export presets could not be saved: {e}", e));
     }
 
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.list.iter().map(|p| p.name.as_str())
     }
 
+    /// Every preset to pick from: the saved ones, then the starters that none
+    /// of them has taken the name of.
+    pub fn offered(&self) -> impl Iterator<Item = &str> {
+        let starters = STARTERS.iter().map(|(name, _)| *name);
+        self.names().chain(starters.filter(|name| !self.has(name)))
+    }
+
+    /// Whether a preset of this name has been saved.
     pub fn has(&self, name: &str) -> bool {
         self.names().any(|n| same(n, name))
     }
@@ -189,10 +236,14 @@ impl Presets {
         self.change(|list| list.retain(|p| !same(&p.name, name)));
     }
 
-    /// The settings saved as `name`.
-    pub fn options(&self, name: &str) -> Option<ExportOptions> {
-        let preset = self.list.iter().find(|p| same(&p.name, name))?;
-        Some(preset.restored())
+    /// The settings of the preset `name`, saved or a starter. A starter changes
+    /// only some of `current`.
+    pub fn options(&self, name: &str, current: &ExportOptions) -> Option<ExportOptions> {
+        if let Some(preset) = self.list.iter().find(|p| same(&p.name, name)) {
+            return Some(preset.restored());
+        }
+        let (_, set) = STARTERS.iter().find(|(n, _)| same(n, name))?;
+        Some(starter(current, *set))
     }
 }
 
@@ -223,7 +274,9 @@ mod tests {
 
         let mut read = Presets::load(Some(path.clone()));
         assert_eq!(read.names().collect::<Vec<_>>(), ["client posts", "Print"]);
-        let back = read.options("Client posts").unwrap();
+        let back = read
+            .options("Client posts", &ExportOptions::default())
+            .unwrap();
         assert!(back.jpg && back.quality == 72);
         assert_eq!(back.color, ColorProfile::DisplayP3);
         assert_eq!(back.pattern, "{format}");
@@ -240,6 +293,39 @@ mod tests {
         assert!(broken.problem.is_some());
         assert_eq!(fs::read_to_string(&path).unwrap(), "not json");
         let _ = fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn starters_choose_the_files_and_keep_the_rest() {
+        let current = ExportOptions {
+            jpg: true,
+            svg: true,
+            pattern: "{format}".into(),
+            color: ColorProfile::DisplayP3,
+            folder: Some("out".into()),
+            ..ExportOptions::default()
+        };
+        let mut presets = Presets::load(None);
+        let names: Vec<String> = presets.offered().map(String::from).collect();
+        assert_eq!(names.len(), STARTERS.len());
+        for name in &names {
+            let options = presets.options(name, &current).unwrap();
+            assert!(!options.request("A").outputs.is_empty(), "{name}");
+            assert_eq!(options.pattern, "{format}");
+            assert_eq!(options.color, ColorProfile::DisplayP3);
+            assert_eq!(options.folder, current.folder);
+        }
+        let ads = presets.options(&names[2], &current).unwrap();
+        assert!(ads.jpg && !ads.png && !ads.svg && ads.limit_kb == 150);
+
+        // Saving under a starter's name puts one's own in its place.
+        presets.save("social media (png)", &current);
+        assert_eq!(presets.offered().count(), STARTERS.len());
+        assert_eq!(presets.offered().next(), Some("social media (png)"));
+        let own = presets.options("Social media (PNG)", &ExportOptions::default());
+        assert!(own.unwrap().jpg);
+        presets.remove("Social media (PNG)");
+        assert!(presets.offered().any(|n| n == "Social media (PNG)"));
     }
 
     #[test]

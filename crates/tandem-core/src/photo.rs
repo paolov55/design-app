@@ -206,7 +206,8 @@ impl Cache {
             },
         );
         if let Some(mask) = &want.mask {
-            let alpha = self.framed_mask(source_id, &source, mask, &want.framing, (w, h));
+            let alpha =
+                self.framed_mask(source_id, &source, &want.edits, mask, &want.framing, (w, h));
             for (pixel, a) in image.data.chunks_exact_mut(4).zip(alpha) {
                 pixel[3] = ((u32::from(pixel[3]) * u32::from(a) + 127) / 255) as u8;
             }
@@ -224,6 +225,7 @@ impl Cache {
         &mut self,
         source_id: u64,
         source: &Arc<Image>,
+        edits: &EditStack,
         mask: &MaskSpec,
         framing: &Framing,
         (width, height): (u32, u32),
@@ -238,7 +240,20 @@ impl Cache {
         let reference = self
             .renderer
             .render(source_id, source, &EditStack::default(), scale);
-        let coverage = mask.render(&reference, scale);
+        // A distorted picture takes its mask with it.
+        let distortion = edits.steps.iter().find(|s| {
+            s.enabled && s.mask.is_none() && matches!(s.op, Op::Filter(Filter::Perspective { .. }))
+        });
+        let coverage = match distortion.map(|s| (s, &s.op)) {
+            Some((step, Op::Filter(filter))) => {
+                let only = EditStack {
+                    steps: vec![step.clone()],
+                };
+                let shown = self.renderer.render(source_id, source, &only, scale);
+                mask.render_distorted(&reference, &shown, scale, filter)
+            }
+            _ => mask.render(&reference, scale),
+        };
         let white = Image {
             width: coverage.width,
             height: coverage.height,
@@ -261,26 +276,60 @@ pub fn source(asset: &Arc<Asset>) -> Arc<Image> {
     source_of(asset).1
 }
 
-type Sources = Vec<(Weak<Asset>, u64, Arc<Image>)>;
+/// The full-size pixels of an asset that lets something show through, which have
+/// to be copied to be read with straight alpha.
+type Sources = Vec<(Weak<Asset>, u64, Option<Arc<Image>>)>;
 
-/// An asset's pixels and the number that stands for them, made once and shared
-/// by every thread that draws.
-fn source_of(asset: &Arc<Asset>) -> (u64, Arc<Image>) {
-    static SOURCES: Mutex<Sources> = Mutex::new(Vec::new());
+static SOURCES: Mutex<Sources> = Mutex::new(Vec::new());
+
+/// The full-size pixels of an asset, held by whoever reads them.
+struct Full(Arc<Asset>);
+
+impl AsRef<[u8]> for Full {
+    fn as_ref(&self) -> &[u8] {
+        self.0.mips[0].data()
+    }
+}
+
+/// The number that stands for an asset's pixels in the caches.
+fn id_of(sources: &mut Sources, asset: &Arc<Asset>) -> usize {
     static NEXT: AtomicU64 = AtomicU64::new(1);
-    let mut sources = SOURCES.lock().unwrap_or_else(PoisonError::into_inner);
     sources.retain(|s| s.0.strong_count() > 0);
     let weak = Arc::downgrade(asset);
-    if let Some((_, id, image)) = sources.iter().find(|s| s.0.ptr_eq(&weak)) {
-        return (*id, image.clone());
+    if let Some(i) = sources.iter().position(|s| s.0.ptr_eq(&weak)) {
+        return i;
     }
+    sources.push((weak, NEXT.fetch_add(1, Ordering::Relaxed), None));
+    sources.len() - 1
+}
+
+fn source_id(asset: &Arc<Asset>) -> u64 {
+    let mut sources = SOURCES.lock().unwrap_or_else(PoisonError::into_inner);
+    let i = id_of(&mut sources, asset);
+    sources[i].1
+}
+
+/// An asset's pixels and the number that stands for them, shared by every thread
+/// that draws. An opaque picture, as photos are, is read where it is; others are
+/// copied once.
+fn source_of(asset: &Arc<Asset>) -> (u64, Arc<Image>) {
+    let mut sources = SOURCES.lock().unwrap_or_else(PoisonError::into_inner);
+    let i = id_of(&mut sources, asset);
+    let (_, id, copy) = &mut sources[i];
     let pixels = &asset.mips[0];
-    let image = Image::from_premultiplied(pixels.width(), pixels.height(), pixels.data().into())
-        .expect("a pixmap holds width x height pixels");
-    let image = Arc::new(image);
-    let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    sources.push((weak, id, image.clone()));
-    (id, image)
+    let (width, height) = (pixels.width(), pixels.height());
+    let holds = "a pixmap holds width x height pixels";
+    let image = if asset.opaque {
+        let full = Arc::new(Full(asset.clone()));
+        Arc::new(Image::shared(width, height, full).expect(holds))
+    } else {
+        copy.get_or_insert_with(|| {
+            let copied = Image::from_premultiplied(width, height, pixels.data().into());
+            Arc::new(copied.expect(holds))
+        })
+        .clone()
+    };
+    (*id, image)
 }
 
 /// The crop a `width` x `height` box shows and the pixels it is worth rendering at:
@@ -327,7 +376,7 @@ pub fn mask_view(
     let (framing, w, h) = sized(asset, props, width, height)?;
     CACHE.with_borrow_mut(|cache| {
         let (source_id, source) = source_of(asset);
-        let alpha = cache.framed_mask(source_id, &source, mask, &framing, (w, h));
+        let alpha = cache.framed_mask(source_id, &source, &props.edits, mask, &framing, (w, h));
         Some((w, h, alpha))
     })
 }
@@ -359,6 +408,25 @@ mod tests {
     fn crop_of(f: Framing) -> (f32, f32, f32, f32) {
         let c = f.crop.unwrap();
         (c.x.round(), c.y.round(), c.w.round(), c.h.round())
+    }
+
+    #[test]
+    fn only_a_picture_that_lets_something_through_is_copied() {
+        let asset = |alpha: u8| {
+            let picture = image::RgbaImage::from_pixel(2, 2, image::Rgba([200, 100, 0, alpha]));
+            let mut png = std::io::Cursor::new(Vec::new());
+            picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
+            Arc::new(Asset::decode("p", png.into_inner()).unwrap())
+        };
+        let solid = asset(255);
+        assert!(std::ptr::eq(
+            source(&solid).data.as_ptr(),
+            solid.mips[0].data().as_ptr()
+        ));
+        let faint = asset(128);
+        let straight = source(&faint);
+        assert!(Arc::ptr_eq(&straight, &source(&faint)));
+        assert_eq!(straight.data[..4], [199, 100, 0, 128]);
     }
 
     #[test]

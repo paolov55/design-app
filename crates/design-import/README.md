@@ -42,7 +42,8 @@ the layer tree and warnings.
 * Point text: the local origin is the anchor on the first baseline. Area text:
   the top-left corner of the box.
 * `clipped` is a Photoshop clipping mask. `clip` is a vector clip and `mask` a
-  grayscale mask; all three can occur.
+  grayscale mask; all three can occur. A painted mask's density and feather are
+  already applied to it; those of a vector mask are reported instead.
 * `preview` holds the source app's own pixels for PSD text and shapes. Show
   them when the font is missing, until the user edits the layer. Layer effects
   are not included in them.
@@ -83,13 +84,13 @@ and in 32 bit PSD files, are ignored.
 Satin and pattern effects, contours and noise in other effects, the old `lrFX`
 effects block, selective color and color lookup adjustments, adjustment layers
 in documents that are not RGB, smart object contents (pixels are kept), SVG
-filter effects other than shadows, SVG masks, SVG patterns other than a single
-image, text warp and text on a path, animation.
+filter effects other than shadows, SVG patterns other than a single image,
+shell, fish, fisheye, twist and vertical text warps, text on a path, animation.
 
-From PDF and AI: soft masks, gradient meshes, repeating patterns, gradients on
-text, comments and form fields, and invisible text are reported. Horizontally
-stretched text is shown unstretched. Fonts that are not in the file are matched
-by name.
+From PDF and AI: soft masks with a transfer curve or a light backdrop, gradient
+meshes, repeating patterns, gradients on text, comments and form fields, and
+invisible text are reported. Horizontally stretched text is shown unstretched.
+Fonts that are not in the file are matched by name.
 
 Known gaps: a text-on-path layer in a PSD is only detected by a heuristic; a
 PDF does not say where a paragraph starts and ends, so text is grouped by how

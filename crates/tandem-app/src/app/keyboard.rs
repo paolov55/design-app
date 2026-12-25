@@ -1,14 +1,58 @@
 //! Keyboard shortcuts.
 
 use std::time::Instant;
+use tandem_i18n::tr;
 
 use eframe::egui::{self, Event, Key, Modifiers};
-use tandem_core::{LayerKind, Value};
+use tandem_core::{LayerKind, TextAlign, Value};
 
 use crate::editor::Tool;
+use crate::image_edits::{AreaShape, ImageOp};
 use crate::panels::Action;
 
 use super::*;
+
+/// How soon a second number key still belongs to the first, in seconds.
+const SECOND_DIGIT: f64 = 1.0;
+
+/// The figure typed with the number keys, as in Photoshop: one digit is tens
+/// of a percent with 0 for all of it, and a second one soon after makes the
+/// figure exact.
+#[derive(Default)]
+pub(super) struct TypedPercent {
+    first: Option<(u8, f64)>,
+}
+
+impl TypedPercent {
+    fn take(&mut self, digit: u8, now: f64) -> f32 {
+        let percent = match self.first.take() {
+            Some((first, at)) if now - at < SECOND_DIGIT => first * 10 + digit,
+            _ => {
+                self.first = Some((digit, now));
+                if digit == 0 { 100 } else { digit * 10 }
+            }
+        };
+        f32::from(percent) / 100.0
+    }
+}
+
+fn digit(key: Key) -> Option<u8> {
+    [
+        Key::Num0,
+        Key::Num1,
+        Key::Num2,
+        Key::Num3,
+        Key::Num4,
+        Key::Num5,
+        Key::Num6,
+        Key::Num7,
+        Key::Num8,
+        Key::Num9,
+    ]
+    .iter()
+    .position(|&k| k == key)
+    .map(|at| at as u8)
+}
 
 impl TandemApp {
     pub(super) fn keyboard(&mut self, ctx: &egui::Context) {
@@ -16,10 +60,18 @@ impl TandemApp {
         let dialog = self.leaving.is_some()
             || self.custom_format.is_some()
             || self.distort.is_some()
+            || self.chart.open
             || self.templates.is_some()
             || self.shortcuts_open
+            || self.change_keys.is_some()
+            || self.find_replace.open
             || self.grid_open
-            || self.export_window.is_some();
+            || self.export_window.is_some()
+            // Each of these works on the design showing, which a shortcut
+            // for tabs would swap from under it.
+            || self.transform_each.is_some()
+            || self.importing.is_some()
+            || self.missing_fonts.is_some();
         self.canvas.space_held = !typing && !dialog && ctx.input(|i| i.key_down(Key::Space));
         if dialog {
             return;
@@ -27,12 +79,18 @@ impl TandemApp {
         if closes_a_menu(ctx) {
             return;
         }
+        let keymap = &self.keymap;
+        let pressed = ctx.input_mut(|i| {
+            number_row(&mut i.events);
+            keymap.translate(&mut i.events, &mut i.modifiers, typing)
+        });
+        self.keyed = pressed;
         let mut actions = Vec::new();
         let command = Modifiers::COMMAND;
         let shift = Modifiers::SHIFT;
         let command_shift = Modifiers::COMMAND | Modifiers::SHIFT;
         let none = Modifiers::NONE;
-        let key = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
+        let key = |m: Modifiers, k: Key| ctx.input_mut(|i| takes(i, m, k));
 
         // Commands that also work while a field has the keyboard. Those with
         // more modifiers come first, because matching ignores extra Shift.
@@ -52,6 +110,7 @@ impl TandemApp {
             (command_shift, Key::N, Action::NewFromTemplate),
             (command, Key::N, Action::New),
             (command, Key::O, Action::Open),
+            (command, Key::K, Action::SearchCommands),
             (command_shift, Key::E, Action::ExportAll),
             (command_shift, Key::K, Action::PlaceImage),
             // Illustrator's Place.
@@ -59,6 +118,51 @@ impl TandemApp {
         ] {
             if key(modifiers, k) {
                 actions.push(action);
+            }
+        }
+
+        // Photoshop's and Illustrator's keys for a text being typed.
+        if self.canvas.is_editing_text() {
+            for (k, align) in [
+                (Key::L, TextAlign::Left),
+                (Key::C, TextAlign::Center),
+                (Key::R, TextAlign::Right),
+            ] {
+                if key(command_shift, k) {
+                    self.editor.set_selected(Value::Align(align));
+                    self.editor.commit();
+                }
+            }
+            // With Shift these still select by word on a Mac.
+            if !ctx.input(|i| i.modifiers.shift) {
+                for (k, tracking, leading) in [
+                    (Key::ArrowLeft, -20.0, 0.0),
+                    (Key::ArrowRight, 20.0, 0.0),
+                    (Key::ArrowUp, 0.0, -0.05),
+                    (Key::ArrowDown, 0.0, 0.05),
+                ] {
+                    if key(Modifiers::ALT, k) {
+                        self.editor.step_spacing(tracking, leading);
+                    }
+                }
+            }
+        }
+
+        // With part of a picture selected, these are Photoshop's Deselect,
+        // Reselect and Inverse.
+        if !typing {
+            let part = self.editor.area.as_ref();
+            let part = part.is_some_and(|a| self.editor.selection.contains(&a.layer));
+            let (shift, alt) = ctx.input(|i| (i.modifiers.shift, i.modifiers.alt));
+            if part && key(command_shift, Key::I) {
+                self.editor.invert_area();
+            }
+            if !alt && shift && self.editor.last_area.is_some() && key(command_shift, Key::D) {
+                self.editor.reselect_area();
+            }
+            // Otherwise Ctrl+D duplicates the layer, as in Figma and Canva.
+            if part && !shift && !alt && key(command, Key::D) {
+                self.editor.deselect_area();
             }
         }
 
@@ -70,11 +174,44 @@ impl TandemApp {
                     self.editor.step_font_size(step);
                 }
             }
+            // French and German keyboards type < and > on one key of its
+            // own: with Ctrl alone it makes text smaller, with Shift larger.
+            if key(command_shift, Key::IntlBackslash) {
+                self.editor.step_font_size(2.0);
+            }
+            if key(command, Key::IntlBackslash) {
+                self.editor.step_font_size(-2.0);
+            }
+            // Bold for text, and otherwise Illustrator's Paste in Back.
             if key(command, Key::B) {
-                self.toggle_style(true);
+                if self.canvas.is_editing_text() || self.text_is_selected() {
+                    self.toggle_style(Value::Bold);
+                } else {
+                    actions.push(Action::PasteBack);
+                }
+            }
+            // With only pictures selected these are Photoshop's Invert and
+            // Desaturate; otherwise italic and underline.
+            let picture = !self.canvas.is_editing_text()
+                && !self.text_is_selected()
+                && !self.editor.selected_images().is_empty();
+            // Before plain Ctrl+I, which would match with Shift held too.
+            if key(command_shift, Key::U) {
+                if picture {
+                    actions.push(Action::Image(ImageOp::BlackAndWhite));
+                } else {
+                    self.toggle_style(Value::Underline);
+                }
             }
             if key(command, Key::I) {
-                self.toggle_style(false);
+                if picture {
+                    actions.push(Action::Image(ImageOp::Invert));
+                } else {
+                    self.toggle_style(Value::Italic);
+                }
+            }
+            if key(command_shift, Key::Slash) {
+                self.toggle_style(Value::Strikethrough);
             }
         }
 
@@ -82,30 +219,57 @@ impl TandemApp {
             // A path being drawn or edited takes Delete, Enter and the like.
             self.canvas.vector_keys(ctx, &mut self.editor);
             self.scope_key(ctx);
-            if matches!(
+            let brushing = matches!(
                 self.editor.tool,
                 Tool::Brush | Tool::Eraser | Tool::BlobBrush | Tool::Clone | Tool::Heal
-            ) && !ctx.input(|i| i.modifiers.command || i.modifiers.alt)
-            {
-                for (bracket, factor) in [(Key::OpenBracket, 0.8), (Key::CloseBracket, 1.25)] {
-                    if key(none, bracket) {
+            ) || self.editor.tool == Tool::Area
+                && matches!(self.editor.area_shape, AreaShape::Brush | AreaShape::Quick);
+            if brushing && !ctx.input(|i| i.modifiers.command || i.modifiers.alt) {
+                for (bracket, curly, factor, hardness) in [
+                    (Key::OpenBracket, Key::OpenCurlyBracket, 0.8, -0.25),
+                    (Key::CloseBracket, Key::CloseCurlyBracket, 1.25, 0.25),
+                ] {
+                    // Shift changes the hardness, as in Photoshop. Some
+                    // keyboards then report a curly bracket.
+                    if key(shift, bracket) || key(none, curly) {
+                        let brush = &mut self.editor.brush;
+                        brush.hardness = (brush.hardness + hardness).clamp(0.0, 1.0);
+                    } else if key(none, bracket) {
                         let size = &mut self.editor.brush.size;
                         *size = (*size * factor).round().clamp(1.0, 2000.0);
                     }
                 }
             }
+            // Photoshop's keys to walk through the layers.
+            for (bracket, up) in [(Key::CloseBracket, true), (Key::OpenBracket, false)] {
+                if key(Modifiers::ALT, bracket) {
+                    self.editor.step_selection(up);
+                }
+            }
             for (modifiers, k, action) in [
                 (command_shift, Key::Z, Action::Redo),
                 (command, Key::Z, Action::Undo),
+                // Before Redo, which ignores an extra Shift.
+                (command_shift, Key::Y, Action::ToggleOutlineView),
                 (command, Key::Y, Action::Redo),
                 (command_shift, Key::G, Action::Ungroup),
                 (command, Key::G, Action::Group),
                 (command_shift, Key::A, Action::Deselect),
                 (command, Key::A, Action::SelectAll),
+                // Before Duplicate, which ignores an extra Shift and Alt.
+                (
+                    command_shift | Modifiers::ALT,
+                    Key::D,
+                    Action::TransformEach,
+                ),
                 (command, Key::D, Action::Duplicate),
-                (command, Key::J, Action::Duplicate),
+                // With Shift first, because matching ignores an extra Shift.
+                (command_shift, Key::J, Action::LayerViaCut),
+                (command, Key::J, Action::LayerViaCopy),
                 // "Copy merged" elsewhere. Plain Ctrl+C arrives as a copy event.
                 (command_shift, Key::C, Action::CopyPicture),
+                // Not while typing: AltGr arrives as Ctrl+Alt.
+                (command | Modifiers::ALT, Key::E, Action::ExportAgain),
                 // With Alt first, because matching ignores an extra Alt.
                 (command | Modifiers::ALT, Key::Num7, Action::ReleaseMask),
                 (command, Key::Num7, Action::ClipMask),
@@ -122,8 +286,10 @@ impl TandemApp {
                 (command, Key::Num3, Action::Hide),
                 (command_shift, Key::L, Action::Lock),
                 (command, Key::Num2, Action::Lock),
+                (command, Key::F, Action::PasteFront),
                 (command, Key::L, Action::Filter("levels")),
                 (command, Key::M, Action::Filter("curves")),
+                (command, Key::U, Action::Filter("hue_saturation")),
                 (command_shift, Key::CloseBracket, Action::Front),
                 (command_shift, Key::OpenBracket, Action::Back),
                 (command, Key::CloseBracket, Action::Forward),
@@ -138,13 +304,21 @@ impl TandemApp {
                 (shift, Key::Num1, Action::FitAll),
                 (shift, Key::Num2, Action::FitSelection),
                 (shift, Key::Num0, Action::Zoom100),
+                (command, Key::W, Action::CloseTab),
+                // Before Next, which ignores an extra Shift. Both before the
+                // plain Tab that hides the panels.
+                (command_shift, Key::Tab, Action::PreviousTab),
+                (command, Key::Tab, Action::NextTab),
                 (command, Key::Backslash, Action::TogglePanels),
                 (command, Key::R, Action::ToggleRulers),
                 (command, Key::Semicolon, Action::ToggleGuides),
                 (command, Key::Quote, Action::ToggleGrid),
                 (none, Key::Tab, Action::TogglePanels),
-                (none, Key::Delete, Action::Delete),
-                (none, Key::Backspace, Action::Delete),
+                // Before plain Delete, which would match with Alt held too.
+                (Modifiers::ALT, Key::Delete, Action::FillSelection),
+                (Modifiers::ALT, Key::Backspace, Action::FillSelection),
+                (none, Key::Delete, Action::Clear),
+                (none, Key::Backspace, Action::Clear),
             ] {
                 // Plain bracket keys must not swallow the Ctrl versions.
                 let plain = modifiers == none;
@@ -161,7 +335,7 @@ impl TandemApp {
             if key(command, Key::T) {
                 self.editor.tool = Tool::Move;
                 if !self.editor.selection.is_empty() {
-                    let how = "Drag a handle to resize, or just outside a corner to rotate.";
+                    let how = tr("Drag a handle to resize, or just outside a corner to rotate.");
                     self.editor.say(how);
                 }
             }
@@ -244,8 +418,8 @@ impl TandemApp {
                 tiny_skia::Pixmap::from_vec(pixels, size)
             })
             .and_then(|pixmap| pixmap.encode_png().ok())
-            .ok_or_else(|| "the copied picture could not be read".to_string());
-        self.place_image("Pasted picture", png, None);
+            .ok_or_else(|| tr("the copied picture could not be read").to_string());
+        self.place_image(tr("Pasted picture"), png, None);
     }
 
     /// Text copied from elsewhere becomes a text layer.
@@ -265,7 +439,8 @@ impl TandemApp {
         self.editor.add_layer(LayerKind::Text, rect, props);
     }
 
-    pub(super) fn toggle_style(&mut self, bold: bool) {
+    /// Turns an on or off style of the selected text the other way.
+    pub(super) fn toggle_style(&mut self, style: fn(bool) -> Value) {
         let format = self.editor.active;
         let Some(props) = self
             .editor
@@ -276,12 +451,17 @@ impl TandemApp {
         else {
             return;
         };
-        self.editor.set_selected(if bold {
-            Value::Bold(!props.bold)
-        } else {
-            Value::Italic(!props.italic)
-        });
+        let props = self.editor.shown_style(props);
+        let on = props.get(style(false).prop()) == style(true);
+        self.editor.set_selected(style(!on));
         self.editor.commit();
+    }
+
+    fn text_is_selected(&self) -> bool {
+        self.editor.selection.iter().any(|id| {
+            let layer = self.editor.doc.layer(*id);
+            layer.is_some_and(|l| l.kind == LayerKind::Text)
+        })
     }
 
     pub(super) fn single_keys(&mut self, ctx: &egui::Context) {
@@ -290,12 +470,42 @@ impl TandemApp {
         }
         let pressed = |k: Key| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k));
         let shift = ctx.input(|i| i.modifiers.shift);
+        if pressed(Key::Y) {
+            self.editor.tool = Tool::MagicWand;
+        }
+        // Before G, which ignores an extra Shift.
+        if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::G)) {
+            self.editor.tool = Tool::PaintBucket;
+        }
+        // Before S, which ignores an extra Shift.
+        if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::S)) {
+            self.editor.tool = Tool::Scale;
+        }
+        // Before R, which ignores an extra Shift.
+        if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::R)) {
+            self.editor.tool = Tool::Rotate;
+        }
         if pressed(Key::P) {
             self.editor.tool = if shift { Tool::Pencil } else { Tool::Pen };
         }
         // Before B, which ignores an extra Shift.
         if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::B)) {
             self.editor.tool = Tool::BlobBrush;
+        }
+        // Before I, which ignores an extra Shift.
+        if shift && pressed(Key::I) {
+            self.editor.tool = Tool::Measure;
+        }
+        // Before K, which ignores an extra Shift.
+        if shift && pressed(Key::K) {
+            self.editor.tool = Tool::Scissors;
+        }
+        // Before W, which ignores an extra Shift.
+        if shift && pressed(Key::W) {
+            self.editor.tool = Tool::Width;
+        }
+        if shift && pressed(Key::Backtick) {
+            self.editor.tool = Tool::Curvature;
         }
         if shift && pressed(Key::M) {
             self.editor.tool = Tool::ShapeBuilder;
@@ -332,6 +542,9 @@ impl TandemApp {
                 self.editor.tool = tool;
             }
         }
+        if !shift && pressed(Key::D) {
+            self.editor.default_colors();
+        }
         // X in Photoshop, Shift+X in Illustrator.
         if pressed(Key::X) {
             self.editor.swap_fill_and_line();
@@ -340,7 +553,8 @@ impl TandemApp {
             self.next_format(if shift { -1 } else { 1 });
         }
         if pressed(Key::Escape) {
-            if self.editor.area.take().is_some() {
+            if self.editor.area.is_some() {
+                self.editor.deselect_area();
                 // First the selection inside the picture, then the rest.
             } else if self.editor.tool == Tool::Move {
                 self.editor.selection.clear();
@@ -364,21 +578,23 @@ impl TandemApp {
             Tool::Brush | Tool::Eraser | Tool::Clone | Tool::Heal
         );
         if !shift && (brushing || !self.editor.selection.is_empty()) {
-            for (k, opacity) in [
-                (Key::Num1, 0.1),
-                (Key::Num2, 0.2),
-                (Key::Num3, 0.3),
-                (Key::Num4, 0.4),
-                (Key::Num5, 0.5),
-                (Key::Num6, 0.6),
-                (Key::Num7, 0.7),
-                (Key::Num8, 0.8),
-                (Key::Num9, 0.9),
-                (Key::Num0, 1.0),
-            ] {
-                if !pressed(k) {
-                    continue;
-                }
+            // In the order they were typed, as two in a row make one figure.
+            let (digits, now) = ctx.input(|i| {
+                let typed = i.events.iter().filter_map(|event| match event {
+                    Event::Key {
+                        key,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                        ..
+                    } if modifiers.is_none() => digit(*key).map(|d| (*key, d)),
+                    _ => None,
+                });
+                (typed.collect::<Vec<_>>(), i.time)
+            });
+            for (key, digit) in digits {
+                pressed(key);
+                let opacity = self.typed_percent.take(digit, now);
                 if brushing {
                     self.editor.brush.opacity = opacity;
                 } else {
@@ -415,6 +631,61 @@ fn closes_a_menu(ctx: &egui::Context) -> bool {
     egui::Popup::is_any_open(ctx) && ctx.input(|i| i.key_pressed(Key::Escape))
 }
 
+/// Makes a plain press on the number row count as its number. Unshifted,
+/// French keyboards type punctuation there, and two of those characters have
+/// shortcuts of their own, which only count with Ctrl.
+pub(super) fn number_row(events: &mut [Event]) {
+    for event in events {
+        if let Event::Key {
+            key,
+            physical_key: Some(place),
+            modifiers,
+            ..
+        } = event
+            && !modifiers.command
+            && !modifiers.alt
+            && matches!(*key, Key::Quote | Key::Minus)
+            && is_digit(*place)
+        {
+            *key = *place;
+        }
+    }
+}
+
+fn is_digit(key: Key) -> bool {
+    matches!(
+        key,
+        Key::Num0
+            | Key::Num1
+            | Key::Num2
+            | Key::Num3
+            | Key::Num4
+            | Key::Num5
+            | Key::Num6
+            | Key::Num7
+            | Key::Num8
+            | Key::Num9
+    )
+}
+
+/// The name a key goes by while Shift is held, where egui has a separate one
+/// for the character it then types, on US and Brazilian keyboards alike.
+fn shifted(key: Key) -> Option<Key> {
+    match key {
+        Key::OpenBracket => Some(Key::OpenCurlyBracket),
+        Key::CloseBracket => Some(Key::CloseCurlyBracket),
+        Key::Num1 => Some(Key::Exclamationmark),
+        Key::Slash => Some(Key::Questionmark),
+        _ => None,
+    }
+}
+
+/// Uses up a shortcut's key press, under either of the key's names.
+fn takes(input: &mut egui::InputState, modifiers: Modifiers, key: Key) -> bool {
+    input.consume_key(modifiers, key)
+        || modifiers.shift && shifted(key).is_some_and(|k| input.consume_key(modifiers, k))
+}
+
 /// Whether copied text is an SVG drawing, as design tools put it there.
 fn is_svg(text: &str) -> bool {
     let text = text.trim_start();
@@ -425,6 +696,83 @@ fn is_svg(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_number_keys_in_a_row_make_an_exact_figure() {
+        let mut typed = TypedPercent::default();
+        assert_eq!(typed.take(4, 0.0), 0.4);
+        assert_eq!(typed.take(5, 0.3), 0.45);
+        // The next one starts over, and so does one that comes late.
+        assert_eq!(typed.take(0, 0.5), 1.0);
+        assert_eq!(typed.take(7, 5.0), 0.7);
+        assert_eq!(typed.take(0, 5.2), 0.7);
+    }
+
+    #[test]
+    fn shifted_keys_are_known_by_the_character_they_type() {
+        let ctx = egui::Context::default();
+        let takes_press = |pressed: Key, held: Modifiers, wanted: Key| {
+            let input = egui::RawInput {
+                events: vec![Event::Key {
+                    key: pressed,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: held,
+                }],
+                ..Default::default()
+            };
+            let mut taken = false;
+            let mut output = ctx.run_ui(input, |ui| {
+                taken = ui.ctx().input_mut(|i| takes(i, held, wanted));
+            });
+            output.textures_delta.clear();
+            taken
+        };
+        let both = Modifiers::COMMAND | Modifiers::SHIFT;
+        // Send to back, bring to front and fit all.
+        assert!(takes_press(Key::OpenCurlyBracket, both, Key::OpenBracket));
+        assert!(takes_press(Key::CloseCurlyBracket, both, Key::CloseBracket));
+        assert!(takes_press(
+            Key::Exclamationmark,
+            Modifiers::SHIFT,
+            Key::Num1
+        ));
+        // Without Shift the character is another key altogether.
+        assert!(!takes_press(
+            Key::Exclamationmark,
+            Modifiers::NONE,
+            Key::Num1
+        ));
+    }
+
+    #[test]
+    fn the_french_number_row_types_numbers_without_ctrl() {
+        let press = |key, place, modifiers| Event::Key {
+            key,
+            physical_key: Some(place),
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let mut events = vec![
+            // The 4 and 6 keys, then the same 4 key with Ctrl for the grid.
+            press(Key::Quote, Key::Num4, Modifiers::NONE),
+            press(Key::Minus, Key::Num6, Modifiers::NONE),
+            press(Key::Quote, Key::Num4, Modifiers::COMMAND),
+            // The quote key of other keyboards.
+            press(Key::Quote, Key::Backtick, Modifiers::NONE),
+        ];
+        number_row(&mut events);
+        let keys: Vec<Key> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Key { key, .. } => Some(*key),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(keys, [Key::Num4, Key::Num6, Key::Quote, Key::Quote]);
+    }
 
     #[test]
     fn escape_is_left_to_an_open_menu() {

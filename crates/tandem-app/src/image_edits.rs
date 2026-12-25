@@ -3,16 +3,22 @@
 
 use std::mem::discriminant;
 use std::sync::Arc;
+use tandem_i18n::{noop, tr, trf};
 
 use serde_json::json;
 use tandem_core::raster_tools::{
-    Adjustment, Brush, Combine, EditStack, Filter, Framing, Kind, MaskPart, MaskShape, MaskSpec,
-    Op, Param, Point, Rect, Retouch, Step, Stroke, StrokePoint, auto_contrast, auto_tone, catalog,
-    create_step, suggest_focus,
+    Adjustment, Brush, Combine, EditStack, Filter, Framing, Kind, LiquifyMode, MaskPart, MaskShape,
+    MaskSpec, Op, Param, Point, Rect, Retouch, Step, Stroke, StrokePoint, auto_contrast, auto_tone,
+    catalog, create_step, suggest_focus,
 };
-use tandem_core::{Asset, Command, FormatId, LayerId, LayerKind, Props, Value, photo};
+use tandem_core::{
+    Asset, Command, FormatId, LayerId, LayerKind, Prop, Props, Scope, Target, Value, photo,
+};
 
 use crate::editor::{Editor, Tool};
+
+/// How far from the background's colour Remove Background still counts as background.
+const BACKGROUND_TOLERANCE: u8 = 24;
 
 /// A change that the menu or a button asks for.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -25,6 +31,7 @@ pub enum ImageOp {
     AutoContrast,
     BlackAndWhite,
     Invert,
+    RemoveBackground,
     ResetCrop,
     ResetAdjustments,
 }
@@ -44,6 +51,8 @@ pub struct BrushSettings {
     pub heal: HealKind,
     /// Whether the sponge adds colour instead of taking it out.
     pub saturate: bool,
+    /// What the Liquify brush does.
+    pub liquify: LiquifyMode,
 }
 
 impl Default for BrushSettings {
@@ -56,6 +65,7 @@ impl Default for BrushSettings {
             blob: [20, 20, 20],
             heal: HealKind::Spot,
             saturate: false,
+            liquify: LiquifyMode::default(),
         }
     }
 }
@@ -70,6 +80,9 @@ pub enum HealKind {
     Dodge,
     Burn,
     Sponge,
+    Blur,
+    Sharpen,
+    Liquify,
 }
 
 /// The place Alt+click chose to copy from.
@@ -150,6 +163,12 @@ pub enum AreaShape {
     Lasso,
     /// Click: everything of a similar colour joined to that point.
     Wand,
+    /// Paint over what to select, with the brush's size.
+    Brush,
+    /// Paint inside a subject and the selection grows to where its colours end.
+    Quick,
+    /// Click a colour: everything near it, softly, as Select > Color Range.
+    ColorRange,
 }
 
 /// The degrees past the nearest quarter turn, -45..=45.
@@ -213,6 +232,64 @@ impl Editor {
             .collect()
     }
 
+    /// Image > Distort corners: the selected picture's corners can be dragged.
+    pub fn distort_picture(&mut self) -> bool {
+        let Some(&(id, ..)) = self.selected_images().first() else {
+            return false;
+        };
+        self.deselect_area();
+        self.selection = vec![id];
+        self.tool = Tool::Move;
+        self.distorting = Some(id);
+        self.say(tr(
+            "Drag the corners of the picture. Press Enter when done.",
+        ));
+        true
+    }
+
+    /// Where the corners of picture `id` are pinned, as fractions of it.
+    pub fn corners(&self, id: LayerId) -> [[f32; 2]; 4] {
+        let steps = self.doc.layer(id).map(|l| l.props(self.active).edits.steps);
+        steps
+            .iter()
+            .flatten()
+            .find_map(|s| match s.op {
+                Op::Filter(Filter::Perspective { corners }) => Some(corners),
+                _ => None,
+            })
+            .unwrap_or(WHOLE)
+    }
+
+    /// Pins corner `index` of picture `id` somewhere else, as part of the edit
+    /// in progress.
+    pub fn move_corner(&mut self, id: LayerId, index: usize, to: [f32; 2]) {
+        let mut corners = self.corners(id);
+        corners[index] = to.map(|v| v.clamp(0.0, 1.0));
+        let op = Op::Filter(Filter::Perspective { corners });
+        let Some(layer) = self.doc.layer(id) else {
+            return;
+        };
+        let steps = layer.props(self.active).edits.steps;
+        let old = steps
+            .iter()
+            .find(|s| matches!(s.op, Op::Filter(Filter::Perspective { .. })));
+        let command = match old {
+            Some(old) => Command::UpdateEdit {
+                id,
+                step: Box::new(Step {
+                    op,
+                    enabled: true,
+                    ..(**old).clone()
+                }),
+            },
+            None => Command::AddEdit {
+                id,
+                step: Box::new(Step::new(op)),
+            },
+        };
+        self.run(command);
+    }
+
     /// Sets the panel's edit of one tool on every selected image. `None` removes it,
     /// which is what a control does when it is back at its neutral value.
     pub fn set_adjustment(&mut self, tool: &Op, value: Option<Op>) {
@@ -257,7 +334,7 @@ impl Editor {
         };
         let images = self.selected_images();
         if images.is_empty() {
-            self.say("Select a picture first.");
+            self.say(tr("Select a picture first."));
             return;
         }
         // Filters stack; an adjustment already applied to the same part is shown instead.
@@ -300,7 +377,7 @@ impl Editor {
         };
         let (width, height) = format.size();
         let kind = catalog().into_iter().find(|t| t.id == filter);
-        let label = kind.map_or("Adjustment", |t| t.label);
+        let label = tr(kind.map_or(noop("Adjustment"), |t| t.label));
         let number = 1
             + (self.doc.layers.iter())
                 .filter_map(|l| l.name.strip_prefix(label)?.trim().parse::<u32>().ok())
@@ -310,7 +387,7 @@ impl Editor {
             kind: LayerKind::Adjustment,
             rect: tandem_core::Rect::new(0.0, 0.0, width, height),
             props: Box::default(),
-            name: Some(format!("{label} {number}")),
+            name: Some(trf!("{label} {number}", label, number)),
         };
         self.commit();
         let target = self.target();
@@ -318,7 +395,7 @@ impl Editor {
             let id = *add
                 .apply(doc, target)?
                 .first()
-                .ok_or("No layer was added")?;
+                .ok_or(tr("No layer was added"))?;
             let step = Box::new(step);
             let steps = Command::AddEdit { id, step }.apply(doc, target)?;
             Ok::<_, String>((id, steps))
@@ -385,6 +462,12 @@ impl Editor {
                     strength: settings.opacity,
                 },
                 HealKind::Dodge => Retouch::Dodge { stroke },
+                HealKind::Blur => Retouch::BlurBrush { stroke },
+                HealKind::Sharpen => Retouch::SharpenBrush { stroke },
+                HealKind::Liquify => Retouch::Liquify {
+                    stroke,
+                    mode: settings.liquify,
+                },
                 HealKind::Burn => Retouch::Burn { stroke },
                 HealKind::Sponge => Retouch::Sponge {
                     stroke,
@@ -457,11 +540,208 @@ impl Editor {
         });
     }
 
+    /// Select > Subject: what stands out from the backdrop of the selected picture.
+    pub fn select_subject(&mut self) -> bool {
+        let Some(&(id, ..)) = self.selected_images().first() else {
+            return false;
+        };
+        self.selection = vec![id];
+        self.select_area(id, MaskShape::Subject, Combine::Replace);
+        self.tool = Tool::Area;
+        true
+    }
+
+    /// Widens or narrows the colours already picked by Colour range.
+    pub fn set_fuzziness(&mut self, value: f32) {
+        self.fuzziness = value;
+        if let Some(area) = &mut self.area {
+            let mask = Arc::make_mut(&mut area.mask);
+            for part in &mut mask.parts {
+                if let MaskShape::ColorRange { fuzziness, .. } = &mut part.shape {
+                    *fuzziness = value;
+                }
+            }
+        }
+    }
+
+    /// Lets go of the selected part of a picture, keeping it for `reselect_area`.
+    pub fn deselect_area(&mut self) {
+        if let Some(area) = self.area.take() {
+            self.last_area = Some(area);
+        }
+    }
+
+    /// Photoshop's Reselect: brings back the part last let go of, and its layer.
+    pub fn reselect_area(&mut self) {
+        let Some(area) = self.last_area.clone() else {
+            return;
+        };
+        if self.area.is_none() && self.doc.layer(area.layer).is_some() {
+            self.selection = vec![area.layer];
+            self.area = Some(area);
+        }
+    }
+
     pub fn invert_area(&mut self) {
         if let Some(area) = &mut self.area {
             let mask = Arc::make_mut(&mut area.mask);
             mask.invert = !mask.invert;
         }
+    }
+
+    /// Photoshop's "Layer via Copy": what is selected of a picture goes on a
+    /// new layer in the same place, in every format. False without a selection.
+    pub fn copy_selection_to_layer(&mut self) -> bool {
+        self.selection_to_layer(false)
+    }
+
+    /// "Layer via Cut": the same, and what was selected leaves the old layer.
+    pub fn cut_selection_to_layer(&mut self) -> bool {
+        self.selection_to_layer(true)
+    }
+
+    fn selection_to_layer(&mut self, cut: bool) -> bool {
+        let made = self.lift_selection(cut);
+        self.commit();
+        made
+    }
+
+    /// The selection becomes a layer of its own, left as the start of an edit in
+    /// progress, so that dragging it away is one undo step with the lifting.
+    pub fn lift_selection(&mut self, cut: bool) -> bool {
+        let Some(area) = self.area.clone() else {
+            return false;
+        };
+        if !self.selection.contains(&area.layer) {
+            return false;
+        }
+        let rest = cut
+            .then(|| self.cleared_mask(area.layer, (*area.mask).clone()))
+            .flatten();
+        self.commit();
+        let made = self.run(Command::Duplicate {
+            ids: vec![area.layer],
+            offset: 0.0,
+        });
+        let [copy] = made[..] else {
+            return false;
+        };
+        // A mask that one format changed would hide the selection's own.
+        let formats: Vec<_> = self.doc.formats.iter().map(|f| f.id).collect();
+        let mask = Value::Mask(Some(area.mask));
+        for format in formats {
+            let at = Target {
+                format,
+                scope: Scope::All,
+            };
+            let commands = [
+                Command::ResetProp {
+                    id: copy,
+                    prop: Prop::Mask,
+                },
+                Command::Set {
+                    id: copy,
+                    value: mask.clone(),
+                },
+            ];
+            for command in commands {
+                if let Err(error) = self.change(|doc, _| command.apply(doc, at)) {
+                    self.say(error);
+                }
+            }
+        }
+        if let Some(rest) = rest {
+            let everywhere = Target {
+                format: self.active,
+                scope: Scope::All,
+            };
+            let command = Command::Set {
+                id: area.layer,
+                value: Value::Mask(Some(Arc::new(rest))),
+            };
+            if let Err(error) = self.change(|doc, _| command.apply(doc, everywhere)) {
+                self.say(error);
+            }
+        }
+        self.area = None;
+        self.selection = made;
+        self.say("The selection is now a layer of its own.");
+        true
+    }
+
+    /// The mask that leaves layer `id` without what `hole` selects.
+    fn cleared_mask(&self, id: LayerId, hole: MaskSpec) -> Option<MaskSpec> {
+        let layer = self.doc.layer(id)?;
+        let nested = |combine, mask| MaskPart {
+            combine,
+            shape: MaskShape::Nested {
+                mask: Box::new(mask),
+            },
+        };
+        let mut mask = match layer.props(self.active).mask.as_deref() {
+            None => MaskSpec::default(),
+            // A soft or inverted mask would do the same to the hole. A removed
+            // background's rim is too thin to matter, and its slider stays.
+            Some(old)
+                if old.invert
+                    || old.density < 1.0
+                    || old.refine > 0.0
+                    || (old.grow != 0.0 || old.feather > 0.0)
+                        && !old
+                            .parts
+                            .iter()
+                            .any(|p| matches!(p.shape, MaskShape::NotBackground { .. })) =>
+            {
+                MaskSpec {
+                    parts: vec![nested(Combine::Replace, old.clone())],
+                    ..MaskSpec::default()
+                }
+            }
+            Some(old) => old.clone(),
+        };
+        mask.parts.push(nested(Combine::Subtract, hole));
+        Some(mask)
+    }
+
+    /// Delete with a selection, as in Photoshop: what is selected goes and the
+    /// layer stays. It is masked, not destroyed. False without a selection.
+    pub fn clear_selection(&mut self) -> bool {
+        let Some(area) = &self.area else {
+            return false;
+        };
+        let Some(hole) = self.area_of(area.layer).cloned() else {
+            return false;
+        };
+        let id = area.layer;
+        let Some(mask) = self.cleared_mask(id, hole) else {
+            return false;
+        };
+        self.run_step([Command::Set {
+            id,
+            value: Value::Mask(Some(Arc::new(mask))),
+        }]);
+        true
+    }
+
+    /// Photoshop's Alt+Delete: paints what is selected in the brush's colour, as
+    /// an edit that can be removed later. False without a selection.
+    pub fn fill_selection(&mut self) -> bool {
+        let Some(area) = &self.area else {
+            return false;
+        };
+        let Some(region) = self.area_of(area.layer).cloned() else {
+            return false;
+        };
+        let id = area.layer;
+        let [r, g, b] = self.brush.color;
+        let step = Step::new(Op::Fill {
+            color: [r, g, b, 255],
+        });
+        self.run_step([Command::AddEdit {
+            id,
+            step: Box::new(step.masked(region)),
+        }]);
+        true
     }
 
     /// Hides everything outside the selection, without deleting it.
@@ -564,6 +844,34 @@ impl Editor {
     fn image_op_on(&mut self, op: ImageOp, id: LayerId, props: &Props, asset: &Arc<Asset>) {
         let (framing, focus) = (props.framing, props.focus);
         match op {
+            ImageOp::RemoveBackground => {
+                // A mask that is there already, such as a fade, stays.
+                let mut mask = match &props.mask {
+                    Some(old) if !old.invert => (**old).clone(),
+                    _ => {
+                        // Trim the rim of background colour around the subject.
+                        let rim = asset.width().max(asset.height()) as f32 / 2000.0;
+                        MaskSpec {
+                            grow: -rim,
+                            feather: rim,
+                            ..MaskSpec::default()
+                        }
+                    }
+                };
+                let cut = |p: &MaskPart| matches!(p.shape, MaskShape::NotBackground { .. });
+                if !mask.parts.iter().any(cut) {
+                    let combine = if mask.parts.is_empty() {
+                        Combine::Replace
+                    } else {
+                        Combine::Intersect
+                    };
+                    let shape = MaskShape::NotBackground {
+                        tolerance: BACKGROUND_TOLERANCE,
+                    };
+                    mask.parts.push(MaskPart { combine, shape });
+                    self.set_mask(id, Some(mask));
+                }
+            }
             ImageOp::FlipHorizontal => {
                 self.set_framing(
                     id,
@@ -638,22 +946,28 @@ pub fn black_and_white() -> Adjustment {
     }
 }
 
+/// The corners of a picture that has not been distorted.
+const WHOLE: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+
 /// What an edit is called in the list of edits.
 pub fn edit_name(op: &Op) -> String {
+    if matches!(op, Op::Filter(Filter::Perspective { .. })) {
+        return tr("Distort").to_string();
+    }
     let (kind, fallback) = match op {
-        Op::Adjust(a) => (serde_kind(a), "Adjustment"),
-        Op::Filter(f) => (serde_kind(f), "Filter"),
-        Op::Retouch(r) => (serde_kind(r), "Retouch"),
-        Op::Fill { .. } => (None, "Colour fill"),
-        Op::Gradient { .. } => (None, "Gradient"),
-        Op::Paint { .. } => (None, "Brush"),
-        Op::Erase { .. } => (None, "Eraser"),
+        Op::Adjust(a) => (serde_kind(a), tr("Adjustment")),
+        Op::Filter(f) => (serde_kind(f), tr("Filter")),
+        Op::Retouch(r) => (serde_kind(r), tr("Retouch")),
+        Op::Fill { .. } => (None, tr("Colour fill")),
+        Op::Gradient { .. } => (None, tr("Gradient")),
+        Op::Paint { .. } => (None, tr("Brush")),
+        Op::Erase { .. } => (None, tr("Eraser")),
     };
     kind.and_then(|k| {
         tandem_core::raster_tools::catalog()
             .into_iter()
             .find(|t| t.id == k)
-            .map(|t| t.label.to_string())
+            .map(|t| tr(t.label).to_string())
     })
     .unwrap_or_else(|| fallback.to_string())
 }
@@ -785,6 +1099,170 @@ mod tests {
     }
 
     #[test]
+    fn a_selection_copies_to_its_own_layer_in_every_format() {
+        let (mut editor, id) = editor_with_photo();
+        assert!(!editor.copy_selection_to_layer());
+        let rect = MaskShape::Rect {
+            rect: Rect::new(0.0, 0.0, 4.0, 4.0),
+        };
+        editor.select_area(id, rect, Combine::Replace);
+        let area = editor.area_of(id).cloned().unwrap();
+        // Even while editing one format only.
+        editor.scope = Scope::Format;
+        assert!(editor.copy_selection_to_layer());
+        let [copy] = editor.selection[..] else {
+            panic!("the copy is selected");
+        };
+        assert_ne!(copy, id);
+        assert_eq!(editor.area, None);
+        for format in &editor.doc.formats {
+            let shown = editor.doc.layer(copy).unwrap().props(format.id);
+            assert_eq!(shown.mask.as_deref(), Some(&area));
+            assert_eq!(editor.doc.layer(id).unwrap().props(format.id).mask, None);
+        }
+        editor.undo();
+        assert!(editor.doc.layer(copy).is_none());
+    }
+
+    #[test]
+    fn removing_the_background_keeps_a_mask_that_was_there() {
+        let (mut editor, id) = editor_with_photo();
+        editor.fade(true);
+        editor.image_op(ImageOp::RemoveBackground);
+        editor.image_op(ImageOp::RemoveBackground);
+        let mask = props(&editor, id).mask.unwrap();
+        assert_eq!(mask.parts.len(), 2);
+        assert_eq!(mask.parts[1].combine, Combine::Intersect);
+        editor.undo();
+        assert_eq!(props(&editor, id).mask.unwrap().parts.len(), 1);
+    }
+
+    #[test]
+    fn delete_clears_the_selection_and_keeps_the_layer() {
+        let (mut editor, id) = editor_with_photo();
+        assert!(!editor.clear_selection());
+        let rect = MaskShape::Rect {
+            rect: Rect::new(0.0, 0.0, 4.0, 4.0),
+        };
+        editor.select_area(id, rect, Combine::Replace);
+        assert!(editor.clear_selection());
+        let mask = props(&editor, id).mask.unwrap();
+        assert_eq!(mask.parts.len(), 1);
+        assert_eq!(mask.parts[0].combine, Combine::Subtract);
+        assert!(editor.doc.layer(id).is_some());
+        editor.undo();
+        assert_eq!(props(&editor, id).mask, None);
+
+        // A removed background stays where its slider can find it.
+        editor.image_op(ImageOp::RemoveBackground);
+        editor.select_area(
+            id,
+            MaskShape::Rect {
+                rect: Rect::new(0.0, 0.0, 4.0, 4.0),
+            },
+            Combine::Replace,
+        );
+        assert!(editor.clear_selection());
+        let parts = props(&editor, id).mask.unwrap().parts.clone();
+        assert!(matches!(parts[0].shape, MaskShape::NotBackground { .. }));
+        assert_eq!(parts[1].combine, Combine::Subtract);
+    }
+
+    #[test]
+    fn a_selection_fills_with_the_brush_colour() {
+        let (mut editor, id) = editor_with_photo();
+        assert!(!editor.fill_selection());
+        let rect = MaskShape::Rect {
+            rect: Rect::new(0.0, 0.0, 4.0, 4.0),
+        };
+        editor.select_area(id, rect, Combine::Replace);
+        let area = editor.area_of(id).cloned().unwrap();
+        editor.brush.color = [200, 10, 20];
+        assert!(editor.fill_selection());
+        let steps = props(&editor, id).edits.steps.clone();
+        let red = Op::Fill {
+            color: [200, 10, 20, 255],
+        };
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].op, red);
+        assert_eq!(steps[0].mask.as_ref(), Some(&area));
+        editor.undo();
+        assert!(props(&editor, id).edits.steps.is_empty());
+    }
+
+    #[test]
+    fn a_picture_mask_takes_the_brush_only_when_asked() {
+        let (mut editor, id) = editor_with_photo();
+        editor.tool = Tool::Brush;
+        editor.masking = Some(id);
+        // Without a mask the brush paints the picture as usual.
+        assert_eq!(editor.painted_mask(), None);
+        editor.fade(true);
+        assert_eq!(editor.painted_mask(), Some(id));
+        editor.tool = Tool::Move;
+        assert_eq!(editor.painted_mask(), None);
+        editor.tool = Tool::Eraser;
+        editor.masking = None;
+        assert_eq!(editor.painted_mask(), None);
+    }
+
+    #[test]
+    fn fuzziness_changes_the_colours_already_picked() {
+        let (mut editor, id) = editor_with_photo();
+        let red = MaskShape::ColorRange {
+            color: [255, 0, 0],
+            fuzziness: 10.0,
+        };
+        editor.select_area(id, red, Combine::Replace);
+        editor.set_fuzziness(80.0);
+        let parts = &editor.area_of(id).unwrap().parts;
+        assert!(matches!(
+            parts[0].shape,
+            MaskShape::ColorRange { fuzziness, .. } if fuzziness == 80.0
+        ));
+    }
+
+    #[test]
+    fn a_selection_cut_to_a_layer_leaves_a_hole_in_one_step() {
+        let (mut editor, id) = editor_with_photo();
+        assert!(!editor.cut_selection_to_layer());
+        let rect = MaskShape::Rect {
+            rect: Rect::new(0.0, 0.0, 4.0, 4.0),
+        };
+        editor.select_area(id, rect, Combine::Replace);
+        assert!(editor.cut_selection_to_layer());
+        let [copy] = editor.selection[..] else {
+            panic!("the new layer is selected");
+        };
+        let hole = props(&editor, id).mask.unwrap();
+        assert_eq!(hole.parts[0].combine, Combine::Subtract);
+        editor.undo();
+        assert!(editor.doc.layer(copy).is_none());
+        assert_eq!(props(&editor, id).mask, None);
+    }
+
+    #[test]
+    fn a_lifted_selection_moves_in_the_same_undo_step() {
+        let (mut editor, id) = editor_with_photo();
+        let rect = MaskShape::Rect {
+            rect: Rect::new(0.0, 0.0, 4.0, 4.0),
+        };
+        editor.select_area(id, rect, Combine::Replace);
+        assert!(editor.lift_selection(true));
+        let [copy] = editor.selection[..] else {
+            panic!("the new layer is selected");
+        };
+        editor.run(Command::ResetProp {
+            id: copy,
+            prop: Prop::Visible,
+        });
+        editor.commit();
+        editor.undo();
+        assert!(editor.doc.layer(copy).is_none());
+        assert_eq!(props(&editor, id).mask, None);
+    }
+
+    #[test]
     fn an_adjustment_is_added_once_and_filters_stack() {
         let (mut editor, id) = editor_with_photo();
         editor.add_filter("curves");
@@ -799,6 +1277,7 @@ mod tests {
         // Every adjustment the menus offer can be added.
         for tool in [
             "levels",
+            "hue_saturation",
             "color_balance",
             "photo_filter",
             "channel_mixer",
@@ -857,6 +1336,9 @@ mod tests {
             HealKind::Dodge,
             HealKind::Burn,
             HealKind::Sponge,
+            HealKind::Blur,
+            HealKind::Sharpen,
+            HealKind::Liquify,
         ] {
             editor.brush.heal = heal;
             assert!(
@@ -864,5 +1346,23 @@ mod tests {
                 "{heal:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_part_let_go_of_can_be_selected_again() {
+        let (mut editor, id) = editor_with_photo();
+        editor.selection = vec![id];
+        editor.select_area(id, MaskShape::All, Combine::Replace);
+        editor.deselect_area();
+        assert!(editor.area.is_none());
+        editor.selection.clear();
+        editor.reselect_area();
+        assert_eq!(editor.selection, vec![id]);
+        assert!(editor.area_of(id).is_some());
+
+        editor.deselect_area();
+        editor.delete_selected();
+        editor.reselect_area();
+        assert!(editor.area.is_none());
     }
 }

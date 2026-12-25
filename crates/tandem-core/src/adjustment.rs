@@ -2,7 +2,7 @@
 //! colours of everything drawn below it, inside its box. As in Photoshop, its
 //! opacity, blend mode and mask say how much.
 
-use raster_tools::{EditStack, Image, Mask, Op};
+use raster_tools::{EditStack, Image, Mask, MaskShape, MaskSpec, Op, Point};
 use tiny_skia::{FillRule, Paint, Path, Pixmap, PixmapMut, Transform};
 
 use crate::geom::Rect;
@@ -14,6 +14,50 @@ pub const MASK_SIDE: u32 = 1000;
 
 /// The square is rendered at this share of its size, which is fine enough.
 const MASK_SCALE: f32 = 0.5;
+/// Longer boxes than this get a coarser mask, to bound its memory.
+const MAX_SIDE: f32 = 8000.0;
+
+/// The mask in the units of a `width` x `height` box, from the square it is kept
+/// in. Sizes such as a brush's follow the width.
+fn stretched(spec: &MaskSpec, width: f32, height: f32) -> MaskSpec {
+    let (sx, sy) = (width / MASK_SIDE as f32, height / MASK_SIDE as f32);
+    let at = |p: Point| Point::new(p.x * sx, p.y * sy);
+    let boxed =
+        |r: raster_tools::Rect| raster_tools::Rect::new(r.x * sx, r.y * sy, r.w * sx, r.h * sy);
+    let mut spec = spec.clone();
+    spec.grow *= sx;
+    spec.feather *= sx;
+    spec.refine *= sx;
+    for part in &mut spec.parts {
+        match &mut part.shape {
+            MaskShape::Rect { rect } | MaskShape::Ellipse { rect } => *rect = boxed(*rect),
+            MaskShape::Polygon { points } => points.iter_mut().for_each(|p| *p = at(*p)),
+            MaskShape::MagicWand { x, y, .. } => (*x, *y) = (*x * sx, *y * sy),
+            MaskShape::LinearGradient { from, to } => (*from, *to) = (at(*from), at(*to)),
+            MaskShape::RadialGradient { center, radius, .. } => {
+                (*center, *radius) = (at(*center), *radius * sx);
+            }
+            MaskShape::Nested { mask } => **mask = stretched(mask, width, height),
+            MaskShape::Moved { mask, x, y } => {
+                **mask = stretched(mask, width, height);
+                (*x, *y) = (*x * sx, *y * sy);
+            }
+            MaskShape::Brush { stroke } | MaskShape::Quick { stroke, .. } => {
+                stroke.brush.size *= sx;
+                for p in &mut stroke.points {
+                    (p.x, p.y) = (p.x * sx, p.y * sy);
+                }
+            }
+            MaskShape::All
+            | MaskShape::ColorRange { .. }
+            | MaskShape::Subject
+            | MaskShape::NotBackground { .. }
+            | MaskShape::Luminosity { .. }
+            | MaskShape::Bitmap { .. } => {}
+        }
+    }
+    spec
+}
 
 /// Applies the layer whose box is `shape` (the path of `rect`) to `target`.
 /// Only colour adjustments count: they look the same wherever the picture is cut
@@ -34,30 +78,11 @@ pub(crate) fn apply(
     if stack.steps.is_empty() {
         return;
     }
-    let Some(mut cover) = Pixmap::new(target.width(), target.height()) else {
+    let (width, height) = (target.width(), target.height());
+    let Some(Reach { amount, left, top }) = reach(props, rect, shape, view, width, height) else {
         return;
     };
-    let mut white = Paint::default();
-    white.set_color_rgba8(255, 255, 255, 255);
-    cover.fill_path(shape, &white, FillRule::Winding, view, None);
-
-    // Where the box lands, kept inside the target.
-    let Some(bounds) = shape.clone().transform(view).map(|p| p.bounds()) else {
-        return;
-    };
-    let edge = |v: f32, max: u32| (v.max(0.0) as u32).min(max);
-    let (left, right) = (
-        edge(bounds.left().floor(), target.width()),
-        edge(bounds.right().ceil(), target.width()),
-    );
-    let (top, bottom) = (
-        edge(bounds.top().floor(), target.height()),
-        edge(bounds.bottom().ceil(), target.height()),
-    );
-    let (w, h) = (right - left, bottom - top);
-    if w == 0 || h == 0 {
-        return;
-    }
+    let (w, h) = (amount.width, amount.height);
 
     let stride = target.width() as usize * 4;
     let row_of = |y: u32| {
@@ -67,45 +92,21 @@ pub(crate) fn apply(
     let mut below = Image::new(w, h);
     for (y, row) in below.data.chunks_exact_mut(w as usize * 4).enumerate() {
         row.copy_from_slice(&target.data_mut()[row_of(y as u32)]);
-        for p in row.chunks_exact_mut(4) {
-            let a = u32::from(p[3]);
-            for c in &mut p[..3] {
-                *c = (u32::from(*c) * 255 + a / 2)
-                    .checked_div(a)
-                    .unwrap_or(0)
-                    .min(255) as u8;
-            }
-        }
     }
-    let edited = raster_tools::render(&below, &stack, 1.0);
-
-    let painted = props.mask.as_ref().map(|spec| {
-        let side = (MASK_SIDE as f32 * MASK_SCALE) as u32;
-        spec.render(&Image::new(side, side), MASK_SCALE)
+    below.for_each_pixel(|_, _, p| {
+        let a = u32::from(p[3]);
+        // Most of a card is opaque, where both kinds of color are the same.
+        if a == 255 {
+            return;
+        }
+        for c in &mut p[..3] {
+            *c = (u32::from(*c) * 255 + a / 2)
+                .checked_div(a)
+                .unwrap_or(0)
+                .min(255) as u8;
+        }
     });
-    let back = view.invert();
-    let mut amount = Mask::new(w, h);
-    for y in 0..h {
-        for x in 0..w {
-            let covered = cover.data()[row_of(y).start + x as usize * 4 + 3];
-            let mut value = u32::from(covered);
-            if let (Some(painted), Some(back)) = (&painted, back)
-                && value > 0
-            {
-                let mut point =
-                    tiny_skia::Point::from_xy((left + x) as f32 + 0.5, (top + y) as f32 + 0.5);
-                back.map_point(&mut point);
-                let along =
-                    |at: f32, size: u32| ((at.clamp(0.0, 1.0) * size as f32) as u32).min(size - 1);
-                let through = painted.get(
-                    along((point.x - rect.x) / rect.w.max(1.0), painted.width),
-                    along((point.y - rect.y) / rect.h.max(1.0), painted.height),
-                );
-                value = (value * u32::from(through) + 127) / 255;
-            }
-            amount.set(x, y, value as u8);
-        }
-    }
+    let edited = raster_tools::render(&below, &stack, 1.0);
 
     let mixed = raster_tools::blend::mix(
         &below,
@@ -125,12 +126,88 @@ pub(crate) fn apply(
                 continue;
             }
             let a = u32::from(from[3]);
+            if a == 255 {
+                to.copy_from_slice(from);
+                continue;
+            }
             for i in 0..3 {
                 to[i] = ((u32::from(from[i]) * a + 127) / 255) as u8;
             }
             to[3] = from[3];
         }
     }
+}
+
+/// How much of each pixel an adjustment changes, 0 to 255, over the part of a
+/// picture its box lands on.
+pub(crate) struct Reach {
+    pub(crate) amount: Mask,
+    pub(crate) left: u32,
+    pub(crate) top: u32,
+}
+
+/// Where the box `shape` (the path of `rect`) and the painted mask let an
+/// adjustment through, on a picture of `width` by `height`.
+pub(crate) fn reach(
+    props: &Props,
+    rect: Rect,
+    shape: &Path,
+    view: Transform,
+    width: u32,
+    height: u32,
+) -> Option<Reach> {
+    let mut cover = Pixmap::new(width, height)?;
+    let mut white = Paint::default();
+    white.set_color_rgba8(255, 255, 255, 255);
+    cover.fill_path(shape, &white, FillRule::Winding, view, None);
+
+    // Where the box lands, kept inside the picture.
+    let bounds = shape.clone().transform(view)?.bounds();
+    let edge = |v: f32, max: u32| (v.max(0.0) as u32).min(max);
+    let (left, right) = (
+        edge(bounds.left().floor(), width),
+        edge(bounds.right().ceil(), width),
+    );
+    let (top, bottom) = (
+        edge(bounds.top().floor(), height),
+        edge(bounds.bottom().ceil(), height),
+    );
+    let (w, h) = (right - left, bottom - top);
+    if w == 0 || h == 0 {
+        return None;
+    }
+
+    let painted = props.mask.as_ref().map(|spec| {
+        // At the box's own shape, so that brush dabs stay round.
+        let (w, h) = (rect.w.clamp(1.0, MAX_SIDE), rect.h.clamp(1.0, MAX_SIDE));
+        let size = |v: f32| ((v * MASK_SCALE).round() as u32).max(1);
+        stretched(spec, w, h).render(&Image::new(size(w), size(h)), MASK_SCALE)
+    });
+    let back = view.invert();
+    let mut amount = Mask::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let covered = cover.data()[((top + y) * width + left + x) as usize * 4 + 3];
+            let mut value = u32::from(covered);
+            if let (Some(painted), Some(back)) = (&painted, back)
+                && value > 0
+            {
+                let mut point =
+                    tiny_skia::Point::from_xy((left + x) as f32 + 0.5, (top + y) as f32 + 0.5);
+                back.map_point(&mut point);
+                let along =
+                    |at: f32, size: u32| ((at.clamp(0.0, 1.0) * size as f32) as u32).min(size - 1);
+                let through = painted.get(
+                    along((point.x - rect.x) / rect.w.max(1.0), painted.width),
+                    along((point.y - rect.y) / rect.h.max(1.0), painted.height),
+                );
+                value = (value * u32::from(through) + 127) / 255;
+            }
+            amount.set(x, y, value as u8);
+        }
+    }
+
+    Some(Reach { amount, left, top })
 }
 
 #[cfg(test)]
@@ -230,5 +307,31 @@ mod tests {
         }
         let step = Box::new(Step::new(Op::Filter(Filter::GaussianBlur { radius: 2.0 })));
         assert!(run(&mut doc, format, Command::AddEdit { id, step }).is_err());
+    }
+
+    #[test]
+    fn a_brush_on_the_mask_stays_round_on_a_tall_box() {
+        let (mut doc, format, id) = inverted();
+        let tall = Rect::new(0.0, 0.0, 100.0, 300.0);
+        doc.format_mut(format).unwrap().height = 300;
+        run(&mut doc, format, Command::SetRect { id, rect: tall }).unwrap();
+        // A dab 20 wide in the middle, taken off the adjustment.
+        let mut stroke = raster_tools::Stroke::new(Default::default(), [(500.0, 500.0)]);
+        (stroke.brush.size, stroke.brush.hardness) = (200.0, 1.0);
+        let mask = MaskSpec {
+            parts: vec![raster_tools::MaskPart {
+                combine: raster_tools::Combine::Subtract,
+                shape: MaskShape::Brush { stroke },
+            }],
+            ..MaskSpec::default()
+        };
+        let value = Value::Mask(Some(std::sync::Arc::new(mask)));
+        run(&mut doc, format, Command::Set { id, value }).unwrap();
+        for (x, y) in [(50, 150), (56, 150), (50, 156)] {
+            assert_eq!(pixel(&doc, format, x, y), [255, 255, 255], "{x},{y}");
+        }
+        for (x, y) in [(65, 150), (50, 165)] {
+            assert_eq!(pixel(&doc, format, x, y), [0, 0, 0], "{x},{y}");
+        }
     }
 }

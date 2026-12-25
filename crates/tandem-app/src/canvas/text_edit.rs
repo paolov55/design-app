@@ -10,6 +10,7 @@ use eframe::egui::{
 };
 use tandem_core::text::{CaretLine, line_of, offset_at};
 use tandem_core::{Command, FormatId, LayerId, LayerKind, Props, Rect as DocRect, Value, turn};
+use tandem_i18n::{noop, tr};
 
 use crate::editor::{Editor, Tool};
 use crate::theme;
@@ -18,9 +19,9 @@ use super::typing::{Outcome, Typing};
 use super::*;
 
 const FINISH: &str = if cfg!(target_os = "macos") {
-    "Esc or Cmd+Enter to finish"
+    noop("Esc or Cmd+Enter to finish")
 } else {
-    "Esc or Ctrl+Enter to finish"
+    noop("Esc or Ctrl+Enter to finish")
 };
 
 /// What the app puts on the clipboard when layers are copied.
@@ -40,6 +41,8 @@ pub(super) struct TextEditing {
     selecting: bool,
     /// When the caret last moved, so that it does not blink while typing.
     moved: f64,
+    /// A field styling the selected words had the keyboard last frame.
+    waiting: bool,
 }
 
 /// The layer being typed into, as its format shows it.
@@ -103,6 +106,7 @@ impl Canvas {
             tool: None,
             selecting: false,
             moved: 0.0,
+            waiting: false,
         });
         editor.say(FINISH);
     }
@@ -200,6 +204,18 @@ impl Canvas {
         true
     }
 
+    /// Tells the editor which characters are selected, for the style controls.
+    pub(super) fn share_text_range(&self, editor: &mut Editor) {
+        editor.text_range = self.editing.as_ref().and_then(|editing| {
+            let layer = editor.doc.layer(editing.layer)?;
+            let text = layer.props(editing.format).text;
+            let selected = editing.typing.selected();
+            let start = text.get(..selected.start)?.chars().count();
+            let length = text.get(selected)?.chars().count();
+            (length > 0).then_some((editing.layer, start..start + length))
+        });
+    }
+
     /// Takes what was typed this frame.
     pub(super) fn text_input(&mut self, ui: &mut egui::Ui, editor: &mut Editor) {
         let Some(editing) = &mut self.editing else {
@@ -207,6 +223,7 @@ impl Canvas {
         };
         let (id, format) = (editing.layer, editing.format);
         let tool = *editing.tool.get_or_insert(editor.tool);
+        let selected = !editing.typing.selected().is_empty();
         // Choosing something else, anywhere in the window, finishes.
         let left = editor.active != format || editor.tool != tool || editor.selection != [id];
         let Some(shown) = self.shown_text(editor, id, format).filter(|_| !left) else {
@@ -218,8 +235,14 @@ impl Canvas {
         }
         let focus = typing_id();
         if ui.memory(|m| m.focused()).is_some_and(|f| f != focus) {
-            // A field in a panel has the keyboard now.
-            self.finish_text_editing(editor);
+            // A field in a panel has the keyboard now. With words selected it
+            // is styling them, such as the font search, so typing waits.
+            if let Some(editing) = &mut self.editing {
+                editing.waiting = true;
+            }
+            if !selected {
+                self.finish_text_editing(editor);
+            }
             return;
         }
         ui.interact(
@@ -250,7 +273,9 @@ impl Canvas {
             return;
         };
         editing.typing.fit(&text);
-        for event in events {
+        // The Return or Esc that closed a field is not meant for the text.
+        let waited = std::mem::take(&mut editing.waiting);
+        for event in events.into_iter().filter(|_| !waited) {
             let typing = &mut editing.typing;
             let was = text.clone();
             match event {
@@ -476,7 +501,7 @@ impl Canvas {
                             value: Value::Text(text.clone()),
                         });
                     }
-                    ui.label(egui::RichText::new(FINISH).small().color(theme::DIM));
+                    ui.label(egui::RichText::new(tr(FINISH)).small().color(theme::DIM));
                 });
             });
         if let Some(editing) = &mut self.editing {
@@ -654,5 +679,21 @@ mod tests {
         window.editor.tool = Tool::Hand;
         window.frame(Vec::new());
         assert!(!window.canvas.is_editing_text());
+    }
+
+    #[test]
+    fn the_return_that_closes_a_field_leaves_the_selected_words_alone() {
+        let (mut window, id) = Window::new();
+        window.canvas.edit_text(&mut window.editor, id);
+        window.frame(Vec::new());
+        let field = egui::Id::unique("size-field");
+        window.ctx.memory_mut(|m| m.request_focus(field));
+        window.frame(Vec::new());
+        window.ctx.memory_mut(|m| m.surrender_focus(field));
+        window.frame(vec![key(Key::Enter, Modifiers::NONE)]);
+        assert!(window.canvas.is_editing_text());
+        assert_eq!(window.text(id, 0), "Your text");
+        window.frame(vec![Event::Text("Hi".into())]);
+        assert_eq!(window.text(id, 0), "Hi");
     }
 }

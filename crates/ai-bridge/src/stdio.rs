@@ -1,6 +1,6 @@
 //! For assistants that start MCP servers as a child process (stdio), such as Claude Desktop.
 //!
-//! The app runs itself as `tandem mcp-stdio --port N`; this forwards each tool call to the
+//! The app runs itself as `kinwell-design mcp-stdio --port N`; this forwards each tool call to the
 //! already open app over the local port. Nothing but protocol messages may go to stdout.
 
 use std::sync::Arc;
@@ -35,15 +35,15 @@ impl ToolRunner for OpenApp {
         match sent {
             Ok(response) if response.status().is_success() => {
                 response.json().await.unwrap_or_else(|e| {
-                    ToolOutput::error(format!("unreadable reply from Tandem: {e}"))
+                    ToolOutput::error(format!("unreadable reply from Kinwell Design: {e}"))
                 })
             }
             Ok(response) => ToolOutput::error(format!(
-                "Tandem refused the request ({}). Copy the connection settings from Tandem again.",
+                "Kinwell Design refused the request ({}). Copy the connection settings from it again.",
                 response.status()
             )),
             Err(_) => ToolOutput::error(
-                "Tandem is not reachable. Open Tandem and turn on \"Allow AI connections\".",
+                "Kinwell Design is not reachable. Open it and turn on \"Allow AI connections\".",
             ),
         }
     }

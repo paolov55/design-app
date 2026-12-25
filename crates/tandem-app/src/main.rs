@@ -7,9 +7,14 @@ mod canvas;
 mod editor;
 mod icons;
 mod image_edits;
+mod keymap;
+mod language;
+mod language_fonts;
+mod palette;
 mod panels;
 mod sample;
 mod selection;
+mod sums;
 mod theme;
 
 use std::path::PathBuf;
@@ -19,23 +24,26 @@ use eframe::egui;
 use tandem_core::{TextEngine, io};
 
 const USAGE: &str = "Usage:
-  tandem [design.tandem | .psd | .svg | …]  open the editor
-  tandem feed.svg story.svg …              one design with a format for each file
-  tandem --sample                          open the editor with the example design
-  tandem --export FOLDER design.tandem     write one PNG per format, without a window
-  tandem mcp-stdio [--port N]              for AI assistants: connect to the open editor";
+  kinwell-design [design.kinwell | .psd | .svg | …]  open the editor
+  kinwell-design feed.svg story.svg …                one design with a format for each file
+  kinwell-design --sample                            open the editor with the example design
+  kinwell-design --export FOLDER design.kinwell      write one PNG per format, without a window
+  kinwell-design --export FOLDER design.kinwell --preset NAME
+                                                     write what an export preset says, e.g. print
+  kinwell-design mcp-stdio [--port N]                for AI assistants: connect to the open editor";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    // Before anything reads them. An assistant's helper reads none.
+    if args.first() != Some(&"mcp-stdio") {
+        app::bring_old_files();
+    }
     match args.as_slice() {
-        ["--export", folder, file] => match export(PathBuf::from(folder), PathBuf::from(file)) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("{error}");
-                ExitCode::FAILURE
-            }
-        },
+        ["--export", folder, file] => done(export(folder.into(), file.into(), None)),
+        ["--export", folder, file, "--preset", preset] => {
+            done(export(folder.into(), file.into(), Some(preset)))
+        }
         // Started by an AI assistant; stdout carries the protocol, so print nothing else.
         ["mcp-stdio", rest @ ..] => {
             let rest: Vec<String> = rest.iter().map(ToString::to_string).collect();
@@ -62,14 +70,28 @@ fn main() -> ExitCode {
     }
 }
 
-fn export(folder: PathBuf, file: PathBuf) -> Result<(), String> {
+fn done(result: Result<(), String>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn export(folder: PathBuf, file: PathBuf, preset: Option<&str>) -> Result<(), String> {
     let doc = io::open(&file)?;
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let stem = file
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "design".into());
-    for path in io::export_png(&doc, &mut TextEngine::new(), &folder, &stem, 1.0)? {
+    let written = match preset {
+        Some(preset) => app::export_with_preset(preset, doc, &stem, &folder)?,
+        None => io::export_png(&doc, &mut TextEngine::new(), &folder, &stem, 1.0)?,
+    };
+    for path in written {
         println!("{}", path.display());
     }
     Ok(())
@@ -77,8 +99,8 @@ fn export(folder: PathBuf, file: PathBuf) -> Result<(), String> {
 
 fn window(open: Vec<PathBuf>, sample: bool) -> ExitCode {
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Tandem")
-        .with_app_id("tandem")
+        .with_title("Kinwell Design")
+        .with_app_id("kinwell-design")
         .with_inner_size([1440.0, 900.0])
         .with_min_inner_size([1100.0, 700.0]);
     if cfg!(target_os = "macos") {
@@ -88,6 +110,7 @@ fn window(open: Vec<PathBuf>, sample: bool) -> ExitCode {
     } else if let Ok(icon) = eframe::icon_data::from_png_bytes(tandem_icons::app::WINDOW_PNG) {
         viewport = viewport.with_icon(icon);
     }
+    language::start();
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()
@@ -95,7 +118,7 @@ fn window(open: Vec<PathBuf>, sample: bool) -> ExitCode {
     // Files double-clicked in Finder arrive this way, not as arguments.
     tandem_macos_open::install();
     let result = eframe::run_native(
-        "Tandem",
+        "Kinwell Design",
         options,
         Box::new(move |cc| {
             let ctx = cc.egui_ctx.clone();
@@ -108,7 +131,7 @@ fn window(open: Vec<PathBuf>, sample: bool) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("Tandem could not start: {error}");
+            eprintln!("Kinwell Design could not start: {error}");
             ExitCode::FAILURE
         }
     }

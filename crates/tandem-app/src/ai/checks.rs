@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use tandem_core::presets::safe_insets;
 use tandem_core::render::layer_rect;
+use tandem_core::runs;
 use tandem_core::{Document, FormatId, Layer, LayerId, LayerKind, Rect, TextEngine};
 
 /// Problems with each visible text, by layer and format.
@@ -81,17 +82,26 @@ pub fn text_problems(doc: &Document, engine: &mut TextEngine) -> Problems {
             ) {
                 problems.push(COVERED.to_string());
             }
+            if engine.overflows(&props, size, area.w) {
+                problems.push("has words that do not fit in its shape".to_string());
+            }
             // Chinese and Japanese wrap between characters as a matter of course.
-            let broken = props
-                .text
-                .split_whitespace()
-                .filter(|word| word.chars().all(|c| u32::from(c) < 0x2E80))
-                .any(|word| {
-                    let mut alone = props.clone();
-                    alone.text = word.to_string();
-                    let wide: f32 = engine.glyphs(&alone, size).iter().map(|g| g.0).sum();
-                    wide > area.w + SLACK
-                });
+            // A shape has no one width.
+            let broken = !props.is_in_area()
+                && props
+                    .text
+                    .split_whitespace()
+                    .filter(|word| word.chars().all(|c| u32::from(c) < 0x2E80))
+                    .any(|word| {
+                        let mut alone = props.clone();
+                        alone.text = word.to_string();
+                        // The word keeps the styles it has where it stands.
+                        let from = word.as_ptr() as usize - props.text.as_ptr() as usize;
+                        let from = props.text[..from].chars().count();
+                        alone.runs = runs::slice(&props.runs, from, word.chars().count());
+                        let wide: f32 = engine.glyphs(&alone, size).iter().map(|g| g.0).sum();
+                        wide > area.w + SLACK
+                    });
             if broken {
                 problems.push("has a word wider than its box, which breaks it apart".to_string());
             }

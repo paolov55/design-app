@@ -20,7 +20,9 @@ pub use kurbo::{Affine, BezPath, PathEl, Point, Rect, Vec2};
 
 pub mod arrange;
 pub mod boolean;
+pub mod brush;
 pub mod clip;
+pub mod contour;
 pub mod edit;
 pub mod effects;
 pub mod freehand;

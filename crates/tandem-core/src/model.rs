@@ -17,6 +17,10 @@ use crate::geom::{Rect, wrap_degrees};
 use crate::groups::{Group, GroupId};
 use crate::guides::{Grid, Guide};
 use crate::props::{FillStyle, Overrides, Prop, Props, Rgba, Value};
+use crate::runs::{self, CharStyle, StyleRun};
+use crate::styles::TextStyle;
+use crate::swatches::Swatch;
+use crate::symbols::{Link, Symbol};
 
 pub type FormatId = u64;
 pub type LayerId = u64;
@@ -106,6 +110,12 @@ pub struct Layer {
     /// The innermost group the layer is in; see `groups`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<GroupId>,
+    /// The symbol the layer shows, if it is part of an instance of one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<Link>,
+    /// Which part of a chart the layer is; see `chart`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chart_part: Option<String>,
     pub shared: Props,
     /// The format that new formats adapt this layer from.
     pub home: FormatId,
@@ -116,7 +126,13 @@ impl Layer {
     /// Properties as they appear in one format.
     pub fn props(&self, format: FormatId) -> Props {
         match self.placements.get(&format) {
-            Some(p) => self.shared.with(&p.overrides),
+            Some(p) => {
+                let mut props = self.shared.with(&p.overrides);
+                if props.is_in_area() {
+                    props.area.ratio = p.rect.h / p.rect.w.max(1.0);
+                }
+                props
+            }
             None => self.shared.clone(),
         }
     }
@@ -129,14 +145,21 @@ impl Layer {
     }
 }
 
-/// Layers on the clipboard.
-#[derive(Clone, Debug)]
+/// Layers on the clipboard, or saved in the library.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Clip {
     pub layers: Vec<Layer>,
+    #[serde(default, deserialize_with = "crate::asset::decode_all")]
     pub assets: Vec<AssetRef>,
     pub formats: Vec<Format>,
     /// The groups the layers are in, and whether all of each was copied.
     pub groups: Vec<(Group, bool)>,
+    /// The text styles the layers follow.
+    #[serde(default)]
+    pub text_styles: Vec<TextStyle>,
+    /// The numbers and names of the symbols the layers show.
+    #[serde(default)]
+    pub symbols: Vec<(u64, String)>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -157,6 +180,15 @@ pub struct Document {
     /// by the app, not in the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brand: Option<String>,
+    /// Colours saved by name; see `swatches`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub swatches: Vec<Swatch>,
+    /// Text styles saved by name; see `styles`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub text_styles: Vec<TextStyle>,
+    /// Elements used in several places; see `symbols`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub symbols: Vec<Symbol>,
     next_id: u64,
 }
 
@@ -171,6 +203,9 @@ impl Default for Document {
             guides: Vec::new(),
             grid: None,
             brand: None,
+            swatches: Vec::new(),
+            text_styles: Vec::new(),
+            symbols: Vec::new(),
             next_id: 1,
         }
     }
@@ -246,7 +281,7 @@ impl Document {
             };
             let laid = runs
                 .entry(source)
-                .or_insert_with(|| layout(self, source, &format, None))
+                .or_insert_with(|| layout(self, source, &format, &[]))
                 .get(&self.layers[i].id)
                 .copied();
             // Layers hidden in their source still need a place.
@@ -338,7 +373,8 @@ impl Document {
                 Part {
                     rect,
                     group: self.group_chain(layer.group).first().copied(),
-                    text: layer.kind == LayerKind::Text,
+                    // Text in a shape is scaled like the shape around it.
+                    text: layer.kind == LayerKind::Text && !layer.props(id).is_in_area(),
                 }
             })
             .collect();
@@ -369,25 +405,31 @@ impl Document {
         let id = self.add_layer_here(kind, home, rect, props);
         for format in self.formats.clone() {
             if format.id != home {
-                self.make_room(id, home, &format);
+                self.make_room(&[id], home, &format);
             }
         }
         id
     }
 
-    fn make_room(&mut self, new: LayerId, home: FormatId, format: &Format) {
+    /// Places new layers in `format`, laying that format out again around
+    /// them if it was still as automatic layout left it. Says whether it was.
+    pub(crate) fn make_room(&mut self, new: &[LayerId], home: FormatId, format: &Format) -> bool {
         let followers: Vec<LayerId> = self
             .layers
             .iter()
-            .filter(|l| l.id != new && l.home == home && l.props(home).visible)
+            .filter(|l| !new.contains(&l.id) && l.home == home && l.props(home).visible)
             .filter(|l| l.placements.get(&format.id).is_some_and(|p| !p.custom))
             .map(|l| l.id)
             .collect();
-        let with_new = layout(self, home, format, None);
-        let Some(mut placed) = with_new.get(&new).copied() else {
-            return;
-        };
-        let before = layout(self, home, format, Some(new));
+        let with_new = layout(self, home, format, &[]);
+        let mut placed: Vec<(LayerId, Laid)> = new
+            .iter()
+            .filter_map(|&id| Some((id, with_new.get(&id).copied()?)))
+            .collect();
+        if placed.is_empty() {
+            return false;
+        }
+        let before = layout(self, home, format, new);
         let untouched = followers.iter().all(|id| {
             let now = self.layer(*id).and_then(|l| l.placements.get(&format.id));
             now.zip(before.get(id)).is_some_and(|(p, b)| {
@@ -410,12 +452,21 @@ impl Document {
                     p.scale = laid.scale;
                 }
             }
-        } else if let Some(beside) = self.next_to_its_partner(new, home, format.id) {
-            placed = beside;
+        } else if let [(id, laid)] = &mut placed[..]
+            && let Some(beside) = self.next_to_its_partner(*id, home, format.id)
+        {
+            *laid = beside;
         }
-        if let Some(layer) = self.layer_mut(new) {
-            layer.placements.insert(format.id, placed.placement());
+        // Several new layers are one drawing: in a format arranged by hand
+        // they stay as they were put.
+        if untouched || new.len() == 1 {
+            for (id, laid) in placed {
+                if let Some(layer) = self.layer_mut(id) {
+                    layer.placements.insert(format.id, laid.placement());
+                }
+            }
         }
+        untouched
     }
 
     /// For a layer drawn on top of another one (a label on a button): the spot
@@ -479,6 +530,10 @@ impl Document {
         props.corner_radius /= scale;
         props.line.dash /= scale;
         props.line.gap /= scale;
+        for extra in &mut props.appearance {
+            extra.width /= scale;
+            extra.offset = extra.offset.map(|v| v / scale);
+        }
         let mut placements = BTreeMap::new();
         placements.insert(
             home,
@@ -506,12 +561,14 @@ impl Document {
             }
         }
         self.layers.push(Layer {
+            chart_part: None,
             id,
             name: format!("{} {number}", kind.label()),
             kind,
             locked: false,
             clipped: false,
             group: None,
+            link: None,
             shared: props,
             home,
             placements,
@@ -535,8 +592,15 @@ impl Document {
             .map(|a| (a.0.id, self.adopt_asset(&a.0)))
             .collect();
         let groups = self.adopt_groups(&clip.groups);
+        let styles: BTreeMap<u64, u64> = self
+            .adopt_text_styles(&clip.text_styles)
+            .into_iter()
+            .collect();
+        let restyle = |id: u64| styles.get(&id).copied().unwrap_or(0);
         let mut ids = Vec::new();
-        for source in &clip.layers {
+        let mut sources = clip.layers.clone();
+        self.adopt_links(&mut sources, &clip.symbols);
+        for source in &sources {
             let mut layer = source.clone();
             layer.id = self.take_id();
             layer.group = layer.group.and_then(|g| groups.get(&g).copied().flatten());
@@ -552,7 +616,9 @@ impl Document {
                 }
             };
             repoint(&mut layer.shared.fill_style);
+            layer.shared.text_style = restyle(layer.shared.text_style);
             for p in layer.placements.values_mut() {
+                p.overrides.text_style = p.overrides.text_style.map(restyle);
                 if let Some(asset) = &mut p.overrides.asset {
                     remap(asset);
                 }
@@ -603,13 +669,42 @@ impl Document {
         ids
     }
 
+    /// Copies layers and puts the copies right above the topmost original, as
+    /// design apps do, rather than on top of everything.
+    pub fn duplicate_layers(&mut self, ids: &[LayerId], offset: f32) -> Vec<LayerId> {
+        let clip = self.copy(ids);
+        let top = ids.iter().filter_map(|id| self.layer_index(*id)).max();
+        // What is clipped to the topmost original stays with it.
+        let at = top.map(|i| i + 1 + self.clipped_above(i));
+        let made = self.paste(&clip, offset);
+        if let Some(at) = at {
+            let copies = self.layers.split_off(self.layers.len() - made.len());
+            self.layers.splice(at..at, copies);
+        }
+        made
+    }
+
     /// Copies the given layers, bottom to top, with the images they use.
     pub fn copy(&self, ids: &[LayerId]) -> Clip {
-        let layers: Vec<Layer> = self
+        let mut layers: Vec<Layer> = self
             .layers
             .iter()
             .filter(|l| ids.contains(&l.id))
             .cloned()
+            .collect();
+        // Only a whole instance stays an instance.
+        for layer in &mut layers {
+            if !self.instance_of(layer.id).iter().all(|i| ids.contains(i)) {
+                layer.link = None;
+            }
+        }
+        let symbols = (self.symbols.iter())
+            .filter(|s| {
+                layers
+                    .iter()
+                    .any(|l| l.link.is_some_and(|k| k.symbol == s.id))
+            })
+            .map(|s| (s.id, s.name.clone()))
             .collect();
         let used = |id: u64| {
             layers.iter().any(|l| {
@@ -632,6 +727,16 @@ impl Document {
             .iter()
             .flat_map(|l| self.group_chain(l.group))
             .collect();
+        let followed = |id: u64| {
+            layers.iter().any(|l| {
+                l.shared.text_style == id
+                    || (l.placements.values()).any(|p| p.overrides.text_style == Some(id))
+            })
+        };
+        let text_styles = (self.text_styles.iter())
+            .filter(|s| followed(s.id))
+            .cloned()
+            .collect();
         let groups = self
             .groups
             .iter()
@@ -642,6 +747,8 @@ impl Document {
             })
             .collect();
         Clip {
+            text_styles,
+            symbols,
             layers,
             assets,
             formats: self.formats.clone(),
@@ -740,6 +847,18 @@ impl Document {
     }
 
     pub fn set_prop(&mut self, id: LayerId, format: FormatId, scope: Scope, value: Value) {
+        if let Some(layer) = self.layer_mut(id) {
+            keep_runs(layer, format, scope, &value);
+        }
+        // Runs for a format that words the text its own way are its own too.
+        let own_words = self.layer(id).is_some_and(|l| {
+            let placement = l.placements.get(&format);
+            placement.is_some_and(|p| p.overrides.text.is_some())
+        });
+        let scope = match value {
+            Value::Runs(_) if own_words => Scope::Format,
+            _ => scope,
+        };
         // Choosing a plain colour replaces a gradient.
         if matches!(value, Value::Fill(_))
             && self
@@ -786,12 +905,14 @@ impl Document {
             };
         }
         let picture = Layer {
+            chart_part: None,
             id,
             name: name.unwrap_or_else(|| format!("{} {number}", LayerKind::Image.label())),
             kind: LayerKind::Image,
             locked: false,
             clipped: true,
             group: shape.group,
+            link: None,
             shared: Props {
                 asset: Some(asset),
                 visible: shape.shared.visible,
@@ -1125,7 +1246,7 @@ impl Document {
         };
         let laid = self.source_of(index, Some(format)).and_then(|source| {
             let target = self.format(format)?;
-            layout(self, source, target, None).get(&id).copied()
+            layout(self, source, target, &[]).get(&id).copied()
         });
         let placement = laid
             .map(Laid::placement)
@@ -1146,6 +1267,92 @@ fn with_aspect(r: Rect, like: Rect) -> Rect {
     }
     let h = r.w * like.h / like.w;
     Rect::new(r.x, r.y + (r.h - h) / 2.0, r.w, h)
+}
+
+/// Keeps the styles on single words right as `value` is about to be set:
+/// they move with their words when the text changes, and give way when the
+/// whole layer is made bold, italic, lined or another colour.
+pub(crate) fn keep_runs(layer: &mut Layer, format: FormatId, scope: Scope, value: &Value) {
+    let shared = layer.shared.clone();
+    let Some(here) = layer
+        .placements
+        .get(&format)
+        .map(|p| shared.with(&p.overrides))
+    else {
+        return;
+    };
+    let styled = !shared.runs.is_empty()
+        || layer
+            .placements
+            .values()
+            .any(|p| p.overrides.runs.is_some());
+    if !styled {
+        return;
+    }
+    let clear: fn(&mut CharStyle) = match value {
+        Value::Bold(_) => |s| s.bold = None,
+        Value::Italic(_) => |s| s.italic = None,
+        Value::Underline(_) => |s| s.underline = None,
+        Value::Strikethrough(_) => |s| s.strikethrough = None,
+        Value::Fill(_) => |s| s.fill = None,
+        // A new size for the layer keeps the words in proportion to it.
+        Value::FontFamily(_) => |s| s.font = None,
+        Value::Text(new) => {
+            match scope {
+                Scope::All => {
+                    let runs = runs::shifted(&here.runs, &here.text, new);
+                    for (other, p) in &mut layer.placements {
+                        if *other == format {
+                            p.overrides.clear(Prop::Runs);
+                            continue;
+                        }
+                        match (&p.overrides.text, &p.overrides.runs) {
+                            // Its words stay, and so do the styles on them.
+                            (Some(_), None) => p.overrides.runs = Some(shared.runs.clone()),
+                            (None, Some(own)) => {
+                                let own = runs::shifted(own, &shared.text, new);
+                                p.overrides.runs = Some(own);
+                            }
+                            _ => {}
+                        }
+                    }
+                    layer.shared.runs = runs;
+                }
+                Scope::Format => {
+                    let runs = runs::shifted(&here.runs, &here.text, new);
+                    if let Some(p) = layer.placements.get_mut(&format) {
+                        p.overrides.runs = Some(runs);
+                    }
+                }
+            }
+            return;
+        }
+        Value::Runs(_) => {
+            // Formats with words of their own keep the styles they show.
+            if scope == Scope::All && here.text == shared.text {
+                for (other, p) in &mut layer.placements {
+                    if *other != format && p.overrides.text.is_some() && p.overrides.runs.is_none()
+                    {
+                        p.overrides.runs = Some(shared.runs.clone());
+                    }
+                }
+            }
+            return;
+        }
+        _ => return,
+    };
+    let strip = |runs: &[StyleRun], text: &str| runs::restyled(runs, text, 0, usize::MAX, clear);
+    if scope == Scope::All {
+        layer.shared.runs = strip(&shared.runs, &shared.text);
+    }
+    let Some(p) = layer.placements.get_mut(&format) else {
+        return;
+    };
+    let stripped = strip(&here.runs, &here.text);
+    let own = p.overrides.runs.is_some();
+    if own || (scope == Scope::Format && stripped != here.runs) {
+        p.overrides.runs = Some(stripped);
+    }
 }
 
 #[cfg(test)]
@@ -1206,10 +1413,11 @@ mod tests {
             rect(&doc, cup, feed),
             rect(&doc, handle, feed),
         );
-        assert!((h.x - c.x - 310.0 * 1.25).abs() < 0.01, "{c:?} {h:?}");
-        assert!((g.x - c.x - 270.0 * 1.25).abs() < 0.01, "{c:?} {g:?}");
-        assert!((rect(&doc, badge, feed).right() - (3240.0 - 40.0 * 1.25)).abs() < 0.01);
-        assert!((rect(&doc, headline, feed).y - 110.0 * 1.25).abs() < 0.01);
+        // The canvas is no taller, so nothing on it grows.
+        assert!((h.x - c.x - 310.0).abs() < 0.01, "{c:?} {h:?}");
+        assert!((g.x - c.x - 270.0).abs() < 0.01, "{c:?} {g:?}");
+        assert!((rect(&doc, badge, feed).right() - (3240.0 - 40.0)).abs() < 0.01);
+        assert!((rect(&doc, headline, feed).y - 110.0).abs() < 0.01);
     }
 
     #[test]

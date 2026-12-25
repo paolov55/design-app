@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::align::{AlignTo, AlignX, AlignY, Alignment, Spread};
 use crate::asset::Asset;
+use crate::find;
 use crate::geom::Rect;
 use crate::groups::GroupId;
 use crate::guides::{Grid, GuideId};
@@ -61,6 +62,17 @@ pub enum Command {
     ReplaceImage {
         id: LayerId,
         asset: Arc<Asset>,
+    },
+    /// Replaces words in every text layer: in all formats, or only in the
+    /// target format when the scope is one format. Words keep their style.
+    /// Locked layers and chart labels are left as they are.
+    ReplaceText {
+        find: String,
+        replace: String,
+        #[serde(default)]
+        match_case: bool,
+        #[serde(default)]
+        whole_words: bool,
     },
     /// Removes the layers, or hides them in the target format only.
     Delete {
@@ -117,6 +129,21 @@ pub enum Command {
         #[serde(default)]
         within: Option<GroupId>,
     },
+    /// A column, bar, line, pie or donut chart filling `rect` (pixels of the
+    /// target format), as grouped shapes and texts laid out anew in every
+    /// format. Returns its layers. To change the numbers, delete it and add it
+    /// again.
+    AddChart {
+        chart: crate::chart::Chart,
+        rect: Rect,
+    },
+    /// Draws the chart of a group again with other numbers or as another kind,
+    /// in every format, keeping how its parts were styled and placed. `chart`
+    /// replaces the whole of the group's chart.
+    EditChart {
+        group: GroupId,
+        chart: crate::chart::Chart,
+    },
     /// Replaces the shape of a path layer; `path` is in pixels of the target
     /// format.
     SetOutline {
@@ -154,6 +181,15 @@ pub enum Command {
         points: Vec<(f32, f32)>,
         #[serde(default)]
         erase: bool,
+    },
+    /// The Live Paint bucket: fills the area under `point` (pixels of the
+    /// target format) bounded by the outlines of these shapes. An area that is
+    /// a whole shape recolours it; any other becomes a new shape. Applies to
+    /// every format.
+    PaintRegion {
+        ids: Vec<LayerId>,
+        point: (f32, f32),
+        color: Rgba,
     },
     /// The eraser: rubs a round stroke `width` pixels wide, through `points`
     /// (pixels of the target format), out of these filled shapes. Follows the
@@ -220,10 +256,36 @@ pub enum Command {
     ReleaseTextPath {
         id: LayerId,
     },
+    /// Flows the words of a text layer inside a shape, which it takes over.
+    /// Each format uses the shape as it lies there. The text keeps its size:
+    /// words that find no room are hidden.
+    TextInShape {
+        text: LayerId,
+        shape: LayerId,
+    },
+    /// The space between the words and the edges of their shape, in design
+    /// units, and whether they start at the top instead of standing in the
+    /// middle. Both hold for every format.
+    TextShapeOptions {
+        id: LayerId,
+        inset: f32,
+        top: bool,
+    },
+    /// Turns text in a shape back into ordinary text, in the shape's box.
+    ReleaseTextInShape {
+        id: LayerId,
+    },
     /// Makes a rectangle, ellipse or text into an editable path. Text becomes
     /// outlines of its letters, in every format.
     ConvertToPath {
         id: LayerId,
+    },
+    /// Bends shapes and texts to fill the outline of `shape`, which is used up
+    /// (hidden, in "This format"). Texts become outlines of their letters
+    /// first. Returns the bent layers.
+    FitIntoShape {
+        ids: Vec<LayerId>,
+        shape: LayerId,
     },
     /// Turns a layer to `degrees` clockwise about the centre of its box.
     SetRotation {
@@ -331,6 +393,92 @@ pub enum Command {
     ReplaceColor {
         from: Rgba,
         to: Rgba,
+    },
+    /// Saves a colour in the design under a name, such as "Brand green", and
+    /// returns its id. The design's saved colours are in `swatches`.
+    AddSwatch {
+        #[serde(default)]
+        name: String,
+        color: Rgba,
+    },
+    /// Renames a saved colour or changes it. A new value replaces the old one
+    /// wherever the design uses it, in every format.
+    SetSwatch {
+        id: u64,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        color: Option<Rgba>,
+    },
+    /// Forgets a saved colour; what is drawn in it stays as it is.
+    DeleteSwatch {
+        id: u64,
+    },
+    /// Saves the font, size, spacing and colour of a text layer as a text style
+    /// of the design and returns its id. The layer then follows the style. The
+    /// design's styles are in `text_styles`.
+    SaveTextStyle {
+        layer: LayerId,
+        #[serde(default)]
+        name: String,
+    },
+    /// Gives text layers the look of a style and makes them follow it. Style 0
+    /// lets go of the style and keeps the look.
+    ApplyTextStyle {
+        ids: Vec<LayerId>,
+        style: u64,
+    },
+    /// Renames a text style or changes its look: `from` takes the look of a text
+    /// layer, and `values` changes single ones, such as `[{"font_size": 80}]`.
+    /// Every layer that follows the style takes what changed, in every format.
+    SetTextStyle {
+        style: u64,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        from: Option<LayerId>,
+        #[serde(default)]
+        values: Vec<Value>,
+    },
+    /// Forgets a text style; layers that followed it keep their look.
+    DeleteTextStyle {
+        style: u64,
+    },
+    /// Makes a symbol of layers, such as a logo, and returns its id. The layers
+    /// become its first instance. The design's symbols are in `symbols`.
+    MakeSymbol {
+        ids: Vec<LayerId>,
+        #[serde(default)]
+        name: String,
+    },
+    /// Adds an instance of a symbol on top and returns its layers. `offset` is
+    /// design units from where the symbol was saved.
+    PlaceSymbol {
+        symbol: u64,
+        #[serde(default)]
+        offset: f32,
+    },
+    /// Makes every instance of a symbol show what the instance holding `layer`
+    /// shows. Each keeps its own place, size, turn and opacity.
+    UpdateSymbol {
+        layer: LayerId,
+    },
+    /// Gives the instance holding `layer` another symbol, fitted into its room.
+    SwapSymbol {
+        layer: LayerId,
+        symbol: u64,
+    },
+    /// Makes the instances holding these layers ordinary layers.
+    DetachSymbol {
+        ids: Vec<LayerId>,
+    },
+    RenameSymbol {
+        symbol: u64,
+        name: String,
+    },
+    /// Forgets a symbol; its instances stay as ordinary layers.
+    DeleteSymbol {
+        symbol: u64,
     },
     /// Uses the font family `to` wherever text is set in `from`, in every
     /// format.
@@ -541,6 +689,22 @@ impl Command {
                 }
                 Vec::new()
             }
+            Command::ReplaceText {
+                find,
+                replace,
+                match_case,
+                whole_words,
+            } => {
+                let search = find::Search {
+                    what: find,
+                    match_case: *match_case,
+                    whole_words: *whole_words,
+                };
+                if find::replace(doc, search, replace, format, scope) == 0 {
+                    return Err(format!("\"{find}\" was not found"));
+                }
+                Vec::new()
+            }
             Command::Set { id, value } => {
                 need(doc, *id)?;
                 doc.set_prop(*id, format, scope, value.clone());
@@ -631,6 +795,16 @@ impl Command {
                 let made = doc.shape_build(ids, format, points, *erase)?;
                 made.into_iter().collect()
             }
+            Command::PaintRegion { ids, point, color } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                if !point.0.is_finite() || !point.1.is_finite() {
+                    return Err("The point to paint at is not a number.".into());
+                }
+                let made = doc.paint_region(ids, format, *point, *color)?;
+                made.into_iter().collect()
+            }
             Command::Erase { ids, points, width } => {
                 for id in ids {
                     need(doc, *id)?;
@@ -667,6 +841,18 @@ impl Command {
                 need(doc, *to)?;
                 doc.blend(*from, *to, *steps, format, scope)?
             }
+            Command::AddChart { chart, rect } => {
+                let made = crate::adapt::with_text(|text| {
+                    doc.add_chart(chart, *rect, format, scope, text)
+                })?;
+                if scope == Scope::All {
+                    doc.make_room_for_chart(&made, format);
+                }
+                made
+            }
+            Command::EditChart { group, chart } => {
+                crate::adapt::with_text(|text| doc.edit_chart(*group, chart, text))?
+            }
             Command::Repeat { ids, pattern } => {
                 for id in ids {
                     need(doc, *id)?;
@@ -689,6 +875,30 @@ impl Command {
                 need(doc, *path)?;
                 doc.text_on_path(*text, *path)?;
                 Vec::new()
+            }
+            Command::TextInShape { text, shape } => {
+                need(doc, *text)?;
+                need(doc, *shape)?;
+                doc.text_in_shape(*text, *shape)?;
+                Vec::new()
+            }
+            Command::TextShapeOptions { id, inset, top } => {
+                need(doc, *id)?;
+                doc.set_text_shape_options(*id, *inset, *top);
+                Vec::new()
+            }
+            Command::ReleaseTextInShape { id } => {
+                need(doc, *id)?;
+                doc.release_text_shape(*id);
+                Vec::new()
+            }
+            Command::FitIntoShape { ids, shape } => {
+                for id in ids.iter().chain([shape]) {
+                    need(doc, *id)?;
+                }
+                crate::adapt::with_text(|text| {
+                    doc.fit_into_shape(ids, *shape, format, scope, text)
+                })?
             }
             Command::ReleaseTextPath { id } => {
                 need(doc, *id)?;
@@ -766,10 +976,7 @@ impl Command {
                 Vec::new()
             }
             Command::Paste { clip, offset } => doc.paste(clip, *offset),
-            Command::Duplicate { ids, offset } => {
-                let clip = doc.copy(ids);
-                doc.paste(&clip, *offset)
-            }
+            Command::Duplicate { ids, offset } => doc.duplicate_layers(ids, *offset),
             Command::ResetToShared { id } => {
                 need(doc, *id)?;
                 doc.reset_to_shared(*id, format);
@@ -816,6 +1023,70 @@ impl Command {
             }
             Command::ReplaceColor { from, to } => {
                 doc.replace_color(*from, *to, format, scope);
+                Vec::new()
+            }
+            Command::AddSwatch { name, color } => vec![doc.add_swatch(name, *color)],
+            Command::SetSwatch { id, name, color } => {
+                let missing = || format!("There is no saved colour {id}.");
+                if doc.swatch(*id).is_none() {
+                    return Err(missing());
+                }
+                if let Some(name) = name {
+                    doc.rename_swatch(*id, name);
+                }
+                if let Some(color) = color {
+                    doc.set_swatch_color(*id, *color, format);
+                }
+                Vec::new()
+            }
+            Command::DeleteSwatch { id } => {
+                if !doc.delete_swatch(*id) {
+                    return Err(format!("There is no saved colour {id}."));
+                }
+                Vec::new()
+            }
+            Command::SaveTextStyle { layer, name } => {
+                vec![doc.save_text_style(*layer, format, name)?]
+            }
+            Command::ApplyTextStyle { ids, style } => {
+                for id in ids {
+                    doc.apply_text_style(*id, *style, format, scope)?;
+                }
+                Vec::new()
+            }
+            Command::SetTextStyle {
+                style,
+                name,
+                from,
+                values,
+            } => {
+                doc.set_text_style(*style, name.as_deref(), *from, values, format)?;
+                Vec::new()
+            }
+            Command::DeleteTextStyle { style } => {
+                doc.delete_text_style(*style)?;
+                Vec::new()
+            }
+            Command::MakeSymbol { ids, name } => vec![doc.make_symbol(ids, name)?],
+            Command::PlaceSymbol { symbol, offset } => {
+                let offset = if offset.is_finite() { *offset } else { 0.0 };
+                doc.place_symbol(*symbol, offset)?
+            }
+            Command::UpdateSymbol { layer } => {
+                doc.update_symbol(*layer)?;
+                Vec::new()
+            }
+            Command::SwapSymbol { layer, symbol } => doc.swap_symbol(*layer, *symbol)?,
+            Command::DetachSymbol { ids } => {
+                doc.detach_symbol(ids);
+                Vec::new()
+            }
+            Command::RenameSymbol { symbol, name } => {
+                doc.rename_symbol(*symbol, name)?;
+                Vec::new()
+            }
+            Command::DeleteSymbol { symbol } => {
+                doc.delete_symbol(*symbol)?;
                 Vec::new()
             }
             Command::ReplaceFont { from, to } => {

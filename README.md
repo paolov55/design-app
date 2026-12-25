@@ -1,4 +1,4 @@
-# Tandem
+# Kinwell Design
 
 A desktop design app for Windows and macOS, written in Rust, where one design is
 edited in several formats (feed, story, square and others) at the same time.
@@ -57,17 +57,30 @@ white, posterize and threshold.
 
 **Image → New adjustment layer** adds one as a layer instead, which changes everything below
 it. Its opacity, blend mode and box say how much and where; it can fade towards the top or
-bottom, or be limited to the layer under it.
+bottom, or be limited to the layer under it. With one selected, the eraser keeps it off what you
+brush over and the brush brings it back.
 
-The selection tool (**W**) picks part of a picture with a rectangle, ellipse, lasso or magic
-wand, and **Expand** and **Soft edge** in the panel move or soften its edge. Adjustments and filters then apply only there, or the rest can be masked away. **Fade
-bottom** and **Fade top** make a picture fade out behind text. Masks stick to the picture, so
-they cover the same things in every format.
+The selection tool (**W**) picks part of a picture with a rectangle, ellipse, lasso, quick
+selection (paint inside a subject and it grows to where the colours end), magic
+wand, by painting over it or by colour range, and **Expand** and **Soft edge** in the panel move or soften its edge. Adjustments and
+filters then apply only there, or the rest can be masked away. **Ctrl+J** copies what is selected
+to a new layer, with the picture left as it was, and
+**Ctrl+Shift+J** cuts it out into one. Dragging the selected part with the
+Move tool cuts it out and moves it (Alt drags a copy). **Fade bottom** and **Fade top** make a picture
+fade out behind text. **Remove background** cuts a subject out from a plain background, with a
+slider for how much goes. **Brush the mask** fixes the
+rest by hand: the brush brings back and the eraser hides.
+**Select subject** picks what stands sharp against a softer backdrop, as in a portrait. The
+**Refine edge** slider lets a selection or mask follow hair and fur.
+**Image > Distort corners** drags a picture's four corners, to lay it onto a screen or a wall.
+Drag inside a selection to move its outline; **Image > Crop to selection** keeps the box around it. Masks stick to the picture, so
+they cover the same things in every format. With a selection, **Delete** clears what is selected
+and keeps the layer, and **Alt+Delete** fills it with the brush's colour.
 
 Paint on a picture with the **brush** (**B**) or **eraser** (**E**), copy one part over another
 with the **clone stamp** (**S**, Alt+click what to copy), or repair it with the **healing** tools
 (**J**): spot healing, healing, smudge and red eye. The same group has **dodge**, **burn** and
-**sponge**, which lighten, darken and take out or add colour where you brush. **[** and **]** change the brush size.
+**sponge**, which lighten, darken and take out or add colour where you brush, and **blur** and **sharpen**. **Liquify** pushes the picture the way you drag, or swells, draws in or twirls what is under the brush. **[** and **]** change the brush size.
 To paint on the design itself, brush where there is no picture, or use **Object > New paint
 layer** (**Ctrl+Alt+Shift+N**): a see-through picture the size of the format.
 **Content-aware fill** removes what is selected. Strokes are edits like any other, so the
@@ -82,7 +95,7 @@ gradient overlays, and bevel. Their sizes follow each format's scale.
 
 * Prompts typed there use your own Anthropic API key, kept in the system's password store.
 * **Allow AI connections** lets an assistant on the same computer, such as Claude, edit
-  the open design over MCP. It is off each time Tandem starts.
+  the open design over MCP. It is off each time the app starts.
 
 Under **Pictures and export** the person adds pictures the AI may place and chooses a folder
 it may export to. It cannot open or write any other file.
@@ -94,18 +107,43 @@ Each change made by the AI is one undo step.
 | Path | Content |
 |---|---|
 | `crates/tandem-core` | Document model, commands, adaptation, renderer, file format, export |
-| `crates/tandem-app` | The `tandem` program: window, canvas, panels, shortcuts |
+| `crates/tandem-app` | The `kinwell-design` program: window, canvas, panels, shortcuts |
 | `crates/tandem-icons` | Icons and app icon |
 | `crates/tandem-macos-open` | Files opened from Finder on macOS |
 | `packaging` | Windows installer and macOS disk image |
 | `crates/tandem-templates` | Starter designs, each laid out in five formats |
+| `crates/tandem-i18n` | The interface texts in every language (see Languages below) |
+| `vendor/epaint` | egui's text layout with right-to-left added (see its README-PATCH) |
 | `crates/layout-adapt` | Lays a design out in another format (no UI, no app types) |
-| `crates/design-export` | PNG, JPG, WebP, TIFF, GIF, AVIF, PDF, SVG and layered PSD (optionally with editable text) export of every format at once, with saved presets (File > Export with preset), wide formats cut into carousel slides, one ZIP of the results, and the selection alone as a transparent PNG or an SVG (File > Export selection) |
+| `crates/design-export` | PNG, JPG, WebP, TIFF, GIF, AVIF, PDF, SVG and layered PSD (optionally with editable text and adjustment layers) export of every format at once, with ready-made and saved presets (File > Export with preset, or `kinwell-design --export FOLDER design.kinwell --preset NAME`), the last export repeated in one step, wide formats cut into carousel slides, one ZIP of the results, and the selection alone as a transparent PNG or an SVG (File > Export selection) |
 | `crates/raster-tools` | Photo editing: framing, adjustments, filters, masks, retouching, layer effects |
 | `crates/design-import` | Reads SVG, PSD, PDF, Illustrator and image files made in other software |
 | `crates/tandem-import` | Turns those files into Tandem designs, with artboards as formats |
 | `crates/ai-bridge` | AI access: local MCP server and in-app prompt (see its README) |
-| `assets/fonts` | Bundled fonts (Inter, Poppins, Anton, DM Serif Display; SIL Open Font License) |
+| `assets/fonts` | Bundled fonts (Inter, Poppins, Anton, DM Serif Display for designs; Urbanist and JetBrains Mono for the interface, with Noto and Vazirmatn for other scripts; SIL Open Font License) |
+
+## Languages
+
+The interface speaks English, Chinese, Hindi, Spanish, Arabic, French,
+Bengali, Portuguese (Brazil), Indonesian, Urdu and Russian. It follows the
+computer's language; View > Language chooses another. Some screens are still
+being converted and show English.
+
+Write interface texts in English and pass them through `tandem-i18n`:
+
+```rust
+ui.button(tr("Save as…"));
+ui.label(trf!("Editing {name} only.", name = format.name));
+const SHAPES: [&str; 2] = [noop("Round"), noop("Square")]; // tr() where drawn
+```
+
+Then add the English text as a key, with its translation, to every file in
+`crates/tandem-i18n/lang`. `cargo test -p tandem-i18n` fails and lists what is
+missing. It also fails when a text in the app's source skips `tr`. Texts that no
+translation should change (paths, key names) go in
+`crates/tandem-i18n/tests/untranslated.txt`. A helper that translates what it is
+given goes in `KEY_ARGUMENTS` in `tests/complete.rs`. The files that are not
+converted yet, or stay in English, are listed in `tests/pending.txt`.
 
 ## Installers
 

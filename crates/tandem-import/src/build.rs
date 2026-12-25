@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use tandem_core::FillStyle;
 use tandem_core::vector_tools::{Path, Point};
 use tandem_core::{
     Asset, Command, Document, FormatId, LayerId, LayerKind, Prop, Scope, Target, Value,
@@ -47,6 +48,9 @@ fn generic(name: &str) -> bool {
         "rect",
         "ellipse",
         "elipse",
+        "circle",
+        "line",
+        "polygon",
         "shape",
         "forma",
         "group",
@@ -73,10 +77,26 @@ fn same_layer(a: &Item, b: &Item) -> bool {
     match a.kind {
         LayerKind::Text => a.props.text.trim() == b.props.text.trim(),
         LayerKind::Image => named || a.image == b.image,
-        LayerKind::Rect | LayerKind::Ellipse => named,
+        // Most exports leave shapes unnamed, so their looks have to tell.
+        LayerKind::Rect | LayerKind::Ellipse => {
+            (named || (generic(&a.name) && generic(&b.name) && alike(a, b))) && a.image == b.image
+        }
         LayerKind::Adjustment => named || a.props.edits == b.props.edits,
-        LayerKind::Path => named || same_outline(&a.props.outline, &b.props.outline),
+        LayerKind::Path => {
+            (named || same_outline(&a.props.outline, &b.props.outline)) && a.image == b.image
+        }
     }
+}
+
+/// Whether two shapes differ at most in where they are.
+fn alike(a: &Item, b: &Item) -> bool {
+    let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+    let mut looks = b.props.clone();
+    looks.visible = a.props.visible;
+    near(a.rect.w, b.rect.w)
+        && near(a.rect.h, b.rect.h)
+        && near(a.rotation, b.rotation)
+        && a.props == looks
 }
 
 /// Puts the artboards' layers in one stack without changing the order any
@@ -123,6 +143,8 @@ pub(crate) fn clips_hold(boards: &[Board]) -> bool {
 }
 
 struct Builder {
+    /// Pattern tiles already added, by their bytes.
+    tiles: Vec<(Arc<Vec<u8>>, u64)>,
     doc: Document,
     formats: Vec<FormatId>,
     /// The layers of each group of the source file.
@@ -150,6 +172,20 @@ impl Builder {
         Ok(created.first().copied().unwrap_or_default())
     }
 
+    /// The design's copy of the picture a pattern fill repeats.
+    fn tile(&mut self, item: &Item) -> Result<u64, String> {
+        let Some(data) = &item.image else {
+            return Ok(0);
+        };
+        if let Some((_, id)) = self.tiles.iter().find(|(known, _)| known == data) {
+            return Ok(*id);
+        }
+        let asset = Asset::decode(&item.name, data.to_vec())?;
+        let id = self.doc.add_asset(asset);
+        self.tiles.push((data.clone(), id));
+        Ok(id)
+    }
+
     /// Gives one format's version of a layer the look of `item`.
     fn match_item(
         &mut self,
@@ -165,6 +201,10 @@ impl Builder {
             return Ok(());
         };
         let mut wanted = item.props.clone();
+        if let FillStyle::Pattern(tile) = &mut wanted.fill_style {
+            tile.asset = self.tile(item)?;
+            tile.scale /= scale;
+        }
         // Lengths are stored in design units.
         wanted.font_size /= scale;
         wanted.stroke_width /= scale;
@@ -199,13 +239,19 @@ impl Builder {
         let rect = item.rect;
         let name = Some(item.name.clone());
         let add = match asset(item)? {
-            Some(asset) => Command::AddImage { asset, rect, name },
-            None => Command::AddLayer {
-                kind: item.kind,
-                rect,
-                props: Box::new(item.props.clone()),
-                name,
-            },
+            Some(asset) if item.kind == LayerKind::Image => Command::AddImage { asset, rect, name },
+            _ => {
+                let mut props = item.props.clone();
+                if let FillStyle::Pattern(tile) = &mut props.fill_style {
+                    tile.asset = self.tile(item)?;
+                }
+                Command::AddLayer {
+                    kind: item.kind,
+                    rect,
+                    props: Box::new(props),
+                    name,
+                }
+            }
         };
         // Added for its own format only, so that nothing placed before it is
         // laid out again to make room.
@@ -259,7 +305,8 @@ impl Builder {
             };
             let rect = other.rect;
             self.run(format, Scope::Format, Command::SetRect { id, rect })?;
-            if other.image != item.image
+            if other.kind == LayerKind::Image
+                && other.image != item.image
                 && let Some(asset) = asset(other)?
             {
                 self.run(format, Scope::Format, Command::ReplaceImage { id, asset })?;
@@ -366,10 +413,23 @@ pub(crate) fn document(mut boards: Vec<Board>) -> Result<Document, String> {
         doc,
         formats,
         groups: Vec::new(),
+        tiles: Vec::new(),
     };
     for shared in merge(&mut boards) {
         builder.add(&shared)?;
     }
     builder.group()?;
+    // A lone canvas shares its guides with formats added later, each keeping
+    // its distance to the nearest edge or the middle.
+    let scope = if boards.len() == 1 {
+        Scope::All
+    } else {
+        Scope::Format
+    };
+    for (board, id) in boards.iter().zip(&builder.formats) {
+        for &(vertical, at) in &board.guides {
+            builder.doc.add_guide(*id, scope, vertical, at);
+        }
+    }
     Ok(builder.doc)
 }

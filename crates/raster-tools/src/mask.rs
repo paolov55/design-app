@@ -5,10 +5,12 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::{Deserialize, Serialize};
 
+use crate::filter::Filter;
 use crate::geom::{Point, Rect};
 use crate::image::{Image, Mask};
 use crate::paint::Stroke;
 use crate::select::{self, Combine};
+use crate::subject;
 
 fn one() -> f32 {
     1.0
@@ -42,6 +44,12 @@ pub enum MaskShape {
         color: [u8; 3],
         fuzziness: f32,
     },
+    /// What stands out from a softer backdrop; see [`subject::subject`].
+    Subject,
+    /// All but a plain background; see [`select::not_background`].
+    NotBackground {
+        tolerance: u8,
+    },
     Luminosity {
         low: f32,
         high: f32,
@@ -58,9 +66,26 @@ pub enum MaskShape {
         #[serde(default)]
         hardness: f32,
     },
+    /// A whole mask used as one shape, so it keeps its own soft edge and the like.
+    Nested {
+        mask: Box<MaskSpec>,
+    },
+    /// A selection dragged elsewhere: `mask` shifted by `(x, y)` pixels.
+    Moved {
+        mask: Box<MaskSpec>,
+        x: f32,
+        y: f32,
+    },
     /// Painted with the brush.
     Brush {
         stroke: Stroke,
+    },
+    /// Quick Selection: the colours under the middle of the stroke, as far as they
+    /// stay joined to it; see [`select::quick`].
+    Quick {
+        stroke: Stroke,
+        #[serde(default)]
+        tolerance: u8,
     },
     /// Any mask, run-length encoded; see [`MaskShape::bitmap`].
     Bitmap {
@@ -68,6 +93,18 @@ pub enum MaskShape {
         height: u32,
         data: String,
     },
+}
+
+/// `mask` moved `dx` right and `dy` down; what comes in from outside is empty.
+fn shifted(mask: &Mask, dx: i64, dy: i64) -> Mask {
+    let mut out = Mask::new(mask.width, mask.height);
+    out.for_each(|x, y, v| {
+        let (x, y) = (i64::from(x) - dx, i64::from(y) - dy);
+        if (0..i64::from(mask.width)).contains(&x) && (0..i64::from(mask.height)).contains(&y) {
+            *v = mask.data[(y * i64::from(mask.width) + x) as usize];
+        }
+    });
+    out
 }
 
 impl MaskShape {
@@ -139,6 +176,18 @@ impl MaskShape {
             MaskShape::ColorRange { color, fuzziness } => {
                 select::color_range(reference, *color, *fuzziness)
             }
+            MaskShape::Moved { mask, x, y } => shifted(
+                &mask.render(reference, scale),
+                (x * scale).round() as i64,
+                (y * scale).round() as i64,
+            ),
+            MaskShape::Subject => subject::subject(reference),
+            MaskShape::NotBackground { tolerance } => {
+                let mut kept = select::not_background(reference, *tolerance);
+                // Dark stripes and gaps in fur or feathers let the backdrop reach in.
+                select::close(&mut kept, (6.0 * scale).round().max(1.0) as usize, 0);
+                kept
+            }
             MaskShape::Luminosity {
                 low,
                 high,
@@ -152,7 +201,22 @@ impl MaskShape {
                 radius,
                 hardness,
             } => select::radial_gradient(w, h, p(*center), radius * scale, *hardness),
+            MaskShape::Nested { mask } => mask.render(reference, scale),
             MaskShape::Brush { stroke } => stroke.coverage(w, h, scale),
+            MaskShape::Quick { stroke, tolerance } => {
+                // Half the brush's width, so a rim that strays over the edge of
+                // the subject does not take the background's colour with it.
+                let mut middle = stroke.clone();
+                middle.brush.size *= 0.5;
+                middle.brush.hardness = 1.0;
+                let mut picked =
+                    select::quick(reference, &middle.coverage(w, h, scale), *tolerance);
+                // Close the hairlines that blended pixels leave where two colours of
+                // the subject meet, and take in the blended pixel round its edge.
+                let gap = (3.0 * scale).round().max(1.0) as usize;
+                select::close(&mut picked, gap, 1);
+                picked
+            }
             MaskShape::Bitmap {
                 width,
                 height,
@@ -200,6 +264,10 @@ pub struct MaskSpec {
     /// Layer-mask density, 0..1: below 1 the hidden areas show through partly.
     #[serde(default = "one")]
     pub density: f32,
+    /// Refine Edge: within how many pixels the edge follows the picture's own;
+    /// see [`select::refine`].
+    #[serde(default)]
+    pub refine: f32,
 }
 
 impl Default for MaskSpec {
@@ -210,6 +278,7 @@ impl Default for MaskSpec {
             feather: 0.0,
             invert: false,
             density: 1.0,
+            refine: 0.0,
         }
     }
 }
@@ -225,7 +294,67 @@ impl MaskSpec {
     }
 
     /// Renders at the size of `reference`, which is the source image scaled by `scale`.
+    /// The same selection moved by `(x, y)` pixels.
+    pub fn moved(&self, x: f32, y: f32) -> MaskSpec {
+        let (mask, x, y) = match self.parts.as_slice() {
+            // Moved before: the two moves add up.
+            [
+                MaskPart {
+                    combine: Combine::Replace,
+                    shape: MaskShape::Moved { mask, x: a, y: b },
+                },
+            ] if *self
+                == MaskSpec {
+                    parts: self.parts.clone(),
+                    ..MaskSpec::default()
+                } =>
+            {
+                (mask.clone(), a + x, b + y)
+            }
+            _ => (Box::new(self.clone()), x, y),
+        };
+        MaskSpec {
+            parts: vec![MaskPart {
+                combine: Combine::Replace,
+                shape: MaskShape::Moved { mask, x, y },
+            }],
+            ..MaskSpec::default()
+        }
+    }
+
     pub fn render(&self, reference: &Image, scale: f32) -> Mask {
+        self.combined(reference, scale, &|shape| shape.render(reference, scale))
+    }
+
+    /// The mask of a picture that `distortion` has reshaped from `stored` into
+    /// `shown`. What is found from the picture as a whole, such as a removed
+    /// background, is found on the stored pixels and reshaped like them. What was
+    /// pointed out or drawn was done on the picture as shown, and stays there.
+    pub fn render_distorted(
+        &self,
+        stored: &Image,
+        shown: &Image,
+        scale: f32,
+        distortion: &Filter,
+    ) -> Mask {
+        self.combined(shown, scale, &|shape| match shape {
+            MaskShape::Subject
+            | MaskShape::NotBackground { .. }
+            | MaskShape::ColorRange { .. }
+            | MaskShape::Luminosity { .. } => {
+                distortion.apply_mask(&shape.render(stored, scale), scale)
+            }
+            MaskShape::Nested { mask } => mask.render_distorted(stored, shown, scale, distortion),
+            _ => shape.render(shown, scale),
+        })
+    }
+
+    fn combined(
+        &self,
+        reference: &Image,
+        scale: f32,
+        part_of: &dyn Fn(&MaskShape) -> Mask,
+    ) -> Mask {
         // A mask that starts by removing something starts from "everything".
         let full = self
             .parts
@@ -237,11 +366,10 @@ impl MaskSpec {
             if full { 255 } else { 0 },
         );
         for part in &self.parts {
-            select::combine(
-                &mut mask,
-                &part.shape.render(reference, scale),
-                part.combine,
-            );
+            select::combine(&mut mask, &part_of(&part.shape), part.combine);
+        }
+        if self.refine > 0.0 {
+            mask = select::refine(&mask, reference, self.refine * scale);
         }
         if self.grow.is_finite() && self.grow != 0.0 {
             mask = select::grow(&mask, self.grow * scale);

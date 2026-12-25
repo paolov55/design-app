@@ -112,7 +112,7 @@ fn inkscape_export_keeps_labels_locks_and_copies() {
 fn unsupported_content_is_reported_not_ignored() {
     let doc = svg(r##"<foreignObject width="5" height="5"/>
         <rect width="10" height="10" fill="url(#p)" mask="url(#m)"/>
-        <pattern id="p" width="2" height="2"><circle r="1"/></pattern>
+        <pattern id="p" width="2" height="2"/>
         <image href="https://example.com/a.png" width="5" height="5"/>
         <animate attributeName="x"/>"##);
     let codes = codes(&doc);
@@ -259,6 +259,117 @@ fn shadow_filters_become_layer_effects() {
     };
     assert_eq!((css.distance, css.size, css.color.a), (10.0, 10.0, 51));
 
+    // A blur of the drawing itself is no shadow, and is kept as a blur.
     assert_eq!(effects("Soft"), None);
-    assert_eq!(codes(&doc), ["svg.filter"]);
+    assert_eq!(find(&doc, "Soft").blur, 4.0);
+    assert!(codes(&doc).is_empty());
+}
+
+/// Masks as Figma writes them.
+#[test]
+fn masks_of_solid_shapes_become_clips_and_stroke_sides() {
+    let doc = svg(
+        r##"<mask id="round" style="mask-type:alpha" maskUnits="userSpaceOnUse">
+            <circle cx="30" cy="30" r="20" fill="#D9D9D9"/>
+        </mask>
+        <g id="Masked" mask="url(#round)"><rect width="60" height="60" fill="red"/></g>
+        <mask id="in" fill="white"><path d="M10 10H90V50H10Z"/></mask>
+        <path id="Inside" d="M10 10H90V50H10Z" fill="none" stroke="black" stroke-width="8" mask="url(#in)"/>
+        <mask id="out" maskUnits="userSpaceOnUse" fill="black">
+            <rect fill="white" x="5" y="55" width="90" height="40"/>
+            <path d="M10 60H90V90H10Z"/>
+        </mask>
+        <path id="Outside" d="M10 60H90V90H10Z" fill="none" stroke="black" stroke-width="6" mask="url(#out)"/>"##,
+    );
+    assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+    let clip = find(&doc, "Masked").clip.as_ref().unwrap();
+    assert!(matches!(
+        clip.shapes[..],
+        [ClipShape {
+            geometry: Geometry::Ellipse { .. },
+            ..
+        }]
+    ));
+    for (name, align, width) in [
+        ("Inside", StrokeAlign::Inside, 4.0),
+        ("Outside", StrokeAlign::Outside, 3.0),
+    ] {
+        let layer = find(&doc, name);
+        let LayerKind::Shape(shape) = &layer.kind else {
+            panic!("{name} is not a shape");
+        };
+        let stroke = shape.stroke.as_ref().unwrap();
+        assert_eq!((stroke.align, stroke.width), (align, width), "{name}");
+        assert!(layer.clip.is_none());
+    }
+}
+
+#[test]
+fn other_masks_are_kept_as_layers_to_paint() {
+    let doc = svg(
+        r##"<linearGradient id="g"><stop stop-color="white"/><stop offset="1" stop-color="black"/></linearGradient>
+        <mask id="fade"><rect width="100" height="100" fill="url(#g)"/></mask>
+        <rect id="Faded" width="50" height="50" mask="url(#fade)"/>
+        <mask id="loop"><rect width="5" height="5" fill="gray" mask="url(#loop)"/></mask>
+        <rect width="50" height="50" mask="url(#loop)"/>"##,
+    );
+    let mask = find(&doc, "Faded").soft_mask.as_ref().unwrap();
+    assert_eq!(mask.layers.len(), 1);
+    assert!(!mask.alpha);
+    assert_eq!(mask.region, Rect::new(-5.0, -5.0, 60.0, 60.0));
+}
+
+#[test]
+fn markers_are_drawn_on_the_points_of_lines() {
+    let doc = svg(r##"
+<marker id="tip" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="4" markerHeight="4" orient="auto">
+  <path d="M0 0L10 5L0 10z" fill="context-stroke"/>
+</marker>
+<path id="Arrow" d="M10 10H110V60" fill="none" stroke="#ff0000" stroke-width="5" marker-end="url(#tip)"/>
+<rect id="Box" width="20" height="20" marker-end="url(#tip)"/>
+"##);
+    assert!(codes(&doc).is_empty(), "{:?}", codes(&doc));
+    let LayerKind::Group(group) = &find(&doc, "Arrow").kind else {
+        panic!("the line and its head are one group");
+    };
+    let [line, head] = &group.children[..] else {
+        panic!("{} layers", group.children.len());
+    };
+    assert!(matches!(line.kind, LayerKind::Shape(_)));
+    let LayerKind::Shape(shape) = &head.kind else {
+        panic!("a head");
+    };
+    assert!(matches!(shape.fill, Some(Paint::Solid(c)) if (c.r, c.g) == (255, 0)));
+    // The tip rests on the end of the line, pointing down, at four line widths.
+    let bounds = head.bounds.unwrap();
+    assert!(
+        (bounds.x - 100.0).abs() < 0.01 && (bounds.y - 40.0).abs() < 0.01,
+        "{bounds:?}"
+    );
+    assert!((bounds.width - 20.0).abs() < 0.01 && (bounds.height - 20.0).abs() < 0.01);
+    // Rectangles take none.
+    assert!(matches!(find(&doc, "Box").kind, LayerKind::Shape(_)));
+}
+
+#[test]
+fn a_pattern_of_drawings_is_a_repeated_tile() {
+    let doc = svg(
+        r##"<defs><pattern id="p" width="20" height="10" patternUnits="userSpaceOnUse">
+            <rect width="10" height="10" fill="#f00"/></pattern></defs>
+            <rect width="100" height="100" fill="url(#p)"/>"##,
+    );
+    assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+    let LayerKind::Shape(shape) = &doc.layers[0].kind else {
+        panic!()
+    };
+    let Some(Paint::Pattern {
+        layers,
+        width,
+        height,
+        ..
+    }) = &shape.fill
+    else {
+        panic!("{:?}", shape.fill)
+    };
+    assert_eq!((layers.len(), *width, *height), (1, 20.0, 10.0));
 }

@@ -1,6 +1,9 @@
 //! The list of layers.
 
-use eframe::egui::{self, Color32, Rect, RichText, Sense, Stroke, pos2, vec2};
+use std::collections::HashMap;
+use tandem_i18n::{noop, tr, trf};
+
+use eframe::egui::{self, Align2, Color32, Rect, RichText, Sense, Stroke, pos2, vec2};
 use tandem_core::{Command, GroupId, LayerId, LayerKind, Scope, Value};
 
 use crate::editor::Editor;
@@ -30,7 +33,6 @@ enum Item {
         kind: LayerKind,
         visible: bool,
         locked: bool,
-        custom: bool,
         clipped: bool,
     },
     Group {
@@ -53,8 +55,18 @@ fn lines(editor: &Editor, state: &PanelState) -> Vec<Line> {
     let format = editor.active;
     let mut out = Vec::new();
     let mut inside: Vec<GroupId> = Vec::new();
-    for l in doc.layers.iter().rev() {
-        let path = doc.group_chain(l.group);
+    // Gathered in one pass: asking the document group by group would look through
+    // every layer for each of them, on every frame.
+    let chains: Vec<Vec<GroupId>> = (doc.layers.iter())
+        .map(|l| doc.group_chain(l.group))
+        .collect();
+    let mut members: HashMap<GroupId, Vec<LayerId>> = HashMap::new();
+    for (l, chain) in doc.layers.iter().zip(&chains) {
+        for group in chain {
+            members.entry(*group).or_default().push(l.id);
+        }
+    }
+    for (l, path) in doc.layers.iter().zip(chains).rev() {
         let shared = inside.iter().zip(&path).take_while(|(a, b)| a == b).count();
         let hidden = |depth: usize| path[..depth].iter().any(|g| state.collapsed.contains(g));
         for depth in shared..path.len() {
@@ -66,7 +78,7 @@ fn lines(editor: &Editor, state: &PanelState) -> Vec<Line> {
                     item: Item::Group {
                         id: group.id,
                         name: group.name.clone(),
-                        members: doc.group_members(group.id),
+                        members: members.get(&group.id).cloned().unwrap_or_default(),
                         open: !state.collapsed.contains(&group.id),
                     },
                     path: path[..depth].to_vec(),
@@ -81,7 +93,6 @@ fn lines(editor: &Editor, state: &PanelState) -> Vec<Line> {
                     kind: l.kind,
                     visible: l.props(format).visible,
                     locked: l.locked,
-                    custom: l.is_custom(format),
                     clipped: l.clipped,
                 },
                 path: path.clone(),
@@ -92,8 +103,91 @@ fn lines(editor: &Editor, state: &PanelState) -> Vec<Line> {
     out
 }
 
+fn links(doc: &tandem_core::Document, layer: &tandem_core::Layer) -> Vec<Link> {
+    let formats = doc.formats.iter();
+    formats
+        .map(|f| {
+            if !layer.props(f.id).visible {
+                Link::Hidden
+            } else if layer.is_custom(f.id) {
+                Link::Own
+            } else {
+                Link::Shared
+            }
+        })
+        .collect()
+}
+
 /// How far each level of grouping is indented.
 const INDENT: f32 = 14.0;
+/// How tall a row is.
+const ROW: f32 = 36.0;
+/// How wide the column of one format is.
+const CELL: f32 = 16.0;
+/// Room at the right of a row for the lock and the eye.
+const BUTTONS: f32 = 48.0;
+
+/// Whether rows of this width have room for a column per format beside the
+/// name. A design with one format has nothing to compare.
+fn shows_links(width: f32, formats: usize) -> bool {
+    formats > 1 && width - 40.0 - BUTTONS - formats as f32 * CELL >= 56.0
+}
+
+/// Where the column of a format is, in a row ending at `right`.
+fn cell_x(right: f32, at: usize, formats: usize) -> f32 {
+    right - BUTTONS - (formats - at) as f32 * CELL + CELL * 0.5
+}
+
+/// The title of the list and, over the columns, the shape of each format.
+fn title(ui: &mut egui::Ui, editor: &Editor) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
+    ui.painter().text(
+        rect.left_center(),
+        Align2::LEFT_CENTER,
+        tr("Layers"),
+        theme::semibold(13.0),
+        theme::TEXT,
+    );
+    let formats = &editor.doc.formats;
+    if !shows_links(rect.width(), formats.len()) {
+        return;
+    }
+    for (at, format) in formats.iter().enumerate() {
+        let x = cell_x(rect.right(), at, formats.len());
+        let (w, h) = (format.width as f32, format.height as f32);
+        let size = vec2(w, h) * (13.0 / w.max(h));
+        let shape = Rect::from_center_size(pos2(x, rect.center().y), size.max(vec2(6.0, 6.0)));
+        let here = editor.scope == Scope::Format && editor.active == format.id;
+        let color = if here { theme::LOCAL } else { theme::DIM };
+        let stroke = Stroke::new(1.5, color);
+        ui.painter()
+            .rect_stroke(shape, 2.0, stroke, egui::StrokeKind::Inside);
+        let area = Rect::from_center_size(pos2(x, rect.center().y), vec2(CELL, 20.0));
+        ui.interact(
+            area,
+            ui.scope_id().with(("format-column", format.id)),
+            Sense::hover(),
+        )
+        .on_hover_text(&format.name);
+    }
+}
+
+/// What the three marks mean.
+fn legend(ui: &mut egui::Ui) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for (link, name) in [
+            (Link::Shared, noop("Linked")),
+            (Link::Own, noop("Own change")),
+            (Link::Hidden, noop("Hidden")),
+        ] {
+            let (at, _) = ui.allocate_exact_size(vec2(10.0, 16.0), Sense::hover());
+            mark(ui.painter(), at.center(), link);
+            ui.label(RichText::new(tr(name)).small().color(theme::DIM));
+            ui.add_space(6.0);
+        }
+    });
+}
 
 fn fill_of(editor: &Editor, selected: bool) -> Color32 {
     match (selected, editor.scope) {
@@ -101,6 +195,15 @@ fn fill_of(editor: &Editor, selected: bool) -> Color32 {
         (true, Scope::All) => theme::SELECTED_ALL,
         (true, Scope::Format) => theme::SELECTED_THIS,
     }
+}
+
+/// Whether this row's name is being typed, so that it must stay drawn.
+fn is_renaming(state: &PanelState, item: &Item) -> bool {
+    let what = match item {
+        Item::Layer { id, .. } => Renamed::Layer(*id),
+        Item::Group { id, .. } => Renamed::Group(*id),
+    };
+    (state.renaming.as_ref()).is_some_and(|(target, ..)| *target == what)
 }
 
 /// The layers a row stands for.
@@ -171,19 +274,31 @@ pub(super) fn layers(
     state: &mut PanelState,
     actions: &mut Vec<Action>,
 ) {
-    heading(ui, "Layers");
+    title(ui, editor);
     let list = lines(editor, state);
     if list.is_empty() {
-        ui.label(RichText::new("No layers yet").color(theme::DIM));
+        ui.label(RichText::new(tr("No layers yet")).color(theme::DIM));
         return;
     }
     let mut rows: Vec<Rect> = Vec::new();
+    // The legend stays under the list, which scrolls.
+    let marked = shows_links(ui.available_width(), editor.doc.formats.len());
+    let below = if marked { 44.0 } else { 0.0 };
     egui::ScrollArea::vertical()
         .id_salt("layers")
+        .max_height((ui.available_height() - below).max(ROW))
         .auto_shrink(false)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             for line in &list {
+                // A row scrolled out of sight only keeps its room: a design with
+                // hundreds of layers would otherwise draw them all on every frame.
+                let room = vec2(ui.available_width(), ROW);
+                let here = Rect::from_min_size(ui.cursor().min, room);
+                if !ui.is_rect_visible(here) && !is_renaming(state, &line.item) {
+                    rows.push(ui.allocate_space(room).1);
+                    continue;
+                }
                 let inset = line.path.len() as f32 * INDENT;
                 let rect = match line.item.clone() {
                     Item::Layer {
@@ -192,11 +307,10 @@ pub(super) fn layers(
                         kind,
                         visible,
                         locked,
-                        custom,
                         clipped,
                     } => {
                         let fill = fill_of(editor, editor.selection.contains(&id));
-                        let (rect, response) = row(ui, fill);
+                        let (rect, response) = tall_row(ui, fill, ROW);
                         let cell = |from_right: f32| {
                             Rect::from_center_size(
                                 pos2(rect.right() - from_right, rect.center().y),
@@ -219,7 +333,7 @@ pub(super) fn layers(
                         }
                         let picture_at = Rect::from_center_size(
                             pos2(rect.left() + 15.0 + indent, rect.center().y),
-                            vec2(22.0, 22.0),
+                            vec2(26.0, 26.0),
                         );
                         let format = editor.active;
                         let pictured = thumbs::has_picture(kind)
@@ -235,16 +349,57 @@ pub(super) fn layers(
                             let lock_icon = if locked { Icon::Lock } else { Icon::Unlock };
                             icons.paint(ui.painter(), lock.rect, lock_icon, 14.0, theme::DIM);
                         }
-                        if custom {
-                            ui.painter().circle_filled(
-                                pos2(rect.right() - 54.0, rect.center().y),
-                                3.5,
-                                theme::LOCAL,
-                            );
+                        // Only for rows in sight: it looks at every format.
+                        let links = (editor.doc.layer(id))
+                            .map(|l| links(&editor.doc, l))
+                            .unwrap_or_default();
+                        let formats = editor.doc.formats.len();
+                        let marked = shows_links(rect.width(), formats);
+                        let mut name_end = rect.right() - 62.0;
+                        let mut to_format = None;
+                        if marked {
+                            name_end = rect.right() - BUTTONS - formats as f32 * CELL - 4.0;
+                            for (at, link) in links.iter().enumerate() {
+                                let x = cell_x(rect.right(), at, formats);
+                                let center = pos2(x, rect.center().y);
+                                mark(ui.painter(), center, *link);
+                                let area = Rect::from_center_size(center, vec2(CELL, ROW - 8.0));
+                                let of = &editor.doc.formats[at];
+                                let how = match link {
+                                    Link::Shared => noop("linked"),
+                                    Link::Own => noop("own change"),
+                                    Link::Hidden => noop("hidden"),
+                                };
+                                let cell = ui
+                                    .interact(area, response.id.with(of.id), Sense::click())
+                                    .on_hover_text(trf!(
+                                        "{name} in {format}: {how}",
+                                        name,
+                                        format = of.name,
+                                        how = tr(how)
+                                    ));
+                                if cell.clicked() {
+                                    to_format = Some(of.id);
+                                }
+                            }
+                        } else if links
+                            .get(
+                                editor
+                                    .doc
+                                    .formats
+                                    .iter()
+                                    .position(|f| f.id == format)
+                                    .unwrap_or(0),
+                            )
+                            .is_some_and(|l| *l == Link::Own)
+                        {
+                            let at = pos2(rect.right() - 54.0, rect.center().y);
+                            ui.painter().circle_filled(at, 3.5, theme::LOCAL);
                         }
+                        // The name is one line in the middle of the row.
                         let name_rect = Rect::from_min_max(
-                            pos2(rect.left() + 30.0 + indent, rect.top() + 3.0),
-                            pos2(rect.right() - 62.0, rect.bottom() - 3.0),
+                            pos2(rect.left() + 34.0 + indent, rect.center().y - 11.0),
+                            pos2(name_end, rect.center().y + 11.0),
                         );
                         if let Some(new) =
                             name_field(ui, state, Renamed::Layer(id), name_rect, &name, color)
@@ -252,7 +407,9 @@ pub(super) fn layers(
                             editor.run_step([Command::Rename { id, name: new }]);
                         }
 
-                        if eye.clicked() {
+                        if eye.clicked() && ui.input(|i| i.modifiers.alt) {
+                            solo(editor, &mut state.solo, id);
+                        } else if eye.clicked() {
                             let target = editor.target();
                             editor.change(|doc, _| {
                                 let _ = Command::Set {
@@ -267,6 +424,14 @@ pub(super) fn layers(
                                 id,
                                 locked: !locked,
                             }]);
+                        } else if let Some(to) = to_format {
+                            // A mark takes you to the layer in that format.
+                            editor.commit();
+                            editor.active = to;
+                            editor.scope = Scope::Format;
+                            editor.status = None;
+                            editor.entered = line.path.last().copied();
+                            editor.selection = vec![id];
                         } else if response.clicked() {
                             editor.entered = line.path.last().copied();
                             select(ui, editor, &list, &mut state.anchor, &[id]);
@@ -279,7 +444,7 @@ pub(super) fn layers(
                             editor.selection = vec![id];
                         }
                         response.context_menu(|ui| {
-                            if ui.button("Rename").clicked() {
+                            if ui.button(tr("Rename")).clicked() {
                                 state.renaming = Some((Renamed::Layer(id), name.clone(), true));
                                 ui.close();
                             }
@@ -375,7 +540,7 @@ pub(super) fn layers(
                             editor.selection = members.clone();
                         }
                         response.context_menu(|ui| {
-                            if ui.button("Rename").clicked() {
+                            if ui.button(tr("Rename")).clicked() {
                                 state.renaming = Some((Renamed::Group(id), name.clone(), true));
                                 ui.close();
                             }
@@ -391,6 +556,9 @@ pub(super) fn layers(
                 rows.push(rect);
             }
         });
+    if marked {
+        legend(ui);
+    }
     drop_row(ui, editor, state, &list, &rows);
 }
 
@@ -482,6 +650,39 @@ fn drop_row(
     }
 }
 
+/// Shows only this layer, and the same again brings back what that hid, as
+/// Alt+click on an eye does in Photoshop.
+fn solo(editor: &mut Editor, state: &mut Option<(LayerId, Vec<LayerId>)>, id: LayerId) {
+    let format = editor.active;
+    let shows = |l: &tandem_core::Layer| l.props(format).visible;
+    let others = |visible_only: bool| -> Vec<LayerId> {
+        let layers = editor.doc.layers.iter();
+        layers
+            .filter(|l| l.id != id && (!visible_only || shows(l)))
+            .map(|l| l.id)
+            .collect()
+    };
+    let showing = others(true);
+    let alone = showing.is_empty() && editor.doc.layer(id).is_some_and(shows);
+    let (changed, visible) = if alone {
+        let back = match state.take() {
+            Some((from, hidden)) if from == id => hidden,
+            _ => others(false),
+        };
+        (back, true)
+    } else {
+        *state = Some((id, showing.clone()));
+        (showing, false)
+    };
+    let set = |id, on| Command::Set {
+        id,
+        value: Value::Visible(on),
+    };
+    let mut commands: Vec<_> = changed.into_iter().map(|o| set(o, visible)).collect();
+    commands.push(set(id, true));
+    editor.run_step(commands);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -517,5 +718,37 @@ mod tests {
         let list = lines(&editor, &state);
         let got = range(&list, ids[3], &editor.doc.group_members(group)).unwrap();
         assert_eq!(got.len(), 3);
+    }
+
+    #[test]
+    fn alt_click_on_an_eye_shows_one_layer_and_then_the_rest_again() {
+        let mut editor = Editor::new(
+            tandem_core::Document::new_social(),
+            tandem_core::TextEngine::bundled_only(),
+        );
+        let ids: Vec<LayerId> = (0..3)
+            .map(|_| {
+                let rect = tandem_core::Rect::new(0.0, 0.0, 10.0, 10.0);
+                editor
+                    .add_layer(tandem_core::LayerKind::Rect, rect, Default::default())
+                    .unwrap()
+            })
+            .collect();
+        editor.commit();
+        let format = editor.active;
+        let visible = |editor: &Editor| -> Vec<bool> {
+            let layers = editor.doc.layers.iter();
+            layers.map(|l| l.props(format).visible).collect()
+        };
+        // One is hidden to begin with, and stays so.
+        editor.run_step([Command::Set {
+            id: ids[2],
+            value: Value::Visible(false),
+        }]);
+        let mut state = None;
+        solo(&mut editor, &mut state, ids[0]);
+        assert_eq!(visible(&editor), [true, false, false]);
+        solo(&mut editor, &mut state, ids[0]);
+        assert_eq!(visible(&editor), [true, true, false]);
     }
 }

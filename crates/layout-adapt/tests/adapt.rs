@@ -555,3 +555,46 @@ fn low_card_moves_aside_on_a_wide_photo() {
     assert!(card.w <= 0.5 * format.width, "{card:?}");
     assert!(card.x > 0.5 * format.width || card.right() < 0.5 * format.width);
 }
+
+#[test]
+fn a_right_to_left_design_is_laid_out_as_a_mirror_image() {
+    // The same promo drawn both ways, with as many letters in each text.
+    let mut latin = promo();
+    for e in &mut latin.elements {
+        if let ElementKind::Text(t) = &mut e.kind {
+            t.align = TextAlign::Left;
+        }
+    }
+    let mut arabic = latin.clone();
+    let width = arabic.format.width;
+    for e in &mut arabic.elements {
+        e.rect.x = width - e.rect.right();
+        if let ElementKind::Text(t) = &mut e.kind {
+            t.align = TextAlign::Right;
+            t.content = t
+                .content
+                .chars()
+                .map(|c| if c.is_alphabetic() { 'م' } else { c })
+                .collect();
+        }
+    }
+    let targets = [
+        presets::x_post(),
+        presets::instagram_story(),
+        presets::youtube_banner(),
+    ];
+    for target in targets {
+        let (a, b) = (adapt(&latin, &target), adapt(&arabic, &target));
+        for (p, q) in a.placements.iter().zip(&b.placements) {
+            let mirrored = target.width - p.rect.right();
+            assert!(
+                (q.rect.x - mirrored).abs() < 0.5 && (q.rect.y - p.rect.y).abs() < 0.5,
+                "{} in {}: {:?} {:?}",
+                p.id,
+                target.name,
+                p.rect,
+                q.rect
+            );
+        }
+    }
+}

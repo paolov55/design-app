@@ -1,16 +1,16 @@
 //! The same layout the canvas draws, as lines of text with their fonts, for
 //! file types that keep text editable.
 
-use cosmic_text::{CacheKeyFlags, Command, fontdb};
+use cosmic_text::{CacheKeyFlags, Command, LayoutGlyph, fontdb};
 use tiny_skia::{Path, PathBuilder};
 
 use super::TextEngine;
-use crate::props::Props;
+use crate::props::{Props, Rgba};
 
 /// Names one font face. Only meaningful to the engine that returned it.
 pub type FontId = fontdb::ID;
 
-/// A stretch of one line that uses a single font.
+/// A stretch of one line that uses a single font, size, colour and lines.
 #[derive(Clone)]
 pub struct TextPiece {
     pub text: String,
@@ -25,6 +25,10 @@ pub struct TextPiece {
     /// The font has no italic, so the glyphs are slanted by
     /// [`FAKE_ITALIC_DEGREES`].
     pub fake_italic: bool,
+    /// The colour of a word that has its own; the others follow the layer.
+    pub color: Option<Rgba>,
+    pub underline: bool,
+    pub strikethrough: bool,
     /// The glyph shapes, for variable fonts, whose weight a plain copy of the
     /// font file would not carry.
     pub outline: Option<Path>,
@@ -87,10 +91,18 @@ impl TextEngine {
     /// The lines of a text layer, split where the font changes. `size` is the
     /// font size in pixels and `width` the width of the box.
     pub fn pieces(&mut self, props: &Props, size: f32, width: f32) -> Vec<TextPiece> {
-        let buffer = self.layout(props, size, width);
+        let lines = self.lines(props, size, width);
+        let marks = super::marks(props);
+        let marked = |g: &LayoutGlyph| marks.get(g.metadata).copied().unwrap_or_default();
         let mut pieces = Vec::new();
-        for run in buffer.layout_runs() {
-            for glyphs in run.glyphs.chunk_by(|a, b| a.font_id == b.font_id) {
+        for run in &lines {
+            let alike = |a: &LayoutGlyph, b: &LayoutGlyph| {
+                a.font_id == b.font_id
+                    && a.font_size == b.font_size
+                    && a.color_opt == b.color_opt
+                    && marked(a) == marked(b)
+            };
+            for glyphs in run.glyphs.chunk_by(alike) {
                 // Right-to-left glyphs come in visual order, so take the extremes.
                 let start = glyphs.iter().map(|g| g.start).min().unwrap_or(0);
                 let end = glyphs.iter().map(|g| g.end).max().unwrap_or(0);
@@ -142,18 +154,30 @@ impl TextEngine {
                     size: first.font_size,
                     font: first.font_id,
                     fake_italic: first.cache_key_flags.contains(CacheKeyFlags::FAKE_ITALIC),
+                    color: first.color_opt.map(super::rgba),
+                    underline: marked(first).0,
+                    strikethrough: marked(first).1,
                     outline: outline.finish(),
                 });
             }
         }
         // Warped letters no longer sit on lines of type, so they go out as
-        // one shape.
-        if props.is_warped()
+        // one shape for each colour. So do letters sent as outlines when lines
+        // cross them.
+        let lined = pieces.iter().any(|p| p.underline || p.strikethrough);
+        if (props.is_warped() || (lined && pieces.iter().any(|p| p.outline.is_some())))
             && let Some(mut whole) = pieces.first().cloned()
         {
             whole.text = props.text.clone();
-            whole.outline = self.path(props, size, width);
-            return vec![whole];
+            let shapes = self.coloured_paths(props, size, width);
+            return shapes
+                .into_iter()
+                .map(|(color, outline)| TextPiece {
+                    color,
+                    outline: Some(outline),
+                    ..whole.clone()
+                })
+                .collect();
         }
         pieces
     }

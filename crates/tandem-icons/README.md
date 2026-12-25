@@ -1,5 +1,7 @@
 # tandem-icons
 
+`brand/kinwell.svg` is the Kinwell logo; the app icons use its "k".
+
 Original icon set and app icon for the Tandem editor, drawn from
 `design-app-docs/interface/interface.md`. It replaces `design-app-docs/interface/icons/`:
 the 23 names used there are unchanged.
@@ -46,7 +48,7 @@ window icon lines were not compiled.
 | Formats | `resize-format` `safe-zones` |
 | Layers | `eye` `eye-off` `lock` `unlock` `group` `ungroup` `bring-forward` `send-backward` `bring-to-front` `send-to-back` |
 | Align | `align-left` `align-hcenter` `align-right` `align-top` `align-vcenter` `align-bottom` `distribute-h` `distribute-v` |
-| Text | `text-align-left` `text-align-center` `text-align-right` `bold` `italic` `font-size` `line-height` |
+| Text | `text-align-left` `text-align-center` `text-align-right` `bold` `italic` `underline` `strikethrough` `font-size` `line-height` |
 | Inspector | `rotation` `corner-radius` `opacity` `stroke-width` |
 | File, edit | `file-new` `file-open` `save` `save-as` `export` `export-all` `undo` `redo` `cut` `copy` `paste` `paste-in-place` `duplicate` `delete` `rename` |
 | View | `fit-all` `fit-selection` `panels` `snapping` |
@@ -64,11 +66,11 @@ Two formats of one design: a blue feed card and an orange story card.
 
 | File | For |
 |---|---|
-| `tandem.ico` | Windows executable and installer (16 to 256) |
-| `tandem.icns` | macOS `.app` bundle (16 to 1024, with the macOS margin from 64 up) |
-| `tandem-document.ico`, `.icns` | `.tandem` file association |
-| `png/tandem-<size>.png` | Window icon, Linux, store art |
-| `tandem.svg`, `tandem-mac.svg`, `tandem-<16..32>.svg` | Sources. The small ones are fitted to whole pixels |
+| `kinwell.ico` | Windows executable and installer (16 to 256) |
+| `kinwell.icns` | macOS `.app` bundle (16 to 1024, with the macOS margin from 64 up) |
+| `kinwell-document.ico`, `.icns` | `.kinwell` (and older `.tandem`) file association |
+| `png/kinwell-<size>.png` | Window icon, Linux, store art |
+| `kinwell.svg`, `kinwell-mac.svg`, `kinwell-<16..32>.svg` | Sources. The small ones are fitted to whole pixels |
 
 ## Commands
 

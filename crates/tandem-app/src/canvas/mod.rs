@@ -10,18 +10,31 @@ use crate::theme;
 
 mod area;
 mod brush;
+mod bucket;
+mod corner_pins;
+mod corners;
 mod crop;
+mod curvature;
+mod free_distort;
 mod geometry;
+mod line_shapes;
 mod many;
+mod measure;
 mod nodes;
+mod outline_view;
 mod paint;
+mod path_brush;
 mod pen;
+mod pickers;
+mod pivot_tools;
 mod pointer;
 mod rulers;
+mod scissors;
 mod smart;
 mod text_edit;
 mod typing;
 mod vector;
+mod width_tool;
 
 use geometry::*;
 use pointer::handle_cursor;
@@ -61,6 +74,8 @@ pub(super) enum Drag {
         duplicated: bool,
         /// A plain click on one layer of a multiple selection selects it alone.
         click_selects: Option<LayerId>,
+        /// The drag began on the pixel selection, so only that part moves.
+        lift: bool,
     },
     Resize {
         format: FormatId,
@@ -93,18 +108,38 @@ pub(super) enum Drag {
         from: f32,
         initial: f32,
     },
+    /// Turning or resizing the selection with the Rotate or Scale tool.
+    Turn(Box<pivot_tools::Turning>),
     /// Drawing or editing a path; the details are in `VectorState`.
     Vector,
     /// Placing a ruler guide.
     Guide(Box<rulers::GuideDrag>),
     /// Resizing several layers at once.
     ResizeMany(Box<many::ManyDrag>),
+    /// Rounding the corners of a box by one of its dots.
+    Corner(Box<corners::CornerDrag>),
+    /// Moving one corner of a shape on its own.
+    Distort(Box<free_distort::DistortDrag>),
+    /// Stretching the Measure tool's line.
+    Measure,
     Crop {
         format: FormatId,
         id: LayerId,
         start: Pos2,
     },
     /// Drawing a selection on a picture; `points` are on screen.
+    /// A corner of a picture being distorted.
+    Pin {
+        id: LayerId,
+        index: usize,
+    },
+    /// The selection tool moving the outline of what is selected.
+    Outline {
+        format: FormatId,
+        id: LayerId,
+        start: Pos2,
+        moved: bool,
+    },
     Area {
         format: FormatId,
         id: LayerId,
@@ -151,14 +186,24 @@ pub struct Canvas {
     pub show_guides: bool,
     pub lock_guides: bool,
     pub show_grid: bool,
+    /// Draws the designs as wireframes.
+    pub outline_view: bool,
     pub space_held: bool,
     drag: Drag,
     last_pan: Option<Pos2>,
     editing: Option<TextEditing>,
     textures: HashMap<FormatId, Cached>,
+    /// How long a frame goes on redrawing formats besides the active one. The
+    /// rest wait for the frames that follow, so that a drag does not stutter
+    /// on a design with many formats.
+    spare: std::time::Duration,
     guides: Vec<Guide>,
     /// Gaps shown while dragging.
     measures: Vec<smart::Measure>,
+    /// The Measure tool's line.
+    tape: Option<measure::Tape>,
+    /// The Rotate and Scale tools' centre, once one was clicked or used.
+    pivot: Option<pivot_tools::Pivot>,
     /// Where the shape being drawn starts and ends, once snapped.
     drawing: Option<(Pos2, Pos2)>,
     area: Rect,
@@ -166,6 +211,8 @@ pub struct Canvas {
     /// The selection tint, and the mask it shows.
     shade: Option<area::Shade>,
     shaded: Option<std::sync::Arc<tandem_core::raster_tools::MaskSpec>>,
+    /// The selection as it was before the stroke being painted over it.
+    area_before: Option<crate::image_edits::Area>,
 }
 
 impl Default for Canvas {
@@ -182,18 +229,23 @@ impl Default for Canvas {
             show_guides: true,
             lock_guides: false,
             show_grid: true,
+            outline_view: false,
             space_held: false,
             drag: Drag::None,
             last_pan: None,
             editing: None,
             textures: HashMap::new(),
+            spare: std::time::Duration::from_millis(12),
             guides: Vec::new(),
             measures: Vec::new(),
+            tape: None,
+            pivot: None,
             drawing: None,
             area: Rect::ZERO,
             vector: vector::VectorState::default(),
             shade: None,
             shaded: None,
+            area_before: None,
         }
     }
 }
@@ -209,6 +261,7 @@ impl Canvas {
 
     pub fn finish_text_editing(&mut self, editor: &mut Editor) {
         if self.editing.take().is_some() {
+            editor.text_range = None;
             editor.commit();
         }
     }
@@ -220,6 +273,19 @@ impl Canvas {
         self.vector = vector::VectorState::default();
         self.textures.clear();
         self.fit_requested = true;
+    }
+
+    /// How far in and where the canvas is looking.
+    pub fn view(&self) -> (f32, Vec2) {
+        (self.zoom, self.center)
+    }
+
+    /// Looks at another design the way it was left.
+    pub fn show_again(&mut self, (zoom, center): (f32, Vec2)) {
+        self.reset();
+        self.zoom = zoom;
+        self.center = center;
+        self.fit_requested = false;
     }
 
     // ----- coordinates ---------------------------------------------------
@@ -378,10 +444,17 @@ impl Canvas {
     pub fn show(&mut self, ui: &mut egui::Ui, editor: &mut Editor) -> egui::Response {
         let area = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(area, Sense::click_and_drag());
+        // An empty design has no view worth keeping, so it stays fitted when
+        // the window changes size and the start hints stay clear of it.
+        if editor.doc.layers.is_empty() && area.size() != self.area.size() {
+            self.fit_requested = true;
+        }
         self.area = area;
         if self.fit_requested && area.width() > 100.0 {
             self.fit_all(&editor.doc);
             self.fit_requested = false;
+            // The status bar is already drawn with the old zoom.
+            ui.ctx().request_repaint();
         }
         if let Some(zoom) = self.zoom_to.take() {
             self.zoom_about(&editor.doc, zoom / self.zoom, None);
@@ -393,10 +466,12 @@ impl Canvas {
         self.navigate(ui, &response, &editor.doc);
         editor.reach = HANDLE_REACH / self.zoom;
         self.settle_vector(editor);
+        self.settle_pins(ui, editor);
         self.pointer(ui, &response, editor);
         self.set_cursor(ui, &response, editor);
         self.text_cursor(ui, editor);
         self.text_input(ui, editor);
+        self.share_text_range(editor);
 
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 0.0, theme::CANVAS);
@@ -404,6 +479,7 @@ impl Canvas {
         self.paint_overlays(&painter, &response, editor);
         self.paint_crop(&painter, editor);
         self.paint_area(&painter, editor);
+        self.paint_pins(&painter, editor);
         self.paint_brush(&painter, &response, editor);
         self.paint_rulers(&painter, editor);
         self.paint_text_editing(ui, &painter, editor);
@@ -449,9 +525,21 @@ impl Canvas {
             Drag::Resize { handle, id, .. } => {
                 handle_cursor(*handle, editor.rotation(*id, editor.active))
             }
-            Drag::Rotate { .. } => CursorIcon::Grabbing,
+            Drag::Rotate { .. } | Drag::Turn(_) | Drag::Corner(_) => CursorIcon::Grabbing,
             Drag::Move { moved: true, .. } => CursorIcon::Move,
+            _ if self.space_held && ui.input(|i| i.modifiers.command) => {
+                if ui.input(|i| i.modifiers.alt) {
+                    CursorIcon::ZoomOut
+                } else {
+                    CursorIcon::ZoomIn
+                }
+            }
             _ if self.space_held || editor.tool == Tool::Hand => CursorIcon::Grab,
+            _ if hover.is_some_and(|p| self.on_corner_dot(editor, p)) => CursorIcon::Grab,
+            _ if hover.is_some_and(|p| self.pin_at(editor, p).is_some()) => CursorIcon::Grab,
+            _ if ui.input(|i| i.modifiers.command) && pointer::borrows_move(editor.tool) => {
+                CursorIcon::Move
+            }
             _ => match editor.tool {
                 Tool::Move => match hover.and_then(|p| self.handle_at(editor, p)) {
                     Some(handle) => {
@@ -490,13 +578,19 @@ impl Canvas {
         let [id] = editor.selection[..] else {
             return None;
         };
+        // Its own corners are dragged instead of the box's.
+        if editor.distorting == Some(id) {
+            return None;
+        }
         let format = editor.active;
         let layer = editor.doc.layer(id)?;
         if layer.locked || !layer.props(format).visible {
             return None;
         }
         // Text on a path resizes like a shape: the box is the path, not the lines.
-        let kind = if layer.props(format).is_on_path() {
+        // Text in a shape does too: its lines follow the box.
+        let props = layer.props(format);
+        let kind = if props.is_on_path() || props.is_in_area() {
             LayerKind::Path
         } else {
             layer.kind

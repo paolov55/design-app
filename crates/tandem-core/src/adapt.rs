@@ -7,11 +7,14 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use unicode_linebreak::linebreaks;
 
 use layout_adapt as engine;
 
 use crate::geom::Rect;
 use crate::model::{Document, Format, FormatId, LayerId, LayerKind};
+use crate::photo;
 use crate::presets::safe_insets;
 use crate::props::{Overrides, Props, TextAlign};
 use crate::text::TextEngine;
@@ -21,9 +24,17 @@ pub fn unit(size: (f32, f32)) -> f32 {
     (size.0.min(size.1) / 1080.0).max(0.01)
 }
 
+/// How much lengths grow from `from` to `to`. A canvas that only got wider or
+/// only got taller has no more room the other way, so nothing on it grows.
+fn growth(from: (f32, f32), to: (f32, f32)) -> f32 {
+    let s = unit(to) / unit(from);
+    let fit = (to.0 / from.0).min(to.1 / from.1);
+    s.min(fit.max(1.0))
+}
+
 /// Returns the rectangle in `to`, and the factor that lengths scale by.
 pub fn adapt(rect: Rect, from: (f32, f32), to: (f32, f32)) -> (Rect, f32) {
-    let s = unit(to) / unit(from);
+    let s = growth(from, to);
     let ax = anchor(rect.x, rect.w, from.0);
     let ay = anchor(rect.y, rect.h, from.1);
     (place(rect, (ax, ay), from, to, s), s)
@@ -42,7 +53,7 @@ pub struct Part {
 /// does not lose its handle. A text is only part of a shape it mostly sits on,
 /// so a headline that clips an ornament is not pulled along with it.
 pub fn adapt_together(parts: &[Part], from: (f32, f32), to: (f32, f32)) -> (Vec<Rect>, f32) {
-    let s = unit(to) / unit(from);
+    let s = growth(from, to);
     let mut anchors: Vec<_> = parts
         .iter()
         .map(|Part { rect: r, .. }| (anchor(r.x, r.w, from.0), anchor(r.y, r.h, from.1)))
@@ -157,8 +168,19 @@ impl engine::TextMeasurer for Shaper {
     }
 
     fn longest_word_width(&self, spec: &engine::TextSpec, font_size: f32) -> f32 {
-        spec.content
-            .split_whitespace()
+        // Where a line may break is not only at spaces: Chinese and Japanese
+        // are written without them.
+        let mut start = 0;
+        let pieces: BTreeSet<&str> = linebreaks(&spec.content)
+            .map(|(end, _)| {
+                let piece = spec.content[start..end].trim();
+                start = end;
+                piece
+            })
+            .filter(|piece| !piece.is_empty())
+            .collect();
+        pieces
+            .into_iter()
             .filter_map(|word| {
                 let props = measured(spec, word);
                 with_text(|t| t.path(&props, font_size, 100_000.0)).map(|p| p.bounds().right())
@@ -177,6 +199,21 @@ fn engine_format(f: &Format) -> engine::Format {
     .with_safe(safe_insets(&f.name, f.width, f.height))
 }
 
+/// How much of a picture shows nothing at all.
+fn clear_share(doc: &Document, asset: u64) -> f32 {
+    let Some(mip) = doc.asset(asset).and_then(|a| {
+        // Small enough to count quickly, large enough to keep thin letters.
+        a.mips
+            .iter()
+            .find(|m| m.width().max(m.height()) <= 256)
+            .or_else(|| a.mips.last())
+    }) else {
+        return 0.0;
+    };
+    let clear = mip.pixels().iter().filter(|p| p.alpha() < 16).count();
+    clear as f32 / mip.pixels().len().max(1) as f32
+}
+
 /// A picture with transparency that is small on the canvas is treated as a logo,
 /// which is never cropped.
 fn is_logo(doc: &Document, asset: u64, rect: Rect, canvas: (f32, f32)) -> bool {
@@ -189,13 +226,57 @@ fn is_logo(doc: &Document, asset: u64, rect: Rect, canvas: (f32, f32)) -> bool {
         })
 }
 
+/// Marks the groups that are one object to the eye (a price set in pieces,
+/// stars beside their score), so they stay together. A group that fills much of
+/// the canvas, or holds texts that are only stacked, is there to tidy the layer
+/// list: its texts are still free to rewrap and move.
+fn keep_lockups(
+    doc: &Document,
+    ids: &[LayerId],
+    elements: &mut [engine::Element],
+    (w, h): (f32, f32),
+) {
+    let mut groups: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
+    let paths: Vec<_> = ids.iter().map(|&id| doc.group_path(id)).collect();
+    for (i, path) in paths.iter().enumerate() {
+        for &group in path {
+            groups.entry(group).or_default().push(i);
+        }
+    }
+    let side_by_side = |a: engine::Rect, b: engine::Rect| {
+        let level = a.bottom().min(b.bottom()) - a.y.max(b.y);
+        let across = a.right().min(b.right()) - a.x.max(b.x);
+        level > 0.5 * a.h.min(b.h) && across < 0.2 * a.w.min(b.w)
+    };
+    groups.retain(|&id, members| {
+        // A chart is a drawing made of parts, at any size.
+        if doc.group(id).is_some_and(|g| g.chart.is_some()) {
+            return true;
+        }
+        let rects: Vec<_> = members.iter().map(|&i| elements[i].rect).collect();
+        let Some(all) = rects.iter().copied().reduce(|a, b| a.union(&b)) else {
+            return false;
+        };
+        all.h <= 0.35 * h
+            && all.w * all.h <= 0.25 * w * h
+            && rects
+                .iter()
+                .any(|&a| rects.iter().any(|&b| side_by_side(a, b)))
+    });
+    for (element, path) in elements.iter_mut().zip(paths) {
+        // The outermost such group holds the ones inside it.
+        let group = path.iter().find(|g| groups.contains_key(g));
+        element.group = group.map(u64::to_string);
+    }
+}
+
 /// Lays the layers shown in format `source` out in format `target`, leaving out
 /// `without`. Layers that are hidden or missing in `source` are not returned.
 pub(crate) fn layout(
     doc: &Document,
     source: FormatId,
     target: &Format,
-    without: Option<LayerId>,
+    without: &[LayerId],
 ) -> BTreeMap<LayerId, Laid> {
     let Some(from) = doc.format(source) else {
         return BTreeMap::new();
@@ -209,12 +290,15 @@ pub(crate) fn layout(
             continue;
         };
         let props = layer.props(source);
-        if Some(layer.id) == without || !props.visible {
+        if without.contains(&layer.id) || !props.visible {
             continue;
         }
         let p = placement.rect;
         let mut rect = engine::Rect::new(p.x, p.y, p.w, p.h);
         let kind = match (layer.kind, props.asset) {
+            // Text in a shape behaves like a shape with words: the same
+            // proportions, scaled as a whole, its lines unchanged.
+            (LayerKind::Text, _) if props.is_in_area() => engine::ElementKind::Lettering,
             (LayerKind::Text, _) => {
                 let size = (props.font_size * placement.scale).max(1.0);
                 // A text box is as tall as its lines, whatever was stored.
@@ -230,22 +314,53 @@ pub(crate) fn layout(
                 engine::ElementKind::Text(spec)
             }
             (LayerKind::Image, Some(asset)) => {
-                if is_logo(doc, asset, p, from.size()) {
+                // Words flattened to pixels, and cut-outs, lose letters or
+                // limbs if their frame is cropped. What bleeds off a side is a
+                // backdrop whatever it holds.
+                let (cw, ch) = from.size();
+                let backdrop = p.w >= 0.98 * cw || p.h >= 0.98 * ch;
+                let clear = if backdrop {
+                    0.0
+                } else {
+                    clear_share(doc, asset)
+                };
+                let logo = is_logo(doc, asset, p, from.size());
+                // A small mark at the top or bottom is a signature; a long
+                // line of it is more likely words.
+                let middle = p.y + p.h / 2.0;
+                let signature = (middle < 0.18 * ch || middle > 0.82 * ch) && p.w < 5.0 * p.h;
+                if logo && signature {
+                    engine::ElementKind::Logo
+                } else if clear > 0.3 && p.w >= 1.5 * p.h {
+                    engine::ElementKind::Lettering
+                } else if logo || clear > 0.12 {
                     engine::ElementKind::Logo
                 } else {
                     engine::ElementKind::Image(engine::ImageSpec {
-                        natural_size: doc
-                            .asset(asset)
-                            .map(|a| (a.width() as f32, a.height() as f32)),
+                        // What a chosen crop leaves, and where it is looked at.
+                        natural_size: doc.asset(asset).map(|a| {
+                            let framed = photo::cropped(a.width(), a.height(), &props.framing);
+                            let crop = framed.crop_or_full(a.width(), a.height());
+                            (crop.w, crop.h)
+                        }),
+                        focal: (props.focus[0], props.focus[1]),
                         // A round crop keeps its shape, or it turns into a pill.
                         fit: if props.corner_radius * placement.scale >= 0.4 * p.w.min(p.h) {
                             engine::ImageFit::Contain
                         } else {
                             engine::ImageFit::Cover
                         },
-                        ..engine::ImageSpec::default()
                     })
                 }
+            }
+            // Text turned into outlines (Figma does so on export) reads as
+            // words: it must not be taken for a drawing next to the shapes.
+            _ if props
+                .outline
+                .as_ref()
+                .is_some_and(|o| o.subpaths.len() >= 3 && p.w >= 1.5 * p.h) =>
+            {
+                engine::ElementKind::Lettering
             }
             _ => engine::ElementKind::Shape,
         };
@@ -253,6 +368,7 @@ pub(crate) fn layout(
         turns.push((placement.scale, placement.rotation));
         elements.push(engine::Element::new(layer.id.to_string(), rect, kind));
     }
+    keep_lockups(doc, &ids, &mut elements, from.size());
     let design = engine::Design {
         format: engine_format(from),
         elements,
@@ -352,6 +468,15 @@ mod tests {
         assert_eq!((logo.x, logo.y), (60.0, 60.0));
         let (cta, _) = adapt(Rect::new(340.0, 1180.0, 400.0, 110.0), FEED, STORY);
         assert_eq!(cta.bottom(), 1920.0 - (1350.0 - 1290.0));
+    }
+
+    #[test]
+    fn widening_alone_does_not_grow_layers() {
+        let headline = Rect::new(190.0, 130.0, 700.0, 220.0);
+        let (wide, s) = adapt(headline, FEED, (3240.0, 1350.0));
+        assert_eq!((s, wide.w, wide.h), (1.0, 700.0, 220.0));
+        let (_, s) = adapt(headline, (1080.0, 1080.0), (2160.0, 2160.0));
+        assert_eq!(s, 2.0);
     }
 
     #[test]

@@ -1,15 +1,17 @@
 //! New, open, save, images and drag and drop.
 
 use std::path::Path;
+use tandem_i18n::{tr, trf};
 
 use eframe::egui::{self};
-use tandem_core::{Document, io};
+use tandem_core::io;
 
 use crate::editor::Tool;
 use crate::sample;
 
 use super::import::{can_import, extension};
 use super::*;
+use crate::palette;
 
 pub(super) fn file_name(path: &Path) -> String {
     path.file_name()
@@ -19,7 +21,7 @@ pub(super) fn file_name(path: &Path) -> String {
 
 impl TandemApp {
     pub(super) fn file_dialog(&self) -> rfd::FileDialog {
-        let dialog = rfd::FileDialog::new().add_filter("Tandem design", &[io::EXTENSION]);
+        let dialog = rfd::FileDialog::new().add_filter(tr("Kinwell design"), &[io::EXTENSION]);
         match self.editor.path.as_ref().and_then(|p| p.parent()) {
             Some(folder) => dialog.set_directory(folder),
             None => dialog,
@@ -38,13 +40,19 @@ impl TandemApp {
         let Some(path) = path else {
             return false;
         };
+        // That tab would later save its own design over this one.
+        if self.tabs.showing(&path).is_some() {
+            self.editor
+                .say("That file is open in another tab. Close that tab, or use another name.");
+            return false;
+        }
         match self.editor.save_to(&path) {
             Ok(()) => {
                 self.editor.say("Saved.");
                 true
             }
             Err(error) => {
-                self.editor.say(format!("Could not save: {error}"));
+                self.editor.say(trf!("Could not save: {error}", error));
                 false
             }
         }
@@ -52,13 +60,13 @@ impl TandemApp {
 
     /// The dialog for File > Open, which also reads other programs' files.
     fn open_dialog(&self) -> rfd::FileDialog {
-        let mut all = vec![io::EXTENSION];
+        let mut all = io::EXTENSIONS.to_vec();
         all.extend(tandem_import::EXTENSIONS);
         let dialog = rfd::FileDialog::new()
-            .add_filter("All designs and images", &all)
-            .add_filter("Tandem design", &[io::EXTENSION])
-            .add_filter("Photoshop", &["psd", "psb"])
-            .add_filter("PDF and Illustrator", &["pdf", "ai"])
+            .add_filter(tr("All designs and images"), &all)
+            .add_filter(tr("Kinwell design"), &io::EXTENSIONS)
+            .add_filter(tr("Photoshop"), &["psd", "psb"])
+            .add_filter(tr("PDF and Illustrator"), &["pdf", "ai"])
             .add_filter("SVG", &["svg", "svgz"]);
         match self.editor.path.as_ref().and_then(|p| p.parent()) {
             Some(folder) => dialog.set_directory(folder),
@@ -69,7 +77,7 @@ impl TandemApp {
     /// File > Place: any image or design file, added to the current design.
     pub(super) fn pick_and_place(&mut self, ctx: &egui::Context) {
         let picked = rfd::FileDialog::new()
-            .add_filter("Images and designs", tandem_import::EXTENSIONS)
+            .add_filter(tr("Images and designs"), tandem_import::EXTENSIONS)
             .pick_file();
         let Some(path) = picked else {
             return;
@@ -89,7 +97,7 @@ impl TandemApp {
             self.import_together(ctx, paths);
         } else if paths.len() > 1 {
             self.editor
-                .say("A Tandem design opens on its own. Pick one, or only other files.");
+                .say("A Kinwell design opens on its own. Pick one, or only other files.");
         } else if let Some(path) = paths.pop() {
             self.open_path(ctx, &path);
         }
@@ -104,36 +112,49 @@ impl TandemApp {
         } else {
             self.recent.remove(&path);
             self.editor
-                .say(format!("{} is no longer there.", file_name(&path)));
+                .say(trf!("{path} is no longer there.", path = file_name(&path)));
         }
     }
 
     pub(super) fn open_path(&mut self, ctx: &egui::Context, path: &Path) {
+        if palette::is_palette(path) {
+            palette::open(&mut self.editor, path);
+            return;
+        }
+        if extension(path) == brand_file::EXTENSION {
+            self.open_brand(path);
+            return;
+        }
         if can_import(path) {
             self.import_design(ctx, path.to_path_buf());
             return;
         }
-        match self.editor.open(path) {
-            Ok(()) => {
+        if self.show_open_file(path) {
+            return;
+        }
+        match io::open(path) {
+            Ok(doc) => {
+                self.make_room();
+                self.editor.replace_document(doc, Some(path.to_path_buf()));
                 self.canvas.reset();
                 self.check_fonts();
             }
-            Err(error) => self.editor.say(format!("Could not open: {error}")),
+            Err(error) => self.editor.say(trf!("Could not open: {error}", error)),
         }
     }
 
     pub(super) fn leave(&mut self, ctx: &egui::Context, leaving: Leaving) {
         match leaving {
-            Leaving::New => {
-                self.editor.replace_document(Document::new_social(), None);
-                self.canvas.reset();
-            }
+            // The design stays until another is made or opened.
+            Leaving::New => self.start = Some(Default::default()),
             Leaving::Sample => {
+                self.make_room();
                 self.editor.replace_document(sample::document(), None);
                 self.canvas.reset();
             }
             Leaving::Template => {
                 if let Some(document) = self.chosen_template.take() {
+                    self.make_room();
                     self.editor.replace_document(document, None);
                     self.canvas.reset();
                 }
@@ -145,17 +166,34 @@ impl TandemApp {
             }
             Leaving::OpenPath(path) => self.open_path(ctx, &path),
             Leaving::OpenTogether(paths) => self.import_together(ctx, paths),
+            Leaving::CloseTab => self.close_tab(),
             Leaving::Quit => {
+                // Every design with unsaved work is asked about in turn.
+                if self.tabs.unsaved().is_some() {
+                    // What is still unsaved here was just given up.
+                    if self.editor.dirty {
+                        self.close_tab();
+                    }
+                    if let Some(tab) = self.tabs.unsaved() {
+                        self.switch_tab(tab);
+                    }
+                    if self.editor.dirty {
+                        self.leaving = Some(Leaving::Quit);
+                        return;
+                    }
+                }
                 self.quitting = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
     }
 
-    /// Asks first if there is unsaved work.
+    /// Asks first if unsaved work would be lost. Opening another design keeps
+    /// this one in its tab, so only closing and quitting can lose any.
     pub(super) fn request_leave(&mut self, ctx: &egui::Context, leaving: Leaving) {
         self.canvas.finish_text_editing(&mut self.editor);
-        if self.editor.dirty {
+        let closing = matches!(leaving, Leaving::CloseTab | Leaving::Quit);
+        if closing && self.editor.dirty {
             self.leaving = Some(leaving);
         } else {
             self.leave(ctx, leaving);
@@ -164,7 +202,7 @@ impl TandemApp {
 
     pub(super) fn pick_image(&self) -> Option<(String, Result<Vec<u8>, String>)> {
         let path = rfd::FileDialog::new()
-            .add_filter("Images", &IMAGE_TYPES)
+            .add_filter(tr("Images"), &IMAGE_TYPES)
             .pick_file()?;
         let name = file_name(&path);
         Some((name, std::fs::read(&path).map_err(|e| e.to_string())))
@@ -198,7 +236,8 @@ impl TandemApp {
 
     fn placed(&mut self, name: &str, result: Result<tandem_core::LayerId, String>) {
         if let Err(error) = result {
-            self.editor.say(format!("Could not place {name}: {error}"));
+            self.editor
+                .say(trf!("Could not place {name}: {error}", name, error));
         }
         self.editor.tool = Tool::Move;
     }
@@ -252,7 +291,11 @@ impl TandemApp {
             let extension = extension(&path);
             let at = pointer.and_then(|p| self.canvas.drop_target(&self.editor.doc, p));
             let layered = matches!(extension.as_str(), "psd" | "psb");
-            if extension == io::EXTENSION || layered {
+            if palette::is_palette(&path) {
+                palette::open(&mut self.editor, &path);
+            } else if extension == brand_file::EXTENSION {
+                self.open_brand(&path);
+            } else if io::EXTENSIONS.contains(&extension.as_str()) || layered {
                 self.request_leave(ctx, Leaving::OpenPath(path));
             } else if IMAGE_TYPES.contains(&extension.as_str()) {
                 if let Some((format, ..)) = at {
@@ -267,7 +310,7 @@ impl TandemApp {
                 }
             } else {
                 self.editor
-                    .say("Drop a Tandem, Photoshop, PDF, Illustrator or SVG design, or an image.");
+                    .say("Drop a Kinwell, Photoshop, PDF, Illustrator or SVG design, or an image.");
             }
         }
     }

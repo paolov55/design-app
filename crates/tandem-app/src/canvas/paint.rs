@@ -1,5 +1,7 @@
 //! Drawing the formats and everything on top of them.
 
+use std::time::Instant;
+
 use eframe::egui::{
     self, Align2, Color32, FontId, Rect, Shape, Stroke, StrokeKind, TextureOptions, pos2, vec2,
 };
@@ -13,7 +15,78 @@ use crate::theme;
 
 use super::*;
 
+/// A format in view, and what its picture has to be drawn as.
+struct Shown {
+    format: FormatId,
+    /// Where on screen the picture goes.
+    at: Rect,
+    key: (u64, u32, u32, u32, u32, u32),
+    /// The board's corner from the picture's, in pixels.
+    shift: (f32, f32),
+}
+
 impl Canvas {
+    /// Draws the pictures that are out of date. The active format comes first,
+    /// then the ones waiting longest; once `spare` has gone by, a format whose
+    /// old picture still fits its place keeps it until a later frame.
+    fn redraw(&mut self, ctx: &egui::Context, editor: &mut Editor, scale: f32, shown: &[Shown]) {
+        let age = |s: &Shown| self.textures.get(&s.format).map(|c| c.key.0);
+        let mut stale: Vec<_> = shown
+            .iter()
+            .filter(|s| self.textures.get(&s.format).is_none_or(|c| c.key != s.key))
+            .collect();
+        stale.sort_by_key(|s| (s.format != editor.active, age(s)));
+        let start = Instant::now();
+        // At least one besides the active format, so that each gets its turn.
+        let mut others = false;
+        for Shown {
+            format, key, shift, ..
+        } in stale
+        {
+            let fits = self.textures.get(format).is_some_and(|c| {
+                (c.key.1, c.key.2, c.key.3, c.key.4, c.key.5) == (key.1, key.2, key.3, key.4, key.5)
+            });
+            let active = *format == editor.active;
+            if fits && !active && others && start.elapsed() >= self.spare {
+                ctx.request_repaint();
+                continue;
+            }
+            others |= !active;
+            let (w, h) = (key.1, key.2);
+            let Some(mut pixmap) = tiny_skia::Pixmap::new(w, h) else {
+                continue;
+            };
+            let view = tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, shift.0, shift.1);
+            // A slow filter must not hold up the window.
+            photo::deferred(|| {
+                render(
+                    &editor.doc,
+                    *format,
+                    &mut editor.text,
+                    &mut pixmap.as_mut(),
+                    view,
+                )
+            });
+            let image =
+                egui::ColorImage::from_rgba_premultiplied([w as usize, h as usize], pixmap.data());
+            match self.textures.get_mut(format) {
+                Some(cached) => {
+                    cached.texture.set(image, TextureOptions::NEAREST);
+                    cached.key = *key;
+                }
+                None => {
+                    let texture = ctx.load_texture(
+                        format!("format-{format}"),
+                        image,
+                        TextureOptions::NEAREST,
+                    );
+                    let key = *key;
+                    self.textures.insert(*format, Cached { key, texture });
+                }
+            }
+        }
+    }
+
     pub(super) fn paint_formats(
         &mut self,
         ctx: &egui::Context,
@@ -22,9 +95,14 @@ impl Canvas {
     ) {
         let ppp = ctx.pixels_per_point();
         let scale = self.zoom * ppp;
+        let mut shown = Vec::new();
         for (format, board) in self.boards(&editor.doc) {
             let screen = Rect::from_min_max(self.to_screen(board.min), self.to_screen(board.max));
             if !screen.intersects(self.area) {
+                continue;
+            }
+            if self.outline_view {
+                self.paint_outlines(painter, editor, format, board);
                 continue;
             }
             // Whole pixels, so that panning reuses the drawn image.
@@ -50,48 +128,22 @@ impl Canvas {
                 ty.to_bits(),
                 scale.to_bits(),
             );
-            let fresh = self.textures.get(&format).is_some_and(|c| c.key == key);
-            if !fresh {
-                let Some(mut pixmap) = tiny_skia::Pixmap::new(w, h) else {
-                    continue;
-                };
-                let view = tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, tx, ty);
-                // A slow filter must not hold up the window.
-                photo::deferred(|| {
-                    render(
-                        &editor.doc,
-                        format,
-                        &mut editor.text,
-                        &mut pixmap.as_mut(),
-                        view,
-                    )
-                });
-                let image = egui::ColorImage::from_rgba_premultiplied(
-                    [w as usize, h as usize],
-                    pixmap.data(),
-                );
-                match self.textures.get_mut(&format) {
-                    Some(cached) => {
-                        cached.texture.set(image, TextureOptions::NEAREST);
-                        cached.key = key;
-                    }
-                    None => {
-                        let texture = ctx.load_texture(
-                            format!("format-{format}"),
-                            image,
-                            TextureOptions::NEAREST,
-                        );
-                        self.textures.insert(format, Cached { key, texture });
-                    }
-                }
-            }
-            if let Some(cached) = self.textures.get(&format) {
-                let at = Rect::from_min_size(
-                    pos2(x0 / ppp, y0 / ppp),
-                    vec2(w as f32 / ppp, h as f32 / ppp),
-                );
+            let at = Rect::from_min_size(
+                pos2(x0 / ppp, y0 / ppp),
+                vec2(w as f32 / ppp, h as f32 / ppp),
+            );
+            shown.push(Shown {
+                format,
+                at,
+                key,
+                shift: (tx, ty),
+            });
+        }
+        self.redraw(ctx, editor, scale, &shown);
+        for Shown { format, at, .. } in &shown {
+            if let Some(cached) = self.textures.get(format) {
                 let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                painter.image(cached.texture.id(), at, uv, Color32::WHITE);
+                painter.image(cached.texture.id(), *at, uv, Color32::WHITE);
             }
         }
         let alive: Vec<FormatId> = editor.doc.formats.iter().map(|f| f.id).collect();
@@ -108,40 +160,58 @@ impl Canvas {
             Scope::All => theme::SHARED,
             Scope::Format => theme::LOCAL,
         };
-        let formats: Vec<(FormatId, String, u32, u32, bool)> = editor
+        let formats: Vec<(FormatId, String, u32, u32, usize)> = editor
             .doc
             .formats
             .iter()
             .map(|f| {
-                let overridden = editor.doc.layers.iter().any(|l| l.is_custom(f.id));
-                (f.id, f.name.clone(), f.width, f.height, overridden)
+                let custom = editor.doc.layers.iter().filter(|l| l.is_custom(f.id));
+                (f.id, f.name.clone(), f.width, f.height, custom.count())
             })
             .collect();
         self.paint_guides(painter, editor);
         for (format, board) in self.boards(&editor.doc) {
-            let Some((_, name, w, h, overridden)) = formats.iter().find(|f| f.0 == format) else {
+            let Some((_, name, w, h, custom)) = formats.iter().find(|f| f.0 == format) else {
                 continue;
             };
             let screen = Rect::from_min_max(self.to_screen(board.min), self.to_screen(board.max));
             let active = format == editor.active;
-            let color = if active { accent } else { theme::TEXT };
+            let reached = active || editor.scope == Scope::All;
+            // A format the edit will not reach steps back.
+            if !reached {
+                painter.rect_filled(screen, 0.0, theme::CANVAS.gamma_multiply(0.55));
+            }
+            let color = match (reached, editor.scope) {
+                (false, _) => theme::DIM,
+                (true, Scope::Format) => theme::LOCAL,
+                (true, Scope::All) if active => theme::SHARED,
+                (true, Scope::All) => theme::TEXT,
+            };
             let named = painter.text(
-                screen.left_top() - vec2(0.0, 6.0),
+                screen.left_top() - vec2(0.0, 8.0),
                 Align2::LEFT_BOTTOM,
                 name,
-                theme::semibold(12.0),
+                theme::semibold(13.0),
                 color,
             );
             let sized = painter.text(
-                pos2(named.right() + 6.0, named.bottom()),
+                pos2(named.right() + 8.0, named.bottom() - 1.0),
                 Align2::LEFT_BOTTOM,
                 format!("{w} × {h}"),
-                FontId::proportional(12.0),
+                FontId::monospace(11.0),
                 theme::DIM,
             );
-            if *overridden {
-                let x = (screen.right() - 4.0).max(sized.right() + 8.0);
-                painter.circle_filled(pos2(x, sized.center().y), 3.5, theme::LOCAL);
+            if *custom > 0 {
+                let number = painter.layout_no_wrap(
+                    custom.to_string(),
+                    FontId::monospace(11.0),
+                    theme::LOCAL,
+                );
+                let x = (screen.right() - number.size().x).max(sized.right() + 14.0);
+                let bar = Rect::from_center_size(pos2(x - 6.0, sized.center().y), vec2(4.0, 11.0));
+                painter.rect_filled(bar, 2.0, theme::LOCAL);
+                let y = sized.center().y - number.size().y / 2.0;
+                painter.galley(pos2(x, y), number, theme::LOCAL);
             }
             if self.show_safe_zones
                 && let Some((top, bottom)) = story_safe_area(*w, *h)
@@ -198,6 +268,16 @@ impl Canvas {
                     continue;
                 };
                 let r = self.screen_rect(board, r);
+                // The shape that text flows in shows inside its box.
+                if let Some(shape) = editor.area_outline(id, format) {
+                    let line = Stroke::new(1.0, accent);
+                    for segment in shape.to_bez().segments() {
+                        self.paint_segment(painter, board, segment, line);
+                    }
+                }
+                if editor.text_overflows(id, format) {
+                    mark_overflow(painter, Self::quad(r, editor.rotation(id, format))[2]);
+                }
                 // The node tool shows the path itself instead of its box.
                 if active && editor.tool == Tool::Node && editor.placed_path(id, format).is_some() {
                     continue;
@@ -232,8 +312,11 @@ impl Canvas {
             }
         }
 
+        self.paint_corners(painter, editor, accent);
         self.paint_many(painter, editor, accent);
         self.paint_vector(painter, editor, accent);
+        self.paint_tape(painter, editor, accent);
+        self.paint_pivot(painter, editor, accent);
 
         for guide in &self.guides {
             let Some(board) = self.board(&editor.doc, guide.format) else {
@@ -316,31 +399,15 @@ impl Canvas {
             }
         }
 
-        // The scope, stated where the eyes are.
-        let label = match editor.scope {
-            Scope::All => "All formats".to_string(),
-            Scope::Format => format!("{} only", editor.format_name(editor.active)),
-        };
-        let galley = painter.layout_no_wrap(label, theme::semibold(12.0), theme::ON_ACCENT);
-        let pill = Rect::from_center_size(
-            pos2(
-                self.area.center().x,
-                self.area.top() + self.ruler_height() + 24.0,
-            ),
-            galley.size() + vec2(28.0, 10.0),
-        );
-        painter.rect_filled(pill, pill.height() / 2.0, accent);
-        painter.galley(
-            pill.center() - galley.size() / 2.0,
-            galley,
-            theme::ON_ACCENT,
-        );
-
         if editor.doc.layers.is_empty() {
             painter.text(
                 pos2(self.area.center().x, self.area.bottom() - 24.0),
                 Align2::CENTER_CENTER,
-                "Press R, O or T to draw, drop an image on a format, or try File > New from template.",
+                if cfg!(target_os = "macos") {
+                    "Press R, O or T to draw, drop an image on a format, or press Cmd+K to find anything."
+                } else {
+                    "Press R, O or T to draw, drop an image on a format, or press Ctrl+K to find anything."
+                },
                 FontId::proportional(12.0),
                 theme::DIM,
             );
@@ -354,6 +421,16 @@ const SLIDE_WIDTH: u32 = 1080;
 /// Where a format that holds several carousel slides side by side would be cut
 /// apart, as fractions of its width. Taller ones than a story are left alone,
 /// as those are more likely print sizes than carousels.
+/// The boxed plus at the corner of a shape whose words do not all fit.
+fn mark_overflow(painter: &egui::Painter, corner: Pos2) {
+    let square = Rect::from_center_size(corner - vec2(12.0, 0.0), vec2(11.0, 11.0));
+    painter.rect_filled(square, 1.0, theme::LOCAL);
+    let stroke = Stroke::new(1.5, theme::ON_ACCENT);
+    let (x, y) = (square.center().x, square.center().y);
+    painter.line_segment([pos2(x - 3.0, y), pos2(x + 3.0, y)], stroke);
+    painter.line_segment([pos2(x, y - 3.0), pos2(x, y + 3.0)], stroke);
+}
+
 fn slide_cuts(width: u32, height: u32) -> impl Iterator<Item = f32> {
     let slides = if width.is_multiple_of(SLIDE_WIDTH) && height <= 1920 {
         width / SLIDE_WIDTH
@@ -409,5 +486,63 @@ mod slide_tests {
         for (w, h) in [(1080, 1350), (1920, 1080), (2160, 3840), (0, 0)] {
             assert!(cuts(w, h).is_empty(), "{w} x {h}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tandem_core::{Document, TextEngine};
+
+    use super::*;
+
+    #[test]
+    fn a_change_redraws_the_active_format_first_and_the_others_in_turn() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        editor.doc.add_format("Wide", 1920, 1080);
+        let formats: Vec<FormatId> = editor.doc.formats.iter().map(|f| f.id).collect();
+        assert!(formats.len() >= 3);
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let mut canvas = Canvas {
+            spare: Duration::ZERO,
+            ..Canvas::default()
+        };
+        let frame = |canvas: &mut Canvas, editor: &mut Editor| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1600.0, 900.0))),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                canvas.show(ui, editor);
+            });
+            output.textures_delta.clear();
+        };
+        frame(&mut canvas, &mut editor);
+        frame(&mut canvas, &mut editor);
+        let up_to_date = |canvas: &Canvas, editor: &Editor| -> Vec<FormatId> {
+            formats
+                .iter()
+                .copied()
+                // The upper half of the key counts pictures finished in the
+                // background, which other tests running alongside add to.
+                .filter(|f| canvas.textures[f].key.0 as u32 == editor.revision as u32)
+                .collect()
+        };
+        // The first pictures are all drawn at once.
+        assert_eq!(up_to_date(&canvas, &editor), formats);
+
+        editor.active = formats[formats.len() - 1];
+        editor.revision += 1;
+        frame(&mut canvas, &mut editor);
+        let drawn = up_to_date(&canvas, &editor);
+        assert_eq!(drawn.len(), 2, "{drawn:?}");
+        assert!(drawn.contains(&editor.active));
+        // The others follow without anything else changing.
+        for _ in 2..formats.len() {
+            frame(&mut canvas, &mut editor);
+        }
+        assert_eq!(up_to_date(&canvas, &editor), formats);
     }
 }

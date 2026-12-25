@@ -15,6 +15,9 @@ pub struct Asset {
     pub data: Vec<u8>,
     /// Premultiplied pixels, then successively halved copies for zoomed out drawing.
     pub mips: Vec<Pixmap>,
+    /// No pixel lets anything show through, so the premultiplied pixels are
+    /// the straight ones too and tools can read them where they are.
+    pub opaque: bool,
 }
 
 impl std::fmt::Debug for Asset {
@@ -44,21 +47,22 @@ impl Asset {
             img.apply_orientation(orientation);
         }
 
-        let mut mips = vec![premultiplied(img.to_rgba8())?];
+        // `into` frees the decoded picture as soon as its copy is made.
+        let mut mips = vec![premultiplied(img.into_rgba8())?];
+        let opaque = mips[0].data().chunks_exact(4).all(|p| p[3] == 255);
         while mips.len() < 6 {
             let last = mips.last().expect("not empty");
-            let (w, h) = (last.width() / 2, last.height() / 2);
-            if w < 64 || h < 64 {
+            if last.width() < 128 || last.height() < 128 {
                 break;
             }
-            img = img.thumbnail_exact(w, h);
-            mips.push(premultiplied(img.to_rgba8())?);
+            mips.push(halved(last).ok_or("image too large")?);
         }
         Ok(Asset {
             id: 0,
             name: name.to_string(),
             data,
             mips,
+            opaque,
         })
     }
 
@@ -108,11 +112,49 @@ fn premultiplied(img: image::RgbaImage) -> Result<Pixmap, String> {
     let mut data = img.into_raw();
     for px in data.chunks_exact_mut(4) {
         let a = px[3] as u16;
+        // Photos are opaque, and there is nothing to work out for those.
+        if a == 255 {
+            continue;
+        }
         for c in &mut px[..3] {
             *c = ((*c as u16 * a + 127) / 255) as u8;
         }
     }
     Pixmap::from_vec(data, size).ok_or_else(|| "image too large".to_string())
+}
+
+/// `from` at half its width and height, each pixel the average of the ones it
+/// stands for. An odd last row or column goes into the pixel before it.
+fn halved(from: &Pixmap) -> Option<Pixmap> {
+    let (width, height) = (from.width() as usize, from.height() as usize);
+    let mut to = Pixmap::new(from.width() / 2, from.height() / 2)?;
+    let (w, h) = (to.width() as usize, to.height() as usize);
+    let span = |i: usize, count: usize, full: usize| {
+        let end = if i + 1 == count { full } else { 2 * i + 2 };
+        2 * i..end
+    };
+    let data = from.data();
+    for (y, row) in to.data_mut().chunks_exact_mut(w * 4).enumerate() {
+        let rows = span(y, h, height);
+        for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
+            let columns = span(x, w, width);
+            let mut sum = [0u32; 4];
+            for source in rows.clone() {
+                let start = (source * width + columns.start) * 4;
+                let end = (source * width + columns.end) * 4;
+                for p in data[start..end].chunks_exact(4) {
+                    for (s, v) in sum.iter_mut().zip(p) {
+                        *s += u32::from(*v);
+                    }
+                }
+            }
+            let count = (rows.len() * columns.len()) as u32;
+            for (to, s) in pixel.iter_mut().zip(sum) {
+                *to = ((s + count / 2) / count) as u8;
+            }
+        }
+    }
+    Some(to)
 }
 
 /// Shared handle, so undo snapshots do not copy image data.
@@ -196,6 +238,19 @@ mod tests {
             .write_to(&mut bytes, image::ImageFormat::Png)
             .unwrap();
         STANDARD.encode(bytes.into_inner())
+    }
+
+    #[test]
+    fn a_smaller_copy_is_the_average_of_what_it_stands_for() {
+        // Five pixels wide, so the last one takes in the odd column.
+        let mut from = Pixmap::new(5, 2).unwrap();
+        for (i, pixel) in from.data_mut().chunks_exact_mut(4).enumerate() {
+            let v = (i % 5) as u8 * 10;
+            pixel.copy_from_slice(&[v, v, v, 255]);
+        }
+        let to = halved(&from).unwrap();
+        assert_eq!((to.width(), to.height()), (2, 1));
+        assert_eq!(to.data(), [5, 5, 5, 255, 30, 30, 30, 255]);
     }
 
     #[test]

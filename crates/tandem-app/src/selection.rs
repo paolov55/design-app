@@ -26,6 +26,36 @@ impl Editor {
         }
     }
 
+    /// Photoshop's Alt+] and Alt+[: selects the next layer up or down that can
+    /// be picked in the active format, going round at the ends.
+    pub fn step_selection(&mut self, up: bool) {
+        let ids: Vec<LayerId> = self
+            .doc
+            .layers
+            .iter()
+            .filter(|l| !l.locked && l.props(self.active).visible)
+            .map(|l| l.id)
+            .collect();
+        let len = ids.len();
+        if len == 0 {
+            return;
+        }
+        // From the selection's outer edge in the direction of travel.
+        let held = |id: &LayerId| self.selection.contains(id);
+        let at = if up {
+            ids.iter().rposition(held)
+        } else {
+            ids.iter().position(held)
+        };
+        let next = match (at, up) {
+            (Some(at), true) => (at + 1) % len,
+            (Some(at), false) => (at + len - 1) % len,
+            (None, true) => 0,
+            (None, false) => len - 1,
+        };
+        self.selection = self.pick(ids[next], true);
+    }
+
     /// The group that the selection is exactly, if it is one.
     pub fn selected_group(&self) -> Option<GroupId> {
         match self.doc.whole_groups(&self.selection)[..] {
@@ -174,5 +204,23 @@ mod tests {
         e.selection = vec![ids[0], ids[1]];
         e.align(Align::Left);
         assert_eq!(xs(&mut e)[..2], [0.0, 0.0]);
+    }
+
+    #[test]
+    fn stepping_walks_the_layers_that_can_be_picked() {
+        let mut e = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let ids: Vec<LayerId> = (0..3)
+            .map(|i| {
+                let at = Rect::new(i as f32 * 100.0, 0.0, 80.0, 80.0);
+                e.add_layer(LayerKind::Rect, at, Props::default()).unwrap()
+            })
+            .collect();
+        e.selection = vec![ids[1]];
+        e.toggle_locked();
+        e.selection.clear();
+        for (up, expected) in [(true, 0), (true, 2), (true, 0), (false, 2), (false, 0)] {
+            e.step_selection(up);
+            assert_eq!(e.selection, vec![ids[expected]]);
+        }
     }
 }

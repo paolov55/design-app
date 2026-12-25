@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
+use tandem_i18n::{tr, trf};
 
 use eframe::egui;
 use tandem_core::{Document, io};
@@ -38,7 +39,7 @@ impl Orphan {
             .as_deref()
             .and_then(Path::file_name)
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Untitled".into())
+            .unwrap_or_else(|| tr("Untitled").into())
     }
 
     pub fn open(&self) -> Result<Document, String> {
@@ -124,7 +125,7 @@ impl Recovery {
     /// until it wants to be called again, when a write is waiting.
     pub fn tick(&mut self, editor: &mut Editor, now: Instant) -> Option<Duration> {
         if let Ok(error) = self.errors.try_recv() {
-            editor.say(format!("Autosave failed: {error}"));
+            editor.say(trf!("Autosave failed: {error}", error));
             // Try again with the next change or after the delay.
             self.written = None;
         }
@@ -146,6 +147,21 @@ impl Recovery {
         }
         self.write_now(editor);
         None
+    }
+
+    /// Brings the copy up to date before its design is put away.
+    pub fn flush(&mut self, editor: &mut Editor) {
+        self.tick(editor, Instant::now());
+        if editor.dirty && self.written != Some(editor.revision) {
+            self.write_now(editor);
+        }
+    }
+
+    /// The design is back under a new revision, unchanged since `flush`.
+    pub fn resume(&mut self, editor: &Editor) {
+        if self.written.is_some() {
+            self.written = Some(editor.revision);
+        }
     }
 
     pub fn write_now(&mut self, editor: &Editor) {
@@ -191,7 +207,7 @@ fn write(copy: &Path, doc: &Document, source: Option<&Path>) -> Result<(), Strin
 }
 
 fn remove_files(copy: &Path) {
-    for extension in [io::EXTENSION, "path", "lock"] {
+    for extension in [io::EXTENSION, io::OLD_EXTENSION, "path", "lock"] {
         let _ = fs::remove_file(copy.with_extension(extension));
     }
 }
@@ -212,7 +228,12 @@ fn scan(folder: &Path) -> Vec<Orphan> {
                 Ok(()) => {}
                 Err(TryLockError::WouldBlock | TryLockError::Error(_)) => return None,
             }
-            let copy = path.with_extension(io::EXTENSION);
+            // A session of the app under its old name left the old extension.
+            let copy = io::EXTENSIONS
+                .map(|extension| path.with_extension(extension))
+                .into_iter()
+                .find(|copy| copy.exists())
+                .unwrap_or_else(|| path.with_extension(io::EXTENSION));
             let Ok(saved) = fs::metadata(&copy).and_then(|m| m.modified()) else {
                 drop(lock);
                 remove_files(&copy);
@@ -233,44 +254,95 @@ fn scan(folder: &Path) -> Vec<Orphan> {
     found
 }
 
-/// Where recovery copies live on this system.
-pub fn default_folder() -> Option<PathBuf> {
+/// The folder names of the app's own files: today's, and the one from when
+/// it was called Tandem.
+const HOME_NAMES: [&str; 2] = if cfg!(any(windows, target_os = "macos")) {
+    ["Kinwell Design", "Tandem"]
+} else {
+    ["kinwell-design", "tandem"]
+};
+
+/// The folder that holds every folder like the app's own.
+fn homes() -> Option<PathBuf> {
     let var = |name: &str| {
         std::env::var_os(name)
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
     };
     if cfg!(windows) {
-        Some(var("LOCALAPPDATA")?.join("Tandem").join("Recovery"))
+        var("LOCALAPPDATA")
     } else if cfg!(target_os = "macos") {
-        Some(var("HOME")?.join("Library/Application Support/Tandem/Recovery"))
+        Some(var("HOME")?.join("Library/Application Support"))
     } else {
-        var("XDG_STATE_HOME")
-            .or_else(|| Some(var("HOME")?.join(".local/state")))
-            .map(|base| base.join("tandem/recovery"))
+        var("XDG_STATE_HOME").or_else(|| Some(var("HOME")?.join(".local/state")))
     }
+}
+
+/// Where recovery copies live on this system.
+pub fn default_folder() -> Option<PathBuf> {
+    let name = if cfg!(any(windows, target_os = "macos")) {
+        "Recovery"
+    } else {
+        "recovery"
+    };
+    Some(homes()?.join(HOME_NAMES[0]).join(name))
+}
+
+/// Brings what was kept under the app's old name, such as brands, the library,
+/// settings and recovery copies, to where it is now looked for.
+pub fn bring_old_files() {
+    if let Some(homes) = homes() {
+        let [new, old] = HOME_NAMES.map(|name| homes.join(name));
+        move_missing(&old, &new);
+    }
+}
+
+/// Moves what is in `old` and not yet in `new`, folder by folder, and removes
+/// what is left empty. Anything that cannot be moved stays where it was, to be
+/// tried again at the next start.
+fn move_missing(old: &Path, new: &Path) {
+    if !new.exists() && fs::rename(old, new).is_ok() {
+        return;
+    }
+    if !old.is_dir() || !new.is_dir() {
+        return;
+    }
+    for entry in fs::read_dir(old).into_iter().flatten().flatten() {
+        move_missing(&entry.path(), &new.join(entry.file_name()));
+    }
+    // Fails while something is still in it, which is what is wanted.
+    let _ = fs::remove_dir(old);
 }
 
 fn age(saved: SystemTime) -> String {
     let minutes = saved.elapsed().map_or(0, |d| d.as_secs() / 60);
-    let plural = |n: u64, what: &str| format!("{n} {what}{} ago", if n == 1 { "" } else { "s" });
     match minutes {
-        0 => "moments ago".into(),
-        1..60 => plural(minutes, "minute"),
-        60..1440 => plural(minutes / 60, "hour"),
-        _ => plural(minutes / 1440, "day"),
+        0 => tr("moments ago").into(),
+        1 => tr("1 minute ago").into(),
+        2..60 => trf!("{n} minutes ago", n = minutes),
+        60..120 => tr("1 hour ago").into(),
+        120..1440 => trf!("{n} hours ago", n = minutes / 60),
+        1440..2880 => tr("1 day ago").into(),
+        _ => trf!("{n} days ago", n = minutes / 1440),
     }
 }
 
 /// The app's side of autosave.
 #[derive(Default)]
 pub struct Autosave {
+    /// The copy of the design being worked on.
     recovery: Option<Recovery>,
+    folder: Option<PathBuf>,
     /// Waiting for the user to decide.
     orphans: Vec<Orphan>,
 }
 
 impl Autosave {
+    /// Whether there is work from an earlier run waiting to be recovered.
+    pub(super) fn has_orphans(&self) -> bool {
+        !self.orphans.is_empty()
+    }
+
     pub fn start(editor: &mut Editor) -> Self {
         let Some(folder) = default_folder() else {
             return Autosave::default();
@@ -278,10 +350,11 @@ impl Autosave {
         match Recovery::start(&folder) {
             Ok((recovery, orphans)) => Autosave {
                 recovery: Some(recovery),
+                folder: Some(folder),
                 orphans,
             },
             Err(error) => {
-                editor.say(format!("Autosave is off: {error}"));
+                editor.say(trf!("Autosave is off: {error}", error));
                 Autosave::default()
             }
         }
@@ -312,6 +385,28 @@ impl Autosave {
         }
     }
 
+    /// A copy for one more open design.
+    pub fn another(&self) -> Option<Recovery> {
+        let folder = self.folder.as_deref()?;
+        // What earlier runs left behind was collected when this one started.
+        Recovery::start(folder).ok().map(|(recovery, _)| recovery)
+    }
+
+    /// Swaps the copy being kept for that of the design being switched to.
+    /// `editor` still holds the one being left.
+    pub fn put_away(&mut self, editor: &mut Editor, other: &mut Option<Recovery>) {
+        if let Some(recovery) = &mut self.recovery {
+            recovery.flush(editor);
+        }
+        std::mem::swap(&mut self.recovery, other);
+    }
+
+    pub fn resume(&mut self, editor: &Editor) {
+        if let Some(recovery) = &mut self.recovery {
+            recovery.resume(editor);
+        }
+    }
+
     fn recover(&mut self, index: usize, editor: &mut Editor) -> bool {
         match self.orphans[index].open() {
             Ok(doc) => {
@@ -327,7 +422,7 @@ impl Autosave {
                 true
             }
             Err(error) => {
-                editor.say(format!("Could not recover: {error}"));
+                editor.say(trf!("Could not recover: {error}", error));
                 false
             }
         }
@@ -344,8 +439,8 @@ impl TandemApp {
         let mut later = false;
         let modal = egui::Modal::new(egui::Id::unique("recovery")).show(ctx, |ui| {
             ui.set_width(380.0);
-            ui.label(egui::RichText::new("Recover unsaved work").font(theme::semibold(14.0)));
-            ui.label("Tandem closed before these changes were saved.");
+            ui.label(egui::RichText::new(tr("Recover unsaved work")).font(theme::semibold(14.0)));
+            ui.label(tr("Kinwell Design closed before these changes were saved."));
             ui.add_space(8.0);
             egui::ScrollArea::vertical()
                 .max_height(240.0)
@@ -356,10 +451,10 @@ impl TandemApp {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui.button("Delete").clicked() {
+                                    if ui.button(tr("Delete")).clicked() {
                                         delete = Some(i);
                                     }
-                                    if ui.button("Recover").clicked() {
+                                    if ui.button(tr("Recover")).clicked() {
                                         recover = Some(i);
                                     }
                                 },
@@ -368,16 +463,21 @@ impl TandemApp {
                     }
                 });
             ui.add_space(8.0);
-            later = ui.button("Ask me next time").clicked();
+            later = ui.button(tr("Ask me next time")).clicked();
         });
         if let Some(i) = delete {
             self.autosave.orphans.remove(i).delete();
         } else if let Some(i) = recover {
-            self.canvas.finish_text_editing(&mut self.editor);
+            // Each comes back in a tab of its own, or in place of its file
+            // where that is open and unchanged: with two tabs on one file,
+            // saving the older one would undo what was just recovered.
+            let file = self.autosave.orphans[i].save_target();
+            let open = file.is_some_and(|f| self.show_open_file(&f));
+            let made = (!open || self.editor.dirty) && self.make_room();
             if self.autosave.recover(i, &mut self.editor) {
                 self.canvas.reset();
-                // The rest are offered again at the next start.
-                self.autosave.orphans.clear();
+            } else if made {
+                self.close_tab();
             }
         } else if later || modal.should_close() {
             self.autosave.orphans.clear();
@@ -410,6 +510,24 @@ mod tests {
     /// Stops the writer without cleaning up, as a crash would.
     fn crash(mut recovery: Recovery) {
         recovery.close(true);
+    }
+
+    #[test]
+    fn a_design_put_away_is_copied_at_once() {
+        let dir = folder("put-away");
+        let mut editor = edited();
+        let (mut first, _) = Recovery::start(&dir).unwrap();
+        // Well before the delay is up.
+        first.flush(&mut editor);
+        crash(first);
+        let (second, orphans) = Recovery::start(&dir).unwrap();
+        assert_eq!(orphans.len(), 1);
+        assert_eq!(
+            orphans[0].open().unwrap().layers.len(),
+            editor.doc.layers.len()
+        );
+        drop(second);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -476,5 +594,31 @@ mod tests {
             .unwrap();
         assert_eq!(orphans[0].save_target(), None);
         fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod old_name_tests {
+    use super::*;
+
+    #[test]
+    fn files_kept_under_the_old_name_are_brought_along() {
+        let root = std::env::temp_dir().join(format!("kinwell-moved-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (old, new) = (root.join("tandem"), root.join("kinwell-design"));
+        fs::create_dir_all(old.join("library")).unwrap();
+        fs::write(old.join("brands.json"), "mine").unwrap();
+        fs::write(old.join("library/logo"), "drawn").unwrap();
+        // Made by the new app before the old files were reached.
+        fs::create_dir_all(new.join("library")).unwrap();
+        fs::write(new.join("recent.json"), "newer").unwrap();
+        fs::write(old.join("recent.json"), "older").unwrap();
+        move_missing(&old, &new);
+        let read = |name: &str| fs::read_to_string(new.join(name)).unwrap();
+        assert_eq!(read("brands.json"), "mine");
+        assert_eq!(read("library/logo"), "drawn");
+        assert_eq!(read("recent.json"), "newer");
+        assert!(old.join("recent.json").exists());
+        fs::remove_dir_all(root).unwrap();
     }
 }

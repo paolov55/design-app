@@ -333,7 +333,8 @@ fn sample_params(id: &str) -> serde_json::Value {
         "gradient_map" => serde_json::json!({"stops": [[0.0, [0, 0, 0]], [1.0, [255, 255, 255]]]}),
         "color_lookup" => serde_json::json!({"size": 2, "table": vec![[0.0; 3]; 8]}),
         "red_eye" => serde_json::json!({"center": {"x": 4, "y": 4}}),
-        "spot_healing" | "smudge" | "erase" | "dodge" | "burn" | "sponge" => {
+        "spot_healing" | "smudge" | "erase" | "dodge" | "burn" | "sponge" | "blur_brush"
+        | "sharpen_brush" | "liquify" => {
             serde_json::json!({"stroke": {}})
         }
         "clone_stamp" | "healing" => serde_json::json!({"stroke": {}, "offset": {"x": 1, "y": 0}}),
@@ -694,4 +695,223 @@ fn filter_spreading_into_transparency_does_not_blend_with_hidden_black() {
     let out = apply_step(&img, &img, &step, 1.0);
     let edge = out.pixel(8, 15);
     assert!(edge[3] > 0 && edge[0] > 150, "{edge:?}");
+}
+
+#[test]
+fn a_plain_background_goes_and_the_subject_stays() {
+    // Grey all round, with a red block that runs off the bottom edge.
+    let mut image = Image::filled(20, 20, [200, 200, 200, 255]);
+    for y in 8..20 {
+        for x in 6..14 {
+            let i = (y * 20 + x) * 4;
+            image.data[i..i + 4].copy_from_slice(&[200, 20, 20, 255]);
+        }
+    }
+    let mask = MaskSpec::new(MaskShape::NotBackground { tolerance: 30 }).render(&image, 1.0);
+    assert_eq!(mask.get(0, 0), 0);
+    assert_eq!(mask.get(2, 19), 0);
+    assert_eq!(mask.get(10, 10), 255);
+    assert_eq!(mask.get(10, 19), 255);
+}
+
+#[test]
+fn quick_selection_takes_the_painted_colours_and_no_others() {
+    // A subject of two colours, side by side, on a light backdrop.
+    let mut picture = Image::new(90, 60);
+    picture.for_each_pixel(|x, y, p| {
+        let inside = (20..60).contains(&x) && (15..45).contains(&y);
+        let [r, g, b] = match (inside, x < 40) {
+            (true, true) => [30, 60, 160],
+            (true, false) => [230, 170, 30],
+            _ => [225, 222, 218],
+        };
+        p.copy_from_slice(&[r, g, b, 255]);
+    });
+    let select = |points: &[(f32, f32)]| {
+        let mut stroke = Stroke::new(Brush::default(), points.iter().copied());
+        stroke.brush.size = 8.0;
+        let quick = MaskShape::Quick {
+            stroke,
+            tolerance: 24,
+        };
+        quick.render(&picture, 1.0)
+    };
+    // A dab on one colour takes all of that colour, and only it.
+    let blue = select(&[(30.0, 30.0)]);
+    assert_eq!((blue.get(21, 16), blue.get(39, 44)), (255, 255));
+    assert_eq!((blue.get(45, 30), blue.get(5, 5)), (0, 0));
+    // A stroke over both takes both, stopping at the backdrop.
+    let both = select(&[(30.0, 30.0), (50.0, 30.0)]);
+    assert_eq!((both.get(21, 16), both.get(59, 44)), (255, 255));
+    assert_eq!((both.get(5, 5), both.get(70, 30)), (0, 0));
+}
+
+#[test]
+fn quick_selection_leaves_the_backdrop_even_when_the_subject_shares_a_little_of_it() {
+    // A brown subject on black, with a one-pixel black shadow down it.
+    let mut picture = Image::new(90, 60);
+    picture.for_each_pixel(|x, y, p| {
+        let inside = (20..70).contains(&x) && (15..45).contains(&y) && x != 40;
+        let v = if inside { [90, 60, 40] } else { [0, 0, 0] };
+        p.copy_from_slice(&[v[0], v[1], v[2], 255]);
+    });
+    let mut stroke = Stroke::new(Brush::default(), [(28.0, 30.0), (62.0, 30.0)]);
+    stroke.brush.size = 8.0;
+    let quick = MaskShape::Quick {
+        stroke,
+        tolerance: 16,
+    };
+    let mask = quick.render(&picture, 1.0);
+    assert_eq!((mask.get(21, 16), mask.get(68, 43)), (255, 255));
+    assert_eq!(mask.get(40, 30), 255);
+    assert_eq!((mask.get(5, 5), mask.get(80, 30)), (0, 0));
+}
+
+#[test]
+fn thin_dark_gaps_do_not_let_the_backdrop_eat_into_a_subject() {
+    // A subject on black whose left side is striped with thin black gaps.
+    let mut picture = Image::new(90, 60);
+    picture.for_each_pixel(|x, y, p| {
+        let stripe = x < 45 && y % 6 < 2;
+        let inside = (20..70).contains(&x) && (15..45).contains(&y) && !stripe;
+        let v = if inside { [90, 60, 40] } else { [0, 0, 0] };
+        p.copy_from_slice(&[v[0], v[1], v[2], 255]);
+    });
+    let mask = MaskSpec::new(MaskShape::NotBackground { tolerance: 24 }).render(&picture, 1.0);
+    assert_eq!((mask.get(30, 24), mask.get(30, 30)), (255, 255));
+    assert_eq!(
+        (mask.get(5, 5), mask.get(80, 30), mask.get(10, 30)),
+        (0, 0, 0)
+    );
+}
+
+#[test]
+fn colour_range_follows_a_colour_through_shade_but_not_to_another_hue() {
+    // A leaf green, the same green in shadow, and the grey-brown of fur.
+    let mut picture = Image::new(3, 1);
+    picture.set_pixel(0, 0, [133, 150, 76, 255]);
+    picture.set_pixel(1, 0, [112, 127, 64, 255]);
+    picture.set_pixel(2, 0, [137, 118, 112, 255]);
+    let range = MaskShape::ColorRange {
+        color: [133, 150, 76],
+        fuzziness: 40.0,
+    };
+    let mask = range.render(&picture, 1.0);
+    assert_eq!(mask.get(0, 0), 255);
+    assert!(mask.get(1, 0) > 200, "{}", mask.get(1, 0));
+    assert_eq!(mask.get(2, 0), 0);
+}
+
+#[test]
+fn the_sharp_subject_is_told_from_a_soft_backdrop() {
+    // A finely checked disc in front of a smooth green ramp.
+    let mut picture = Image::new(600, 400);
+    picture.for_each_pixel(|x, y, p| {
+        let inside = (x as f32 - 300.0).hypot(y as f32 - 220.0) < 120.0;
+        let checked = (x / 6 + y / 6) % 2 == 0;
+        let [r, g, b] = match (inside, checked) {
+            (true, true) => [190, 150, 110],
+            (true, false) => [110, 80, 60],
+            _ => [60, 110 + (x / 12) as u8, 40],
+        };
+        p.copy_from_slice(&[r, g, b, 255]);
+    });
+    let mask = MaskSpec::new(MaskShape::Subject).render(&picture, 1.0);
+    for (x, y) in [(300, 220), (210, 220), (300, 120), (300, 320)] {
+        assert_eq!(mask.get(x, y), 255, "{x} {y}");
+    }
+    for (x, y) in [(20, 20), (580, 380), (140, 220), (300, 60)] {
+        assert_eq!(mask.get(x, y), 0, "{x} {y}");
+    }
+    // A flat picture has no subject.
+    let flat = Image::filled(100, 100, [90, 90, 90, 255]);
+    let none = MaskSpec::new(MaskShape::Subject).render(&flat, 1.0);
+    assert_eq!(none.get(50, 50), 0);
+}
+
+#[test]
+fn a_moved_selection_keeps_its_shape_somewhere_else() {
+    let picture = Image::new(100, 100);
+    let square = MaskShape::Rect {
+        rect: Rect::new(10.0, 10.0, 20.0, 20.0),
+    };
+    let moved = MaskSpec::new(square).moved(30.0, 0.0).moved(0.0, 40.0);
+    // Two moves are kept as one.
+    assert!(matches!(
+        &moved.parts[0].shape,
+        MaskShape::Moved { mask, x, y }
+            if (*x, *y) == (30.0, 40.0) && matches!(mask.parts[0].shape, MaskShape::Rect { .. })
+    ));
+    let mask = moved.render(&picture, 1.0);
+    assert_eq!((mask.get(50, 60), mask.get(20, 20)), (255, 0));
+    // A preview at half size moves half as far.
+    let small = moved.render(&Image::new(50, 50), 0.5);
+    assert_eq!((small.get(25, 30), small.get(10, 10)), (255, 0));
+}
+
+#[test]
+fn refine_edge_moves_a_rough_outline_onto_the_picture_s_own() {
+    // A light disc on a dark ground, selected with a circle three pixels too big.
+    let mut picture = Image::new(200, 200);
+    picture.for_each_pixel(|x, y, p| {
+        let inside = (x as f32 - 100.0).hypot(y as f32 - 100.0) < 60.0;
+        let v = if inside { 200 } else { 30 };
+        p.copy_from_slice(&[v, v, v, 255]);
+    });
+    let wide = MaskShape::Ellipse {
+        rect: Rect::new(37.0, 37.0, 126.0, 126.0),
+    };
+    let mut spec = MaskSpec::new(wide);
+    assert_eq!(spec.render(&picture, 1.0).get(161, 100), 255);
+    spec.refine = 16.0;
+    let mask = spec.render(&picture, 1.0);
+    // What was taken in of the ground nearly goes.
+    assert!(mask.get(161, 100) < 80, "{}", mask.get(161, 100));
+    assert_eq!((mask.get(100, 100), mask.get(5, 5)), (255, 0));
+    assert!(mask.get(155, 100) > 200, "{}", mask.get(155, 100));
+}
+
+#[test]
+fn distorting_pins_the_whole_picture_to_four_corners() {
+    let picture = Image::filled(100, 100, [200, 40, 40, 255]);
+    let corners = [[0.25, 0.0], [0.75, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    let out = Filter::Perspective { corners }.apply(&picture, 1.0);
+    assert_eq!((out.width, out.height), (100, 100));
+    // A trapezium: the upper corners of the box are left empty.
+    assert_eq!(out.pixel(5, 5)[3], 0);
+    assert_eq!(out.pixel(50, 5), [200, 40, 40, 255]);
+    assert_eq!(out.pixel(5, 95)[3], 255);
+    // Corners all in a line leave the picture as it was.
+    let flat = [[0.0, 0.0]; 4];
+    let same = Filter::Perspective { corners: flat }.apply(&picture, 1.0);
+    assert_eq!(same.pixel(5, 5)[3], 255);
+}
+
+#[test]
+fn a_distorted_picture_takes_its_cut_out_with_it() {
+    // A dark square on white, pushed into the left half.
+    let mut stored = Image::filled(100, 100, [255, 255, 255, 255]);
+    stored.for_each_pixel(|x, y, p| {
+        if (20..80).contains(&x) && (20..80).contains(&y) {
+            p.copy_from_slice(&[0, 0, 0, 255]);
+        }
+    });
+    let half = Filter::Perspective {
+        corners: [[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [0.0, 1.0]],
+    };
+    let shown = half.apply(&stored, 1.0);
+    let dark = MaskShape::Luminosity {
+        low: 0.0,
+        high: 0.5,
+        softness: 0.0,
+    };
+    let mask = MaskSpec::new(dark).render_distorted(&stored, &shown, 1.0, &half);
+    // Found on the stored square, then squeezed like the picture.
+    assert_eq!((mask.get(25, 50), mask.get(60, 50)), (255, 0));
+    // What was drawn on the picture as shown stays where it was drawn.
+    let drawn = MaskShape::Rect {
+        rect: Rect::new(60.0, 0.0, 20.0, 100.0),
+    };
+    let mask = MaskSpec::new(drawn).render_distorted(&stored, &shown, 1.0, &half);
+    assert_eq!((mask.get(70, 50), mask.get(30, 50)), (255, 0));
 }

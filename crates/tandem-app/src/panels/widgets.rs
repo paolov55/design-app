@@ -1,6 +1,7 @@
 //! Small widgets shared by the side panels.
 
 use eframe::egui::{self, Color32, CornerRadius, FontId, Key, Rect, RichText, Sense, vec2};
+use tandem_i18n::tr;
 
 use crate::theme;
 
@@ -8,21 +9,28 @@ use super::*;
 
 pub(super) fn heading(ui: &mut egui::Ui, title: &str) {
     ui.label(
-        RichText::new(title)
-            .font(theme::semibold(11.0))
-            .color(theme::DIM),
+        RichText::new(tr(title))
+            .font(theme::semibold(13.0))
+            .color(theme::TEXT),
     );
 }
 
+/// How tall a row of the formats and layers lists is.
+pub(super) const ROW_HEIGHT: f32 = 28.0;
+
 pub(super) fn row(ui: &mut egui::Ui, fill: Color32) -> (Rect, egui::Response) {
+    tall_row(ui, fill, ROW_HEIGHT)
+}
+
+pub(super) fn tall_row(ui: &mut egui::Ui, fill: Color32, height: f32) -> (Rect, egui::Response) {
     let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click_and_drag());
+        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
     let fill = if fill == Color32::TRANSPARENT && response.hovered() {
         theme::ROW_ACTIVE.linear_multiply(0.5)
     } else {
         fill
     };
-    ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
+    ui.painter().rect_filled(rect, CornerRadius::same(9), fill);
     (rect, response)
 }
 
@@ -71,6 +79,16 @@ pub(super) fn name_field(
     None
 }
 
+/// Whether `id` asked this on the frame before too, which tells something that
+/// has just opened from something already open.
+pub(crate) fn was_shown(ctx: &egui::Context, id: egui::Id) -> bool {
+    let now = ctx.cumulative_pass_nr();
+    let id = id.with("shown");
+    let last: Option<u64> = ctx.data_mut(|d| d.get_temp(id));
+    ctx.data_mut(|d| d.insert_temp(id, now));
+    last.is_some_and(|last| last + 1 >= now)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,5 +124,39 @@ mod tests {
             modifiers: egui::Modifiers::NONE,
         };
         assert_eq!(frame(vec![enter]), Some("Card".into()));
+    }
+}
+
+/// How a layer stands in one format.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Link {
+    /// The same as everywhere else.
+    Shared,
+    /// Changed for this format alone.
+    Own,
+    Hidden,
+}
+
+/// The small stroke that says how something stands: slanted and teal when
+/// shared, upright and orange when a format's own, an outline when hidden.
+pub(super) fn mark(painter: &egui::Painter, at: egui::Pos2, link: Link) {
+    let size = vec2(5.0, 13.0);
+    match link {
+        Link::Own => {
+            painter.rect_filled(Rect::from_center_size(at, size), 2.5, theme::LOCAL);
+        }
+        Link::Hidden => {
+            let stroke = egui::Stroke::new(1.5, theme::DIM);
+            let rect = Rect::from_center_size(at, size);
+            painter.rect_stroke(rect, 2.5, stroke, egui::StrokeKind::Inside);
+        }
+        Link::Shared => {
+            // Half the length, turned 30 degrees.
+            let half = vec2(2.6, -4.4);
+            let stroke = egui::Stroke::new(4.5, theme::SHARED);
+            painter.line_segment([at - half, at + half], stroke);
+            painter.circle_filled(at - half, 2.25, theme::SHARED);
+            painter.circle_filled(at + half, 2.25, theme::SHARED);
+        }
     }
 }

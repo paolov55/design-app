@@ -183,6 +183,7 @@ impl Profile {
                     self.color(&mut stop.color);
                 }
             }
+            Paint::Pattern { layers, .. } => self.apply_to(layers, None),
         }
     }
 }

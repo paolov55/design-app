@@ -119,6 +119,10 @@ pub(super) struct Style {
     pub visible: bool,
     pub preserve_space: bool,
     pub preserve_newlines: bool,
+    /// Ids of the start, middle and end markers.
+    pub markers: [Option<String>; 3],
+    /// Inside a marker, the fill and stroke of the line it is on.
+    pub context: Option<Box<(PaintRef, PaintRef)>>,
 }
 
 impl Default for Style {
@@ -148,6 +152,8 @@ impl Default for Style {
             visible: true,
             preserve_space: false,
             preserve_newlines: false,
+            markers: [None, None, None],
+            context: None,
         }
     }
 }
@@ -265,11 +271,32 @@ impl Style {
         if let Some(v) = get("color").and_then(color) {
             s.color = v;
         }
-        if let Some(v) = get("fill").and_then(paint) {
+        let contextual = |v: &str| match (v, self.context.as_deref()) {
+            ("context-fill", Some(c)) => Some(c.0.clone()),
+            ("context-stroke", Some(c)) => Some(c.1.clone()),
+            _ => paint(v),
+        };
+        if let Some(v) = get("fill").and_then(contextual) {
             s.fill = v;
         }
-        if let Some(v) = get("stroke").and_then(paint) {
+        if let Some(v) = get("stroke").and_then(contextual) {
             s.stroke = v;
+        }
+        let marker = |v: &str| {
+            let id = v.strip_prefix("url(")?.strip_suffix(')')?;
+            let id = id.trim().trim_matches(['"', '\'']);
+            id.strip_prefix('#').map(str::to_string)
+        };
+        if let Some(v) = get("marker") {
+            s.markers = [marker(v), marker(v), marker(v)];
+        }
+        for (i, name) in ["marker-start", "marker-mid", "marker-end"]
+            .into_iter()
+            .enumerate()
+        {
+            if let Some(v) = get(name) {
+                s.markers[i] = marker(v);
+            }
         }
         if let Some(v) = get("fill-opacity").and_then(opacity) {
             s.fill_opacity = v;

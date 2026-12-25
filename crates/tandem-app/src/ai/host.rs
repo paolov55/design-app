@@ -6,7 +6,7 @@ use std::sync::Arc;
 use ai_bridge::model::{
     BlendMode, FormatInfo, GridInfo, GroupInfo, GuideInfo, GuidePosition, LayerInfo,
     LayerKind as AiKind, Paint, PhotoPatch, PictureInfo, PictureSource, PlacementInfo, Snapshot,
-    Style, StylePatch, TextAlign as AiAlign,
+    Style, StylePatch, SwatchInfo, SymbolInfo, TextAlign as AiAlign, TextStyleInfo,
 };
 use ai_bridge::{
     ApplyReport, Color, DesignHost, EditCommand, Exported, HostError, Rendered, Scope as AiScope,
@@ -215,6 +215,8 @@ fn values(patch: &StylePatch) -> Vec<Value> {
         p.font_size.map(Value::FontSize),
         p.bold.map(Value::Bold),
         p.italic.map(Value::Italic),
+        p.underline.map(Value::Underline),
+        p.strikethrough.map(Value::Strikethrough),
         p.align.map(|v| Value::Align(align_in(v))),
         p.line_height.map(Value::LineHeight),
     ]
@@ -798,6 +800,8 @@ impl DesignHost for EditorHost<'_> {
             .collect();
         let mut problems = checks::text_problems(&editor.doc, &mut editor.text);
         let mut layers = Vec::with_capacity(editor.doc.layers.len());
+        // Charts already told about.
+        let mut charted = std::collections::HashSet::new();
         for layer in &editor.doc.layers {
             #[allow(unreachable_patterns)]
             let kind = match layer.kind {
@@ -828,6 +832,8 @@ impl DesignHost for EditorHost<'_> {
                 font_size: s.font_size,
                 bold: s.bold,
                 italic: s.italic,
+                underline: s.underline,
+                strikethrough: s.strikethrough,
                 align: align_out(s.align),
                 line_height: s.line_height,
             };
@@ -861,6 +867,8 @@ impl DesignHost for EditorHost<'_> {
                             font_size: o.font_size,
                             bold: o.bold,
                             italic: o.italic,
+                            underline: o.underline,
+                            strikethrough: o.strikethrough,
                             align: o.align.map(align_out),
                             line_height: o.line_height,
                         },
@@ -884,6 +892,11 @@ impl DesignHost for EditorHost<'_> {
                     .map(|g| GroupInfo {
                         id: g.id,
                         name: g.name.clone(),
+                        chart: g
+                            .chart
+                            .as_ref()
+                            .filter(|_| charted.insert(g.id))
+                            .and_then(|c| serde_json::to_value(&c.chart).ok()),
                     })
                     .collect(),
                 picture: layer
@@ -957,6 +970,38 @@ impl DesignHost for EditorHost<'_> {
             pictures,
             guides,
             grid,
+            swatches: (editor.doc.swatches.iter())
+                .map(|s| SwatchInfo {
+                    id: s.id,
+                    name: s.name.clone(),
+                    color: Color(s.color),
+                })
+                .collect(),
+            text_styles: (editor.doc.text_styles.iter())
+                .map(|s| TextStyleInfo {
+                    id: s.id,
+                    name: s.name.clone(),
+                    font_family: s.font_family.clone(),
+                    font_size: s.font_size,
+                    bold: s.bold,
+                    color: Color(s.color),
+                })
+                .collect(),
+            symbols: (editor.doc.symbols.iter())
+                .map(|s| {
+                    let mut instances = std::collections::BTreeMap::<u64, Vec<_>>::new();
+                    for layer in &editor.doc.layers {
+                        if let Some(link) = layer.link.filter(|k| k.symbol == s.id) {
+                            instances.entry(link.instance).or_default().push(layer.id);
+                        }
+                    }
+                    SymbolInfo {
+                        id: s.id,
+                        name: s.name.clone(),
+                        instances: instances.into_values().collect(),
+                    }
+                })
+                .collect(),
             brand_notes: self.brand_notes.map(str::to_owned),
         }
     }
@@ -988,7 +1033,7 @@ impl DesignHost for EditorHost<'_> {
             commands.iter().try_for_each(|command| batch.add(command))?;
             guard::check_result(&self.editor.doc, &batch.doc)
         }))
-        .unwrap_or_else(|_| Err("Tandem could not carry that out.".into()))
+        .unwrap_or_else(|_| Err("Kinwell Design could not carry that out.".into()))
         .map_err(HostError::Rejected)?;
         let before = checks::text_problems(&self.editor.doc, &mut self.editor.text);
         self.editor
@@ -1135,7 +1180,7 @@ impl DesignHost for EditorHost<'_> {
         };
         let parent = self.shares.export_folder.as_ref().ok_or_else(|| {
             HostError::Rejected(
-                "the person has not chosen an export folder; ask them to pick one in Tandem's \
+                "the person has not chosen an export folder; ask them to pick one in Kinwell Design's \
                  AI assistant window"
                     .into(),
             )
@@ -1819,6 +1864,37 @@ mod tests {
         let of = |id| snapshot.layer(id).unwrap().groups.clone();
         assert_eq!(of(ids[0]).len(), 1);
         assert_eq!(of(ids[0]), of(ids[1]));
+    }
+
+    #[test]
+    fn the_ai_reads_the_numbers_of_a_chart_and_changes_them() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let feed = editor.doc.formats[0].id;
+        let mut rest = Rest::default();
+        let mut host = rest.host(&mut editor, &mut history);
+        let data = json!([{"label": "Yes", "value": 7}, {"label": "No", "value": 3}]);
+        let add = json!({
+            "command": "add_chart",
+            "chart": {"kind": "Pie", "data": data},
+            "rect": {"x": 100, "y": 100, "w": 800, "h": 500},
+        });
+        let ids = host
+            .apply(&[app(feed, add)], "AI: chart")
+            .unwrap()
+            .created_layers;
+        let snapshot = host.snapshot();
+        let group = |id| snapshot.layer(id).unwrap().groups[0].clone();
+        let mut chart = group(ids[0]).chart.unwrap();
+        assert_eq!(chart["data"][0]["value"], 7.0);
+        assert!(group(ids[1]).chart.is_none());
+
+        chart["data"][0]["value"] = json!(1);
+        let edit = json!({"command": "edit_chart", "group": group(ids[0]).id, "chart": chart});
+        host.apply(&[app(feed, edit)], "AI: numbers").unwrap();
+        let snapshot = host.snapshot();
+        let now = snapshot.layer(ids[0]).unwrap().groups[0].chart.clone();
+        assert_eq!(now.unwrap()["data"][0]["value"], 1.0);
     }
 
     #[test]

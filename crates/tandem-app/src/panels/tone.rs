@@ -2,13 +2,14 @@
 //! levels and curves over a histogram, and the colour mixing tools.
 
 use std::sync::{Arc, Weak};
+use tandem_i18n::{noop, tr};
 
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, pos2, vec2};
 use tandem_core::Asset;
 use tandem_core::raster_tools::adjust::curve_table;
 use tandem_core::raster_tools::{Adjustment, Histogram, LevelsChannel, histogram};
 
-const CHANNELS: [&str; 4] = ["RGB", "Red", "Green", "Blue"];
+const CHANNELS: [&str; 4] = ["RGB", noop("Red"), noop("Green"), noop("Blue")];
 /// How close to a curve point a press has to be to take hold of it, in screen points.
 const GRAB: f32 = 9.0;
 /// Dragging a curve point this far off the graph removes it.
@@ -56,7 +57,7 @@ pub(super) fn adjustment_editor(
             let channel = tabs(ui, id, &CHANNELS);
             let points = [rgb, red, green, blue].into_iter().nth(channel)?;
             curve(ui, id, points, &histogram(ui), channel);
-            if ui.button("Reset curve").clicked() {
+            if ui.button(tr("Reset curve")).clicked() {
                 points.clear();
             }
         }
@@ -66,16 +67,16 @@ pub(super) fn adjustment_editor(
             highlights,
             preserve_luminosity,
         } => {
-            let range = tabs(ui, id, &["Shadows", "Midtones", "Highlights"]);
+            let range = tabs(ui, id, &[tr("Shadows"), tr("Midtones"), tr("Highlights")]);
             let values = [shadows, midtones, highlights].into_iter().nth(range)?;
-            for (value, label) in
-                values
-                    .iter_mut()
-                    .zip(["Cyan / Red", "Magenta / Green", "Yellow / Blue"])
-            {
+            for (value, label) in values.iter_mut().zip([
+                tr("Cyan / Red"),
+                tr("Magenta / Green"),
+                tr("Yellow / Blue"),
+            ]) {
                 percent(ui, label, value, -100.0, 100.0);
             }
-            ui.checkbox(preserve_luminosity, "Preserve luminosity");
+            ui.checkbox(preserve_luminosity, tr("Preserve luminosity"));
         }
         Adjustment::BlackAndWhite {
             reds,
@@ -87,17 +88,17 @@ pub(super) fn adjustment_editor(
             tint,
         } => {
             for (value, label) in [
-                (reds, "Reds"),
-                (yellows, "Yellows"),
-                (greens, "Greens"),
-                (cyans, "Cyans"),
-                (blues, "Blues"),
-                (magentas, "Magentas"),
+                (reds, tr("Reds")),
+                (yellows, tr("Yellows")),
+                (greens, tr("Greens")),
+                (cyans, tr("Cyans")),
+                (blues, tr("Blues")),
+                (magentas, tr("Magentas")),
             ] {
                 percent(ui, label, value, -200.0, 300.0);
             }
             let mut tinted = tint.is_some();
-            if ui.checkbox(&mut tinted, "Tint").changed() {
+            if ui.checkbox(&mut tinted, tr("Tint")).changed() {
                 *tint = tinted.then_some([225, 196, 160]);
             }
             if let Some(color) = tint {
@@ -108,14 +109,14 @@ pub(super) fn adjustment_editor(
             ui.horizontal(|ui| {
                 if let Some(first) = stops.first_mut() {
                     ui.color_edit_button_srgb(&mut first.1);
-                    ui.label("Shadows");
+                    ui.label(tr("Shadows"));
                 }
                 if let Some(last) = stops.last_mut() {
                     ui.color_edit_button_srgb(&mut last.1);
-                    ui.label("Highlights");
+                    ui.label(tr("Highlights"));
                 }
             });
-            ui.checkbox(reverse, "Reverse");
+            ui.checkbox(reverse, tr("Reverse"));
         }
         Adjustment::ChannelMixer {
             red,
@@ -123,14 +124,21 @@ pub(super) fn adjustment_editor(
             blue,
             monochrome,
         } => {
-            ui.checkbox(monochrome, "Monochrome");
+            ui.checkbox(monochrome, tr("Monochrome"));
             let output = if *monochrome {
                 0
             } else {
-                tabs(ui, id, &["Red output", "Green output", "Blue output"])
+                tabs(
+                    ui,
+                    id,
+                    &[tr("Red output"), tr("Green output"), tr("Blue output")],
+                )
             };
             let row = [red, green, blue].into_iter().nth(output)?;
-            for (value, label) in row.iter_mut().zip(["Red", "Green", "Blue", "Constant"]) {
+            for (value, label) in
+                row.iter_mut()
+                    .zip([tr("Red"), tr("Green"), tr("Blue"), tr("Constant")])
+            {
                 percent(ui, label, value, -200.0, 200.0);
             }
         }
@@ -142,7 +150,7 @@ pub(super) fn adjustment_editor(
 fn percent(ui: &mut egui::Ui, label: &str, value: &mut f32, min: f32, max: f32) {
     ui.add(
         egui::Slider::new(value, min..=max)
-            .text(label)
+            .text(tr(label))
             .suffix("%")
             .max_decimals(0),
     );
@@ -154,7 +162,7 @@ fn tabs(ui: &mut egui::Ui, id: egui::Id, names: &[&str]) -> usize {
     let mut tab: usize = ui.data(|d| d.get_temp(key)).unwrap_or(0);
     ui.horizontal_wrapped(|ui| {
         for (i, name) in names.iter().enumerate() {
-            ui.selectable_value(&mut tab, i, *name);
+            ui.selectable_value(&mut tab, i, tr(name));
         }
     });
     ui.data_mut(|d| d.insert_temp(key, tab));
@@ -232,10 +240,10 @@ fn levels(ui: &mut egui::Ui, channel: &mut LevelsChannel) {
         );
     };
     let top = channel.in_white - 2.0;
-    slider(ui, &mut channel.in_black, 0.0, top.max(0.0), "Shadows");
+    slider(ui, &mut channel.in_black, 0.0, top.max(0.0), tr("Shadows"));
     ui.add(
         egui::Slider::new(&mut channel.gamma, 0.1..=9.99)
-            .text("Midtones")
+            .text(tr("Midtones"))
             .logarithmic(true)
             .max_decimals(2),
     );
@@ -245,10 +253,10 @@ fn levels(ui: &mut egui::Ui, channel: &mut LevelsChannel) {
         &mut channel.in_white,
         bottom.min(255.0),
         255.0,
-        "Highlights",
+        tr("Highlights"),
     );
-    slider(ui, &mut channel.out_black, 0.0, 255.0, "Output black");
-    slider(ui, &mut channel.out_white, 0.0, 255.0, "Output white");
+    slider(ui, &mut channel.out_black, 0.0, 255.0, tr("Output black"));
+    slider(ui, &mut channel.out_white, 0.0, 255.0, tr("Output white"));
 }
 
 /// The curve graph: press to add a point, drag to move it, and drag it off the
@@ -361,7 +369,9 @@ fn curve(
     for &p in &shown {
         painter.circle_filled(to_screen(p), 3.5, Color32::WHITE);
     }
-    response.on_hover_text("Drag to bend the curve. Double-click a point to remove it.");
+    response.on_hover_text(tr(
+        "Drag to bend the curve. Double-click a point to remove it.",
+    ));
     if edited {
         *points = shown;
     }

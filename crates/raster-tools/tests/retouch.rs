@@ -337,3 +337,80 @@ fn dodge_burn_and_sponge_change_only_what_the_stroke_covers() {
     });
     assert!(r > 160 && b < 60);
 }
+
+#[test]
+fn the_blur_and_sharpen_tools_work_on_detail_under_the_stroke() {
+    // A hard step from dark to light, halfway across.
+    let mut picture = Image::new(40, 30);
+    picture.for_each_pixel(|x, _, p| {
+        let v = if x < 20 { 80 } else { 180 };
+        p.copy_from_slice(&[v, v, v, 255]);
+    });
+    let stroke = || {
+        let mut stroke = Stroke::new(Brush::default(), [(20.0, 8.0)]);
+        stroke.brush.size = 12.0;
+        stroke.brush.hardness = 1.0;
+        stroke
+    };
+    let soft = Retouch::BlurBrush { stroke: stroke() }.apply(&picture, &picture, 1.0);
+    assert!(soft.pixel(19, 8)[0] > 80 && soft.pixel(20, 8)[0] < 180);
+    let crisp = Retouch::SharpenBrush { stroke: stroke() }.apply(&picture, &picture, 1.0);
+    assert!(crisp.pixel(19, 8)[0] < 80 && crisp.pixel(20, 8)[0] > 180);
+    for out in [soft, crisp] {
+        assert_eq!(out.pixel(19, 25), picture.pixel(19, 25));
+    }
+}
+
+#[test]
+fn liquify_pushes_the_picture_the_way_the_brush_moves() {
+    // A dark left half and a light right half.
+    let mut picture = Image::new(60, 40);
+    picture.for_each_pixel(|x, _, p| {
+        let v = if x < 30 { 0 } else { 255 };
+        p.copy_from_slice(&[v, v, v, 255]);
+    });
+    let mut stroke = Stroke::new(Brush::default(), [(24.0, 20.0), (40.0, 20.0)]);
+    stroke.brush.size = 24.0;
+    let mode = LiquifyMode::Push;
+    let out = Retouch::Liquify { stroke, mode }.apply(&picture, &picture, 1.0);
+    // The dark side has been dragged over the edge, along the stroke only.
+    assert!(out.pixel(33, 20)[0] < 128, "{}", out.pixel(33, 20)[0]);
+    assert_eq!(out.pixel(33, 2), picture.pixel(33, 2));
+    assert_eq!(out.pixel(5, 20), picture.pixel(5, 20));
+}
+
+#[test]
+fn liquify_swells_draws_in_and_turns_under_one_click() {
+    // A light square in the middle of a dark picture.
+    let mut picture = Image::new(60, 60);
+    picture.for_each_pixel(|x, y, p| {
+        let v = if (22..38).contains(&x) && (22..38).contains(&y) {
+            255
+        } else {
+            0
+        };
+        p.copy_from_slice(&[v, v, v, 255]);
+    });
+    let light = |mode| {
+        let mut stroke = Stroke::new(Brush::default(), [(30.0, 30.0)]);
+        stroke.brush.size = 40.0;
+        let out = Retouch::Liquify { stroke, mode }.apply(&picture, &picture, 1.0);
+        let count = (0..60)
+            .flat_map(|x| (0..60).map(move |y| (x, y)))
+            .filter(|&(x, y)| out.pixel(x, y)[0] > 127)
+            .count();
+        (count, out)
+    };
+    let square = 16 * 16;
+    assert!(light(LiquifyMode::Bloat).0 > square);
+    assert!(light(LiquifyMode::Pucker).0 < square);
+    assert_eq!(
+        light(LiquifyMode::Push).1.pixel(38, 30),
+        picture.pixel(38, 30)
+    );
+    let (right, left) = (
+        light(LiquifyMode::TwirlRight).1,
+        light(LiquifyMode::TwirlLeft).1,
+    );
+    assert_ne!(right.pixel(37, 23), left.pixel(37, 23));
+}

@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::blur;
 use crate::geom::Point;
 use crate::image::{Image, Mask, to_u8};
 use crate::mask::MaskSpec;
@@ -17,6 +18,23 @@ fn ten() -> f32 {
 
 fn half() -> f32 {
     0.5
+}
+
+/// What the Liquify brush does to the picture under it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LiquifyMode {
+    /// Forward Warp: pushes the picture the way the brush moves.
+    #[default]
+    Push,
+    /// Swells what is under the brush.
+    Bloat,
+    /// Draws it in toward the middle of the brush.
+    Pucker,
+    /// Turns it clockwise around the middle of the brush.
+    TwirlRight,
+    /// The same, counterclockwise.
+    TwirlLeft,
 }
 
 /// In JSON: `{"type": "spot_healing", "stroke": {...}}`.
@@ -47,6 +65,16 @@ pub enum Retouch {
         stroke: Stroke,
         #[serde(default)]
         saturate: bool,
+    },
+    /// The Blur tool: softens detail under the stroke.
+    BlurBrush { stroke: Stroke },
+    /// The Sharpen tool: brings out detail under the stroke.
+    SharpenBrush { stroke: Stroke },
+    /// Liquify: warps what is under the brush, as `mode` says.
+    Liquify {
+        stroke: Stroke,
+        #[serde(default)]
+        mode: LiquifyMode,
     },
     /// Turns the red of a flash-lit pupil into a dark neutral inside the circle.
     RedEye {
@@ -94,6 +122,9 @@ impl Retouch {
                     c.map(|v| grey + (v - grey) * (1.0 + turn * k))
                 })
             }
+            Retouch::BlurBrush { stroke } => detail(input, &mut out, stroke, scale, false),
+            Retouch::SharpenBrush { stroke } => detail(input, &mut out, stroke, scale, true),
+            Retouch::Liquify { stroke, mode } => liquify(input, &mut out, stroke, *mode, scale),
             Retouch::RedEye { center, radius } => red_eye(input, &mut out, *center, *radius, scale),
         }
         out
@@ -995,6 +1026,8 @@ fn fill_hole(input: &Image, out: &mut Image, hole: &Mask) {
     let Some((hx, hy, hw, hh)) = hole.bounds() else {
         return;
     };
+    // A little beyond what was picked is rebuilt too and faded into, so no seam shows.
+    let band = (hw.min(hh) as f32 / 12.0).clamp(2.0, 24.0);
     // Look for texture up to about one hole-size away.
     let margin = hw.max(hh).clamp(64, 512) as f32;
     let (x0, y0) = (hx as f32 - margin, hy as f32 - margin);
@@ -1002,6 +1035,14 @@ fn fill_hole(input: &Image, out: &mut Image, hole: &Mask) {
     let Some(area) = Area::clipped(x0, y0, x1, y1, input) else {
         return;
     };
+    let mut picked = Mask::new(area.w, area.h);
+    for (i, v) in picked.data.iter_mut().enumerate() {
+        let (x, y) = area.at(i);
+        *v = hole.get(x, y);
+    }
+    let wide = select::grow(&picked, band);
+    let mut fade = blur::gaussian_mask(&select::grow(&picked, band / 2.0), band / 4.0);
+    select::combine(&mut fade, &picked, select::Combine::Add);
     let pixels = (0..area.len()).map(|i| area.at(i));
     let level = Level {
         w: area.w as usize,
@@ -1010,7 +1051,7 @@ fn fill_hole(input: &Image, out: &mut Image, hole: &Mask) {
             .clone()
             .map(|(x, y)| premultiply(input.pixel(x, y)))
             .collect(),
-        hole: pixels.map(|(x, y)| hole.get(x, y) > 0).collect(),
+        hole: wide.data.iter().map(|&v| v > 0).collect(),
     };
     if level.hole.iter().all(|&h| h) {
         return;
@@ -1018,7 +1059,7 @@ fn fill_hole(input: &Image, out: &mut Image, hole: &Mask) {
     let filled = synthesize(level);
     for (i, &value) in filled.iter().enumerate() {
         let (x, y) = area.at(i);
-        mix_into(out, x, y, value, hole.get(x, y) as f32 / 255.0);
+        mix_into(out, x, y, value, f32::from(fade.data[i]) / 255.0);
     }
 }
 
@@ -1136,6 +1177,128 @@ fn tone(
             *to = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         }
     });
+}
+
+/// Blurs under the stroke, or with `sharpen` pushes each pixel away from the blur.
+fn detail(input: &Image, out: &mut Image, stroke: &Stroke, scale: f32, sharpen: bool) {
+    let size = stroke.brush.size.max(1.0);
+    // A wider brush reaches coarser detail, so that it still shows on a large photo.
+    // Sharpening stays finer than blurring.
+    let (share, most) = if sharpen { (0.03, 8.0) } else { (0.05, 12.0) };
+    let sigma = (size * share).clamp(1.5, most) * scale;
+    // Only what the stroke touches, with room for the blur to see past it.
+    let reach = size / 2.0 * scale + sigma * 3.0 + 2.0;
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for p in &stroke.points {
+        let (x, y) = (p.x * scale, p.y * scale);
+        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+    }
+    let Some(area) = Area::clipped(x0 - reach, y0 - reach, x1 + reach, y1 + reach, input) else {
+        return;
+    };
+    let mut around = Image::new(area.w, area.h);
+    around.for_each_pixel(|x, y, p| p.copy_from_slice(&input.pixel(area.x + x, area.y + y)));
+    let blurred = blur::gaussian(&around, sigma);
+    let cover = stroke.coverage(out.width, out.height, scale);
+    for i in 0..area.len() {
+        let (x, y) = area.at(i);
+        let k = f32::from(cover.get(x, y)) / 255.0;
+        let mut p = input.pixel(x, y);
+        if k == 0.0 || p[3] == 0 {
+            continue;
+        }
+        let soft = blurred.pixel(x - area.x, y - area.y);
+        for (v, soft) in p.iter_mut().zip(soft).take(3) {
+            let (from, soft) = (f32::from(*v), f32::from(soft));
+            let to = if sharpen {
+                from + (from - soft) * 1.5 * k
+            } else {
+                from + (soft - from) * k
+            };
+            *v = to.round().clamp(0.0, 255.0) as u8;
+        }
+        out.set_pixel(x, y, p);
+    }
+}
+
+fn liquify(input: &Image, out: &mut Image, stroke: &Stroke, mode: LiquifyMode, scale: f32) {
+    let mut stroke = sanitize(stroke, input, scale);
+    // Small steps, so the picture follows the brush without tearing.
+    stroke.brush.spacing = stroke.brush.spacing.min(0.1);
+    let dabs = stroke.dabs(scale);
+    let Some((area, _)) = stroke_area(&stroke, input, scale, 1.0) else {
+        return;
+    };
+    let (w, h) = (area.w as usize, area.h as usize);
+    // Where each pixel now takes its colour from, relative to itself.
+    let mut from = vec![[0.0f32; 2]; area.len()];
+    let mut next = Vec::new();
+    let falloff = 1.0 + 2.0 * (1.0 - stroke.brush.hardness);
+    // Pushing needs a movement, so it starts at the second dab. The others
+    // work where the brush is, a single click included.
+    let first = usize::from(mode == LiquifyMode::Push);
+    for (n, d) in dabs.iter().enumerate().skip(first) {
+        let before = dabs[n.saturating_sub(1)].center;
+        let (mx, my) = (d.center.x - before.x, d.center.y - before.y);
+        let r = d.radius;
+        let (lx, ly) = (d.center.x - area.x as f32, d.center.y - area.y as f32);
+        let x0 = (lx - r - 1.0).clamp(0.0, w as f32) as usize;
+        let y0 = (ly - r - 1.0).clamp(0.0, h as f32) as usize;
+        let x1 = (lx + r + 2.0).clamp(0.0, w as f32) as usize;
+        let y1 = (ly + r + 2.0).clamp(0.0, h as f32) as usize;
+        // Read everything before writing, so a dab never reads its own output.
+        next.clear();
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let dist = (x as f32 + 0.5 - lx).hypot(y as f32 + 0.5 - ly);
+                if dist >= r {
+                    continue;
+                }
+                let k = (1.0 - (dist / r).powi(2)).powf(falloff) * stroke.brush.opacity;
+                // Where this dab takes the pixel's colour from, relative to it.
+                let (vx, vy) = (x as f32 + 0.5 - lx, y as f32 + 0.5 - ly);
+                let (dx, dy) = match mode {
+                    LiquifyMode::Push => (-mx * k, -my * k),
+                    LiquifyMode::Bloat => (-vx * k * 0.1, -vy * k * 0.1),
+                    LiquifyMode::Pucker => (vx * k * 0.1, vy * k * 0.1),
+                    LiquifyMode::TwirlRight | LiquifyMode::TwirlLeft => {
+                        // Reading from behind turns the picture forward.
+                        let way = if mode == LiquifyMode::TwirlRight {
+                            -0.12
+                        } else {
+                            0.12
+                        };
+                        let (sin, cos) = (way * k).sin_cos();
+                        (vx * cos - vy * sin - vx, vx * sin + vy * cos - vy)
+                    }
+                };
+                let (sx, sy) = (
+                    (x as f32 + dx).clamp(0.0, (w - 1) as f32),
+                    (y as f32 + dy).clamp(0.0, (h - 1) as f32),
+                );
+                // What the warp so far shows there.
+                let (ix, iy) = (sx as usize, sy as usize);
+                let (jx, jy) = ((ix + 1).min(w - 1), (iy + 1).min(h - 1));
+                let (tx, ty) = (sx - ix as f32, sy - iy as f32);
+                let mix = |c: usize| {
+                    let top = from[iy * w + ix][c] * (1.0 - tx) + from[iy * w + jx][c] * tx;
+                    let bottom = from[jy * w + ix][c] * (1.0 - tx) + from[jy * w + jx][c] * tx;
+                    top * (1.0 - ty) + bottom * ty
+                };
+                next.push((y * w + x, [mix(0) + dx, mix(1) + dy]));
+            }
+        }
+        for &(i, value) in &next {
+            from[i] = value;
+        }
+    }
+    for (i, &[dx, dy]) in from.iter().enumerate() {
+        if dx != 0.0 || dy != 0.0 {
+            let (x, y) = area.at(i);
+            let pixel = input.sample(x as f32 + 0.5 + dx, y as f32 + 0.5 + dy);
+            out.set_pixel(x, y, pixel);
+        }
+    }
 }
 
 fn red_eye(input: &Image, out: &mut Image, center: Point, radius: f32, scale: f32) {

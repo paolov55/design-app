@@ -1,14 +1,16 @@
 //! Draws imported layers, for the parts the app cannot keep as editable layers.
 
 use design_import as di;
-use tandem_core::TextEngine;
-use tandem_core::raster_tools::Image;
 use tandem_core::raster_tools::blend::composite;
+use tandem_core::raster_tools::{Filter, Image};
+use tandem_core::textpath::coloured_on_path;
+use tandem_core::vector_tools::kurbo::Affine;
+use tandem_core::{Props, TextEngine};
 use tiny_skia as sk;
 
 use crate::adjust;
 use crate::styles;
-use crate::text::Block;
+use crate::text::{Block, along, split_styles};
 use tandem_core::raster_tools::Adjustment;
 
 /// Maps document coordinates to the pixels of the pixmap being drawn.
@@ -93,7 +95,8 @@ pub(crate) fn path(geometry: &di::Geometry) -> Option<sk::Path> {
     b.finish()
 }
 
-fn shader(paint: &di::Paint) -> Option<sk::Shader<'static>> {
+/// `tile` holds the pixels of a pattern's tile; see [`Painter::tile`].
+fn shader<'a>(paint: &di::Paint, tile: Option<&'a sk::Pixmap>) -> Option<sk::Shader<'a>> {
     let stops = |s: &[di::GradientStop]| {
         s.iter()
             .map(|s| sk::GradientStop::new(s.offset, color(s.color)))
@@ -130,6 +133,24 @@ fn shader(paint: &di::Paint) -> Option<sk::Shader<'static>> {
             spread(m),
             transform(t),
         ),
+        di::Paint::Pattern {
+            width,
+            height,
+            transform: t,
+            ..
+        } => tile.map(|tile| {
+            let pixels = (
+                (*width / f64::from(tile.width())) as f32,
+                (*height / f64::from(tile.height())) as f32,
+            );
+            sk::Pattern::new(
+                tile.as_ref(),
+                sk::SpreadMode::Repeat,
+                sk::FilterQuality::Bilinear,
+                1.0,
+                transform(t).pre_scale(pixels.0, pixels.1),
+            )
+        }),
     }
 }
 
@@ -180,6 +201,37 @@ pub(crate) struct Painter<'a> {
 }
 
 impl Painter<'_> {
+    /// One tile of a pattern, `width` by `height` pixels.
+    pub fn tile(&mut self, paint: &di::Paint, width: u32, height: u32) -> Option<sk::Pixmap> {
+        let di::Paint::Pattern {
+            layers,
+            width: w,
+            height: h,
+            ..
+        } = paint
+        else {
+            return None;
+        };
+        // Painted at one scale, then stretched to the size asked for.
+        let (x, y) = (f64::from(width) / w, f64::from(height) / h);
+        let scale = x.max(y).min(4096.0 / w.max(*h));
+        let side = |length: f64| (length * scale).round().max(1.0) as u32;
+        let mut drawn = sk::Pixmap::new(side(*w), side(*h))?;
+        let view = View {
+            x: 0.0,
+            y: 0.0,
+            scale,
+        };
+        self.layers(layers, &mut drawn, view);
+        let mut tile = sk::Pixmap::new(width, height)?;
+        let fit = sk::Transform::from_scale(
+            width as f32 / drawn.width() as f32,
+            height as f32 / drawn.height() as f32,
+        );
+        tile.draw_pixmap(0, 0, drawn.as_ref(), &bilinear(), fit, None);
+        Some(tile)
+    }
+
     /// Draws a list of sibling layers, bottom to top.
     pub fn layers(&mut self, layers: &[di::Layer], target: &mut sk::Pixmap, view: View) {
         let mut i = 0;
@@ -277,13 +329,17 @@ impl Painter<'_> {
 
     /// One layer with its mask and clip, but not its opacity or blend mode.
     pub fn content(&mut self, layer: &di::Layer, target: &mut sk::Pixmap, view: View) {
-        if layer.mask.is_none() && layer.clip.is_none() {
+        if layer.mask.is_none() && layer.clip.is_none() && layer.blur <= 0.0 {
             return self.pixels(layer, target, view);
         }
         let Some(mut out) = sk::Pixmap::new(target.width(), target.height()) else {
             return;
         };
         self.pixels(layer, &mut out, view);
+        // The blur comes before the mask and clip, which stay sharp.
+        if layer.blur > 0.0 {
+            blur(&mut out, layer.blur * view.scale);
+        }
         if let Some(mask) = layer.mask.as_ref().filter(|m| m.enabled) {
             let width = out.width() as usize;
             for (i, p) in out.pixels_mut().iter_mut().enumerate() {
@@ -362,7 +418,25 @@ impl Painter<'_> {
                 let Some(path) = path(&shape.geometry) else {
                     return;
                 };
-                if let Some(shader) = shape.fill.as_ref().and_then(shader) {
+                let tile = shape.fill.as_ref().and_then(|fill| {
+                    let di::Paint::Pattern {
+                        width,
+                        height,
+                        transform: t,
+                        ..
+                    } = fill
+                    else {
+                        return None;
+                    };
+                    // As many pixels as the tile covers on the canvas.
+                    let t = place.pre_concat(transform(t));
+                    let side = |length: f64, x: f32, y: f32| {
+                        (length * f64::from(x.hypot(y))).round().clamp(1.0, 2048.0) as u32
+                    };
+                    self.tile(fill, side(*width, t.sx, t.ky), side(*height, t.kx, t.sy))
+                });
+                let filled = shape.fill.as_ref();
+                if let Some(shader) = filled.and_then(|fill| shader(fill, tile.as_ref())) {
                     let paint = sk::Paint {
                         shader,
                         anti_alias: true,
@@ -371,7 +445,7 @@ impl Painter<'_> {
                     out.fill_path(&path, &paint, rule(shape.fill_rule), place, None);
                 }
                 if let Some(stroke) = &shape.stroke
-                    && let Some(shader) = shader(&stroke.paint)
+                    && let Some(shader) = shader(&stroke.paint, None)
                 {
                     let paint = sk::Paint {
                         shader,
@@ -440,32 +514,84 @@ impl Painter<'_> {
                     );
                 }
             }
-            di::LayerKind::Text(text) => {
-                let Some(block) = Block::new(self.text, text) else {
-                    return;
-                };
-                let Some(outline) = self.text.path(&block.props, block.size, block.width) else {
-                    return;
-                };
-                let at = place.pre_translate(block.x, block.y);
-                let paint = |c: [u8; 4]| {
-                    let mut paint = sk::Paint::default();
-                    paint.set_color_rgba8(c[0], c[1], c[2], c[3]);
-                    paint.anti_alias = true;
-                    paint
-                };
-                if block.props.stroke_width > 0.0 {
-                    let line = sk::Stroke {
-                        width: block.props.stroke_width * 2.0,
-                        line_join: sk::LineJoin::Round,
-                        ..Default::default()
-                    };
-                    out.stroke_path(&outline, &paint(block.props.stroke), &line, at, None);
+            di::LayerKind::Text(text) => match split_styles(self.text, text) {
+                Some(pieces) => {
+                    for (piece, x, y) in &pieces {
+                        self.words(piece, place.pre_translate(*x as f32, *y as f32), out);
+                    }
                 }
-                let fill = paint(block.props.fill);
-                out.fill_path(&outline, &fill, sk::FillRule::Winding, at, None);
+                None => self.words(text, place, out),
+            },
+        }
+    }
+
+    /// Text of one style.
+    fn words(&mut self, text: &di::Text, place: sk::Transform, out: &mut sk::Pixmap) {
+        let Some(block) = Block::new(self.text, text) else {
+            return;
+        };
+        // Words of another colour come as outlines of their own.
+        let followed = text
+            .path
+            .as_ref()
+            .and_then(|p| along(p, Affine::IDENTITY, 1.0, block.props.align));
+        let (outlines, at) = match followed {
+            // Laid out along the line, in local units.
+            Some((rect, on_path)) => {
+                let props = Props {
+                    on_path,
+                    ..block.props.clone()
+                };
+                let outlines = coloured_on_path(self.text, &props, block.size, rect);
+                (outlines, place)
+            }
+            None => (
+                self.text
+                    .coloured_paths(&block.props, block.size, block.width),
+                place.pre_translate(block.x, block.y),
+            ),
+        };
+        let paint = |c: [u8; 4]| {
+            let mut paint = sk::Paint::default();
+            paint.set_color_rgba8(c[0], c[1], c[2], c[3]);
+            paint.anti_alias = true;
+            paint
+        };
+        if block.props.stroke_width > 0.0 {
+            let line = sk::Stroke {
+                width: block.props.stroke_width * 2.0,
+                line_join: sk::LineJoin::Round,
+                ..Default::default()
+            };
+            for (_, outline) in &outlines {
+                out.stroke_path(outline, &paint(block.props.stroke), &line, at, None);
             }
         }
+        // A gradient runs over the box the letters are set in.
+        let gradient = text.gradient.as_ref().and_then(|g| {
+            let height = self.text.height(&block.props, block.size, block.width);
+            let size = (f64::from(block.width), f64::from(height));
+            shader(&crate::text::gradient_over(g, &block, height, size), None)
+        });
+        for (colour, outline) in &outlines {
+            let mut fill = paint(colour.unwrap_or(block.props.fill));
+            if let Some(gradient) = &gradient {
+                fill.shader = gradient.clone();
+            }
+            out.fill_path(outline, &fill, sk::FillRule::Winding, at, None);
+        }
+    }
+}
+
+/// A Gaussian blur, the one a picture's blur filter draws.
+fn blur(pixmap: &mut sk::Pixmap, sigma: f64) {
+    let (w, h) = (pixmap.width(), pixmap.height());
+    if let Some(image) = Image::from_premultiplied(w, h, pixmap.data().to_vec()) {
+        let soft = Filter::GaussianBlur {
+            radius: sigma as f32,
+        }
+        .apply(&image, 1.0);
+        pixmap.data_mut().copy_from_slice(&soft.to_premultiplied());
     }
 }
 

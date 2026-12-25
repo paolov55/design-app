@@ -39,11 +39,6 @@ fn step(zoom: f32) -> f32 {
 }
 
 impl Canvas {
-    /// How much of the top of the canvas the ruler covers.
-    pub(super) fn ruler_height(&self) -> f32 {
-        if self.show_rulers { RULER } else { 0.0 }
-    }
-
     /// The ruler under a screen position, as the direction of the guide it
     /// makes: the top ruler makes horizontal ones, the left one vertical ones.
     fn ruler_at(&self, pos: Pos2) -> Option<bool> {

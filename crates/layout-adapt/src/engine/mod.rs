@@ -5,6 +5,7 @@
 
 mod classify;
 mod flow;
+mod mirror;
 
 use std::borrow::Cow;
 
@@ -52,6 +53,8 @@ pub(crate) struct Ctx<'a> {
     pub measurer: &'a dyn TextMeasurer,
     /// Preferred factor from source pixels to target pixels.
     pub base: f32,
+    /// Laying out in the small window of a banner.
+    pub windowed: bool,
 }
 
 impl Ctx<'_> {
@@ -168,6 +171,7 @@ pub fn adapt_with(design: &Design, target: &Format, opts: Options<'_>) -> Adapta
     let source = &design.format;
     let n = design.elements.len();
     let ctx = Ctx {
+        windowed: false,
         design,
         target,
         measurer: opts.measurer,
@@ -191,8 +195,10 @@ pub fn adapt_with(design: &Design, target: &Format, opts: Options<'_>) -> Adapta
             *slot = Some(ctx.uniform_slot(i, r.cx(), r.cy(), 1.0));
         }
         Arrangement::Original
+    } else if mirror::right_to_left(design) {
+        mirror::arrange(&ctx, &visible, &mut slots, &mut warnings)
     } else {
-        layout(&ctx, &visible, &mut slots, &mut warnings)
+        windowed(&ctx, &visible, &mut slots, &mut warnings)
     };
 
     let mut placements = Vec::with_capacity(n);
@@ -294,6 +300,71 @@ fn cover_crop(img: &ImageSpec, source_frame: Rect, frame: Rect) -> Rect {
     Rect::new(x, y, w, h)
 }
 
+/// Where a platform leaves only a small window of the canvas to write in (a
+/// channel banner), the design is laid out in the window, and whatever filled
+/// a side of it carries on to the edge of the canvas.
+fn windowed(
+    ctx: &Ctx<'_>,
+    visible: &[bool],
+    slots: &mut [Option<Slot>],
+    warnings: &mut Vec<Warning>,
+) -> Arrangement {
+    let target = ctx.target;
+    let window = target.safe_rect();
+    if window.area() >= 0.3 * target.width * target.height {
+        return layout(ctx, visible, slots, warnings);
+    }
+    let mut inner = target.clone();
+    (inner.width, inner.height, inner.safe) = (window.w, window.h, Insets::ZERO);
+    let within = Ctx {
+        windowed: true,
+        design: ctx.design,
+        target: &inner,
+        measurer: ctx.measurer,
+        // A strip is far wider than it is high, so its short side alone would
+        // leave everything smaller than the width has room for.
+        base: 1.5 * base_scale(&ctx.design.format, &inner),
+    };
+    let arrangement = layout(&within, visible, slots, warnings);
+    // Pictures that carried on to the edges, as (element, before, after).
+    let mut grown: Vec<(usize, Rect, Rect)> = Vec::new();
+    for (i, slot) in slots.iter_mut().enumerate() {
+        let Some(slot) = slot else { continue };
+        let r = slot.rect;
+        let (mut left, mut top) = (r.x + window.x, r.y + window.y);
+        let (mut right, mut bottom) = (left + r.w, top + r.h);
+        let before = Rect::new(left, top, r.w, r.h);
+        // Only what ran edge to edge in the source, and fills a side here.
+        let source = ctx.bounds(i);
+        let format = &ctx.design.format;
+        let bled = matches!(ctx.el(i).kind, ElementKind::Image(_) | ElementKind::Shape)
+            && (source.w >= 0.98 * format.width || source.h >= 0.98 * format.height);
+        let (wide, tall) = (r.w >= 0.98 * window.w, r.h >= 0.98 * window.h);
+        if bled && (wide || tall) {
+            if r.x <= 1.0 {
+                left = left.min(0.0);
+            }
+            if r.right() >= window.w - 1.0 {
+                right = right.max(target.width);
+            }
+            if r.y <= 1.0 {
+                top = top.min(0.0);
+            }
+            if r.bottom() >= window.h - 1.0 {
+                bottom = bottom.max(target.height);
+            }
+        }
+        slot.rect = Rect::new(left, top, right - left, bottom - top);
+        if matches!(ctx.el(i).kind, ElementKind::Image(_)) && slot.rect != before {
+            grown.push((i, before, slot.rect));
+        }
+    }
+    for (picture, before, after) in grown {
+        place_markers(ctx, picture, before, after, slots);
+    }
+    arrangement
+}
+
 fn layout(
     ctx: &Ctx<'_>,
     visible: &[bool],
@@ -343,7 +414,12 @@ fn layout(
         .reduce(|a, b| a.union(&b));
     let need = content.map_or(0.0, |r| (r.h + 0.5 * margin.1) * ctx.base);
 
-    let tgt_margin = (margin.0 * ctx.base, margin.1 * ctx.base);
+    let mut tgt_margin = (margin.0 * ctx.base, margin.1 * ctx.base);
+    // A banner's window already has the whole banner around it.
+    if ctx.windowed {
+        let most = 0.05 * target.height;
+        tgt_margin = (tgt_margin.0.min(most), tgt_margin.1.min(most));
+    }
 
     // Panels (photo halves, header and footer bars) keep hugging an edge. The
     // content region is what they leave free.
@@ -394,6 +470,7 @@ fn layout(
             scale: ctx.base,
         });
         panels.push(Panel {
+            element: i,
             source: r,
             edge,
             placed: placed.0,
@@ -433,6 +510,7 @@ fn layout(
             .filter(|&i| classes[i] == Class::PanelChild(p))
             .collect();
         place_in_panel(ctx, panel.source, panel.placed, &children, slots);
+        place_markers(ctx, panel.element, panel.source, panel.placed, slots);
         if crowded(ctx, panel, &children, slots) {
             restack_in_panel(ctx, panel, &children, slots, warnings);
         }
@@ -481,10 +559,24 @@ fn layout(
             _ => None,
         });
 
+    // Where ornaments ended up, leaving out those the content was drawn over.
+    let ornaments: Vec<Rect> = classes
+        .iter()
+        .enumerate()
+        .filter(|&(i, c)| {
+            matches!(c, Class::Decoration)
+                && flow_items.iter().all(|&j| {
+                    let item = ctx.bounds(j);
+                    ctx.bounds(i).intersection_area(&item) < 0.5 * item.area()
+                })
+        })
+        .filter_map(|(i, _)| slots[i].map(|s| s.rect))
+        .collect();
     let arrangement = flow::run(
         ctx,
         flow::Input {
             items: &flow_items,
+            ornaments: &ornaments,
             src: flow_src,
             dst: flow_tgt,
             open: tgt_frame,
@@ -511,6 +603,7 @@ fn layout(
 
 /// A panel in the source and where it went.
 struct Panel {
+    element: usize,
     source: Rect,
     edge: Edge,
     placed: Rect,
@@ -760,6 +853,84 @@ fn place_in_panel(
     }
 }
 
+/// Small wordless shapes inside a photo mark something in it (a pin on a map),
+/// so they follow that part of the picture from the frame `was_at`, where
+/// they are placed now, to the frame `now_at`.
+fn place_markers(
+    ctx: &Ctx<'_>,
+    picture: usize,
+    was_at: Rect,
+    now_at: Rect,
+    slots: &mut [Option<Slot>],
+) {
+    let ElementKind::Image(img) = &ctx.el(picture).kind else {
+        return;
+    };
+    if img.fit != ImageFit::Cover {
+        return;
+    }
+    let source = ctx.el(picture).rect;
+    let was = cover_crop(img, source, was_at);
+    let now = cover_crop(img, source, now_at);
+    let canvas = ctx.design.format.width * ctx.design.format.height;
+    let marks: Vec<usize> = (0..ctx.design.elements.len())
+        .filter(|&i| {
+            let b = ctx.bounds(i);
+            // A shape with words on it is a chip or a button, not a mark.
+            let labelled = ctx.design.elements.iter().enumerate().any(|(j, e)| {
+                let t = ctx.bounds(j);
+                e.kind.is_words()
+                    && t.cx() > b.x
+                    && t.cx() < b.right()
+                    && t.cy() > b.y
+                    && t.cy() < b.bottom()
+            });
+            !labelled
+                && matches!(ctx.el(i).kind, ElementKind::Shape)
+                && b.area() <= 0.02 * canvas
+                && b.x >= source.x + 0.05 * source.w
+                && b.right() <= source.right() - 0.05 * source.w
+                && b.y >= source.y + 0.05 * source.h
+                && b.bottom() <= source.bottom() - 0.05 * source.h
+        })
+        .collect();
+    for cluster in classify::cluster(ctx.design, &marks) {
+        let Some((from, at)) = cluster
+            .iter()
+            .filter_map(|&i| slots[i].map(|s| (ctx.bounds(i), s.rect)))
+            .reduce(|a, b| (a.0.union(&b.0), a.1.union(&b.1)))
+        else {
+            continue;
+        };
+        // The point of the picture under the mark: from where the mark sits in
+        // the source when it has not been placed against this frame.
+        let (px, py) = if was_at == source {
+            (
+                (from.cx() - source.x) / source.w,
+                (from.cy() - source.y) / source.h,
+            )
+        } else {
+            (
+                (at.cx() - was_at.x) / was_at.w,
+                (at.cy() - was_at.y) / was_at.h,
+            )
+        };
+        let (u, v) = (was.x + px * was.w, was.y + py * was.h);
+        // Where the new crop shows that point, kept on the frame.
+        let cx = (now_at.x + (u - now.x) / now.w * now_at.w).clamp(now_at.x, now_at.right());
+        let cy = (now_at.y + (v - now.y) / now.h * now_at.h).clamp(now_at.y, now_at.bottom());
+        for i in cluster {
+            let Some(slot) = slots[i] else { continue };
+            slots[i] = Some(ctx.uniform_slot(
+                i,
+                slot.rect.cx() + (cx - at.cx()),
+                slot.rect.cy() + (cy - at.cy()),
+                slot.scale,
+            ));
+        }
+    }
+}
+
 /// Whether keeping their relative spots left the things on a large panel on top
 /// of each other, or a text against the side of the panel.
 fn crowded(ctx: &Ctx<'_>, panel: &Panel, children: &[usize], slots: &[Option<Slot>]) -> bool {
@@ -792,7 +963,7 @@ fn crowded(ctx: &Ctx<'_>, panel: &Panel, children: &[usize], slots: &[Option<Slo
     let edge = 0.02 * source.width.min(source.height);
     let flush = children.iter().any(|&i| {
         let was = ctx.bounds(i);
-        matches!(ctx.el(i).kind, ElementKind::Text(_))
+        ctx.el(i).kind.is_words()
             && (was.x - r.x).min(r.right() - was.right()) >= edge
             && slots[i].is_some_and(|s| {
                 (s.rect.x - panel.placed.x).min(panel.placed.right() - s.rect.right())
@@ -841,6 +1012,7 @@ fn restack_in_panel(
         ctx,
         flow::Input {
             items: children,
+            ornaments: &[],
             src,
             dst,
             open: dst,
@@ -897,9 +1069,28 @@ fn pinned(
         .reduce(|a, b| a.union(&b))
         .unwrap_or_default();
     let source = &ctx.design.format;
-    let k = ctx.base.min(tgt.w / b.w).min(tgt.h / b.h);
+    let mut k = ctx.base.min(tgt.w / b.w).min(tgt.h / b.h);
+    // Fine print does not shrink past what can be read.
+    if let [i] = cluster
+        && let ElementKind::Text(t) = &ctx.el(*i).kind
+    {
+        k = k.max(flow::min_font(ctx, t) / t.font_size);
+    }
     let (w, h) = (b.w * k, b.h * k);
-    let ax = guess_anchor(b.cx(), source.width);
+    // Text ranged to one side keeps that margin, even in a box wide enough to
+    // look centered.
+    let ranged = match cluster {
+        [i] => match &ctx.el(*i).kind {
+            ElementKind::Text(t) => match t.align {
+                TextAlign::Left if b.x < 0.15 * source.width => Some(0),
+                TextAlign::Right if b.right() > 0.85 * source.width => Some(2),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    };
+    let ax = ranged.unwrap_or_else(|| guess_anchor(b.cx(), source.width));
     let ay = if b.cy() < source.height / 2.0 { 0 } else { 2 };
     let x = anchored(ax, b.x, b.w, (src.x, src.w), (tgt.x, tgt.w), k, w);
     let y = anchored(ay, b.y, b.h, (src.y, src.h), (tgt.y, tgt.h), k, h);
@@ -1060,7 +1251,7 @@ fn check(ctx: &Ctx<'_>, placements: &[Placement], warnings: &mut Vec<Warning>) {
     for &i in &content {
         let p = &placements[i];
         let e = ctx.el(i);
-        if matches!(e.kind, ElementKind::Text(_) | ElementKind::Logo) {
+        if e.kind.is_words() || matches!(e.kind, ElementKind::Logo) {
             let r = p.rect.rotated_bounds(p.rotation);
             if r.x < safe.x - 1.0
                 || r.y < safe.y - 1.0

@@ -3,11 +3,14 @@
 pub mod adapt;
 pub mod adjustment;
 pub mod align;
+pub mod appearance;
 pub mod asset;
+pub mod chart;
 pub mod clipping;
 pub mod command;
 pub mod cut;
 pub mod effects;
+pub mod find;
 pub mod geom;
 pub mod groups;
 pub mod guides;
@@ -21,14 +24,21 @@ pub mod props;
 pub mod recolour;
 pub mod render;
 pub mod repeat;
+pub mod runs;
 pub mod scale;
 pub mod shapebuild;
+pub mod steps;
+pub mod styles;
+pub mod swatches;
+pub mod symbols;
 pub mod text;
 pub mod textpath;
+mod textshape;
 pub mod trace;
 
 pub use align::{AlignTo, AlignX, AlignY, Alignment, Spread};
 pub use asset::Asset;
+pub use chart::{Chart, ChartData, ChartKind, Datum, MAX_ITEMS};
 pub use command::{Command, Target};
 pub use geom::{Rect, turn, wrap_degrees};
 pub use groups::{Group, GroupId};
@@ -36,13 +46,17 @@ pub use guides::{Anchor, Grid, Guide, GuideId};
 pub use history::History;
 pub use model::{Clip, Document, Format, FormatId, Layer, LayerId, LayerKind, Placement, Scope};
 pub use outline::{PathOp, Warp};
-pub use props::LineProfile;
 pub use props::{
-    ArrowKind, Blend, Cap, Color, FillStyle, Gradient, GradientKind, Join, LineStyle, OnPath,
-    PatternFill, Prop, Props, Rgba, Stop, StrokeAlign, TextAlign, Value, WarpStyle,
+    AreaText, ArrowKind, Blend, Cap, Color, FillStyle, Gradient, GradientKind, Join, LineStyle,
+    OnPath, PatternFill, Prop, Props, Rgba, Stop, StrokeAlign, TextAlign, Value, WarpStyle,
 };
+pub use props::{ExtraPaint, LineProfile, PaintKind, WIDTH_POINTS, Widths};
 pub use raster_tools;
 pub use repeat::Pattern;
+pub use runs::{CharStyle, StyleRun};
+pub use styles::{STYLE_PROPS, TextStyle};
+pub use swatches::Swatch;
+pub use symbols::{Link, Symbol};
 pub use text::TextEngine;
 /// The vector library, for building paths to put in `Props::outline`.
 pub use trace::Trace;

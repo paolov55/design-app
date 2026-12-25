@@ -6,6 +6,7 @@ use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::{
     Document, FormatId, GroupId, LayerId, PathOp, Pattern, Rgba, Scope, Trace, Warp,
 };
+use tandem_i18n::noop;
 
 use crate::canvas::Canvas;
 use crate::editor::Editor;
@@ -15,16 +16,21 @@ use crate::theme;
 
 mod context_bar;
 mod context_menu;
+mod fonts;
 mod formats;
+mod header;
 mod image;
 mod inspector;
 mod layers;
 mod menu;
+mod scope_bar;
+mod search;
 mod status;
 mod thumbs;
 mod tone;
 mod tool_rail;
 mod widgets;
+pub(crate) use widgets::was_shown;
 
 use formats::formats;
 use layers::layers;
@@ -32,8 +38,12 @@ use widgets::*;
 
 pub use context_bar::context_bar;
 pub use context_menu::context_menu;
+pub use header::header;
 pub use inspector::inspector;
+pub use inspector::{EFFECTS, has_effect, toggle_effect};
 pub use menu::menu_bar;
+pub use scope_bar::scope_bar;
+pub use search::{Found, Outcome, Search, command_search, keyed, shortcut_list};
 pub use status::status_bar;
 pub use tool_rail::tool_rail;
 
@@ -43,6 +53,14 @@ pub enum SelectionFile {
     /// A transparent picture, this many times the size of the design.
     Png(u8),
     Svg,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextStyle {
+    Bold,
+    Italic,
+    Underline,
+    Strikethrough,
 }
 
 /// Something a menu or button asks the app to do.
@@ -58,6 +76,8 @@ pub enum Action {
     Save,
     SaveAs,
     PlaceImage,
+    SaveBrand,
+    OpenBrand,
     /// An empty layer to paint on.
     NewPaintLayer,
     ReplaceImage,
@@ -67,6 +87,7 @@ pub enum Action {
     /// A layer that applies this adjustment to everything below it.
     NewAdjustmentLayer(&'static str),
     ExportAll,
+    ExportAgain,
     /// Every format with the saved export settings at this place in the list,
     /// without the window.
     ExportPreset(usize),
@@ -84,9 +105,25 @@ pub enum Action {
     /// Whatever is on the system clipboard, asked for from a menu.
     PasteClipboard,
     PasteInPlace,
+    PasteFront,
+    PasteBack,
     Duplicate,
+    /// Ctrl+J: the pixel selection on a new layer, or else a duplicate.
+    LayerViaCopy,
+    /// Ctrl+Shift+J: the pixel selection moved to a new layer.
+    LayerViaCut,
     Delete,
+    /// The Delete key: clears the pixel selection, or else deletes the layers.
+    Clear,
+    /// Alt+Delete: paints the pixel selection in the brush's colour.
+    FillSelection,
     SelectAll,
+    /// Selects what stands out from the backdrop of the selected picture.
+    SelectSubject,
+    /// Crops the picture to what is selected of it.
+    CropToSelection,
+    /// Lets the selected picture's corners be dragged.
+    DistortPicture,
     SelectSame(crate::editor::Same),
     Deselect,
     Forward,
@@ -99,14 +136,28 @@ pub enum Action {
     ShowAll,
     Group,
     Ungroup,
+    /// Keep the selected layers to use in other designs.
+    SaveToLibrary,
+    /// Make the selected layers a symbol of this design.
+    MakeSymbol,
     ConvertToPath,
     Combine(BooleanOp),
     Reshape(PathOp),
     /// Opens the settings of a Distort effect.
     Distort(PathOp),
+    /// Opens Transform Each on the selection.
+    TransformEach,
+    /// Opens the Chart window.
+    Chart,
+    /// Opens the Chart window on the selected chart.
+    EditChart,
+    /// Bends the selection into the shape on top of it.
+    FitIntoShape,
     Blend,
     Trace(Trace),
     Join,
+    /// The Align buttons: picked path points, or else the selected layers.
+    Align(crate::editor::Align),
     CompoundPath,
     ReleaseCompoundPath,
     CutPoints,
@@ -115,6 +166,8 @@ pub enum Action {
     PatternPicture,
     TextOnPath,
     ReleaseTextPath,
+    TextInShape,
+    ReleaseTextShape,
     ClipMask,
     ReleaseMask,
     ToggleMask,
@@ -132,14 +185,40 @@ pub enum Action {
     FitSelection,
     ToggleSafeZones,
     ToggleSnapping,
+    /// The language to speak; `None` follows the computer.
+    Language(Option<tandem_i18n::Lang>),
     ToggleRulers,
+    ToggleHistory,
+    FindReplace,
+    CloseTab,
+    NextTab,
+    PreviousTab,
     ToggleGuides,
     LockGuides,
     ClearGuides,
     ToggleGrid,
+    ToggleOutlineView,
     GridSettings,
     TogglePanels,
     Shortcuts,
+    /// Turns bold, italic or a line on the selected text on or off.
+    TextStyle(TextStyle),
+    /// Makes the selected text larger or smaller by this many points.
+    TextSize(f32),
+    TextAlign(tandem_core::TextAlign),
+    /// Brings back the part of a picture last let go of.
+    Reselect,
+    SelectInverse,
+    /// Adds or removes a layer effect, by its place in `EFFECTS`.
+    Effect(usize),
+    /// Selects the next layer up or down.
+    SelectStep {
+        up: bool,
+    },
+    /// Opens the window for choosing other keys.
+    ChangeShortcuts,
+    /// Opens the search for tools and commands.
+    SearchCommands,
     CustomFormat,
     Assistant,
 }
@@ -153,11 +232,31 @@ pub struct PanelState {
     /// The layers row last clicked without Shift, where a range starts.
     pub(super) anchor: Option<LayerId>,
     thumbs: thumbs::Thumbs,
+    /// The layer shown alone by Alt+click on its eye, and what that hid.
+    solo: Option<(LayerId, Vec<LayerId>)>,
     /// Groups shown closed in the layers panel.
     pub(super) collapsed: std::collections::HashSet<GroupId>,
-    pub(super) font_filter: String,
+    fonts: fonts::Fonts,
     /// The colour being changed everywhere, while its picker is open.
     pub(super) recolour: Option<Recolour>,
+    /// The saved colour being changed, and the design its drag started from.
+    pub(super) swatch_drag: Option<(u64, Box<Document>)>,
+    /// The saved elements, read the first time they are asked for.
+    pub(super) library: inspector::Shelf,
+}
+
+impl PanelState {
+    /// Lets go of what was about the design that was being shown.
+    pub(crate) fn forget_design(&mut self) {
+        self.renaming = None;
+        self.dragged_layer = None;
+        self.dragged_group = None;
+        self.anchor = None;
+        self.solo = None;
+        self.collapsed.clear();
+        self.recolour = None;
+        self.swatch_drag = None;
+    }
 }
 
 pub(super) struct Recolour {
@@ -176,14 +275,14 @@ pub(super) enum Renamed {
 }
 
 pub(super) const WARPS: [(Warp, &str); 8] = [
-    (Warp::Arc, "Arc"),
-    (Warp::ArcLower, "Arc lower"),
-    (Warp::ArcUpper, "Arc upper"),
-    (Warp::Bulge, "Bulge"),
-    (Warp::Flag, "Flag"),
-    (Warp::Wave, "Wave"),
-    (Warp::Rise, "Rise"),
-    (Warp::Squeeze, "Squeeze"),
+    (Warp::Arc, noop("Arc")),
+    (Warp::ArcLower, noop("Arc lower")),
+    (Warp::ArcUpper, noop("Arc upper")),
+    (Warp::Bulge, noop("Bulge")),
+    (Warp::Flag, noop("Flag")),
+    (Warp::Wave, noop("Wave")),
+    (Warp::Rise, noop("Rise")),
+    (Warp::Squeeze, noop("Squeeze")),
 ];
 
 pub(super) fn accent(scope: Scope) -> Color32 {

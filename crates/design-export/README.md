@@ -12,7 +12,7 @@ Saves every format of a design at once. No UI and no dependency on the app's cod
 | AVIF | pixels | transparency, small files | profile (written as sRGB), DPI |
 | PDF | scene | shapes, gradients, clips, blend modes, editable text with embedded font subsets, CMYK | layer names; shadows and blurs (need a fallback picture) |
 | SVG | scene | layer names, shapes, gradients, clips, editable text, optional embedded fonts | some apps ignore its blend modes and filters |
-| PSD | layers | layers with names, blend modes, opacity, visibility and clipping masks; transparency, DPI, RGB profile | editable text and shapes (layers are pixels), CMYK |
+| PSD | layers | layers with names, blend modes, opacity, visibility and clipping masks; on request, editable plain text, adjustment layers with their masks, layer effects as layer styles, and shape layers; transparency, DPI, RGB profile | gradient-filled shapes and styled text (those layers are pixels), CMYK |
 
 Image options: quality, scales (`1x`, `2x`, fixed width or height), file size limit (lowers
 quality, then PNG colors, then pixel size if allowed), sRGB / Display P3 / Adobe RGB / custom ICC.

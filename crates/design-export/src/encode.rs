@@ -49,7 +49,8 @@ fn png_writer<'a>(
         }
     }
     let mut encoder = png::Encoder::with_info(out, info).map_err(encode_error)?;
-    encoder.set_compression(png::Compression::High);
+    // `High` takes twice as long for files a few percent smaller.
+    encoder.set_compression(png::Compression::Balanced);
     encoder.write_header().map_err(encode_error)
 }
 

@@ -1,6 +1,8 @@
 //! Distort, warp, blend and repeat.
 
-use kurbo::{Affine, CubicBez, ParamCurve, ParamCurveArclen, PathSeg, Point, Rect, Vec2};
+use kurbo::{
+    Affine, BezPath, CubicBez, ParamCurve, ParamCurveArclen, PathEl, PathSeg, Point, Rect, Vec2,
+};
 
 use crate::path::{ACCURACY, SAME};
 use crate::{Anchor, AnchorKind, Path, Subpath, arrange};
@@ -17,6 +19,10 @@ fn map_points(path: &mut Path, f: impl Fn(Point) -> Point) {
 /// Cuts every segment into `n` cubic pieces (same shape), so that bending the
 /// control points gives a faithful result.
 fn subdivide(path: &Path, n: usize) -> Path {
+    subdivide_by(path, |_| n)
+}
+
+fn subdivide_by(path: &Path, pieces: impl Fn(PathSeg) -> usize) -> Path {
     let subpaths = path
         .subpaths
         .iter()
@@ -26,6 +32,7 @@ fn subdivide(path: &Path, n: usize) -> Path {
             };
             let mut anchors = vec![Anchor::corner(first.pos)];
             for seg in s.segments() {
+                let n = pieces(seg);
                 let c = match seg {
                     PathSeg::Line(l) => CubicBez::new(
                         l.p0,
@@ -66,6 +73,110 @@ pub fn distort(path: &Path, f: impl Fn(Point) -> Point) -> Path {
     out
 }
 
+/// How many columns an envelope's top and bottom are measured in.
+const COLUMNS: usize = 256;
+
+/// A shape that other shapes are bent to fill, as Illustrator's "make envelope
+/// with top object" does.
+pub struct Envelope {
+    bounds: Rect,
+    /// Where the shape starts and ends, down each column from left to right.
+    columns: Vec<(f64, f64)>,
+}
+
+impl Envelope {
+    /// None for a shape with no width or height to fill.
+    pub fn new(shape: &Path) -> Option<Envelope> {
+        let bounds = shape.bounds()?;
+        if bounds.width() < SAME || bounds.height() < SAME {
+            return None;
+        }
+        let mut sides: Vec<(Point, Point)> = Vec::new();
+        let tolerance = bounds.width().max(bounds.height()) / 2000.0;
+        for sub in &shape.subpaths {
+            let mut outline = BezPath::new();
+            for (i, seg) in sub.segments().enumerate() {
+                if i == 0 {
+                    outline.move_to(seg.start());
+                }
+                match seg {
+                    PathSeg::Line(l) => outline.line_to(l.p1),
+                    PathSeg::Quad(q) => outline.quad_to(q.p1, q.p2),
+                    PathSeg::Cubic(c) => outline.curve_to(c.p1, c.p2, c.p3),
+                }
+            }
+            let (mut first, mut last) = (None, None);
+            kurbo::flatten(&outline, tolerance, |el| match el {
+                PathEl::MoveTo(p) => (first, last) = (Some(p), Some(p)),
+                PathEl::LineTo(p) => {
+                    if let Some(from) = last.replace(p) {
+                        sides.push((from, p));
+                    }
+                }
+                _ => {}
+            });
+            // An open path is filled as if closed.
+            if let (Some(a), Some(b)) = (last, first) {
+                sides.push((a, b));
+            }
+        }
+        let found: Vec<Option<(f64, f64)>> = (0..=COLUMNS)
+            .map(|i| {
+                // Just inside, so that the outermost columns of a round shape
+                // are not single points.
+                let u = (i as f64 / COLUMNS as f64).clamp(0.002, 0.998);
+                let x = bounds.x0 + u * bounds.width();
+                let mut ends: Option<(f64, f64)> = None;
+                for &(a, b) in &sides {
+                    if (a.x <= x) == (b.x <= x) {
+                        continue;
+                    }
+                    let y = a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x);
+                    let (top, bottom) = ends.unwrap_or((y, y));
+                    ends = Some((top.min(y), bottom.max(y)));
+                }
+                ends
+            })
+            .collect();
+        // A gap between two pieces of the shape takes its neighbour's height.
+        let mut last = found.iter().flatten().next().copied()?;
+        let columns = found
+            .into_iter()
+            .map(|ends| {
+                last = ends.unwrap_or(last);
+                last
+            })
+            .collect();
+        Some(Envelope { bounds, columns })
+    }
+
+    /// Bends `path` so that the box `from` fills the shape: each point keeps
+    /// how far across it is, and how far it is from the top to the bottom.
+    pub fn fit(&self, path: &Path, from: Rect) -> Path {
+        let (w, h) = (from.width().max(SAME), from.height().max(SAME));
+        let to = |p: Point| {
+            let u = ((p.x - from.x0) / w).clamp(0.0, 1.0);
+            let v = (p.y - from.y0) / h;
+            let at = u * COLUMNS as f64;
+            let i = (at.floor() as usize).min(COLUMNS - 1);
+            let t = at - i as f64;
+            let (a, b) = (self.columns[i], self.columns[i + 1]);
+            let (top, bottom) = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+            Point::new(
+                self.bounds.x0 + u * self.bounds.width(),
+                top + v * (bottom - top),
+            )
+        };
+        // Long sides are cut finer, so that they can follow the curve.
+        let mut out = subdivide_by(path, |seg| {
+            let across = (seg.end().x - seg.start().x).abs();
+            ((across / w * 32.0).ceil() as usize).clamp(2, 32)
+        });
+        map_points(&mut out, to);
+        out
+    }
+}
+
 /// Illustrator's warp presets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -83,9 +194,15 @@ pub enum Warp {
 
 /// Warps the shape within its own bounds. `bend` runs from -1 to 1.
 pub fn warp(path: &Path, kind: Warp, bend: f64) -> Path {
-    let Some(b) = path.bounds() else {
-        return path.clone();
-    };
+    match path.bounds() {
+        Some(bounds) => warp_within(path, kind, bend, bounds),
+        None => path.clone(),
+    }
+}
+
+/// `warp` as if `path` were part of a larger shape filling `b`, so that pieces
+/// of one shape bend together.
+pub fn warp_within(path: &Path, kind: Warp, bend: f64, b: Rect) -> Path {
     let bend = bend.clamp(-1.0, 1.0);
     let (hw, hh) = (b.width().max(SAME) / 2.0, b.height().max(SAME) / 2.0);
     let c = b.center();
@@ -155,6 +272,49 @@ pub fn perspective(path: &Path, horizontal: f64, vertical: f64) -> Path {
         let (u, v) = tilt(u, v, vertical);
         let (v, u) = tilt(v, u, horizontal);
         Point::new(c.x + u * hw, c.y + v * hh)
+    })
+}
+
+/// The corners of a box moved by `shifts`, as shares of its width and height:
+/// top left, top right, bottom right, bottom left. None unless the four still
+/// make a convex shape the same way round, which the distortion needs.
+fn moved_corners(shifts: [[f64; 2]; 4]) -> Option<[Point; 4]> {
+    let square = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    let quad: [Point; 4] = std::array::from_fn(|i| {
+        Point::new(square[i][0] + shifts[i][0], square[i][1] + shifts[i][1])
+    });
+    let convex = (0..4).all(|i| {
+        let [a, b, c] = [0, 1, 2].map(|k| quad[(i + k) % 4]);
+        (b - a).cross(c - b) > 0.01
+    });
+    convex.then_some(quad)
+}
+
+/// Whether `free_distort` can take these corners.
+pub fn corners_hold(shifts: [[f64; 2]; 4]) -> bool {
+    moved_corners(shifts).is_some()
+}
+
+/// Illustrator's Free Distort: moves the corners of the box around a shape
+/// each on its own, and the shape with them, as a picture seen at an angle.
+/// Straight sides stay straight. See `corners_hold` for the shifts it takes;
+/// any others leave the shape as it is.
+pub fn free_distort(path: &Path, shifts: [[f64; 2]; 4]) -> Path {
+    let (Some(b), Some([p0, p1, p2, p3])) = (path.bounds(), moved_corners(shifts)) else {
+        return path.clone();
+    };
+    // The projective map from the unit square onto the four points (Heckbert).
+    let (d1, d2) = (p1 - p2, p3 - p2);
+    let s = (p0 - p1) + (p2 - p3);
+    let under = d1.cross(d2);
+    let (g, h) = (s.cross(d2) / under, d1.cross(s) / under);
+    let along = (p1 - p0) + p1.to_vec2() * g;
+    let down = (p3 - p0) + p3.to_vec2() * h;
+    let (w, ht) = (b.width().max(SAME), b.height().max(SAME));
+    distort(path, |p| {
+        let (u, v) = ((p.x - b.x0) / w, (p.y - b.y0) / ht);
+        let at = (p0.to_vec2() + along * u + down * v) / (g * u + h * v + 1.0);
+        Point::new(b.x0 + at.x * w, b.y0 + at.y * ht)
     })
 }
 

@@ -5,6 +5,7 @@ use ai_bridge::server::DEFAULT_PORT;
 use ai_bridge::{AiService, Connection, ServiceEvent};
 use eframe::egui;
 use tandem_core::Command;
+use tandem_i18n::{tr, trf};
 use tandem_templates::Library;
 
 use crate::app::IMAGE_TYPES;
@@ -78,6 +79,34 @@ pub struct Ai {
 }
 
 impl Ai {
+    /// What is written about a brand, as it is on disk now.
+    pub(crate) fn notes_of(&mut self, name: &str) -> String {
+        self.brands.reload();
+        (self.brands.get(name)).map_or_else(String::new, |b| b.notes.clone())
+    }
+
+    /// Adds a brand that came from a file, or finds the one of that name. Notes
+    /// that came with it take the place of the ones here. Returns its name here.
+    pub(crate) fn take_brand(&mut self, name: &str, notes: &str) -> Result<String, String> {
+        let name = self.brands.add(name);
+        if let Some(name) = &name
+            && !notes.trim().is_empty()
+        {
+            self.brands.set_notes(name, notes);
+        }
+        match (name, &self.brands.problem) {
+            (Some(name), None) => Ok(name),
+            (_, problem) => Err(problem
+                .clone()
+                .unwrap_or_else(|| tr("The brand has no name.").into())),
+        }
+    }
+
+    /// Whether a request is running, during which the design keeps its brand.
+    pub(crate) fn is_busy(&self) -> bool {
+        self.service.as_ref().is_some_and(|s| s.is_busy())
+    }
+
     pub fn new(ctx: &egui::Context) -> Self {
         let ctx = ctx.clone();
         let prefs = prefs::Prefs::load(prefs::Prefs::default_path());
@@ -120,6 +149,11 @@ impl Ai {
         }
     }
 
+    /// Whether a prompt is being worked on.
+    pub fn busy(&self) -> bool {
+        self.service.as_ref().is_some_and(AiService::is_busy)
+    }
+
     /// Carries out what the AI asked for. Waits while the person is in the middle
     /// of a drag, which would otherwise overwrite the AI's edit. `fit` is set when
     /// the canvas should show the whole design again.
@@ -159,7 +193,7 @@ impl Ai {
                 service.new_conversation();
                 if !self.lines.is_empty() {
                     self.lines.push(Line::Step(
-                        "The brand changed, so the assistant starts afresh.".into(),
+                        tr("The brand changed, so the assistant starts afresh.").into(),
                     ));
                 }
             }
@@ -309,8 +343,8 @@ impl Ai {
     /// Lets the person pick pictures the AI may place.
     fn share_pictures(&mut self) {
         let Some(paths) = rfd::FileDialog::new()
-            .set_title("Pictures the AI may use")
-            .add_filter("Images", &IMAGE_TYPES)
+            .set_title(tr("Pictures the AI may use"))
+            .add_filter(tr("Images"), &IMAGE_TYPES)
             .pick_files()
         else {
             return;
@@ -321,7 +355,7 @@ impl Ai {
                 .file_name()
                 .map_or_else(|| "picture".into(), |n| n.to_string_lossy().into_owned());
             let added = std::fs::read(&path)
-                .map_err(|e| format!("{name}: {e}"))
+                .map_err(|e| trf!("{name}: {e}", name, e))
                 .and_then(|data| self.shares.add_picture(&name, data));
             if let Err(problem) = added {
                 self.share_problem = Some(problem);
@@ -331,7 +365,7 @@ impl Ai {
 
     fn choose_export_folder(&mut self) {
         let folder = rfd::FileDialog::new()
-            .set_title("Folder the AI may export to")
+            .set_title(tr("Folder the AI may export to"))
             .pick_folder();
         if folder.is_some() {
             self.shares.export_folder = folder;
@@ -342,6 +376,6 @@ impl Ai {
         MODELS
             .iter()
             .find(|(id, _)| *id == self.settings.model)
-            .map_or("Model", |(_, name)| name)
+            .map_or(tr("Model"), |(_, name)| name)
     }
 }

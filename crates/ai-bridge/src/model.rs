@@ -156,6 +156,8 @@ pub struct Style {
     pub font_size: f32,
     pub bold: bool,
     pub italic: bool,
+    pub underline: bool,
+    pub strikethrough: bool,
     pub align: TextAlign,
     pub line_height: f32,
 }
@@ -173,6 +175,8 @@ impl Default for Style {
             font_size: 48.0,
             bold: false,
             italic: false,
+            underline: false,
+            strikethrough: false,
             align: TextAlign::Left,
             line_height: 1.2,
         }
@@ -207,6 +211,11 @@ pub struct StylePatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub italic: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub underline: Option<bool>,
+    /// A line through the text, as on an old price.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strikethrough: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub align: Option<TextAlign>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_height: Option<f32>,
@@ -225,6 +234,8 @@ macro_rules! each_style_field {
             font_size,
             bold,
             italic,
+            underline,
+            strikethrough,
             align,
             line_height
         )
@@ -376,6 +387,10 @@ pub struct PlacementInfo {
 pub struct GroupInfo {
     pub id: u64,
     pub name: String,
+    /// For a chart, its numbers and settings, in the form `edit_chart` takes.
+    /// Given on the first layer of the chart only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chart: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -440,6 +455,37 @@ pub struct GuidePosition {
     pub at: f32,
 }
 
+/// A colour saved by name in the design. Use it where the person asks for it
+/// by name; `set_swatch` changes it everywhere.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SwatchInfo {
+    pub id: u64,
+    pub name: String,
+    pub color: Color,
+}
+
+/// A text style saved in the design. `apply_text_style` gives it to text.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TextStyleInfo {
+    pub id: u64,
+    pub name: String,
+    pub font_family: String,
+    /// Design units (pixels of a 1080 px wide format).
+    pub font_size: f32,
+    pub bold: bool,
+    pub color: Color,
+}
+
+/// A symbol: an element used in several places. `update_symbol` with a layer of
+/// one instance makes the others show what it shows.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SymbolInfo {
+    pub id: u64,
+    pub name: String,
+    /// The layers of each place it is used.
+    pub instances: Vec<Vec<LayerId>>,
+}
+
 /// The layout grid, in design units (pixels of a 1080 px wide format).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GridInfo {
@@ -468,6 +514,12 @@ pub struct Snapshot {
     pub guides: Vec<GuideInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grid: Option<GridInfo>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub swatches: Vec<SwatchInfo>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub text_styles: Vec<TextStyleInfo>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub symbols: Vec<SymbolInfo>,
     /// What the person wants this design work to keep to, in their words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brand_notes: Option<String>,

@@ -1,4 +1,4 @@
-; Per-user installer for Tandem. No administrator rights needed.
+; Per-user installer for Kinwell Design. No administrator rights needed.
 ; Built by package.ps1, which passes VERSION, VERSION_NUMERIC, BINARY, OUTFILE,
 ; APP_ICON and DOC_ICON (and SIGN_SCRIPT when signing is configured). Always
 ; pass whole paths: do not join them with "/" in this file.
@@ -10,10 +10,14 @@ SetCompressor /SOLID lzma
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 
-!define APP "Tandem"
-!define EXE "tandem.exe"
-!define PROGID "Tandem.Document"
-!define EXT ".tandem"
+!define APP "Kinwell Design"
+!define EXE "kinwell-design.exe"
+!define PROGID "KinwellDesign.Document"
+!define EXT ".kinwell"
+; What the app was called before, and what its designs were saved as. They
+; still open, and an install under that name is replaced.
+!define OLD_APP "Tandem"
+!define OLD_EXT ".tandem"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP}"
 
 Name "${APP}"
@@ -70,24 +74,43 @@ VIAddVersionKey "LegalCopyright" ""
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 !macroend
 
+; Takes out an install under the old name. Its uninstaller is run in place so
+; that it can be waited for, and it refuses while the old app is open, in which
+; case everything of it stays.
+Function RemoveOld
+  ReadRegStr $0 HKCU "Software\${OLD_APP}" "InstallDir"
+  StrCmp $0 "" done
+  StrCmp $0 $INSTDIR done
+  IfFileExists "$0\uninstall.exe" 0 done
+  ExecWait '"$0\uninstall.exe" /S _?=$0' $1
+  StrCmp $1 "0" 0 done
+  Delete "$0\uninstall.exe"
+  RMDir "$0"
+  done:
+FunctionEnd
+
 Section "Install"
   Call RequireClosed
+  Call RemoveOld
   SetOutPath "$INSTDIR"
   File "/oname=${EXE}" "${BINARY}"
-  File "/oname=tandem-document.ico" "${DOC_ICON}"
+  File "/oname=kinwell-document.ico" "${DOC_ICON}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${EXE}"
   WriteRegStr HKCU "Software\${APP}" "InstallDir" "$INSTDIR"
 
-  ; .tandem documents
+  ; Documents
   WriteRegStr HKCU "Software\Classes\${PROGID}" "" "${APP} design"
-  WriteRegStr HKCU "Software\Classes\${PROGID}\DefaultIcon" "" "$INSTDIR\tandem-document.ico"
+  WriteRegStr HKCU "Software\Classes\${PROGID}\DefaultIcon" "" "$INSTDIR\kinwell-document.ico"
   WriteRegStr HKCU "Software\Classes\${PROGID}\shell\open\command" "" '"$INSTDIR\${EXE}" "%1"'
   WriteRegStr HKCU "Software\Classes\${EXT}" "" "${PROGID}"
-  WriteRegStr HKCU "Software\Classes\${EXT}" "Content Type" "application/vnd.tandem+json"
+  WriteRegStr HKCU "Software\Classes\${EXT}" "Content Type" "application/vnd.kinwell+json"
   WriteRegStr HKCU "Software\Classes\${EXT}\OpenWithProgids" "${PROGID}" ""
   WriteRegStr HKCU "Software\Classes\Applications\${EXE}\SupportedTypes" "${EXT}" ""
+  WriteRegStr HKCU "Software\Classes\${OLD_EXT}" "" "${PROGID}"
+  WriteRegStr HKCU "Software\Classes\${OLD_EXT}\OpenWithProgids" "${PROGID}" ""
+  WriteRegStr HKCU "Software\Classes\Applications\${EXE}\SupportedTypes" "${OLD_EXT}" ""
 
   ; "Installed apps" entry
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${APP}"
@@ -106,23 +129,28 @@ Section "Install"
   !insertmacro NotifyShell
 SectionEnd
 
+; Leaves an extension alone if another program has taken it over.
+!macro Unassociate ext
+  ReadRegStr $0 HKCU "Software\Classes\${ext}" ""
+  StrCmp $0 "${PROGID}" 0 +3
+    DeleteRegValue HKCU "Software\Classes\${ext}" ""
+    DeleteRegValue HKCU "Software\Classes\${ext}" "Content Type"
+  DeleteRegValue HKCU "Software\Classes\${ext}\OpenWithProgids" "${PROGID}"
+  DeleteRegKey /ifempty HKCU "Software\Classes\${ext}\OpenWithProgids"
+  DeleteRegKey /ifempty HKCU "Software\Classes\${ext}"
+!macroend
+
 Section "Uninstall"
   Call un.RequireClosed
   ; Only our own files: the folder was chosen by the user and may hold others.
   Delete "$INSTDIR\${EXE}"
-  Delete "$INSTDIR\tandem-document.ico"
+  Delete "$INSTDIR\kinwell-document.ico"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${APP}.lnk"
 
-  ; Leave .tandem alone if another program has taken it over.
-  ReadRegStr $0 HKCU "Software\Classes\${EXT}" ""
-  StrCmp $0 "${PROGID}" 0 +3
-    DeleteRegValue HKCU "Software\Classes\${EXT}" ""
-    DeleteRegValue HKCU "Software\Classes\${EXT}" "Content Type"
-  DeleteRegValue HKCU "Software\Classes\${EXT}\OpenWithProgids" "${PROGID}"
-  DeleteRegKey /ifempty HKCU "Software\Classes\${EXT}\OpenWithProgids"
-  DeleteRegKey /ifempty HKCU "Software\Classes\${EXT}"
+  !insertmacro Unassociate "${EXT}"
+  !insertmacro Unassociate "${OLD_EXT}"
   DeleteRegKey HKCU "Software\Classes\${PROGID}"
   DeleteRegKey HKCU "Software\Classes\Applications\${EXE}"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"

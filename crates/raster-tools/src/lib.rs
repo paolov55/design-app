@@ -37,6 +37,7 @@ pub mod mask;
 pub mod paint;
 pub mod retouch;
 pub mod select;
+pub mod subject;
 pub mod transform;
 
 pub use adjust::{
@@ -51,6 +52,6 @@ pub use geom::{Point, Rect};
 pub use image::{Image, Mask};
 pub use mask::{MaskPart, MaskShape, MaskSpec};
 pub use paint::{Brush, Stroke, StrokePoint};
-pub use retouch::Retouch;
+pub use retouch::{LiquifyMode, Retouch};
 pub use select::Combine;
 pub use transform::{Framing, cover_crop, straighten_crop, suggest_focus};

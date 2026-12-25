@@ -8,6 +8,7 @@ use tiny_skia::{
 };
 
 use crate::adjustment;
+use crate::appearance;
 use crate::effects::draw_styled;
 use crate::geom::Rect;
 use crate::model::{Document, FormatId, Layer, LayerKind, Placement};
@@ -509,6 +510,37 @@ fn turned(
     }
 }
 
+/// How much of each pixel of `format` the adjustment layer `layer` changes,
+/// whether it is shown or not: its box and painted mask, 0 to 255, row by row
+/// over a picture of `width` by `height` at `scale`. Its opacity is not in it.
+pub fn adjustment_reach(
+    layer: &Layer,
+    format: FormatId,
+    text: &mut TextEngine,
+    width: u32,
+    height: u32,
+    scale: f32,
+) -> Vec<u8> {
+    let mut all = vec![0; width as usize * height as usize];
+    let Some(placement) = layer.placements.get(&format) else {
+        return all;
+    };
+    let props = layer.props(format);
+    let view = Transform::from_scale(scale, scale);
+    let view = turned(view, text, layer, format, placement);
+    let radius = props.corner_radius * placement.scale;
+    let reach = shape(layer.kind, placement.rect, radius)
+        .and_then(|path| adjustment::reach(&props, placement.rect, &path, view, width, height));
+    if let Some(reach) = reach {
+        let row = reach.amount.width as usize;
+        for (y, values) in reach.amount.data.chunks_exact(row).enumerate() {
+            let at = (reach.top as usize + y) * width as usize + reach.left as usize;
+            all[at..at + row].copy_from_slice(values);
+        }
+    }
+    all
+}
+
 /// A layer as `format` shows it, if it shows at all.
 fn shown(layer: &Layer, format: FormatId) -> Option<(Props, &Placement)> {
     let placement = layer.placements.get(&format)?;
@@ -536,6 +568,41 @@ fn through_mask(target: &mut [u8], inside: &[u8], mask: &[u8]) {
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_layer(
+    doc: &Document,
+    kind: LayerKind,
+    props: &Props,
+    rect: Rect,
+    scale: f32,
+    text: &mut TextEngine,
+    target: &mut PixmapMut<'_>,
+    view: Transform,
+) {
+    let extras = appearance::extras(kind, props, rect, scale, text);
+    for behind in [true, false] {
+        if !behind {
+            draw_own(doc, kind, props, rect, scale, text, target, view);
+        }
+        for extra in extras.iter().filter(|e| e.behind == behind) {
+            let Some(path) = skia_path(&extra.path) else {
+                continue;
+            };
+            let paint = Paint {
+                blend_mode: blend_mode(props.blend).unwrap_or(BlendMode::SourceOver),
+                ..solid(extra.color, props.opacity)
+            };
+            let rule = if extra.even_odd {
+                FillRule::EvenOdd
+            } else {
+                FillRule::Winding
+            };
+            target.fill_path(&path, &paint, rule, view, None);
+        }
+    }
+}
+
+/// The layer's own fill and line, without the extra ones.
+#[allow(clippy::too_many_arguments)]
+fn draw_own(
     doc: &Document,
     kind: LayerKind,
     props: &Props,
@@ -599,17 +666,14 @@ pub(crate) fn draw_layer(
     if kind == LayerKind::Text {
         let size = props.font_size * scale;
         // Text on a path is built in format pixels, other text from its box.
-        let (path, at) = if props.is_on_path() {
+        let (paths, at) = if props.is_on_path() {
             (
-                crate::textpath::glyphs_on_path(text, props, size, rect),
+                crate::textpath::coloured_on_path(text, props, size, rect),
                 view,
             )
         } else {
             let at = view.pre_translate(rect.x, rect.y);
-            (text.path(props, size, rect.w), at)
-        };
-        let Some(path) = path else {
-            return;
+            (text.coloured_paths(props, size, rect.w), at)
         };
         // Outline behind the fill, so it does not eat into the letters.
         if stroked {
@@ -618,9 +682,16 @@ pub(crate) fn draw_layer(
                 line_join: tiny_skia::LineJoin::Round,
                 ..stroke
             };
-            target.stroke_path(&path, &stroke_paint, &outline, at, None);
+            for (_, path) in &paths {
+                target.stroke_path(path, &stroke_paint, &outline, at, None);
+            }
         }
-        target.fill_path(&path, &fill_paint, FillRule::Winding, at, None);
+        for (colour, path) in &paths {
+            // A word with a colour of its own keeps it over the layer's fill.
+            let own = colour.map(&painted);
+            let paint = own.as_ref().unwrap_or(&fill_paint);
+            target.fill_path(path, paint, FillRule::Winding, at, None);
+        }
         return;
     }
 

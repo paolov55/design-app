@@ -3,7 +3,7 @@ name = "ai-bridge"
 version.workspace = true
 edition.workspace = true
 rust-version = "1.95"
-description = "AI access to a Tandem design: MCP server and in-app prompt"
+description = "AI access to a Kinwell design: MCP server and in-app prompt"
 publish = false
 
 [features]
