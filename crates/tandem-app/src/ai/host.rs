@@ -10,8 +10,8 @@ use ai_bridge::model::{
     Style, StylePatch, SwatchInfo, SymbolInfo, TextAlign as AiAlign, TextStyleInfo,
 };
 use ai_bridge::{
-    ApplyReport, Color, DesignHost, EditCommand, Exported, HostError, Rendered, Scope as AiScope,
-    TemplateInfo,
+    ApplyReport, Color, CommentInfo, DesignHost, EditCommand, Exported, HostError, Rendered,
+    Scope as AiScope, TemplateInfo,
 };
 use serde_json::json;
 use tandem_core::adapt::unit;
@@ -1020,6 +1020,16 @@ impl DesignHost for EditorHost<'_> {
                 })
                 .collect(),
             brand_notes: self.brand_notes.map(str::to_owned),
+            comments: (editor.doc.comments.iter())
+                .map(|c| CommentInfo {
+                    id: c.id,
+                    format: c.format,
+                    x: c.x,
+                    y: c.y,
+                    text: c.text.clone(),
+                    done: c.done,
+                })
+                .collect(),
         }
     }
 

@@ -423,8 +423,8 @@ impl Canvas {
             painter.line_segment([top, bottom], Stroke::new(3.0, egui::Color32::BLACK));
             painter.line_segment([top, bottom], Stroke::new(1.5, egui::Color32::WHITE));
         }
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(100));
+        // The next frame is wanted only when the caret next turns on or off.
+        ui.ctx().request_repaint_after(until_blink(since));
 
         // Lets input methods and dead keys compose, next to the caret.
         let cursor_rect = Rect::from_two_pos(top, bottom);
@@ -511,6 +511,15 @@ impl Canvas {
             self.finish_text_editing(editor);
         }
     }
+}
+
+/// How long until the caret next changes, `since` seconds after it last moved:
+/// it shows for 0.55 of every second.
+fn until_blink(since: f64) -> std::time::Duration {
+    let phase = since.rem_euclid(1.0);
+    let next = if phase < 0.55 { 0.55 } else { 1.0 };
+    // Just past the change, so that the frame it asks for draws it.
+    std::time::Duration::from_secs_f64(next - phase + 0.005)
 }
 
 #[cfg(test)]

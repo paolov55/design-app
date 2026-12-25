@@ -174,3 +174,22 @@ fn countless_dashes_are_drawn_solid_instead() {
     let drawn = stroke::render_outline(&line, &style).unwrap();
     assert!(drawn.elements().len() < 100);
 }
+
+/// A hand drawn shape that crosses itself came out of Unite with a corner
+/// moved, when a straight edge cut through one of its long curves.
+#[test]
+fn a_scribble_keeps_its_area_through_unite() {
+    let d = "M139,79 C182,263 229,160 379,238 C157,304 324,370 245,394 L192,365 L302,11 \
+             C233,137 281,75 248,148 Z";
+    let drawn = Path::from_svg(d).unwrap();
+    let united = boolean::unite(std::slice::from_ref(&drawn)).unwrap();
+    for x in 0..80 {
+        for y in 0..80 {
+            let p = Point::new(f64::from(x) * 5.0 + 1.3, f64::from(y) * 5.0 + 2.1);
+            assert_eq!(united.contains(p), drawn.contains(p), "at {p:?}");
+        }
+    }
+    // The halves the engine is fed are joined up again.
+    let points: usize = united.subpaths.iter().map(|s| s.anchors.len()).sum();
+    assert!(points <= 12, "{points} points: {}", united.to_svg());
+}
