@@ -24,6 +24,7 @@ use tandem_core::{
 };
 
 use crate::image_edits::{Area, AreaShape, BrushSettings, CloneSource};
+use crate::looks::Looks;
 use crate::panels::Feature;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -365,6 +366,8 @@ pub struct Editor {
     pub masking: Option<LayerId>,
     /// The picture whose corners are being dragged, to distort it.
     pub distorting: Option<LayerId>,
+    /// Ready-made and saved looks for pictures.
+    pub looks: Looks,
     pub brush: BrushSettings,
     /// Where the clone stamp and healing brush copy from.
     pub clone_from: Option<CloneSource>,
@@ -429,6 +432,7 @@ impl Editor {
             fuzziness: 40.0,
             masking: None,
             distorting: None,
+            looks: Looks::default(),
             brush: BrushSettings::default(),
             clone_from: None,
             copied: None,
