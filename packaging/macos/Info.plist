@@ -35,7 +35,28 @@
       <key>LSHandlerRank</key><string>Owner</string>
       <key>CFBundleTypeIconFile</key><string>kinwell-document.icns</string>
       <key>LSItemContentTypes</key>
-      <array><string>app.kinwell.document</string></array>
+      <array>
+        <string>app.kinwell.document</string>
+        <!-- Designs from before the rename: see UTImportedTypeDeclarations. -->
+        <string>app.tandem.document</string>
+      </array>
+    </dict>
+  </array>
+
+  <!-- A Mac that had Tandem still files .tandem designs under its type, also
+       after Tandem.app is deleted, so say that they open here too. -->
+  <key>UTImportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>app.tandem.document</string>
+      <key>UTTypeDescription</key><string>Tandem design</string>
+      <key>UTTypeConformsTo</key>
+      <array><string>public.data</string><string>public.content</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array><string>tandem</string></array>
+      </dict>
     </dict>
   </array>
 
