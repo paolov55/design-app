@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::align::{AlignTo, AlignX, AlignY, Alignment, Spread};
 use crate::asset::Asset;
+use crate::find;
 use crate::geom::Rect;
 use crate::groups::GroupId;
 use crate::guides::{Grid, GuideId};
@@ -61,6 +62,17 @@ pub enum Command {
     ReplaceImage {
         id: LayerId,
         asset: Arc<Asset>,
+    },
+    /// Replaces words in every text layer: in all formats, or only in the
+    /// target format when the scope is one format. Words keep their style.
+    /// Locked layers and chart labels are left as they are.
+    ReplaceText {
+        find: String,
+        replace: String,
+        #[serde(default)]
+        match_case: bool,
+        #[serde(default)]
+        whole_words: bool,
     },
     /// Removes the layers, or hides them in the target format only.
     Delete {
@@ -648,6 +660,22 @@ impl Command {
                             doc.set_prop(*id, format, scope, Value::Visible(false));
                         }
                     }
+                }
+                Vec::new()
+            }
+            Command::ReplaceText {
+                find,
+                replace,
+                match_case,
+                whole_words,
+            } => {
+                let search = find::Search {
+                    what: find,
+                    match_case: *match_case,
+                    whole_words: *whole_words,
+                };
+                if find::replace(doc, search, replace, format, scope) == 0 {
+                    return Err(format!("\"{find}\" was not found"));
                 }
                 Vec::new()
             }
