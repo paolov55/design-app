@@ -40,6 +40,10 @@ const ALSO: &[(&str, &str)] = &[
     (noop("Move"), noop("selection tool")),
     (noop("Edit points"), noop("direct selection tool anchor")),
     (noop("Subject"), noop("select subject object")),
+    (
+        noop("Distort corners"),
+        noop("perspective free transform mockup"),
+    ),
     (noop("Format"), "artboard"),
     (
         noop("Select part of a picture"),

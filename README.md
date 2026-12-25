@@ -72,6 +72,7 @@ slider for how much goes. **Brush the mask** fixes the
 rest by hand: the brush brings back and the eraser hides.
 **Select subject** picks what stands sharp against a softer backdrop, as in a portrait. The
 **Refine edge** slider lets a selection or mask follow hair and fur.
+**Image > Distort corners** drags a picture's four corners, to lay it onto a screen or a wall.
 Drag inside a selection to move its outline; **Image > Crop to selection** keeps the box around it. Masks stick to the picture, so
 they cover the same things in every format. With a selection, **Delete** clears what is selected
 and keeps the layer, and **Alt+Delete** fills it with the brush's colour.
