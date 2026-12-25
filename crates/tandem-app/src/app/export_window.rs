@@ -1,5 +1,6 @@
 //! The export window: every format in every chosen file type, in one go.
 
+use super::dialog;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -1231,8 +1232,8 @@ impl TandemApp {
         let presets = &mut self.export_presets;
         let naming = ctx.memory(|m| m.has_focus(preset_name()));
         let enter = super::default_button::entered(ctx, "export") && !naming;
-        let modal = egui::Modal::new(egui::Id::unique("export")).show(ctx, |ui| {
-            ui.label(RichText::new(tr("Export")).font(theme::semibold(14.0)));
+        let modal = dialog::modal("export").show(ctx, |ui| {
+            dialog::title(ui, tr("Export"));
             match &window.stage {
                 Stage::Choosing => {
                     ui.set_width(760.0);
@@ -1336,15 +1337,9 @@ impl TandemApp {
                         } else {
                             trf!("Export {count} files", count)
                         };
-                        let button = egui::Button::new(
-                            RichText::new(label)
-                                .color(theme::ON_ACCENT)
-                                .font(theme::semibold(12.5)),
-                        )
-                        .fill(theme::SHARED)
-                        .min_size(vec2(140.0, 28.0));
+                        let button = dialog::primary(label).min_size(vec2(140.0, 32.0));
                         start = ui.add_enabled(count > 0, button).clicked() || (enter && count > 0);
-                        close = ui.button(tr("Cancel")).clicked();
+                        close = ui.add(dialog::secondary(tr("Cancel"))).clicked();
                     });
                 }
                 Stage::Running(job) => {
@@ -1364,7 +1359,7 @@ impl TandemApp {
                         tr("Cancel")
                     };
                     if ui
-                        .add_enabled(!stopping, egui::Button::new(label))
+                        .add_enabled(!stopping, dialog::secondary(label))
                         .clicked()
                     {
                         job.cancel.store(true, Ordering::Relaxed);
@@ -1401,15 +1396,15 @@ impl TandemApp {
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        close = ui.button(tr("Done")).clicked() || enter;
+                        close = ui.add(dialog::primary(tr("Done"))).clicked() || enter;
                         if let Ok(finished) = finished {
-                            if ui.button(tr("Show folder")).clicked() {
+                            if ui.add(dialog::secondary(tr("Show folder"))).clicked() {
                                 show_folder(&finished.folder);
                             }
                             let made = matches!(window.zipped, Some(Ok(_)));
                             if finished.report.written() > 1
                                 && ui
-                                    .add_enabled(!made, egui::Button::new(tr("Save as ZIP")))
+                                    .add_enabled(!made, dialog::secondary(tr("Save as ZIP")))
                                     .clicked()
                             {
                                 window.zipped = Some(zip_of(finished, &stem));

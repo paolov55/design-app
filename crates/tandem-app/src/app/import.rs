@@ -1,6 +1,7 @@
 //! Opening and placing files made in other design software. They are read in the
 //! background, because a large one takes a while.
 
+use super::dialog;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use tandem_i18n::{tr, trf};
@@ -197,14 +198,14 @@ impl TandemApp {
 
     pub(super) fn import_dialogs(&mut self, ctx: &egui::Context) {
         if let Some(importing) = &self.importing {
-            let modal = egui::Modal::new(egui::Id::unique("importing")).show(ctx, |ui| {
+            let modal = dialog::modal("importing").show(ctx, |ui| {
                 ui.set_width(300.0);
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label(trf!("Reading {file}…", file = importing.file));
                 });
                 ui.add_space(8.0);
-                ui.button(tr("Cancel")).clicked()
+                ui.add(dialog::secondary(tr("Cancel"))).clicked()
             });
             if modal.inner || modal.should_close() {
                 self.importing = None;
@@ -215,16 +216,13 @@ impl TandemApp {
             return;
         };
         let enter = super::default_button::entered(ctx, "import-notes");
-        let modal = egui::Modal::new(egui::Id::unique("import-notes")).show(ctx, |ui| {
+        let modal = dialog::modal("import-notes").show(ctx, |ui| {
             ui.set_width(440.0);
-            ui.label(
-                egui::RichText::new(trf!(
-                    "{file} came in with some differences",
-                    file = report.file
-                ))
-                .font(theme::semibold(14.0)),
+            let file = &report.file;
+            dialog::title(
+                ui,
+                trf!("{file} came in with some differences", file = file),
             );
-            ui.add_space(8.0);
             egui::ScrollArea::vertical()
                 .max_height(320.0)
                 .show(ui, |ui| {
@@ -239,7 +237,7 @@ impl TandemApp {
                     }
                 });
             ui.add_space(8.0);
-            ui.button("OK").clicked()
+            ui.add(dialog::primary("OK")).clicked()
         });
         if modal.inner || enter || modal.should_close() {
             self.import_notes = None;

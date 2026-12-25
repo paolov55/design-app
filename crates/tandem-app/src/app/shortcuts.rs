@@ -1,5 +1,6 @@
 //! The list under Help > Keyboard shortcuts.
 
+use super::dialog;
 use eframe::egui;
 use tandem_i18n::{noop, tr};
 
@@ -214,9 +215,9 @@ const SECTIONS: &[Section] = &[
 /// Draws the window. Returns true when it should close.
 pub(super) fn window(ctx: &egui::Context) -> bool {
     let enter = super::default_button::entered(ctx, "shortcuts");
-    let modal = egui::Modal::new(egui::Id::unique("shortcuts")).show(ctx, |ui| {
+    let modal = dialog::modal("shortcuts").show(ctx, |ui| {
         ui.set_width(440.0);
-        ui.label(egui::RichText::new(tr("Keyboard shortcuts")).font(theme::semibold(14.0)));
+        dialog::title(ui, tr("Keyboard shortcuts"));
         ui.label(tr("Ctrl means Cmd on macOS."));
         let height = (ctx.content_rect().height() - 160.0).max(200.0);
         egui::ScrollArea::vertical()
@@ -237,7 +238,8 @@ pub(super) fn window(ctx: &egui::Context) -> bool {
                         });
                 }
             });
-        ui.button(tr("Close")).clicked()
+        ui.add_space(8.0);
+        ui.add(dialog::primary(tr("Close"))).clicked()
     });
     modal.inner || enter || modal.should_close()
 }

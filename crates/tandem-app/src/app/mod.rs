@@ -21,6 +21,7 @@ mod data_merge;
 pub(crate) use data_merge::export_from_file;
 mod chart;
 mod default_button;
+pub(crate) mod dialog;
 mod dialogs;
 mod distort;
 mod export_again;

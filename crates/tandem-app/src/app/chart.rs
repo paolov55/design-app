@@ -1,11 +1,10 @@
 //! The Chart window: numbers typed or pasted in become a graph on the design.
 
+use super::dialog;
 use eframe::egui;
 use tandem_core::props::Rgba;
 use tandem_core::{Chart, ChartKind, Command, GroupId, Rect};
 use tandem_i18n::{noop, tr};
-
-use crate::theme;
 
 use super::*;
 
@@ -118,13 +117,13 @@ impl TandemApp {
         let form = &mut self.chart;
         let mut add = false;
         let mut close = false;
-        let modal = egui::Modal::new(egui::Id::unique("chart")).show(ctx, |ui| {
+        let modal = dialog::modal("chart").show(ctx, |ui| {
             ui.set_width(320.0);
             let title = match form.editing {
                 Some(_) => tr("Edit chart"),
                 None => tr("Chart"),
             };
-            ui.label(egui::RichText::new(title).font(theme::semibold(14.0)));
+            dialog::title(ui, title);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 for (name, kind) in KINDS {
@@ -155,8 +154,8 @@ impl TandemApp {
                     Some(_) => tr("Update"),
                     None => tr("Add chart"),
                 };
-                add = ui.button(label).clicked() || enter;
-                close = ui.button(tr("Cancel")).clicked();
+                add = ui.add(dialog::primary(label)).clicked() || enter;
+                close = ui.add(dialog::secondary(tr("Cancel"))).clicked();
             });
         });
         if add {

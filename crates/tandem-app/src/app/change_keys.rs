@@ -1,10 +1,11 @@
 //! The window for choosing other keys.
 
-use eframe::egui::{self, Event, Key, RichText};
+use super::dialog;
+use eframe::egui::{self, Event, Key};
 use tandem_i18n::{tr, trf};
 
 use crate::keymap::{self, Chord, Keymap, Lost, PRESETS, Target};
-use crate::{panels, theme};
+use crate::panels;
 
 use super::*;
 
@@ -112,7 +113,7 @@ impl TandemApp {
             }
         }
         let mut changed = false;
-        let modal = egui::Modal::new(egui::Id::unique("change-keys")).show(ctx, |ui| {
+        let modal = dialog::modal("change-keys").show(ctx, |ui| {
             if window.rows.is_empty() {
                 let presets: Vec<&str> = self.export_presets.offered().collect();
                 window.rows = panels::shortcut_list(
@@ -124,7 +125,7 @@ impl TandemApp {
                 );
             }
             ui.set_width(440.0);
-            ui.label(RichText::new(tr("Change shortcuts")).font(theme::semibold(14.0)));
+            dialog::title(ui, tr("Change shortcuts"));
             ui.horizontal(|ui| {
                 ui.label(tr("Ready-made set"));
                 let now = PRESETS.iter().find(|p| self.keymap.is(p));
@@ -203,7 +204,7 @@ impl TandemApp {
                     window.note.clear();
                     changed = true;
                 }
-                done = ui.button(tr("Done")).clicked();
+                done = ui.add(dialog::primary(tr("Done"))).clicked();
             });
             done
         });
