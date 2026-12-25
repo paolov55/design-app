@@ -352,6 +352,7 @@ pub fn menu_bar(
                     let ring = Pattern::Radial { count, radius };
                     act(ui, "Radial", "", selected, Action::Repeat(ring));
                 });
+                act(ui, "Chart…", "", true, Action::Chart);
                 let keys = "Ctrl+Alt+Shift+D";
                 act(ui, "Transform each…", keys, selected, Action::TransformEach);
                 submenu(ui, "Path", |ui| {

@@ -5,6 +5,7 @@ pub mod adjustment;
 pub mod align;
 pub mod appearance;
 pub mod asset;
+pub mod chart;
 pub mod clipping;
 pub mod command;
 pub mod cut;
@@ -33,6 +34,7 @@ pub mod trace;
 
 pub use align::{AlignTo, AlignX, AlignY, Alignment, Spread};
 pub use asset::Asset;
+pub use chart::{Chart, ChartKind, Datum, MAX_ITEMS};
 pub use command::{Command, Target};
 pub use geom::{Rect, turn, wrap_degrees};
 pub use groups::{Group, GroupId};

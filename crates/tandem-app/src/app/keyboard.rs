@@ -17,6 +17,7 @@ impl TandemApp {
         let dialog = self.leaving.is_some()
             || self.custom_format.is_some()
             || self.distort.is_some()
+            || self.chart.open
             || self.templates.is_some()
             || self.shortcuts_open
             || self.grid_open
