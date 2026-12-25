@@ -46,8 +46,8 @@ mod recent;
 mod recovery;
 mod shortcuts;
 mod start_screen;
-pub(crate) use recovery::bring_old_files;
 mod tabs;
+pub(crate) use recovery::bring_old_files;
 pub(crate) use recovery::default_folder as recovery_folder;
 mod templates;
 
