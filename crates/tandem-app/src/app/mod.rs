@@ -11,6 +11,7 @@ use crate::ai::Ai;
 use crate::canvas::Canvas;
 use crate::editor::{Editor, Tool};
 use crate::icons::Icons;
+use crate::looks::Looks;
 use crate::panels::{self, PanelState};
 use crate::{sample, theme};
 
@@ -34,6 +35,7 @@ mod export_window;
 mod export_zip;
 mod find_replace;
 mod package;
+mod table;
 pub(crate) use package::package;
 mod transform_each;
 
@@ -43,9 +45,13 @@ mod change_keys;
 mod files;
 mod fonts;
 mod grid;
+mod guide;
 mod import;
 mod keyboard;
 pub(crate) mod library;
+mod look_dialog;
+#[cfg(target_os = "macos")]
+mod mac_menu;
 mod recent;
 mod recovery;
 mod shortcuts;
@@ -100,6 +106,7 @@ pub struct TandemApp {
     distort: Option<distort::DistortDialog>,
     transform_each: Option<transform_each::TransformEachDialog>,
     chart: chart::ChartForm,
+    table: table::TableForm,
     templates: Option<templates::Picker>,
     /// The first screen, while it is up.
     start: Option<start_screen::StartScreen>,
@@ -112,6 +119,12 @@ pub struct TandemApp {
     keyed: Vec<String>,
     search: Option<panels::Search>,
     grid_open: bool,
+    guide: guide::Guide,
+    /// The menus, in the Mac's own menu bar.
+    #[cfg(target_os = "macos")]
+    mac_menu: mac_menu::MacMenu,
+    /// What is typed in the dialog that saves a look, while it is open.
+    look_name: Option<String>,
     tabs: tabs::Tabs,
     find_replace: find_replace::FindReplace,
     export_window: Option<export_window::ExportWindow>,
@@ -180,6 +193,7 @@ impl TandemApp {
             .as_ref()
             .map(|(options, _)| export_again::LastExport::remembered(options.clone()));
         let (export_options, export_folder_before) = recalled.unwrap_or_default();
+        editor.looks = Looks::load(Looks::default_path());
         let keys_path = crate::keymap::Keymap::default_path();
         let keymap = crate::keymap::Keymap::load(keys_path.as_ref());
         crate::keymap::publish(&cc.egui_ctx, &keymap);
@@ -195,6 +209,7 @@ impl TandemApp {
             distort: None,
             transform_each: None,
             chart: Default::default(),
+            table: Default::default(),
             templates: None,
             start,
             chosen_template: None,
@@ -205,6 +220,10 @@ impl TandemApp {
             keyed: Vec::new(),
             search: None,
             grid_open: false,
+            guide: guide::Guide::start(),
+            #[cfg(target_os = "macos")]
+            mac_menu: mac_menu::MacMenu::new(&cc.egui_ctx),
+            look_name: None,
             tabs: Default::default(),
             find_replace: Default::default(),
             export_window: None,
@@ -284,6 +303,11 @@ impl eframe::App for TandemApp {
         self.autosave.update(ctx, &mut self.editor, unfinished);
     }
 
+    #[cfg(target_os = "macos")]
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        self.mac_menu_input(ctx, input);
+    }
+
     fn on_exit(&mut self) {
         // `quitting` means the user chose to close, saved or not.
         self.autosave.close(&self.editor, self.quitting);
@@ -309,6 +333,8 @@ impl eframe::App for TandemApp {
         let drag_at = files::file_drag_position(&ctx, frame);
         self.dropped_files(&ctx, drag_at);
         self.system_opened_files(&ctx);
+        #[cfg(target_os = "macos")]
+        self.mac_menu_frame(&ctx);
         let mut asked = Vec::new();
         if self.start_screen(root, &mut asked) {
             for action in asked {
@@ -342,6 +368,10 @@ impl eframe::App for TandemApp {
                         ui.add_space(6.0);
                         self.icons.wordmark(ui, 18.0);
                         ui.add_space(12.0);
+                        // On the Mac the menus are in the menu bar.
+                        if cfg!(target_os = "macos") {
+                            return ui.cursor().left();
+                        }
                         panels::menu_bar(
                             ui,
                             &self.editor,
@@ -426,7 +456,7 @@ impl eframe::App for TandemApp {
         }
         self.tab_strip(root, &mut actions);
         // Over the canvas alone, and kept when the panels are hidden.
-        egui::Panel::top("scope")
+        let scope = egui::Panel::top("scope")
             .exact_size(56.0)
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(theme::CANVAS))
@@ -450,13 +480,16 @@ impl eframe::App for TandemApp {
                     self.canvas.mark_drop_target(ui, &self.editor.doc, at);
                 }
                 canvas.context_menu(|ui| {
-                    panels::context_menu(ui, &self.editor, &mut actions);
+                    let under = &self.canvas.under_menu;
+                    panels::context_menu(ui, &self.editor, under, &mut actions);
                 });
                 let busy = self.canvas.is_dragging() || self.canvas.is_editing_text();
                 if self.editor.doc.layers.is_empty() && !busy {
                     start_buttons(ui.ctx(), canvas.rect, &mut actions);
                 }
             });
+
+        self.guide.show(&ctx, scope.response.rect);
 
         for action in actions {
             self.run(&ctx, action);
@@ -474,10 +507,12 @@ impl TandemApp {
         self.change_keys_window(ctx);
         self.dialogs(ctx);
         self.grid_dialog(ctx);
+        self.look_dialog(ctx);
         self.find_replace_dialog(ctx);
         self.distort_dialog(ctx);
         self.transform_each_dialog(ctx);
         self.chart_dialog(ctx);
+        self.table_dialog(ctx);
         self.export_dialog(ctx);
         self.data_merge_dialog(ctx);
         // Recovering waits for an import, which would replace what came back.

@@ -130,6 +130,7 @@ impl TandemApp {
             Action::Reselect => self.editor.reselect_area(),
             Action::SelectInverse => self.editor.invert_area(),
             Action::SelectStep { up } => self.editor.step_selection(up),
+            Action::SelectLayer(id) => self.editor.selection = self.editor.pick(id, true),
             Action::TextList(list) => {
                 self.editor.set_selected(Value::List(list));
                 self.editor.commit();
@@ -166,9 +167,12 @@ impl TandemApp {
             Action::TransformEach => self.open_transform_each(),
             Action::Chart => self.open_chart(),
             Action::EditChart => self.open_edit_chart(),
+            Action::Table => self.open_table(),
+            Action::EditTable => self.open_edit_table(),
             Action::FitIntoShape => self.editor.fit_into_top_shape(),
             Action::Combine(op) => self.editor.combine_selected(op),
             Action::Reshape(op) => self.editor.reshape_selected(op),
+            Action::Warp(shape) => self.editor.warp_selected(shape),
             Action::Blend => self.editor.blend_selected(),
             Action::Trace(trace) => self.editor.trace_selected(trace),
             Action::Join => self.editor.join_selected(),
@@ -219,11 +223,15 @@ impl TandemApp {
                 self.editor.run_step([Command::ClearGuides]);
             }
             Action::ToggleGrid => self.toggle_grid(),
+            Action::ApplyLook(at) => self.editor.apply_look(at),
+            Action::SaveLook => self.look_name = Some(String::new()),
+            Action::DeleteLook(at) => self.editor.delete_look(at),
             Action::GridSettings => {
                 self.show_grid();
                 self.grid_open = true;
             }
             Action::TogglePanels => self.show_panels = !self.show_panels,
+            Action::Guide => self.guide.show_again(),
             Action::Shortcuts => self.shortcuts_open = true,
             Action::ChangeShortcuts => self.change_keys = Some(Default::default()),
             Action::SearchCommands => self.search = Some(panels::Search::default()),

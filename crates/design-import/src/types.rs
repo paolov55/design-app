@@ -728,6 +728,10 @@ data! {
         /// How far above the line's baseline the characters sit, in local
         /// units; negative is below it.
         pub rise: f64,
+        /// Small letters drawn as small capitals.
+        pub small_caps: bool,
+        /// Letters such as "fi" are kept apart.
+        pub no_ligatures: bool,
     }
 }
 
@@ -745,6 +749,8 @@ impl Default for TextStyle {
             underline: false,
             strikethrough: false,
             rise: 0.0,
+            small_caps: false,
+            no_ligatures: false,
         }
     }
 }

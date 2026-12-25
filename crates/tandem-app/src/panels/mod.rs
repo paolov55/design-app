@@ -25,6 +25,8 @@ mod image;
 mod inspector;
 mod layers;
 mod menu;
+#[cfg(any(target_os = "macos", test))]
+mod native_menu;
 mod scope_bar;
 mod search;
 mod status;
@@ -45,6 +47,10 @@ pub use header::header;
 pub use inspector::inspector;
 pub use inspector::{EFFECTS, has_effect, toggle_effect};
 pub use menu::menu_bar;
+#[cfg(target_os = "macos")]
+pub use native_menu::{
+    Answer, Node, Situation, Typed, answer, greying, menu_tree, same_but_greying, typed,
+};
 pub use scope_bar::scope_bar;
 pub use search::{Found, Outcome, Search, command_search, keyed, shortcut_list};
 pub use status::status_bar;
@@ -156,6 +162,8 @@ pub enum Action {
     ConvertToPath,
     Combine(BooleanOp),
     Reshape(PathOp),
+    /// Bends the selected texts and shapes, or straightens them.
+    Warp(Option<Warp>),
     /// Opens the settings of a Distort effect.
     Distort(PathOp),
     /// Opens Transform Each on the selection.
@@ -164,6 +172,10 @@ pub enum Action {
     Chart,
     /// Opens the Chart window on the selected chart.
     EditChart,
+    /// Opens the Table window.
+    Table,
+    /// Opens the Table window on the selected table.
+    EditTable,
     /// Bends the selection into the shape on top of it.
     FitIntoShape,
     Blend,
@@ -212,6 +224,10 @@ pub enum Action {
     ToggleGrid,
     ToggleOutlineView,
     GridSettings,
+    /// The ready-made look or saved one at this place.
+    ApplyLook(usize),
+    SaveLook,
+    DeleteLook(usize),
     TogglePanels,
     Shortcuts,
     /// Turns bold, italic or a line on the selected text on or off.
@@ -231,10 +247,14 @@ pub enum Action {
     SelectInverse,
     /// Adds or removes a layer effect, by its place in `EFFECTS`.
     Effect(usize),
+    /// Selects one layer, whatever it is grouped in.
+    SelectLayer(tandem_core::LayerId),
     /// Selects the next layer up or down.
     SelectStep {
         up: bool,
     },
+    /// Shows the first-use guide again.
+    Guide,
     /// Opens the window for choosing other keys.
     ChangeShortcuts,
     /// Opens the search for tools and commands.

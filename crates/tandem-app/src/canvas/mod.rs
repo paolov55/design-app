@@ -190,6 +190,8 @@ pub struct Canvas {
     /// Draws the designs as wireframes.
     pub outline_view: bool,
     pub space_held: bool,
+    /// The layers under the last right click, topmost first, for its menu.
+    pub under_menu: Vec<LayerId>,
     drag: Drag,
     last_pan: Option<Pos2>,
     editing: Option<TextEditing>,
@@ -224,6 +226,7 @@ impl Default for Canvas {
             fit_requested: true,
             zoom_to: None,
             fit_selection_requested: false,
+            under_menu: Vec::new(),
             show_safe_zones: true,
             snapping: true,
             show_rulers: false,
