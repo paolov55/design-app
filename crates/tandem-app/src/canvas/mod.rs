@@ -127,6 +127,13 @@ pub(super) enum Drag {
         start: Pos2,
     },
     /// Drawing a selection on a picture; `points` are on screen.
+    /// The selection tool moving the outline of what is selected.
+    Outline {
+        format: FormatId,
+        id: LayerId,
+        start: Pos2,
+        moved: bool,
+    },
     Area {
         format: FormatId,
         id: LayerId,

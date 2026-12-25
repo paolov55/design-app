@@ -95,6 +95,11 @@ impl TandemApp {
                 }
             }
             Action::SelectAll => self.editor.select_all(),
+            Action::CropToSelection => {
+                if !self.editor.crop_to_selection() {
+                    self.editor.say("Select the part to keep first.");
+                }
+            }
             Action::SelectSubject => {
                 if !self.editor.select_subject() {
                     self.editor.say("Select a picture first.");
