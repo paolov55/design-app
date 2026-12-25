@@ -67,6 +67,7 @@ impl TandemApp {
             || self.change_keys.is_some()
             || self.find_replace.open
             || self.grid_open
+            || self.look_name.is_some()
             || self.export_window.is_some()
             // Each of these works on the design showing, which a shortcut
             // for tabs would swap from under it.
