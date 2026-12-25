@@ -19,7 +19,7 @@ pub const EXTENSIONS: [&str; 2] = [EXTENSION, OLD_EXTENSION];
 // widths set by hand, 4 extra fills and lines, 5 text in a shape and 6 lists and type features,
 // which older builds would drop. A design is saved with the lowest version that holds what is in it, so
 // that older builds can still open the rest.
-const VERSION: u32 = 6;
+const VERSION: u32 = 7;
 
 fn version_of(doc: &Document) -> u32 {
     let custom = |line: LineStyle| matches!(line.profile, LineProfile::Custom(_));
@@ -57,6 +57,16 @@ fn version_of(doc: &Document) -> u32 {
                     || own.features.is_some_and(|f| f != TypeFeatures::default())
             })
     });
+    let needs_7 = doc.layers.iter().any(|layer| {
+        layer.shared.wrap.on
+            || layer
+                .placements
+                .values()
+                .any(|p| p.overrides.wrap.is_some_and(|w| w.on))
+    });
+    if needs_7 {
+        return 7;
+    }
     if needs_6 {
         return 6;
     }
@@ -90,12 +100,13 @@ pub fn from_json(json: &str) -> Result<Document, String> {
     if file.version > VERSION {
         return Err("This file was made with a newer version of Kinwell Design.".into());
     }
-    let doc = serde_json::from_str::<File<Document>>(json)
+    let mut doc = serde_json::from_str::<File<Document>>(json)
         .map_err(|e| format!("The file is damaged: {e}"))?
         .document;
     if doc.formats.is_empty() {
         return Err("The file has no formats.".into());
     }
+    crate::textwrap::refresh(&mut doc);
     Ok(doc)
 }
 

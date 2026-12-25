@@ -216,6 +216,8 @@ pub enum Action {
     ChangeCase(LetterCase),
     TextList(ListStyle),
     ToggleFeature(Feature),
+    /// Makes texts flow round the selected objects, or stops them.
+    TextWrap(bool),
     /// Makes the selected text larger or smaller by this many points.
     TextSize(f32),
     TextAlign(tandem_core::TextAlign),

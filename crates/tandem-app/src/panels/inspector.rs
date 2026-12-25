@@ -7,7 +7,7 @@ use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::{
     ArrowKind, Cap, Color, FillStyle, Gradient, GradientKind, Join, LineProfile, LineStyle, PathOp,
-    PatternFill, Props, StrokeAlign,
+    PatternFill, Props, StrokeAlign, TextWrap,
 };
 use tandem_core::{
     Blend, Command, LayerKind, Pattern, Prop, Rect as DocRect, Rgba, Scope, TextAlign, Value,
@@ -595,6 +595,7 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::OnPath => noop("Text path"),
         Prop::AreaText => noop("Text shape"),
         Prop::List => noop("List"),
+        Prop::Wrap => noop("Text wrap"),
         Prop::Features => noop("Type features"),
         Prop::Warp => noop("Warp"),
         Prop::Line => noop("Line style"),
@@ -1090,6 +1091,10 @@ fn layer_inspector(
 
     effects_section(ui, editor, &props, over(Prop::Effects));
 
+    if layer.kind != LayerKind::Text {
+        wrap_section(ui, editor, props.wrap, over(Prop::Wrap));
+    }
+
     if layer.kind == LayerKind::Text && !props.is_on_path() && !props.is_in_area() {
         ui.separator();
         heading(ui, "Warp");
@@ -1411,6 +1416,21 @@ fn text_section(
 
 /// Layer effects. Sizes are design units, so each format gets them at its own
 /// scale.
+/// Whether the words of texts keep clear of this object.
+fn wrap_section(ui: &mut egui::Ui, editor: &mut Editor, mut wrap: TextWrap, overridden: bool) {
+    ui.separator();
+    heading(ui, "Text wrap");
+    let before = wrap;
+    let toggle = ui.checkbox(&mut wrap.on, tr("Wrap text around it"));
+    dot(ui, &toggle, overridden);
+    if wrap.on {
+        field(ui, "Gap", &mut wrap.gap, 0.0..=500.0, false, "");
+    }
+    if wrap != before {
+        editor.set_selected(Value::Wrap(wrap));
+    }
+}
+
 fn effects_section(ui: &mut egui::Ui, editor: &mut Editor, props: &Props, overridden: bool) {
     ui.separator();
     heading(ui, "Effects");

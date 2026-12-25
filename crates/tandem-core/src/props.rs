@@ -422,6 +422,25 @@ impl Default for WarpStyle {
     }
 }
 
+/// Whether the words of texts keep clear of an object.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct TextWrap {
+    pub on: bool,
+    /// Room left between the object and the words, in design units.
+    pub gap: f32,
+}
+
+impl Default for TextWrap {
+    fn default() -> Self {
+        TextWrap {
+            on: false,
+            gap: 16.0,
+        }
+    }
+}
+
 /// Declares the shared properties once and derives the matching override set.
 macro_rules! properties {
     ($( $(#[$schema:meta])* $variant:ident => $field:ident : $ty:ty ),+ $(,)?) => {
@@ -430,6 +449,9 @@ macro_rules! properties {
         #[serde(default)]
         pub struct Props {
             $( $(#[$schema])* pub $field: $ty, )+
+            /// What a text keeps clear of, worked out from the design.
+            #[serde(skip)]
+            pub around: crate::textwrap::Around,
         }
 
         #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -476,7 +498,10 @@ macro_rules! properties {
 
             /// The properties as one format sees them.
             pub fn with(&self, o: &Overrides) -> Props {
-                Props { $( $field: o.$field.clone().unwrap_or_else(|| self.$field.clone()), )+ }
+                Props {
+                    $( $field: o.$field.clone().unwrap_or_else(|| self.$field.clone()), )+
+                    around: self.around.clone(),
+                }
             }
         }
 
@@ -589,6 +614,9 @@ properties! {
     List => list: ListStyle,
     /// Small capitals, alternate letters and ligatures of a text.
     Features => features: TypeFeatures,
+    /// Makes the lines of every text this object lies over flow round it. Not
+    /// for texts or adjustment layers.
+    Wrap => wrap: TextWrap,
     Warp => warp: WarpStyle,
     /// Bold, italic, underline, strikethrough or colour for some characters of a text, such as one word
     /// in a headline: `[{"start": 0, "end": 4, "bold": true}]`. `start` and
@@ -667,6 +695,8 @@ impl Default for Props {
             list: ListStyle::Off,
             features: TypeFeatures::default(),
             warp: WarpStyle::default(),
+            wrap: TextWrap::default(),
+            around: Default::default(),
         }
     }
 }

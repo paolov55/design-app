@@ -150,6 +150,12 @@ impl TextEngine {
         }
     }
 
+    /// An engine that draws everything but text.
+    pub(crate) fn without_fonts() -> Self {
+        let db = fontdb::Database::new();
+        Self::from_font_system(FontSystem::new_with_locale_and_db("en-US".into(), db))
+    }
+
     fn from_font_system(fonts: FontSystem) -> Self {
         let mut families: Vec<String> = fonts
             .db()
@@ -347,7 +353,7 @@ impl TextEngine {
     /// The lines of a text as they are drawn: down its box, or inside the
     /// shape it flows in.
     fn lines(&mut self, props: &Props, size: f32, width: f32) -> Vec<Run> {
-        if props.is_in_area() {
+        if props.is_in_area() || !props.around.is_empty() {
             return self.flow(props, size, width).runs;
         }
         if props.list != ListStyle::Off {
@@ -384,6 +390,13 @@ impl TextEngine {
     pub fn height(&mut self, props: &Props, size: f32, width: f32) -> f32 {
         if props.is_in_area() {
             return width * props.area.ratio();
+        }
+        if !props.around.is_empty() {
+            // Lines that moved down for an object leave room above them.
+            let lines = self.flow(props, size, width).runs;
+            let ends = lines.iter().map(|run| run.line_top + run.line_height);
+            let line = (size * props.line_height.clamp(0.5, 4.0)).max(1.0);
+            return ends.fold(line, f32::max);
         }
         if props.list != ListStyle::Off {
             let lines = self.listed(props, size, width);

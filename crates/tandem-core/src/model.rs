@@ -21,6 +21,7 @@ use crate::runs::{self, CharStyle, StyleRun};
 use crate::styles::TextStyle;
 use crate::swatches::Swatch;
 use crate::symbols::{Link, Symbol};
+use crate::textwrap::Around;
 
 pub type FormatId = u64;
 pub type LayerId = u64;
@@ -101,6 +102,9 @@ pub struct Placement {
     pub custom: bool,
     #[serde(default, skip_serializing_if = "Overrides::is_empty")]
     pub overrides: Overrides,
+    /// What a text keeps clear of here, worked out by `textwrap::refresh`.
+    #[serde(skip)]
+    pub around: Around,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -138,6 +142,7 @@ impl Layer {
                 if props.is_in_area() {
                     props.area.ratio = p.rect.h / p.rect.w.max(1.0);
                 }
+                props.around = p.around.clone();
                 props
             }
             None => self.shared.clone(),
@@ -337,6 +342,7 @@ impl Document {
             rotation: p.rotation,
             custom: false,
             overrides: Overrides::default(),
+            around: Around::default(),
         })
     }
 
@@ -626,6 +632,7 @@ impl Document {
                 rotation: 0.0,
                 custom: false,
                 overrides: Overrides::default(),
+                around: Around::default(),
             },
         );
         for format in &self.formats {
@@ -639,6 +646,7 @@ impl Document {
                         rotation: 0.0,
                         custom: false,
                         overrides: Overrides::default(),
+                        around: Around::default(),
                     },
                 );
             }
