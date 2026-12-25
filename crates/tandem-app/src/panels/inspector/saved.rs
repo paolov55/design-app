@@ -5,6 +5,7 @@ use tandem_core::{Command, LayerId, LayerKind, Props, Rgba, Swatch, TextStyle};
 
 use super::{heading, swatches};
 use crate::editor::Editor;
+use crate::palette;
 use crate::panels::PanelState;
 use crate::theme;
 
@@ -33,6 +34,13 @@ pub(super) fn section(ui: &mut egui::Ui, editor: &mut Editor, state: &mut PanelS
             name: String::new(),
             color,
         }]);
+    }
+    if ui
+        .button("Import palette…")
+        .on_hover_text("Save the colours of an Adobe .ase or .aco file")
+        .clicked()
+    {
+        palette::pick(editor);
     }
     style_list(ui, editor);
     symbol_list(ui, editor);

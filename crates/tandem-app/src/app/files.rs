@@ -10,6 +10,7 @@ use crate::sample;
 
 use super::import::{can_import, extension};
 use super::*;
+use crate::palette;
 
 pub(super) fn file_name(path: &Path) -> String {
     path.file_name()
@@ -109,6 +110,10 @@ impl TandemApp {
     }
 
     pub(super) fn open_path(&mut self, ctx: &egui::Context, path: &Path) {
+        if palette::is_palette(path) {
+            palette::open(&mut self.editor, path);
+            return;
+        }
         if extension(path) == brand_file::EXTENSION {
             self.open_brand(path);
             return;
@@ -256,7 +261,9 @@ impl TandemApp {
             let extension = extension(&path);
             let at = pointer.and_then(|p| self.canvas.drop_target(&self.editor.doc, p));
             let layered = matches!(extension.as_str(), "psd" | "psb");
-            if extension == brand_file::EXTENSION {
+            if palette::is_palette(&path) {
+                palette::open(&mut self.editor, &path);
+            } else if extension == brand_file::EXTENSION {
                 self.open_brand(&path);
             } else if extension == io::EXTENSION || layered {
                 self.request_leave(ctx, Leaving::OpenPath(path));

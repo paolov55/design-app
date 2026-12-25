@@ -135,7 +135,9 @@ impl TandemApp {
         if open.len() > 1 && open.iter().all(|p| import::can_import(p)) {
             together = open;
         } else if let Some(path) = open.pop() {
-            if import::extension(&path) == brand_file::EXTENSION {
+            if crate::palette::is_palette(&path) {
+                crate::palette::open(&mut editor, &path);
+            } else if import::extension(&path) == brand_file::EXTENSION {
                 brand = Some(path);
             } else if import::can_import(&path) {
                 foreign = Some(path);

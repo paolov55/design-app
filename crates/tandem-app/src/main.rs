@@ -8,6 +8,7 @@ mod editor;
 mod icons;
 mod image_edits;
 mod keymap;
+mod palette;
 mod panels;
 mod sample;
 mod selection;
