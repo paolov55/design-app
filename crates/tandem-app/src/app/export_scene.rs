@@ -1361,7 +1361,8 @@ mod tests {
     fn a_freeform_gradient_is_a_picture_cut_to_its_shape() {
         let mut doc = Document::new_social();
         let format = doc.formats[0].clone();
-        let fill = Freeform::between(Color([255, 0, 0, 255]), Color([0, 0, 255, 255]));
+        let colour = tandem_core::Color;
+        let fill = Freeform::between(colour([255, 0, 0, 255]), colour([0, 0, 255, 255]));
         let props = Props {
             fill_style: FillStyle::Freeform(fill),
             text: "Sale".into(),
