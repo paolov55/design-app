@@ -10,6 +10,7 @@
 pub mod agent;
 pub mod commands;
 pub mod host;
+mod index;
 pub mod mcp;
 pub mod model;
 pub mod secrets;
