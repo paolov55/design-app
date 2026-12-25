@@ -1,7 +1,8 @@
 ﻿; Per-user installer for Kinwell Design. No administrator rights needed.
 ; Built by package.ps1, which passes VERSION, VERSION_NUMERIC, BINARY, OUTFILE,
-; APP_ICON and DOC_ICON (and SIGN_SCRIPT when signing is configured). Always
-; pass whole paths: do not join them with "/" in this file.
+; APP_ICON, DOC_ICON, LICENSES and REMOVE_LICENSES (and SIGN_SCRIPT when signing
+; is configured). Always pass whole paths: do not join them with "/" in this
+; file.
 ; Keep this file as UTF-8 with a byte order mark, or makensis garbles the
 ; texts that are not in Latin letters.
 
@@ -139,6 +140,9 @@ Section "Install"
   File "/oname=${EXE}" "${BINARY}"
   File "/oname=kinwell-document.ico" "${DOC_ICON}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
+  SetOutPath "$INSTDIR\licenses"
+  File "${LICENSES}\*.*"
+  SetOutPath "$INSTDIR"
 
   CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${EXE}"
   WriteRegStr HKCU "Software\${APP}" "InstallDir" "$INSTDIR"
@@ -189,6 +193,8 @@ Section "Uninstall"
   Delete "$INSTDIR\${EXE}"
   Delete "$INSTDIR\kinwell-document.ico"
   Delete "$INSTDIR\uninstall.exe"
+  !include "${REMOVE_LICENSES}"
+  RMDir "$INSTDIR\licenses"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${APP}.lnk"
 

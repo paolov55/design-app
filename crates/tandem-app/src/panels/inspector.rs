@@ -7,7 +7,7 @@ use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::{
     ArrowKind, Cap, Color, ColorPoint, FillStyle, Freeform, Gradient, GradientKind, Join,
-    LineProfile, LineStyle, PathOp, PatternFill, Props, StrokeAlign, TextWrap,
+    LineProfile, LineStyle, PathOp, PatternFill, Props, StrokeAlign, TextWrap, ThreeD,
 };
 use tandem_core::{
     Blend, Command, LayerKind, Pattern, Prop, Rect as DocRect, Rgba, Scope, TextAlign, Value,
@@ -645,6 +645,7 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::AreaText => noop("Text shape"),
         Prop::List => noop("List"),
         Prop::Wrap => noop("Text wrap"),
+        Prop::ThreeD => noop("3D"),
         Prop::Features => noop("Type features"),
         Prop::Warp => noop("Warp"),
         Prop::Line => noop("Line style"),
@@ -1137,6 +1138,10 @@ fn layer_inspector(
 
     effects_section(ui, editor, &props, over(Prop::Effects));
 
+    if tandem_core::threed::shows(ThreeD::START, layer.kind) {
+        three_d_section(ui, editor, &props, over(Prop::ThreeD));
+    }
+
     if layer.kind != LayerKind::Text {
         wrap_section(ui, editor, props.wrap, over(Prop::Wrap));
     }
@@ -1462,6 +1467,42 @@ fn text_section(
 
 /// Layer effects. Sizes are design units, so each format gets them at its own
 /// scale.
+/// Depth and a turn in space, as Extrude and Rotate.
+fn three_d_section(ui: &mut egui::Ui, editor: &mut Editor, props: &Props, overridden: bool) {
+    ui.separator();
+    heading(ui, "3D");
+    let mut three = props.three_d;
+    let mut on = three.is_on();
+    let toggle = ui.checkbox(&mut on, tr("Extrude and turn"));
+    dot(ui, &toggle, overridden);
+    if toggle.changed() {
+        three = if on { ThreeD::START } else { ThreeD::default() };
+    } else if on {
+        let most = tandem_core::threed::MOST_TURN;
+        field(
+            ui,
+            "Depth",
+            &mut three.depth,
+            0.0..=ThreeD::DEEPEST,
+            false,
+            "",
+        );
+        pair(ui, |a, b| {
+            field(a, "Turn", &mut three.turn, -most..=most, false, "°");
+            field(b, "Tilt", &mut three.tilt, -most..=most, false, "°");
+        });
+        let [r, g, b, _] = props.fill;
+        let shown = tandem_core::threed::side_color(three, [r, g, b, 255]);
+        if let Some(c) = color_row(ui, "Sides", shown, false) {
+            // No colour of its own: the face's, in shadow.
+            three.side = (c[3] > 0).then_some(Color(c));
+        }
+    }
+    if three != props.three_d {
+        editor.set_selected(Value::ThreeD(three));
+    }
+}
+
 /// Whether the words of texts keep clear of this object.
 fn wrap_section(ui: &mut egui::Ui, editor: &mut Editor, mut wrap: TextWrap, overridden: bool) {
     ui.separator();

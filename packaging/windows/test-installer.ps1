@@ -15,6 +15,7 @@ $uninstall = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Kinwell 
 $p = Start-Process (Resolve-Path $Setup) -ArgumentList '/S' -Wait -PassThru
 Assert ($p.ExitCode -eq 0) 'installer exit code is 0'
 Assert (Test-Path "$dir/kinwell-design.exe") 'kinwell-design.exe installed'
+Assert (Test-Path "$dir/licenses/U2-Netp-LICENSE.txt") 'licence texts installed'
 foreach ($ext in '.kinwell', '.tandem') {
     Assert ((Get-ItemProperty "$classes\$ext").'(default)' -eq 'KinwellDesign.Document') "$ext points to Kinwell Design"
 }
@@ -27,6 +28,7 @@ Assert (Test-Path $uninstall) 'uninstall entry present'
 $p = Start-Process "$dir/uninstall.exe" -ArgumentList '/S', "_?=$((Resolve-Path $dir).Path)" -Wait -PassThru
 Assert ($p.ExitCode -eq 0) 'uninstaller exit code is 0'
 Assert (-not (Test-Path "$dir/kinwell-design.exe")) 'kinwell-design.exe removed'
+Assert (-not (Test-Path "$dir/licenses")) 'licence texts removed'
 Assert (-not (Test-Path "$classes\KinwellDesign.Document")) 'file type removed'
 foreach ($ext in '.kinwell', '.tandem') {
     Assert (-not (Test-Path "$classes\$ext")) "$ext key removed"

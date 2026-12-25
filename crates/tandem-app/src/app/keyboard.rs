@@ -71,7 +71,11 @@ impl TandemApp {
             // for tabs would swap from under it.
             || self.transform_each.is_some()
             || self.importing.is_some()
-            || self.missing_fonts.is_some();
+            || self.missing_fonts.is_some()
+            // Any other, such as the command search. Escape takes the focus
+            // from a dialog's text field before this runs, so without this
+            // the key would clear the selection and leave the dialog open.
+            || ctx.memory(|m| m.top_modal_layer().is_some());
         self.canvas.space_held = !typing && !dialog && ctx.input(|i| i.key_down(Key::Space));
         if dialog {
             return;

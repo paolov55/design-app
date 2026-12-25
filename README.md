@@ -75,7 +75,8 @@ Move tool cuts it out and moves it (Alt drags a copy). **Fade bottom** and **Fad
 fade out behind text. **Remove background** cuts a subject out from a plain background, with a
 slider for how much goes. **Brush the mask** fixes the
 rest by hand: the brush brings back and the eraser hides.
-**Select subject** picks what stands sharp against a softer backdrop, as in a portrait. The
+**Select subject** finds the subject with a small AI model that runs on your computer (no picture
+is sent anywhere), and **Remove background** uses it when the backdrop is not plain. The
 **Refine edge** slider lets a selection or mask follow hair and fur.
 **Image > Distort corners** drags a picture's four corners, to lay it onto a screen or a wall.
 Drag inside a selection to move its outline; **Image > Crop to selection** keeps the box around it. Masks stick to the picture, so
