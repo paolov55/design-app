@@ -60,8 +60,9 @@ pub(crate) const MENU_HEIGHT: f32 = 44.0;
 pub(crate) const RAIL_WIDTH: f32 = 56.0;
 /// Put on the system clipboard so that paste events arrive for copied layers.
 pub(super) const CLIPBOARD_MARKER: &str = "kinwell:layers";
-pub(crate) const IMAGE_TYPES: [&str; 8] =
-    ["png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "heif"];
+pub(crate) const IMAGE_TYPES: [&str; 9] = [
+    "png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "heif", "avif",
+];
 /// Q held longer than this switches the scope only while held.
 pub(super) const SPRING_AFTER_MS: u128 = 300;
 
