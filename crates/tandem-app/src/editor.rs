@@ -585,12 +585,18 @@ impl Editor {
         }
     }
 
-    /// The steps in the undo history, oldest first. Step 0 is where it begins.
-    pub fn history_steps(&self) -> Vec<String> {
+    /// The steps in the undo history, oldest first, each with the one format it
+    /// stayed in, if it did. Step 0 is where it begins.
+    pub fn history_steps(&self) -> Vec<(String, Option<FormatId>)> {
         let current = self.pending.as_ref().unwrap_or(&self.doc);
         let states: Vec<_> = self.history.states(current).collect();
-        let named = states.windows(2).map(|w| steps::describe(w[0], w[1]));
-        std::iter::once(tr("Start").into()).chain(named).collect()
+        let named = states.windows(2).map(|w| {
+            let only = steps::reach(w[0], w[1]);
+            (steps::describe(w[0], w[1]), only)
+        });
+        std::iter::once((tr("Start").into(), None))
+            .chain(named)
+            .collect()
     }
 
     /// The step the document is at.
