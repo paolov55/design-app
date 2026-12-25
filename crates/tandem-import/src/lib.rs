@@ -20,7 +20,7 @@ use design_import::{ImportOptions, ImportedDocument, import_bytes, import_path};
 use tandem_core::{Document, TextEngine};
 
 /// File extensions that can be opened or placed.
-pub use design_import::EXTENSIONS;
+pub use design_import::{EXTENSIONS, PALETTE_EXTENSIONS, PaletteColor, read_palette};
 
 /// Something that did not come across exactly, and the layers it affects.
 #[derive(Clone, Debug, PartialEq)]

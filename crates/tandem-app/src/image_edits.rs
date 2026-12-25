@@ -3,6 +3,7 @@
 
 use std::mem::discriminant;
 use std::sync::Arc;
+use tandem_i18n::{noop, tr, trf};
 
 use serde_json::json;
 use tandem_core::raster_tools::{
@@ -231,6 +232,64 @@ impl Editor {
             .collect()
     }
 
+    /// Image > Distort corners: the selected picture's corners can be dragged.
+    pub fn distort_picture(&mut self) -> bool {
+        let Some(&(id, ..)) = self.selected_images().first() else {
+            return false;
+        };
+        self.deselect_area();
+        self.selection = vec![id];
+        self.tool = Tool::Move;
+        self.distorting = Some(id);
+        self.say(tr(
+            "Drag the corners of the picture. Press Enter when done.",
+        ));
+        true
+    }
+
+    /// Where the corners of picture `id` are pinned, as fractions of it.
+    pub fn corners(&self, id: LayerId) -> [[f32; 2]; 4] {
+        let steps = self.doc.layer(id).map(|l| l.props(self.active).edits.steps);
+        steps
+            .iter()
+            .flatten()
+            .find_map(|s| match s.op {
+                Op::Filter(Filter::Perspective { corners }) => Some(corners),
+                _ => None,
+            })
+            .unwrap_or(WHOLE)
+    }
+
+    /// Pins corner `index` of picture `id` somewhere else, as part of the edit
+    /// in progress.
+    pub fn move_corner(&mut self, id: LayerId, index: usize, to: [f32; 2]) {
+        let mut corners = self.corners(id);
+        corners[index] = to.map(|v| v.clamp(0.0, 1.0));
+        let op = Op::Filter(Filter::Perspective { corners });
+        let Some(layer) = self.doc.layer(id) else {
+            return;
+        };
+        let steps = layer.props(self.active).edits.steps;
+        let old = steps
+            .iter()
+            .find(|s| matches!(s.op, Op::Filter(Filter::Perspective { .. })));
+        let command = match old {
+            Some(old) => Command::UpdateEdit {
+                id,
+                step: Box::new(Step {
+                    op,
+                    enabled: true,
+                    ..(**old).clone()
+                }),
+            },
+            None => Command::AddEdit {
+                id,
+                step: Box::new(Step::new(op)),
+            },
+        };
+        self.run(command);
+    }
+
     /// Sets the panel's edit of one tool on every selected image. `None` removes it,
     /// which is what a control does when it is back at its neutral value.
     pub fn set_adjustment(&mut self, tool: &Op, value: Option<Op>) {
@@ -275,7 +334,7 @@ impl Editor {
         };
         let images = self.selected_images();
         if images.is_empty() {
-            self.say("Select a picture first.");
+            self.say(tr("Select a picture first."));
             return;
         }
         // Filters stack; an adjustment already applied to the same part is shown instead.
@@ -318,7 +377,7 @@ impl Editor {
         };
         let (width, height) = format.size();
         let kind = catalog().into_iter().find(|t| t.id == filter);
-        let label = kind.map_or("Adjustment", |t| t.label);
+        let label = tr(kind.map_or(noop("Adjustment"), |t| t.label));
         let number = 1
             + (self.doc.layers.iter())
                 .filter_map(|l| l.name.strip_prefix(label)?.trim().parse::<u32>().ok())
@@ -328,7 +387,7 @@ impl Editor {
             kind: LayerKind::Adjustment,
             rect: tandem_core::Rect::new(0.0, 0.0, width, height),
             props: Box::default(),
-            name: Some(format!("{label} {number}")),
+            name: Some(trf!("{label} {number}", label, number)),
         };
         self.commit();
         let target = self.target();
@@ -336,7 +395,7 @@ impl Editor {
             let id = *add
                 .apply(doc, target)?
                 .first()
-                .ok_or("No layer was added")?;
+                .ok_or(tr("No layer was added"))?;
             let step = Box::new(step);
             let steps = Command::AddEdit { id, step }.apply(doc, target)?;
             Ok::<_, String>((id, steps))
@@ -887,22 +946,28 @@ pub fn black_and_white() -> Adjustment {
     }
 }
 
+/// The corners of a picture that has not been distorted.
+const WHOLE: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+
 /// What an edit is called in the list of edits.
 pub fn edit_name(op: &Op) -> String {
+    if matches!(op, Op::Filter(Filter::Perspective { .. })) {
+        return tr("Distort").to_string();
+    }
     let (kind, fallback) = match op {
-        Op::Adjust(a) => (serde_kind(a), "Adjustment"),
-        Op::Filter(f) => (serde_kind(f), "Filter"),
-        Op::Retouch(r) => (serde_kind(r), "Retouch"),
-        Op::Fill { .. } => (None, "Colour fill"),
-        Op::Gradient { .. } => (None, "Gradient"),
-        Op::Paint { .. } => (None, "Brush"),
-        Op::Erase { .. } => (None, "Eraser"),
+        Op::Adjust(a) => (serde_kind(a), tr("Adjustment")),
+        Op::Filter(f) => (serde_kind(f), tr("Filter")),
+        Op::Retouch(r) => (serde_kind(r), tr("Retouch")),
+        Op::Fill { .. } => (None, tr("Colour fill")),
+        Op::Gradient { .. } => (None, tr("Gradient")),
+        Op::Paint { .. } => (None, tr("Brush")),
+        Op::Erase { .. } => (None, tr("Eraser")),
     };
     kind.and_then(|k| {
         tandem_core::raster_tools::catalog()
             .into_iter()
             .find(|t| t.id == k)
-            .map(|t| t.label.to_string())
+            .map(|t| tr(t.label).to_string())
     })
     .unwrap_or_else(|| fallback.to_string())
 }

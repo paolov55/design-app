@@ -134,7 +134,7 @@ impl Table {
             return Err("The first line should name the columns.".into());
         }
         if columns.len() > MAX_COLUMNS {
-            return Err(format!("Use at most {MAX_COLUMNS} columns."));
+            return Err("Use at most 100 columns.".into());
         }
         let rows: Vec<Vec<String>> = records
             .filter(|r| r.iter().any(|c| !c.trim().is_empty()))
@@ -147,7 +147,7 @@ impl Table {
             return Err("There are no rows under the column names.".into());
         }
         if rows.len() > MAX_ROWS {
-            return Err(format!("Use at most {MAX_ROWS} rows at once."));
+            return Err("Use at most 1000 rows at once.".into());
         }
         Ok(Table { columns, rows })
     }
@@ -303,8 +303,17 @@ impl Document {
     }
 }
 
-/// Something in a row that could not be done as asked.
-pub type Problem = String;
+/// Something in a row that could not be done as asked. The app words these in
+/// the person's language.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Problem {
+    /// A picture could not be read.
+    Picture { layer: String, why: String },
+    /// A cell for a shape is not a colour.
+    Colour { layer: String, cell: String },
+    /// A text is still longer than it was in the design, in these formats.
+    Crowded { layer: String, formats: String },
+}
 
 /// The design with one row in it. `pictures` reads the file a cell names.
 pub fn fill(
@@ -347,16 +356,19 @@ pub fn fill(
                         doc.set_prop(id, format, scope, Value::Asset(Some(asset)));
                     });
                 }
-                Err(why) => problems.push(format!("\"{}\": {why}", layer.name)),
+                Err(why) => problems.push(Problem::Picture {
+                    layer: layer.name.clone(),
+                    why,
+                }),
             },
             LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path => match colour(cell) {
                 Some(colour) => filled.fill_value(id, Prop::Fill, |doc, format, scope| {
                     doc.set_prop(id, format, scope, Value::Fill(colour));
                 }),
-                None => problems.push(format!(
-                    "\"{}\": {cell} is not a colour like #1A7F4B",
-                    layer.name
-                )),
+                None => problems.push(Problem::Colour {
+                    layer: layer.name.clone(),
+                    cell: cell.to_string(),
+                }),
             },
             LayerKind::Text | LayerKind::Adjustment => {}
         }
@@ -415,11 +427,10 @@ pub fn shrink(before: &Document, filled: &mut Document, engine: &mut TextEngine)
             }
         }
         if !crowded.is_empty() {
-            problems.push(format!(
-                "\"{}\" still takes more room than in the design: {}",
-                old.name,
-                crowded.join(", ")
-            ));
+            problems.push(Problem::Crowded {
+                layer: old.name.clone(),
+                formats: crowded.join(", "),
+            });
         }
     }
     problems
@@ -495,7 +506,7 @@ mod tests {
             }
         );
         let (filled, problems) = fill(&doc, &table, &table.rows[0], &mut no_pictures);
-        assert_eq!(problems, Vec::<String>::new());
+        assert_eq!(problems, []);
         let props = |f| filled.layer(text).unwrap().props(f);
         // A cell that looks like a placeholder stays as it is written.
         assert_eq!(props(feed).text, "Hi Anabel, {{name}} {{other}}");
@@ -536,9 +547,12 @@ mod tests {
         assert_eq!(run("Spring sale"), (80.0, Vec::new()));
         let (size, problems) = run("Our big end of winter sale");
         assert!(size < 80.0 && size > 80.0 * SMALLEST, "{size}");
-        assert_eq!(problems, Vec::<String>::new());
+        assert_eq!(problems, []);
         let (size, problems) = run(&"a very long headline ".repeat(10));
         assert_eq!(size, 80.0 * SMALLEST);
-        assert!(problems[0].contains("more room"), "{problems:?}");
+        assert!(
+            matches!(&problems[0], Problem::Crowded { layer, .. } if layer == "headline"),
+            "{problems:?}"
+        );
     }
 }

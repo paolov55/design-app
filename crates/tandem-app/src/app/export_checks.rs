@@ -5,6 +5,7 @@ use design_export::slide_count;
 use tandem_core::presets::safe_insets;
 use tandem_core::render::layer_rect;
 use tandem_core::{Document, Format, FormatId, Layer, LayerKind, Rect, TextEngine};
+use tandem_i18n::trf;
 
 use crate::ai::checks::{COVERED, OFF_EDGE, text_ink, text_problems};
 
@@ -114,10 +115,12 @@ fn cut_by_slides(
         for slide in 1..count {
             let cut = (slide * slide_width) as f32;
             if area.x < cut - SLACK && area.right() > cut + SLACK {
-                let line = format!(
-                    "{}: \"{name}\" is cut between slides {slide} and {}.",
-                    format.name,
-                    slide + 1
+                let line = trf!(
+                    "{name}: \"{name2}\" is cut between slides {slide} and {slide2}.",
+                    name = format.name,
+                    name2 = name,
+                    slide,
+                    slide2 = slide + 1
                 );
                 if !lines.contains(&line) {
                     lines.push(line);
@@ -148,10 +151,12 @@ pub(super) fn warnings(
             };
             let layer = &layer.name;
             if problems.iter().any(|p| p == OFF_EDGE) {
-                lines.push(format!("{name}: \"{layer}\" runs off the edge."));
+                lines.push(trf!("{name}: \"{layer}\" runs off the edge.", name, layer));
             } else if problems.iter().any(|p| p == COVERED) {
-                lines.push(format!(
-                    "{name}: \"{layer}\" would be covered by the app's controls."
+                lines.push(trf!(
+                    "{name}: \"{layer}\" would be covered by the app's controls.",
+                    name,
+                    layer
                 ));
             }
         }
@@ -159,8 +164,10 @@ pub(super) fn warnings(
             lines.extend(cut_by_slides(doc, format, slide_width, engine));
         }
         for logo in covered_logos(doc, format, engine) {
-            lines.push(format!(
-                "{name}: \"{logo}\" would be covered by the app's controls."
+            lines.push(trf!(
+                "{name}: \"{logo}\" would be covered by the app's controls.",
+                name,
+                logo
             ));
         }
     }

@@ -10,6 +10,7 @@ use crate::sample;
 
 use super::import::{can_import, extension};
 use super::*;
+use crate::palette;
 
 pub(super) fn file_name(path: &Path) -> String {
     path.file_name()
@@ -109,6 +110,10 @@ impl TandemApp {
     }
 
     pub(super) fn open_path(&mut self, ctx: &egui::Context, path: &Path) {
+        if palette::is_palette(path) {
+            palette::open(&mut self.editor, path);
+            return;
+        }
         if extension(path) == brand_file::EXTENSION {
             self.open_brand(path);
             return;
@@ -121,8 +126,13 @@ impl TandemApp {
             self.import_design(ctx, path.to_path_buf());
             return;
         }
-        match self.editor.open(path) {
-            Ok(()) => {
+        if self.show_open_file(path) {
+            return;
+        }
+        match io::open(path) {
+            Ok(doc) => {
+                self.make_room();
+                self.editor.replace_document(doc, Some(path.to_path_buf()));
                 self.canvas.reset();
                 self.check_fonts();
             }
@@ -133,15 +143,19 @@ impl TandemApp {
     pub(super) fn leave(&mut self, ctx: &egui::Context, leaving: Leaving) {
         match leaving {
             Leaving::New => {
+                self.make_room();
                 self.editor.replace_document(Document::new_social(), None);
+                self.editor.blank = true;
                 self.canvas.reset();
             }
             Leaving::Sample => {
+                self.make_room();
                 self.editor.replace_document(sample::document(), None);
                 self.canvas.reset();
             }
             Leaving::Template => {
                 if let Some(document) = self.chosen_template.take() {
+                    self.make_room();
                     self.editor.replace_document(document, None);
                     self.canvas.reset();
                 }
@@ -153,17 +167,34 @@ impl TandemApp {
             }
             Leaving::OpenPath(path) => self.open_path(ctx, &path),
             Leaving::OpenTogether(paths) => self.import_together(ctx, paths),
+            Leaving::CloseTab => self.close_tab(),
             Leaving::Quit => {
+                // Every design with unsaved work is asked about in turn.
+                if self.tabs.unsaved().is_some() {
+                    // What is still unsaved here was just given up.
+                    if self.editor.dirty {
+                        self.close_tab();
+                    }
+                    if let Some(tab) = self.tabs.unsaved() {
+                        self.switch_tab(tab);
+                    }
+                    if self.editor.dirty {
+                        self.leaving = Some(Leaving::Quit);
+                        return;
+                    }
+                }
                 self.quitting = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
     }
 
-    /// Asks first if there is unsaved work.
+    /// Asks first if unsaved work would be lost. Opening another design keeps
+    /// this one in its tab, so only closing and quitting can lose any.
     pub(super) fn request_leave(&mut self, ctx: &egui::Context, leaving: Leaving) {
         self.canvas.finish_text_editing(&mut self.editor);
-        if self.editor.dirty {
+        let closing = matches!(leaving, Leaving::CloseTab | Leaving::Quit);
+        if closing && self.editor.dirty {
             self.leaving = Some(leaving);
         } else {
             self.leave(ctx, leaving);
@@ -260,7 +291,9 @@ impl TandemApp {
             let extension = extension(&path);
             let at = pointer.and_then(|p| self.canvas.drop_target(&self.editor.doc, p));
             let layered = matches!(extension.as_str(), "psd" | "psb");
-            if extension == brand_file::EXTENSION {
+            if palette::is_palette(&path) {
+                palette::open(&mut self.editor, &path);
+            } else if extension == brand_file::EXTENSION {
                 self.open_brand(&path);
             } else if extension == "csv" {
                 self.open_spreadsheet(&path);

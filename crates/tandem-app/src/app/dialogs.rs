@@ -2,6 +2,7 @@
 
 use eframe::egui::{self};
 use tandem_core::Command;
+use tandem_i18n::{tr, trf};
 
 use crate::theme;
 
@@ -17,19 +18,22 @@ impl TandemApp {
             let modal = egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
                 ui.set_width(300.0);
                 ui.label(
-                    egui::RichText::new(format!("Save changes to {}?", self.editor.title()))
-                        .font(theme::semibold(14.0)),
+                    egui::RichText::new(trf!(
+                        "Save changes to {title}?",
+                        title = self.editor.title()
+                    ))
+                    .font(theme::semibold(14.0)),
                 );
-                ui.label("Unsaved changes will be lost if you don't save them.");
+                ui.label(tr("Unsaved changes will be lost if you don't save them."));
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Save").clicked() {
+                    if ui.button(tr("Save")).clicked() {
                         choice = Some(Some(true));
                     }
-                    if ui.button("Don't save").clicked() {
+                    if ui.button(tr("Don't save")).clicked() {
                         choice = Some(Some(false));
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.button(tr("Cancel")).clicked() {
                         choice = Some(None);
                     }
                 });
@@ -62,7 +66,7 @@ impl TandemApp {
             let enter = entered(ctx, "custom-format");
             let modal = egui::Modal::new(egui::Id::unique("custom-format")).show(ctx, |ui| {
                 ui.set_width(260.0);
-                ui.label(egui::RichText::new("New format").font(theme::semibold(14.0)));
+                ui.label(egui::RichText::new(tr("New format")).font(theme::semibold(14.0)));
                 let name = ui.add(egui::TextEdit::singleline(&mut custom.name).id(name_id));
                 if opened {
                     // Typing right away names the format.
@@ -83,10 +87,10 @@ impl TandemApp {
                 });
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Add").clicked() {
+                    if ui.button(tr("Add")).clicked() {
                         choice = Some(true);
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.button(tr("Cancel")).clicked() {
                         choice = Some(false);
                     }
                 });

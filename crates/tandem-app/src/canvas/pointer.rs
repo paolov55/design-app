@@ -3,6 +3,7 @@
 use eframe::egui::{self, CursorIcon, Modifiers, PointerButton, Pos2, Rect};
 use tandem_core::presets::story_safe_area;
 use tandem_core::{Command, FormatId, LayerId, LayerKind, Props, Rect as DocRect, turn};
+use tandem_i18n::{tr, trf};
 
 use crate::editor::{Editor, Tool};
 use crate::image_edits::AreaShape;
@@ -136,6 +137,11 @@ impl Canvas {
         // Ctrl (Cmd on macOS) borrows the Move tool, as in Photoshop.
         if modifiers.command && borrows_move(editor.tool) {
             self.drag_layers(editor, pos, under, modifiers, false);
+            return;
+        }
+        if let Some((id, index)) = self.pin_at(editor, pos) {
+            editor.commit();
+            self.drag = Drag::Pin { id, index };
             return;
         }
         match editor.tool {
@@ -644,6 +650,7 @@ impl Canvas {
                 points,
                 step,
             } => self.update_paint(editor, *format, *id, points, step, pos),
+            Drag::Pin { id, index } => self.update_pin(editor, *id, *index, pos),
             Drag::Outline {
                 format,
                 id,
@@ -698,7 +705,7 @@ impl Canvas {
                 } else {
                     (size.x.abs().max(16.0), size.y.abs().max(16.0))
                 };
-                let name = format!("Format {}", editor.doc.formats.len() + 1);
+                let name = trf!("Format {formats}", formats = editor.doc.formats.len() + 1);
                 let made = editor.run_step([Command::AddFormat {
                     name,
                     width: w.round() as u32,
@@ -791,7 +798,7 @@ impl Canvas {
             Tool::Text => (
                 LayerKind::Text,
                 Props {
-                    text: "Your text".into(),
+                    text: tr("Your text").into(),
                     fill: editor.ink_for(rect),
                     font_size: (64.0 * unit).round(),
                     ..Props::default()

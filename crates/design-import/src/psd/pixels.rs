@@ -219,12 +219,12 @@ pub(super) fn to_8bit(raw: Vec<u8>, width: usize, depth: u16, linear: bool) -> V
     }
 }
 
-pub(super) fn cmyk_to_rgb(c: f32, m: f32, y: f32, k: f32) -> [u8; 3] {
+pub(crate) fn cmyk_to_rgb(c: f32, m: f32, y: f32, k: f32) -> [u8; 3] {
     [c, m, y].map(|v| ((1.0 - v) * (1.0 - k) * 255.0).round().clamp(0.0, 255.0) as u8)
 }
 
 /// CIE Lab (D50) to sRGB.
-pub(super) fn lab_to_rgb(l: f32, a: f32, b: f32) -> [u8; 3] {
+pub(crate) fn lab_to_rgb(l: f32, a: f32, b: f32) -> [u8; 3] {
     let fy = (l + 16.0) / 116.0;
     let fx = fy + a / 500.0;
     let fz = fy - b / 200.0;

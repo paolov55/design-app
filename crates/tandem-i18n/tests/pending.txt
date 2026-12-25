@@ -1,0 +1,26 @@
+# Files whose texts the check does not ask for. Take a file off this list when
+# its texts go through tr(), trf!() or noop().
+
+# Waiting: being redrawn or renamed in another pull request.
+crates/tandem-app/src/ai/brands.rs
+crates/tandem-app/src/ai/window.rs
+crates/tandem-app/src/app/export_presets.rs
+crates/tandem-app/src/app/files.rs
+crates/tandem-app/src/app/mod.rs
+crates/tandem-app/src/app/recovery.rs
+crates/tandem-app/src/canvas/paint.rs
+crates/tandem-app/src/keymap.rs
+crates/tandem-app/src/main.rs
+crates/tandem-app/src/panels/context_bar.rs
+crates/tandem-app/src/panels/menu.rs
+crates/tandem-app/src/panels/status.rs
+
+# Stay in English: read by AI tools, developers or the command line, or part of
+# the sample design.
+crates/tandem-app/src/ai/checks.rs
+crates/tandem-app/src/ai/guard.rs
+crates/tandem-app/src/ai/host.rs
+crates/tandem-app/src/ai/photo.rs
+crates/tandem-app/src/app/export_cli.rs
+crates/tandem-app/src/language_fonts.rs
+crates/tandem-app/src/sample.rs

@@ -72,6 +72,7 @@ slider for how much goes. **Brush the mask** fixes the
 rest by hand: the brush brings back and the eraser hides.
 **Select subject** picks what stands sharp against a softer backdrop, as in a portrait. The
 **Refine edge** slider lets a selection or mask follow hair and fur.
+**Image > Distort corners** drags a picture's four corners, to lay it onto a screen or a wall.
 Drag inside a selection to move its outline; **Image > Crop to selection** keeps the box around it. Masks stick to the picture, so
 they cover the same things in every format. With a selection, **Delete** clears what is selected
 and keeps the layer, and **Alt+Delete** fills it with the brush's colour.
@@ -136,8 +137,11 @@ const SHAPES: [&str; 2] = [noop("Round"), noop("Square")]; // tr() where drawn
 
 Then add the English text as a key, with its translation, to every file in
 `crates/tandem-i18n/lang`. `cargo test -p tandem-i18n` fails and lists what is
-missing. The app's files are being converted; until then, the test that finds
-texts skipping `tr` is turned off.
+missing. It also fails when a text in the app's source skips `tr`. Texts that no
+translation should change (paths, key names) go in
+`crates/tandem-i18n/tests/untranslated.txt`. A helper that translates what it is
+given goes in `KEY_ARGUMENTS` in `tests/complete.rs`. The files that are not
+converted yet, or stay in English, are listed in `tests/pending.txt`.
 
 ## Installers
 

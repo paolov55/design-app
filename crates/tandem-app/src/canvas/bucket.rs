@@ -4,6 +4,7 @@
 
 use eframe::egui::Modifiers;
 use tandem_core::{Command, FormatId, LayerId, LayerKind, Target};
+use tandem_i18n::tr;
 
 use crate::editor::Editor;
 
@@ -48,7 +49,7 @@ impl Canvas {
         // The selected shapes bound the area, or with none under the pointer,
         // every shape.
         let before = editor.selection.clone();
-        let mut problem = "Click inside a shape.".to_string();
+        let mut problem = tr("Click inside a shape.").to_string();
         for ids in [selected, all] {
             if ids.is_empty() {
                 continue;

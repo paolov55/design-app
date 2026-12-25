@@ -7,20 +7,21 @@ use tandem_core::raster_tools::effects::{
     Bevel, BevelDirection, BevelStyle, ColorOverlay, Glow, GlowSource, GradientOverlay,
     GradientStyle, Shadow, StrokePosition, StrokeStyle,
 };
+use tandem_i18n::{noop, tr};
 
 use super::{effect_color, field, pair};
 use crate::editor::Editor;
 
 /// Every layer effect, in the order the panel lists them.
 pub const EFFECTS: [&str; 8] = [
-    "Drop shadow",
-    "Glow",
-    "Stroke around",
-    "Inner shadow",
-    "Inner glow",
-    "Color overlay",
-    "Gradient overlay",
-    "Bevel and emboss",
+    noop("Drop shadow"),
+    noop("Glow"),
+    noop("Stroke around"),
+    noop("Inner shadow"),
+    noop("Inner glow"),
+    noop("Color overlay"),
+    noop("Gradient overlay"),
+    noop("Bevel and emboss"),
 ];
 
 /// The place of an effect in `EFFECTS`.
@@ -120,7 +121,7 @@ pub(super) fn more_effects(ui: &mut egui::Ui, effects: &mut Vec<Effect>) {
     for (which, label) in EFFECTS.into_iter().enumerate().skip(2) {
         let found = effects.iter().position(|e| kind(e) == which);
         let mut on = found.is_some();
-        if ui.checkbox(&mut on, label).changed() {
+        if ui.checkbox(&mut on, tr(label)).changed() {
             match found {
                 Some(i) => {
                     effects.remove(i);
@@ -160,9 +161,9 @@ fn settings(ui: &mut egui::Ui, effect: &mut Effect) {
                 ui,
                 &mut s.position,
                 &[
-                    (StrokePosition::Outside, "Outside"),
-                    (StrokePosition::Center, "Center"),
-                    (StrokePosition::Inside, "Inside"),
+                    (StrokePosition::Outside, tr("Outside")),
+                    (StrokePosition::Center, tr("Center")),
+                    (StrokePosition::Inside, tr("Inside")),
                 ],
             );
         }
@@ -188,8 +189,8 @@ fn settings(ui: &mut egui::Ui, effect: &mut Effect) {
                 ui,
                 &mut g.source,
                 &[
-                    (GlowSource::Edge, "From edge"),
-                    (GlowSource::Center, "From center"),
+                    (GlowSource::Edge, tr("From edge")),
+                    (GlowSource::Center, tr("From center")),
                 ],
             );
         }
@@ -201,11 +202,11 @@ fn settings(ui: &mut egui::Ui, effect: &mut Effect) {
             ui.horizontal(|ui| {
                 if let Some(first) = g.stops.first_mut() {
                     ui.color_edit_button_srgb(&mut first.1);
-                    ui.label("From");
+                    ui.label(tr("From"));
                 }
                 if let Some(last) = g.stops.last_mut() {
                     ui.color_edit_button_srgb(&mut last.1);
-                    ui.label("To");
+                    ui.label(tr("To"));
                 }
             });
             pair(ui, |a, b| {
@@ -216,26 +217,29 @@ fn settings(ui: &mut egui::Ui, effect: &mut Effect) {
                 ui,
                 &mut g.style,
                 &[
-                    (GradientStyle::Linear, "Linear"),
-                    (GradientStyle::Radial, "Radial"),
+                    (GradientStyle::Linear, tr("Linear")),
+                    (GradientStyle::Radial, tr("Radial")),
                 ],
             );
-            ui.checkbox(&mut g.reverse, "Reverse");
+            ui.checkbox(&mut g.reverse, tr("Reverse"));
         }
         Effect::BevelEmboss(b) => {
             choice(
                 ui,
                 &mut b.style,
                 &[
-                    (BevelStyle::InnerBevel, "Inner"),
-                    (BevelStyle::OuterBevel, "Outer"),
-                    (BevelStyle::Emboss, "Emboss"),
+                    (BevelStyle::InnerBevel, tr("Inner")),
+                    (BevelStyle::OuterBevel, tr("Outer")),
+                    (BevelStyle::Emboss, tr("Emboss")),
                 ],
             );
             choice(
                 ui,
                 &mut b.direction,
-                &[(BevelDirection::Up, "Up"), (BevelDirection::Down, "Down")],
+                &[
+                    (BevelDirection::Up, tr("Up")),
+                    (BevelDirection::Down, tr("Down")),
+                ],
             );
             pair(ui, |a, c| {
                 field(a, "Size", &mut b.size, 0.0..=250.0, false, "");

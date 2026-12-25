@@ -3,6 +3,7 @@
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use tandem_i18n::trf;
 
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -21,7 +22,7 @@ fn create(folder: &Path, stem: &str) -> io::Result<(PathBuf, File)> {
     loop {
         let name = match number {
             1 => format!("{stem}.zip"),
-            n => format!("{stem} {n}.zip"),
+            n => trf!("{stem} {n}.zip", stem, n),
         };
         let path = folder.join(name);
         match File::create_new(&path) {
@@ -53,7 +54,7 @@ pub(super) fn zip_files(
             };
             let options = SimpleFileOptions::default().compression_method(method);
             zip.start_file(*name, options).map_err(|e| e.to_string())?;
-            let bytes = std::fs::read(from).map_err(|e| format!("{name}: {e}"))?;
+            let bytes = std::fs::read(from).map_err(|e| trf!("{name}: {e}", name, e))?;
             zip.write_all(&bytes).map_err(|e| e.to_string())?;
         }
         zip.finish().map_err(|e| e.to_string())?;

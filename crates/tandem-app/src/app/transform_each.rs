@@ -4,6 +4,7 @@
 
 use eframe::egui::{self, Align2, Color32, vec2};
 use tandem_core::{Command, LayerId, LayerKind, turn, wrap_degrees};
+use tandem_i18n::tr;
 
 use crate::editor::Editor;
 use crate::theme;
@@ -148,7 +149,7 @@ impl TandemApp {
             .backdrop_color(Color32::TRANSPARENT)
             .show(ctx, |ui| {
                 ui.set_width(240.0);
-                let title = egui::RichText::new("Transform each").font(theme::semibold(14.0));
+                let title = egui::RichText::new(tr("Transform each")).font(theme::semibold(14.0));
                 ui.label(title);
                 ui.add_space(8.0);
                 settings(ui, &mut dialog.settings);
@@ -157,7 +158,7 @@ impl TandemApp {
                     if ui.button("OK").clicked() {
                         choice = Some(true);
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.button(tr("Cancel")).clicked() {
                         choice = Some(false);
                     }
                 });

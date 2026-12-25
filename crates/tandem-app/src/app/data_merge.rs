@@ -9,8 +9,9 @@ use std::thread::JoinHandle;
 
 use design_export::{Control, Outcome};
 use eframe::egui::{self, RichText};
-use tandem_core::merge::{self, Table};
+use tandem_core::merge::{self, Problem, Table};
 use tandem_core::{Asset, Document, LayerKind, TextEngine};
+use tandem_i18n::{noop, tr, trf};
 
 use crate::theme;
 
@@ -48,7 +49,8 @@ impl<'a> Pictures<'a> {
         if let Some(picture) = self.read.get(&path) {
             return Ok(picture.clone());
         }
-        let data = std::fs::read(&path).map_err(|e| format!("{cell} could not be read: {e}"))?;
+        let data =
+            std::fs::read(&path).map_err(|e| trf!("{cell} could not be read: {e}", cell, e))?;
         let picture = Arc::new(Asset::decode(cell, data)?);
         if self.read.len() >= Self::KEPT {
             self.read.clear();
@@ -72,6 +74,22 @@ fn row_name(stem: &str, at: usize, rows: usize, row: &[String]) -> String {
         name = format!("{name}-{}", label.trim_end_matches('-'));
     }
     name
+}
+
+fn words(problem: Problem) -> String {
+    match problem {
+        Problem::Picture { layer, why } => format!("\"{layer}\": {why}"),
+        Problem::Colour { layer, cell } => trf!(
+            "\"{layer}\": {cell} is not a colour like #1A7F4B",
+            layer,
+            cell
+        ),
+        Problem::Crowded { layer, formats } => trf!(
+            "\"{layer}\" still takes more room than in the design: {formats}",
+            layer,
+            formats
+        ),
+    }
 }
 
 /// What a run needs besides the design and the table.
@@ -100,15 +118,15 @@ pub(crate) fn export_rows(
         if !before_row(at) {
             break;
         }
-        let (mut filled, mut problems) =
-            merge::fill(doc, table, row, &mut |cell| pictures.open(cell));
+        let (mut filled, mut found) = merge::fill(doc, table, row, &mut |cell| pictures.open(cell));
         if settings.shrink {
-            problems.extend(merge::shrink(doc, &mut filled, &mut engine));
+            found.extend(merge::shrink(doc, &mut filled, &mut engine));
         }
+        let mut problems: Vec<String> = found.into_iter().map(words).collect();
         let name = row_name(&settings.stem, at, table.rows.len(), row);
         let request = settings.options.request(&name);
         if request.outputs.is_empty() {
-            return Err("No file type and size is chosen.".into());
+            return Err(tr("No file type and size is chosen.").into());
         }
         let finished = run_export(filled, request, settings.folder.clone(), Control::default())?;
         for file in &finished.report.files {
@@ -120,16 +138,18 @@ pub(crate) fn export_rows(
         }
         // As a spreadsheet numbers them, with the column names on line 1.
         let line = at + 2;
-        versions
-            .problems
-            .extend(problems.into_iter().map(|p| format!("Row {line}: {p}")));
+        versions.problems.extend(
+            problems
+                .into_iter()
+                .map(|problem| trf!("Row {line}: {problem}", line, problem)),
+        );
     }
     Ok(versions)
 }
 
 fn read_table(path: &Path) -> Result<Table, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    Table::parse(&bytes)
+    Table::parse(&bytes).map_err(|e| tr(&e).to_string())
 }
 
 /// `tandem --export FOLDER design --data rows.csv`.
@@ -143,7 +163,7 @@ pub(crate) fn export_from_file(
     let table = read_table(data)?;
     let plan = merge::plan(&doc, &table);
     if plan.used.is_empty() {
-        return Err(NOTHING_TO_FILL.into());
+        return Err(tr(NOTHING_TO_FILL).into());
     }
     let options = match preset {
         Some(preset) => super::export_cli::preset_options(preset)?,
@@ -157,16 +177,17 @@ pub(crate) fn export_from_file(
         shrink: true,
     };
     let mut versions = export_rows(&doc, &table, &settings, |_| true)?;
-    for name in &plan.missing {
-        versions.problems.push(format!(
-            "No column is called {name}, so {{{{{name}}}}} stays."
-        ));
+    if !plan.missing.is_empty() {
+        let list = some(&plan.missing);
+        versions.problems.push(trf!("No column for: {list}", list));
     }
     Ok(versions)
 }
 
-const NOTHING_TO_FILL: &str = "Nothing in this design takes these columns. Write {{column}} in a \
-                               text, or give a layer the column's name.";
+const NOTHING_TO_FILL: &str = noop(
+    "Nothing in this design takes these columns. Write {{column}} in a text, or give a layer the \
+     column's name.",
+);
 
 struct Job {
     done: Arc<AtomicUsize>,
@@ -220,7 +241,7 @@ fn some(list: &[String]) -> String {
     let shown = list[..list.len() - more].join(", ");
     match more {
         0 => shown,
-        more => format!("{shown} and {more} more"),
+        more => trf!("{shown} and {more} more", shown, more),
     }
 }
 
@@ -248,7 +269,7 @@ impl TandemApp {
     pub(super) fn pick_spreadsheet(&mut self) {
         self.canvas.finish_text_editing(&mut self.editor);
         let picked = rfd::FileDialog::new()
-            .add_filter("Spreadsheet (CSV)", &["csv", "tsv", "txt"])
+            .add_filter(tr("Spreadsheet (CSV)"), &["csv", "tsv", "txt"])
             .pick_file();
         if let Some(path) = picked {
             self.open_spreadsheet(&path);
@@ -266,7 +287,7 @@ impl TandemApp {
             }
             Err(e) => self
                 .editor
-                .say(format!("Could not read the spreadsheet: {e}")),
+                .say(trf!("Could not read the spreadsheet: {e}", e)),
         }
     }
 
@@ -282,7 +303,7 @@ impl TandemApp {
             None => Some(self.export_options.clone()),
         };
         let Some(options) = options else {
-            window.stage = Stage::Done(Err("That preset has gone.".into()));
+            window.stage = Stage::Done(Err(tr("That preset has gone.").into()));
             return;
         };
         let settings = Settings {
@@ -315,7 +336,7 @@ impl TandemApp {
                 cancel,
                 thread,
             }),
-            Err(e) => Stage::Done(Err(format!("Could not start the export: {e}"))),
+            Err(e) => Stage::Done(Err(trf!("Could not start the export: {e}", e))),
         };
     }
 
@@ -328,84 +349,95 @@ impl TandemApp {
             && let Stage::Running(job) = std::mem::replace(&mut window.stage, Stage::Choosing)
         {
             let result = job.thread.join();
-            window.stage =
-                Stage::Done(result.unwrap_or_else(|_| Err("The export stopped working.".into())));
+            window.stage = Stage::Done(
+                result.unwrap_or_else(|_| Err(tr("The export stopped working.").into())),
+            );
         }
         let presets: Vec<String> = self.export_presets.offered().map(str::to_owned).collect();
         let formats = self.editor.doc.formats.len();
         let (mut start, mut close) = (false, false);
         let modal = egui::Modal::new(egui::Id::unique("data-merge")).show(ctx, |ui| {
             ui.set_width(420.0);
-            let title = format!("Export from {}", window.file);
+            let title = trf!("Export from {file}", file = window.file);
             ui.label(RichText::new(title).font(theme::semibold(14.0)));
             ui.add_space(6.0);
             let rows = window.table.rows.len();
             match &window.stage {
                 Stage::Choosing if window.plan.used.is_empty() => {
-                    ui.label(NOTHING_TO_FILL);
+                    ui.label(tr(NOTHING_TO_FILL));
                     ui.add_space(8.0);
-                    close = ui.button("Close").clicked();
+                    close = ui.button(tr("Close")).clicked();
                 }
                 Stage::Choosing => {
-                    let versions = if rows == 1 { "version" } else { "versions" };
-                    let each = if formats == 1 { "format" } else { "formats" };
-                    ui.label(format!("{rows} {versions}, each in {formats} {each}."));
-                    ui.label(format!("Fills: {}", some(&window.plan.used)));
+                    ui.label(trf!(
+                        "Versions: {rows}. Formats in each: {formats}.",
+                        rows,
+                        formats
+                    ));
+                    let list = some(&window.plan.used);
+                    ui.label(trf!("Fills: {list}", list));
                     let dim = |ui: &mut egui::Ui, text: String| {
                         ui.label(RichText::new(text).color(theme::DIM));
                     };
                     if !window.plan.unused.is_empty() {
-                        dim(ui, format!("Not used: {}", some(&window.plan.unused)));
+                        let list = some(&window.plan.unused);
+                        dim(ui, trf!("Not used: {list}", list));
                     }
                     let mut warn = |text: String| {
                         ui.label(RichText::new(text).color(theme::LOCAL));
                     };
                     if !window.plan.missing.is_empty() {
-                        warn(format!("No column for: {}", some(&window.plan.missing)));
+                        let list = some(&window.plan.missing);
+                        warn(trf!("No column for: {list}", list));
                     }
                     if !window.lost.is_empty() {
-                        warn(format!("Pictures not found: {}", some(&window.lost)));
+                        let list = some(&window.lost);
+                        warn(trf!("Pictures not found: {list}", list));
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        ui.label("Settings");
-                        let shown = window.preset.as_deref().unwrap_or("As in Export");
+                        ui.label(tr("Settings"));
+                        let as_export = tr("As in Export");
+                        let shown = window.preset.as_deref().map_or(as_export, tr);
                         egui::ComboBox::from_id_salt("merge-preset")
                             .width(280.0)
                             .selected_text(shown)
                             .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut window.preset, None, "As in Export");
+                                ui.selectable_value(&mut window.preset, None, as_export);
                                 for name in &presets {
                                     let value = Some(name.clone());
-                                    ui.selectable_value(&mut window.preset, value, name);
+                                    ui.selectable_value(&mut window.preset, value, tr(name));
                                 }
                             });
                     });
-                    ui.checkbox(&mut window.shrink, "Shrink long text to fit");
+                    ui.checkbox(&mut window.shrink, tr("Shrink long text to fit"));
                     ui.horizontal(|ui| {
-                        if ui.button("Folder…").clicked()
+                        if ui.button(tr("Folder…")).clicked()
                             && let Some(folder) = rfd::FileDialog::new().pick_folder()
                         {
                             window.folder = Some(folder);
                         }
                         match &window.folder {
                             Some(folder) => dim(ui, folder.display().to_string()),
-                            None => dim(ui, "Choose where the files go".into()),
+                            None => dim(ui, tr("Choose where the files go").into()),
                         }
                     });
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         let ready = window.folder.is_some();
-                        start = ui.add_enabled(ready, egui::Button::new("Export")).clicked();
-                        close = ui.button("Cancel").clicked();
+                        start = ui
+                            .add_enabled(ready, egui::Button::new(tr("Export")))
+                            .clicked();
+                        close = ui.button(tr("Cancel")).clicked();
                     });
                 }
                 Stage::Running(job) => {
                     let done = job.done.load(Ordering::Relaxed);
-                    ui.label(format!("Row {} of {rows}", (done + 1).min(rows)));
+                    let line = (done + 1).min(rows);
+                    ui.label(trf!("Row {line} of {rows}", line, rows));
                     ui.add(egui::ProgressBar::new(done as f32 / rows as f32));
                     ui.add_space(8.0);
-                    if ui.button("Stop").clicked() {
+                    if ui.button(tr("Stop")).clicked() {
                         job.cancel.store(true, Ordering::Relaxed);
                     }
                 }
@@ -413,7 +445,7 @@ impl TandemApp {
                     match result {
                         Ok(versions) => {
                             let files = versions.files.len();
-                            ui.label(format!("Wrote {files} files."));
+                            ui.label(trf!("Files written: {files}", files));
                             egui::ScrollArea::vertical()
                                 .max_height(200.0)
                                 .show(ui, |ui| {
@@ -427,7 +459,7 @@ impl TandemApp {
                         }
                     }
                     ui.add_space(8.0);
-                    close = ui.button("Close").clicked();
+                    close = ui.button(tr("Close")).clicked();
                 }
             }
         });

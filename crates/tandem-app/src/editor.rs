@@ -4,6 +4,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
+use tandem_i18n::{tr, trf};
 
 use tandem_core::align::{AlignTo, AlignX, AlignY, Spread};
 use tandem_core::appearance;
@@ -241,6 +242,76 @@ struct CopyStep {
 /// Offset of pasted and duplicated layers, in design units.
 const PASTE_OFFSET: f32 = 24.0;
 
+/// What belongs to one document, kept while another one is being worked on.
+/// Tools, brushes and the clipboard are the person's, and stay in the `Editor`.
+pub struct Shelf {
+    doc: Document,
+    active: FormatId,
+    selection: Vec<LayerId>,
+    entered: Option<GroupId>,
+    scope: Scope,
+    area: Option<Area>,
+    last_area: Option<Area>,
+    masking: Option<LayerId>,
+    clone_from: Option<CloneSource>,
+    copied: Option<(Vec<LayerId>, Vec<LayerId>)>,
+    reveal: Option<u64>,
+    path: Option<PathBuf>,
+    name: Option<String>,
+    dirty: bool,
+    history: History,
+    pending: Option<Document>,
+    was_dirty: bool,
+    blank: bool,
+}
+
+impl Shelf {
+    /// A new, untouched design.
+    pub fn blank() -> Self {
+        let doc = Document::new_social();
+        Shelf {
+            active: doc.formats[0].id,
+            doc,
+            selection: Vec::new(),
+            entered: None,
+            scope: Scope::All,
+            area: None,
+            last_area: None,
+            masking: None,
+            clone_from: None,
+            copied: None,
+            reveal: None,
+            path: None,
+            name: None,
+            dirty: false,
+            history: History::default(),
+            pending: None,
+            was_dirty: false,
+            blank: true,
+        }
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    pub fn title(&self) -> String {
+        title(self.path.as_deref(), self.name.as_deref())
+    }
+}
+
+/// What a design is called: its file, or else the name it came in with.
+fn title(path: Option<&Path>, name: Option<&str>) -> String {
+    path.and_then(Path::file_name)
+        .map(|n| n.to_string_lossy().into_owned())
+        .or_else(|| name.map(String::from))
+        .unwrap_or_else(|| tr("Untitled").into())
+}
+
 pub struct Editor {
     pub doc: Document,
     pub text: TextEngine,
@@ -270,6 +341,8 @@ pub struct Editor {
     pub fuzziness: f32,
     /// The picture whose mask the brush and eraser paint, instead of the picture.
     pub masking: Option<LayerId>,
+    /// The picture whose corners are being dragged, to distort it.
+    pub distorting: Option<LayerId>,
     pub brush: BrushSettings,
     /// Where the clone stamp and healing brush copy from.
     pub clone_from: Option<CloneSource>,
@@ -297,6 +370,8 @@ pub struct Editor {
     /// What an unsaved design is called, such as the file it was imported from.
     pub name: Option<String>,
     pub dirty: bool,
+    /// Started as a new design, which opening another may take the place of.
+    pub blank: bool,
     /// Changes whenever the document does, to know when to draw again.
     pub revision: u64,
     pub status: Option<(String, Instant)>,
@@ -331,6 +406,7 @@ impl Editor {
             contiguous: true,
             fuzziness: 40.0,
             masking: None,
+            distorting: None,
             brush: BrushSettings::default(),
             clone_from: None,
             copied: None,
@@ -346,6 +422,7 @@ impl Editor {
             path: None,
             name: None,
             dirty: false,
+            blank: false,
             revision: 1,
             status: None,
             generation: 0,
@@ -357,7 +434,8 @@ impl Editor {
     }
 
     pub fn say(&mut self, message: impl Into<String>) {
-        self.status = Some((message.into(), Instant::now()));
+        let message = message.into();
+        self.status = Some((tr(&message).to_string(), Instant::now()));
     }
 
     // ----- history -------------------------------------------------------
@@ -488,7 +566,7 @@ impl Editor {
         let current = self.pending.as_ref().unwrap_or(&self.doc);
         let states: Vec<_> = self.history.states(current).collect();
         let named = states.windows(2).map(|w| steps::describe(w[0], w[1]));
-        std::iter::once("Start".into()).chain(named).collect()
+        std::iter::once(tr("Start").into()).chain(named).collect()
     }
 
     /// The step the document is at.
@@ -1099,6 +1177,25 @@ impl Editor {
         }
     }
 
+    /// Bends the rest of the selection to fill the shape on top of it.
+    pub fn fit_into_top_shape(&mut self) {
+        let mut ids: Vec<LayerId> = self
+            .doc
+            .layers
+            .iter()
+            .map(|l| l.id)
+            .filter(|id| self.selection.contains(id))
+            .collect();
+        let Some(shape) = ids.pop().filter(|_| !ids.is_empty()) else {
+            self.say("Select what to fit, and a shape above it.");
+            return;
+        };
+        let made = self.run_step([Command::FitIntoShape { ids, shape }]);
+        if !made.is_empty() {
+            self.selection = made;
+        }
+    }
+
     pub fn make_compound(&mut self) {
         let ids = self.unlocked_selection();
         let made = self.run_step([Command::CompoundPath { ids }]);
@@ -1161,14 +1258,14 @@ impl Editor {
             .map(|(id, ..)| Command::TraceImage { id, trace })
             .collect();
         if commands.is_empty() {
-            self.say("Select a picture first.");
+            self.say(tr("Select a picture first."));
             return;
         }
         let made = self.run_step(commands);
         if !made.is_empty() {
-            self.say(format!(
-                "Traced into {} shapes. The picture is hidden under them.",
-                made.len()
+            self.say(trf!(
+                "Traced into {made} shapes. The picture is hidden under them.",
+                made = made.len()
             ));
             self.selection = made;
         }
@@ -1389,10 +1486,10 @@ impl Editor {
             .apply(doc, target)
         })?;
         self.commit();
-        let id = *created.first().ok_or("The image was not added")?;
+        let id = *created.first().ok_or(tr("The image was not added"))?;
         self.selection = vec![id];
         if let Some(shape) = shape {
-            self.say(format!("Placed inside {shape}. Undo to take it out."));
+            self.say(trf!("Placed inside {shape}. Undo to take it out.", shape));
         }
         Ok(id)
     }
@@ -1419,7 +1516,7 @@ impl Editor {
         let asset = Asset::decode(name, data)?;
         let (iw, ih) = size.unwrap_or((asset.width() as f32, asset.height() as f32));
         let Some(format) = self.doc.format(self.active) else {
-            return Err("No format selected".into());
+            return Err(tr("No format selected").into());
         };
         let (fw, fh) = format.size();
         let fit = (fw * 0.8 / iw).min(fh * 0.8 / ih).min(1.0);
@@ -1456,15 +1553,24 @@ impl Editor {
     }
 
     fn new_paint_layer(&mut self) -> Result<LayerId, String> {
-        let format = self.doc.format(self.active).ok_or("No format selected")?;
+        let format = self
+            .doc
+            .format(self.active)
+            .ok_or(tr("No format selected"))?;
         let (width, height) = format.size();
         let data = see_through(width.round() as u32, height.round() as u32)?;
+        let (before, after) = tr("Paint {number}")
+            .split_once("{number}")
+            .unwrap_or_default();
         let number = 1
             + (self.doc.layers.iter())
-                .filter_map(|l| l.name.strip_prefix("Paint ")?.parse::<u32>().ok())
+                .filter_map(|l| {
+                    let rest = l.name.strip_prefix(before)?;
+                    rest.strip_suffix(after)?.parse::<u32>().ok()
+                })
                 .max()
                 .unwrap_or(0);
-        let name = format!("Paint {number}");
+        let name = trf!("Paint {number}", number);
         self.place_picture(
             Asset::decode(&name, data)?,
             Rect::new(0.0, 0.0, width, height),
@@ -1489,7 +1595,7 @@ impl Editor {
             .apply(doc, target)
         })?;
         self.commit();
-        let id = *created.first().ok_or("The image was not added")?;
+        let id = *created.first().ok_or(tr("The image was not added"))?;
         self.selection = vec![id];
         Ok(id)
     }
@@ -1653,8 +1759,9 @@ impl Editor {
         self.run_step([Command::Delete { ids }]);
         if self.scope == Scope::Format {
             let name = self.format_name(self.active);
-            self.say(format!(
-                "Hidden in {name} only. Switch to All formats to delete."
+            self.say(trf!(
+                "Hidden in {name} only. Switch to All formats to delete.",
+                name
             ));
         }
     }
@@ -2025,7 +2132,10 @@ impl Editor {
 
     pub(crate) fn note_shared_only(&mut self, what: &str) {
         if self.scope == Scope::Format {
-            self.say(format!("{what} is always shared by all formats."));
+            self.say(trf!(
+                "{what} is always shared by all formats.",
+                what = tr(what)
+            ));
         }
     }
 
@@ -2247,6 +2357,40 @@ impl Editor {
         self.revision += 1;
         self.generation += 1;
         self.dirty = false;
+        self.blank = false;
+    }
+
+    /// Whether nothing would be lost if another design took this one's place.
+    pub fn untouched(&self) -> bool {
+        self.blank && !self.dirty && !self.can_undo() && !self.can_redo()
+    }
+
+    /// Puts the document away into `shelf` and takes out the one that was there.
+    pub fn swap_shelf(&mut self, shelf: &mut Shelf) {
+        use std::mem::swap;
+        swap(&mut self.doc, &mut shelf.doc);
+        swap(&mut self.active, &mut shelf.active);
+        swap(&mut self.selection, &mut shelf.selection);
+        swap(&mut self.entered, &mut shelf.entered);
+        swap(&mut self.scope, &mut shelf.scope);
+        swap(&mut self.area, &mut shelf.area);
+        swap(&mut self.last_area, &mut shelf.last_area);
+        swap(&mut self.masking, &mut shelf.masking);
+        swap(&mut self.clone_from, &mut shelf.clone_from);
+        swap(&mut self.copied, &mut shelf.copied);
+        swap(&mut self.reveal, &mut shelf.reveal);
+        swap(&mut self.path, &mut shelf.path);
+        swap(&mut self.name, &mut shelf.name);
+        swap(&mut self.dirty, &mut shelf.dirty);
+        swap(&mut self.history, &mut shelf.history);
+        swap(&mut self.pending, &mut shelf.pending);
+        swap(&mut self.was_dirty, &mut shelf.was_dirty);
+        swap(&mut self.blank, &mut shelf.blank);
+        self.text_range = None;
+        // Never the same twice, so nothing drawn or said about the other
+        // design is taken to be about this one.
+        self.revision += 1;
+        self.generation += 1;
     }
 
     pub fn open(&mut self, path: &Path) -> Result<(), String> {
@@ -2264,12 +2408,7 @@ impl Editor {
     }
 
     pub fn title(&self) -> String {
-        self.path
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .map(|n| n.to_string_lossy().into_owned())
-            .or_else(|| self.name.clone())
-            .unwrap_or_else(|| "Untitled".into())
+        title(self.path.as_deref(), self.name.as_deref())
     }
 
     pub fn stem(&self) -> String {
@@ -2387,7 +2526,8 @@ fn unpainted(
 
 /// A PNG of the given size with nothing in it.
 fn see_through(width: u32, height: u32) -> Result<Vec<u8>, String> {
-    let empty = tiny_skia::Pixmap::new(width.max(1), height.max(1)).ok_or("Format too large")?;
+    let empty =
+        tiny_skia::Pixmap::new(width.max(1), height.max(1)).ok_or(tr("Format too large"))?;
     empty.encode_png().map_err(|e| e.to_string())
 }
 
@@ -2440,6 +2580,19 @@ mod tests {
         e.paste_beside(false);
         let back = e.selection[0];
         assert_eq!(order(&e), vec![a, back, b, c]);
+    }
+
+    #[test]
+    fn the_selection_is_fitted_into_its_top_shape_in_one_step() {
+        let mut e = editor();
+        let [a, b] = [(); 2].map(|()| rect(&mut e));
+        // The order of picking does not matter, only which is on top.
+        e.selection = vec![b, a];
+        e.fit_into_top_shape();
+        assert_eq!(e.selection, vec![a]);
+        assert!(e.doc.layer(b).is_none());
+        e.undo();
+        assert!(e.doc.layer(b).is_some());
     }
 
     #[test]
@@ -2522,6 +2675,26 @@ mod tests {
         // Elsewhere than on the shape, a dropped picture stands on its own.
         e.selection = vec![shape];
         assert_eq!(e.frame_for(Some((-500.0, -500.0))), None);
+    }
+
+    #[test]
+    fn each_shelved_design_keeps_its_own_history_and_unsaved_work() {
+        let mut editor = editor();
+        editor.run_step([Command::SetBackground {
+            color: [1, 2, 3, 255],
+        }]);
+        let (doc_revision, generation) = (editor.revision, editor.generation);
+        let mut shelf = Shelf::blank();
+        editor.swap_shelf(&mut shelf);
+        assert!(editor.untouched() && !editor.dirty && !editor.can_undo());
+        assert!(shelf.dirty());
+        // Nothing drawn or said about the first design passes for this one.
+        assert!(editor.revision > doc_revision && editor.generation > generation);
+        editor.undo();
+        editor.swap_shelf(&mut shelf);
+        assert!(editor.dirty && !shelf.dirty());
+        editor.undo();
+        assert_ne!(editor.doc.background, [1, 2, 3, 255]);
     }
 
     fn editor() -> Editor {

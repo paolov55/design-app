@@ -507,7 +507,9 @@ mod tests {
             formats
                 .iter()
                 .copied()
-                .filter(|f| canvas.textures[f].key.0 == editor.revision)
+                // The upper half of the key counts pictures finished in the
+                // background, which other tests running alongside add to.
+                .filter(|f| canvas.textures[f].key.0 as u32 == editor.revision as u32)
                 .collect()
         };
         // The first pictures are all drawn at once.

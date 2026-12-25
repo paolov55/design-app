@@ -1,6 +1,7 @@
 //! Keyboard shortcuts.
 
 use std::time::Instant;
+use tandem_i18n::tr;
 
 use eframe::egui::{self, Event, Key, Modifiers};
 use tandem_core::{LayerKind, TextAlign, Value};
@@ -63,6 +64,7 @@ impl TandemApp {
             || self.templates.is_some()
             || self.shortcuts_open
             || self.change_keys.is_some()
+            || self.find_replace.open
             || self.grid_open
             || self.export_window.is_some();
         self.canvas.space_held = !typing && !dialog && ctx.input(|i| i.key_down(Key::Space));
@@ -297,6 +299,11 @@ impl TandemApp {
                 (shift, Key::Num1, Action::FitAll),
                 (shift, Key::Num2, Action::FitSelection),
                 (shift, Key::Num0, Action::Zoom100),
+                (command, Key::W, Action::CloseTab),
+                // Before Next, which ignores an extra Shift. Both before the
+                // plain Tab that hides the panels.
+                (command_shift, Key::Tab, Action::PreviousTab),
+                (command, Key::Tab, Action::NextTab),
                 (command, Key::Backslash, Action::TogglePanels),
                 (command, Key::R, Action::ToggleRulers),
                 (command, Key::Semicolon, Action::ToggleGuides),
@@ -323,7 +330,7 @@ impl TandemApp {
             if key(command, Key::T) {
                 self.editor.tool = Tool::Move;
                 if !self.editor.selection.is_empty() {
-                    let how = "Drag a handle to resize, or just outside a corner to rotate.";
+                    let how = tr("Drag a handle to resize, or just outside a corner to rotate.");
                     self.editor.say(how);
                 }
             }
@@ -406,8 +413,8 @@ impl TandemApp {
                 tiny_skia::Pixmap::from_vec(pixels, size)
             })
             .and_then(|pixmap| pixmap.encode_png().ok())
-            .ok_or_else(|| "the copied picture could not be read".to_string());
-        self.place_image("Pasted picture", png, None);
+            .ok_or_else(|| tr("the copied picture could not be read").to_string());
+        self.place_image(tr("Pasted picture"), png, None);
     }
 
     /// Text copied from elsewhere becomes a text layer.

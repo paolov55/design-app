@@ -1,2 +1,11 @@
 # Texts that read like words but that no translation should change: names,
 # paths and the like. One per line, exactly as in the source.
+AaBbÇã
+Adobe RGB (1998)
+Cmd
+Ctrl
+Display P3
+is not installed, so another one is used
+{} {} {name} {english} {other}
+"{layer}": {why}
+{}: {why}

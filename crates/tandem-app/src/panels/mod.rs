@@ -6,6 +6,7 @@ use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::{
     Document, FormatId, GroupId, LayerId, PathOp, Pattern, Rgba, Scope, Trace, Warp,
 };
+use tandem_i18n::noop;
 
 use crate::canvas::Canvas;
 use crate::editor::Editor;
@@ -118,6 +119,8 @@ pub enum Action {
     SelectSubject,
     /// Crops the picture to what is selected of it.
     CropToSelection,
+    /// Lets the selected picture's corners be dragged.
+    DistortPicture,
     SelectSame(crate::editor::Same),
     Deselect,
     Forward,
@@ -145,6 +148,8 @@ pub enum Action {
     Chart,
     /// Opens the Chart window on the selected chart.
     EditChart,
+    /// Bends the selection into the shape on top of it.
+    FitIntoShape,
     Blend,
     Trace(Trace),
     Join,
@@ -177,6 +182,10 @@ pub enum Action {
     ToggleSnapping,
     ToggleRulers,
     ToggleHistory,
+    FindReplace,
+    CloseTab,
+    NextTab,
+    PreviousTab,
     ToggleGuides,
     LockGuides,
     ClearGuides,
@@ -229,6 +238,20 @@ pub struct PanelState {
     pub(super) library: inspector::Shelf,
 }
 
+impl PanelState {
+    /// Lets go of what was about the design that was being shown.
+    pub(crate) fn forget_design(&mut self) {
+        self.renaming = None;
+        self.dragged_layer = None;
+        self.dragged_group = None;
+        self.anchor = None;
+        self.solo = None;
+        self.collapsed.clear();
+        self.recolour = None;
+        self.swatch_drag = None;
+    }
+}
+
 pub(super) struct Recolour {
     /// The swatches as they were listed, so that the row holds still.
     pub(super) shown: Vec<Rgba>,
@@ -245,14 +268,14 @@ pub(super) enum Renamed {
 }
 
 pub(super) const WARPS: [(Warp, &str); 8] = [
-    (Warp::Arc, "Arc"),
-    (Warp::ArcLower, "Arc lower"),
-    (Warp::ArcUpper, "Arc upper"),
-    (Warp::Bulge, "Bulge"),
-    (Warp::Flag, "Flag"),
-    (Warp::Wave, "Wave"),
-    (Warp::Rise, "Rise"),
-    (Warp::Squeeze, "Squeeze"),
+    (Warp::Arc, noop("Arc")),
+    (Warp::ArcLower, noop("Arc lower")),
+    (Warp::ArcUpper, noop("Arc upper")),
+    (Warp::Bulge, noop("Bulge")),
+    (Warp::Flag, noop("Flag")),
+    (Warp::Wave, noop("Wave")),
+    (Warp::Rise, noop("Rise")),
+    (Warp::Squeeze, noop("Squeeze")),
 ];
 
 pub(super) fn accent(scope: Scope) -> Color32 {

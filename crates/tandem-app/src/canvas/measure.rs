@@ -4,6 +4,7 @@
 
 use eframe::egui::{Align2, Color32, FontId, Modifiers, Painter, Pos2, Stroke, vec2};
 use tandem_core::{Document, FormatId};
+use tandem_i18n::trf;
 
 use crate::editor::{Editor, Tool};
 use crate::theme;
@@ -29,11 +30,12 @@ impl Tape {
         let angle = (-h).atan2(w).to_degrees();
         // No "-0" for a flat line.
         let angle = if angle.abs() < 0.05 { 0.0 } else { angle };
-        format!(
-            "{:.0} px  {angle:.1}°\nW {:.0}  H {:.0}",
-            w.hypot(h),
-            w.abs(),
-            h.abs()
+        trf!(
+            "{h} px  {angle}°\nW {abs}  H {abs2}",
+            h = format!("{:.0}", w.hypot(h)),
+            angle = format!("{:.1}", angle),
+            abs = format!("{:.0}", w.abs()),
+            abs2 = format!("{:.0}", h.abs())
         )
     }
 }

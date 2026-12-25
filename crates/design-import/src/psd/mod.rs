@@ -8,7 +8,7 @@ mod adjustments;
 mod descriptor;
 mod effects;
 mod engine;
-mod pixels;
+pub(crate) mod pixels;
 mod reader;
 mod soften;
 mod text;
