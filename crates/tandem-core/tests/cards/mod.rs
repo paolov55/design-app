@@ -15,7 +15,7 @@ pub const FORMATS: [(&str, u32, u32); 5] = [
     ("Link", 1200, 628),
 ];
 
-pub const NAMES: [&str; 30] = [
+pub const NAMES: [&str; 31] = [
     "sale",
     "event",
     "carousel",
@@ -46,6 +46,7 @@ pub const NAMES: [&str; 30] = [
     "coupon",
     "location",
     "lookbook",
+    "wide stats",
 ];
 
 const W: f32 = 1080.0;
@@ -1584,6 +1585,57 @@ pub fn card(name: &str) -> Card {
                 false,
             );
         }
+        // A slide: a heading over three large figures on panels.
+        "wide stats" => {
+            c = Card::sized([255, 255, 255, 255], "Wide", 1920, 1080);
+            c.text(
+                "Title",
+                "Quarterly results",
+                [120.0, 100.0, 1200.0],
+                80.0,
+                INK,
+                Left,
+                true,
+            );
+            c.text(
+                "Subtitle",
+                "January to March",
+                [120.0, 240.0, 1200.0],
+                44.0,
+                RED,
+                Left,
+                false,
+            );
+            let stats = [("+38%", "visitors"), ("12k", "members"), ("4.8", "rating")];
+            for (i, (figure, label)) in stats.iter().enumerate() {
+                let x = 120.0 + 580.0 * i as f32;
+                c.shape(
+                    &format!("Panel {i}"),
+                    Box,
+                    [x, 420.0, 520.0, 420.0],
+                    [238, 242, 245, 255],
+                    32.0,
+                );
+                c.text(
+                    &format!("Figure {i}"),
+                    figure,
+                    [x + 40.0, 480.0, 440.0],
+                    130.0,
+                    INK,
+                    Center,
+                    true,
+                );
+                c.text(
+                    &format!("Label {i}"),
+                    label,
+                    [x + 40.0, 700.0, 440.0],
+                    48.0,
+                    INK,
+                    Center,
+                    false,
+                );
+            }
+        }
         "wide features" => {
             c = Card::sized([250, 250, 250, 255], "Wide", 1920, 1080);
             c.text(
@@ -1731,6 +1783,8 @@ fn is_figure(layer: &Layer, r: Rect, source: (f32, f32)) -> bool {
     layer.kind != LayerKind::Text
         && layer.name != "Logo"
         && r.w * r.h <= 0.12 * source.0 * source.1
+        // Panels with words on them are cards, not things words sit beside.
+        && !(layer.kind == LayerKind::Rect && r.h >= 0.25 * source.1)
         && r.w <= 1.5 * r.h
         && r.h <= 1.5 * r.w
 }
@@ -1942,6 +1996,8 @@ pub fn problems(
                     && (a.y - b.y).abs() < 1.0
                     && (0.0..=0.05 * sw).contains(&(b.x - a.right()))
                     && ((r.y - now[j].y).abs() > 1.0 || now[j].x - r.right() < 0.005 * w.min(h))
+                    // Large cards may be stacked into a column instead.
+                    && !(a.h >= 0.25 * sh && (r.x - now[j].x).abs() < 1.0)
                 {
                     out.push(format!("set broke: {name} and {}", other.name));
                 }
