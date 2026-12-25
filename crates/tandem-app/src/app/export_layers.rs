@@ -61,6 +61,7 @@ fn plain(props: &Props, styled: bool) -> bool {
         && props.appearance.is_empty()
         && props.mask.is_none()
         && !props.is_on_path()
+        && !props.is_in_area()
         && !props.is_warped()
         && props
             .runs

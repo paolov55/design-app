@@ -88,6 +88,7 @@ const ALSO: &[(&str, &str)] = &[
     ("Colours", "live trace vectorize"),
     ("Black and white", "live trace vectorize"),
     ("Put text on path", "type on a path"),
+    ("Flow text inside shape", "area type wrap in shape"),
     ("Chart…", "graph tool column bar line pie donut infographic"),
     ("Edit chart…", "graph data numbers"),
     (

@@ -292,6 +292,9 @@ pub(crate) fn layout(
         let p = placement.rect;
         let mut rect = engine::Rect::new(p.x, p.y, p.w, p.h);
         let kind = match (layer.kind, props.asset) {
+            // Text in a shape behaves like a shape with words: the same
+            // proportions, scaled as a whole, its lines unchanged.
+            (LayerKind::Text, _) if props.is_in_area() => engine::ElementKind::Lettering,
             (LayerKind::Text, _) => {
                 let size = (props.font_size * placement.scale).max(1.0);
                 // A text box is as tall as its lines, whatever was stored.

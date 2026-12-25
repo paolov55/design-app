@@ -562,7 +562,9 @@ impl Canvas {
             return None;
         }
         // Text on a path resizes like a shape: the box is the path, not the lines.
-        let kind = if layer.props(format).is_on_path() {
+        // Text in a shape does too: its lines follow the box.
+        let props = layer.props(format);
+        let kind = if props.is_on_path() || props.is_in_area() {
             LayerKind::Path
         } else {
             layer.kind

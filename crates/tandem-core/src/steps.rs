@@ -160,6 +160,7 @@ fn changing(prop: Prop) -> &'static str {
         Prop::Effects => "Change effects of",
         Prop::Appearance => "Change fills and lines of",
         Prop::OnPath => "Set text path of",
+        Prop::AreaText => "Set text shape of",
         Prop::Warp => "Warp",
         Prop::Asset => "Replace picture of",
         Prop::Visible => "Change",

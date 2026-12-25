@@ -126,7 +126,13 @@ impl Layer {
     /// Properties as they appear in one format.
     pub fn props(&self, format: FormatId) -> Props {
         match self.placements.get(&format) {
-            Some(p) => self.shared.with(&p.overrides),
+            Some(p) => {
+                let mut props = self.shared.with(&p.overrides);
+                if props.is_in_area() {
+                    props.area.ratio = p.rect.h / p.rect.w.max(1.0);
+                }
+                props
+            }
             None => self.shared.clone(),
         }
     }
@@ -367,7 +373,8 @@ impl Document {
                 Part {
                     rect,
                     group: self.group_chain(layer.group).first().copied(),
-                    text: layer.kind == LayerKind::Text,
+                    // Text in a shape is scaled like the shape around it.
+                    text: layer.kind == LayerKind::Text && !layer.props(id).is_in_area(),
                 }
             })
             .collect();
