@@ -305,15 +305,17 @@ impl Document {
     }
 
     pub fn layer(&self, id: LayerId) -> Option<&Layer> {
-        self.layers.iter().find(|l| l.id == id)
+        // From the top: ids are unique, and the layers just added (the ones
+        // worked on most, above all while a big file is opened) are there.
+        self.layers.iter().rfind(|l| l.id == id)
     }
 
     pub fn layer_mut(&mut self, id: LayerId) -> Option<&mut Layer> {
-        self.layers.iter_mut().find(|l| l.id == id)
+        self.layers.iter_mut().rfind(|l| l.id == id)
     }
 
     pub fn layer_index(&self, id: LayerId) -> Option<usize> {
-        self.layers.iter().position(|l| l.id == id)
+        self.layers.iter().rposition(|l| l.id == id)
     }
 
     pub fn asset(&self, id: u64) -> Option<&Arc<Asset>> {

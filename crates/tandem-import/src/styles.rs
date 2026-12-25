@@ -178,8 +178,28 @@ pub(crate) fn draw(
     opacity: f32,
 ) {
     let (w, h) = (target.width(), target.height());
-    let image = |p: &sk::Pixmap| Image::from_premultiplied(w, h, p.data().to_vec());
-    let (Some(layer), Some(mut under)) = (image(layer), image(target)) else {
+    // The effects are worked out over the whole picture they are given, which
+    // adds up over many small layers. A gradient is laid out over that picture,
+    // so it needs all of it.
+    let whole = style
+        .effects
+        .iter()
+        .any(|e| matches!(e, di::Effect::GradientOverlay(_)));
+    let [left, top, right, bottom] = if whole {
+        [0, 0, w, h]
+    } else {
+        match painted(layer) {
+            Some(area) => area,
+            None => return,
+        }
+    };
+    let rows = (top..bottom).flat_map(|y| {
+        let start = (y * w + left) as usize * 4;
+        &layer.data()[start..start + (right - left) as usize * 4]
+    });
+    let cut = Image::from_premultiplied(right - left, bottom - top, rows.copied().collect());
+    let under = Image::from_premultiplied(w, h, target.data().to_vec());
+    let (Some(layer), Some(mut under)) = (cut, under) else {
         return;
     };
     let style = LayerStyle {
@@ -189,11 +209,76 @@ pub(crate) fn draw(
     style.draw(
         &mut under,
         &layer,
-        0,
-        0,
+        i64::from(left),
+        i64::from(top),
         zoom,
         blend(mode).raster(),
         opacity,
     );
     target.data_mut().copy_from_slice(&under.to_premultiplied());
+}
+
+/// The part of `pixmap` with anything in it, as left, top, right and bottom.
+fn painted(pixmap: &sk::Pixmap) -> Option<[u32; 4]> {
+    let width = pixmap.width();
+    let mut area: Option<[u32; 4]> = None;
+    for (y, row) in (0..).zip(pixmap.pixels().chunks_exact(width as usize)) {
+        let Some(first) = row.iter().position(|p| p.alpha() > 0) else {
+            continue;
+        };
+        let last = row.iter().rposition(|p| p.alpha() > 0).unwrap_or(first);
+        let (first, after) = (first as u32, last as u32 + 1);
+        let [left, top, right, _] = area.unwrap_or([first, y, after, y]);
+        area = Some([left.min(first), top, right.max(after), y + 1]);
+    }
+    area
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effects_of_a_small_layer_look_as_if_worked_over_the_whole_picture() {
+        let shadow = di::Shadow {
+            color: di::Color::BLACK,
+            blend: di::BlendMode::Normal,
+            angle: 120.0,
+            distance: 7.0,
+            spread: 20.0,
+            size: 9.0,
+        };
+        let style = di::LayerStyle {
+            fill_opacity: 0.8,
+            effects: vec![
+                di::Effect::DropShadow(shadow.clone()),
+                di::Effect::InnerShadow(shadow),
+                di::Effect::Stroke(di::EffectStroke {
+                    color: di::Color::rgb(0, 90, 200),
+                    blend: di::BlendMode::Normal,
+                    width: 3.0,
+                    position: di::StrokeAlign::Outside,
+                }),
+            ],
+        };
+        // A square away from every edge of the picture.
+        let mut layer = sk::Pixmap::new(90, 70).unwrap();
+        let mut paint = sk::Paint::default();
+        paint.set_color_rgba8(220, 40, 40, 255);
+        let square = sk::Rect::from_xywh(31.0, 22.0, 17.0, 13.0).unwrap();
+        layer.fill_rect(square, &paint, sk::Transform::identity(), None);
+
+        let mut cut = sk::Pixmap::new(90, 70).unwrap();
+        draw(&style, &layer, &mut cut, 1.0, di::BlendMode::Normal, 1.0);
+
+        let image = |p: &sk::Pixmap| Image::from_premultiplied(90, 70, p.data().to_vec()).unwrap();
+        let mut whole = image(&sk::Pixmap::new(90, 70).unwrap());
+        let worked = LayerStyle {
+            effects: effects(&style),
+            fill_opacity: style.fill_opacity,
+        };
+        let mode = blend(di::BlendMode::Normal).raster();
+        worked.draw(&mut whole, &image(&layer), 0, 0, 1.0, mode, 1.0);
+        assert!(cut.data() == whole.to_premultiplied().as_slice());
+    }
 }
