@@ -87,6 +87,7 @@ pub enum Action {
     PlaceImage,
     SaveBrand,
     ExportSpreadsheet,
+    Package,
     OpenBrand,
     /// An empty layer to paint on.
     NewPaintLayer,

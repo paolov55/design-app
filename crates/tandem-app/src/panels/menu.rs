@@ -235,6 +235,7 @@ pub fn menu_bar(
                     true,
                     Action::ExportSpreadsheet,
                 );
+                act(ui, "Package…", "", true, Action::Package);
                 ui.add_enabled_ui(!editor.selection.is_empty(), |ui| {
                     submenu(ui, "Export selection", |ui| {
                         for (label, file) in [

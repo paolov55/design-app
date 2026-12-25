@@ -33,6 +33,7 @@ const USAGE: &str = "Usage:
                                                      write what an export preset says, e.g. print
   kinwell-design --export FOLDER design.kinwell --data rows.csv [--preset NAME]
                                                      one set of files for each row of a CSV file
+  kinwell-design --package FOLDER design.kinwell     copy the design, its pictures and fonts
   kinwell-design mcp-stdio [--port N]                for AI assistants: connect to the open editor";
 
 fn main() -> ExitCode {
@@ -52,6 +53,7 @@ fn main() -> ExitCode {
         | ["--export", folder, file, "--preset", preset, "--data", data] => {
             done(versions(folder, file, data, Some(preset)))
         }
+        ["--package", folder, file] => done(package(folder, file)),
         // Started by an AI assistant; stdout carries the protocol, so print nothing else.
         ["mcp-stdio", rest @ ..] => {
             let rest: Vec<String> = rest.iter().map(ToString::to_string).collect();
@@ -106,6 +108,17 @@ fn versions(folder: &str, file: &str, data: &str, preset: Option<&str>) -> Resul
     for problem in made.problems {
         eprintln!("{problem}");
     }
+    Ok(())
+}
+
+fn package(folder: &str, file: &str) -> Result<(), String> {
+    let file = PathBuf::from(file);
+    let doc = io::open(&file)?;
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned());
+    let stem = stem.as_deref().unwrap_or("design");
+    let made = app::package(&doc, &TextEngine::new(), stem, folder.as_ref())?;
+    println!("{}", made.summary());
     Ok(())
 }
 

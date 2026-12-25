@@ -1,0 +1,9 @@
+[package]
+name = "subject-model"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tract-onnx = { version = "0.23", default-features = false }
+
+[dev-dependencies]
