@@ -74,6 +74,15 @@ pub enum Command {
         #[serde(default)]
         whole_words: bool,
     },
+    /// Rewrites the letters of a text in capitals, small letters, or with
+    /// capitals at the start of words or sentences. Words keep their style.
+    /// `range` is the first and the one past the last character to change.
+    ChangeCase {
+        id: LayerId,
+        case: crate::case::LetterCase,
+        #[serde(default)]
+        range: Option<[usize; 2]>,
+    },
     /// Removes the layers, or hides them in the target format only.
     Delete {
         ids: Vec<LayerId>,
@@ -687,6 +696,12 @@ impl Command {
                         }
                     }
                 }
+                Vec::new()
+            }
+            Command::ChangeCase { id, case, range } => {
+                need(doc, *id)?;
+                let range = range.map(|[from, to]| (from, to));
+                doc.change_case(*id, *case, range, format, scope)?;
                 Vec::new()
             }
             Command::ReplaceText {
