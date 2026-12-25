@@ -389,6 +389,9 @@ impl TandemApp {
     }
 }
 
+/// How long the full size of a large photo stays in memory after its last use.
+const PHOTOS_KEPT: std::time::Duration = std::time::Duration::from_secs(30);
+
 impl eframe::App for TandemApp {
     // Also runs while the window is hidden, so assistants are served then too.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -401,6 +404,10 @@ impl eframe::App for TandemApp {
         // Nothing is saved while an effect is only being previewed.
         let unfinished = dragging || previewing;
         self.autosave.update(ctx, &mut self.editor, unfinished);
+        // Large photos nothing has needed for a while give their memory back.
+        if let Some(wait) = tandem_core::asset::trim(PHOTOS_KEPT) {
+            ctx.request_repaint_after(wait);
+        }
     }
 
     #[cfg(target_os = "macos")]
