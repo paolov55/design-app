@@ -1042,6 +1042,7 @@
   "Text saved as shapes in PDF or SVG: {join}.": "Texto guardado como formas en PDF o SVG: {join}.",
   "Text style": "Estilo de texto",
   "Text styles": "Estilos de texto",
+  "That file is open in another tab. Close that tab, or use another name.": "Ese archivo está abierto en otra pestaña. Cierra esa pestaña o usa otro nombre.",
   "The AI can use the pictures already in the design and the ones you add here. It cannot open other files.": "La IA puede usar las imágenes que ya están en el diseño y las que añadas aquí. No puede abrir otros archivos.",
   "The AI features could not be started on this computer.": "No se pudieron iniciar las funciones de IA en este equipo.",
   "The ZIP could not be made: {why}": "No se pudo crear el ZIP: {why}",

@@ -413,8 +413,12 @@ impl TandemApp {
         if let Some(i) = delete {
             self.autosave.orphans.remove(i).delete();
         } else if let Some(i) = recover {
-            // Each comes back in a tab of its own.
-            let made = self.make_room();
+            // Each comes back in a tab of its own, or in place of its file
+            // where that is open and unchanged: with two tabs on one file,
+            // saving the older one would undo what was just recovered.
+            let file = self.autosave.orphans[i].save_target();
+            let open = file.is_some_and(|f| self.show_open_file(&f));
+            let made = (!open || self.editor.dirty) && self.make_room();
             if self.autosave.recover(i, &mut self.editor) {
                 self.canvas.reset();
             } else if made {

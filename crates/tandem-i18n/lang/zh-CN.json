@@ -1042,6 +1042,7 @@
   "Text saved as shapes in PDF or SVG: {join}.": "在 PDF 或 SVG 中存为形状的文字：{join}。",
   "Text style": "文字样式",
   "Text styles": "文字样式",
+  "That file is open in another tab. Close that tab, or use another name.": "该文件已在另一个标签页中打开。请关闭那个标签页，或使用其他名称。",
   "The AI can use the pictures already in the design and the ones you add here. It cannot open other files.": "AI 可以使用设计中已有的图片以及您在此处添加的图片，无法打开其他文件。",
   "The AI features could not be started on this computer.": "无法在本机上启动 AI 功能。",
   "The ZIP could not be made: {why}": "无法创建 ZIP：{why}",

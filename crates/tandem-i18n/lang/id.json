@@ -1042,6 +1042,7 @@
   "Text saved as shapes in PDF or SVG: {join}.": "Teks disimpan sebagai bentuk di PDF atau SVG: {join}.",
   "Text style": "Gaya teks",
   "Text styles": "Gaya teks",
+  "That file is open in another tab. Close that tab, or use another name.": "File itu sedang terbuka di tab lain. Tutup tab tersebut, atau gunakan nama lain.",
   "The AI can use the pictures already in the design and the ones you add here. It cannot open other files.": "AI bisa memakai gambar yang sudah ada di desain dan yang Anda tambahkan di sini. AI tidak bisa membuka file lain.",
   "The AI features could not be started on this computer.": "Fitur AI tidak dapat dijalankan di komputer ini.",
   "The ZIP could not be made: {why}": "ZIP tidak dapat dibuat: {why}",

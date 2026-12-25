@@ -42,7 +42,7 @@ impl Tabs {
     }
 
     /// The tab that already shows the file, if one does.
-    fn showing(&self, file: &Path) -> Option<usize> {
+    pub(super) fn showing(&self, file: &Path) -> Option<usize> {
         let same = |p: &Option<Box<Parked>>| {
             p.as_ref()
                 .is_some_and(|p| p.shelf.path().is_some_and(|path| same_file(path, file)))

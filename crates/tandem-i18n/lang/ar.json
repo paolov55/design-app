@@ -1042,6 +1042,7 @@
   "Text saved as shapes in PDF or SVG: {join}.": "نص محفوظ كأشكال في PDF أو SVG: {join}.",
   "Text style": "نمط النص",
   "Text styles": "أنماط النص",
+  "That file is open in another tab. Close that tab, or use another name.": "هذا الملف مفتوح في علامة تبويب أخرى. أغلق تلك العلامة أو استخدم اسمًا آخر.",
   "The AI can use the pictures already in the design and the ones you add here. It cannot open other files.": "يمكن للذكاء الاصطناعي استخدام الصور الموجودة في التصميم وتلك التي تضيفها هنا. ولا يمكنه فتح ملفات أخرى.",
   "The AI features could not be started on this computer.": "تعذر بدء ميزات الذكاء الاصطناعي على هذا الكمبيوتر.",
   "The ZIP could not be made: {why}": "تعذر إنشاء ملف ZIP: {why}",
