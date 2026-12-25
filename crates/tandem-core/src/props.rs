@@ -36,6 +36,37 @@ pub enum ListStyle {
     Letters,
 }
 
+/// Choices a font offers beyond its plain letters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct TypeFeatures {
+    /// Small letters are drawn as small capitals, the font's own if it has
+    /// them.
+    pub small_caps: bool,
+    /// The font's alternate letter shapes, where it has any.
+    pub alternates: bool,
+    /// Keeps letters such as "fi" from joining into one shape.
+    pub no_ligatures: bool,
+}
+
+impl TypeFeatures {
+    /// One number for the three switches.
+    pub(crate) fn bits(self) -> u8 {
+        u8::from(self.small_caps)
+            | u8::from(self.alternates) << 1
+            | u8::from(self.no_ligatures) << 2
+    }
+
+    pub(crate) fn from_bits(bits: u8) -> Self {
+        TypeFeatures {
+            small_caps: bits & 1 != 0,
+            alternates: bits & 2 != 0,
+            no_ligatures: bits & 4 != 0,
+        }
+    }
+}
+
 macro_rules! blend_modes {
     ($($mode:ident),+ $(,)?) => {
         /// How a layer mixes with what is under it: Photoshop's modes, in its order.
@@ -283,6 +314,9 @@ pub enum FillStyle {
     Gradient(Gradient),
     /// A picture of the design repeated over the inside, instead of `fill`.
     Pattern(PatternFill),
+    /// Colours set at points of the box that blend into one another, instead
+    /// of `fill`.
+    Freeform(Freeform),
 }
 
 impl FillStyle {
@@ -293,6 +327,63 @@ impl FillStyle {
             _ => None,
         }
     }
+}
+
+/// A freeform gradient, as in Illustrator: each point gives its colour to what
+/// is near it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Freeform {
+    /// 1 to 16 points.
+    #[serde(deserialize_with = "usable_points")]
+    pub points: Vec<ColorPoint>,
+}
+
+/// One colour of a freeform gradient.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ColorPoint {
+    /// Across the layer's box: 0 is its left edge and 1 its right.
+    pub x: f32,
+    /// Down the layer's box: 0 is its top and 1 its bottom.
+    pub y: f32,
+    pub color: Color,
+}
+
+impl Freeform {
+    /// The most points one fill holds.
+    pub const POINTS: usize = 16;
+
+    /// Four points to start from, going from one colour to another.
+    pub fn between(start: Color, end: Color) -> Self {
+        let mix = |t: u16| {
+            let (a, b) = (start.0, end.0);
+            Color(std::array::from_fn(|i| {
+                ((u16::from(a[i]) * (100 - t) + u16::from(b[i]) * t + 50) / 100) as u8
+            }))
+        };
+        let point = |x, y, color| ColorPoint { x, y, color };
+        Freeform {
+            points: vec![
+                point(0.15, 0.2, start),
+                point(0.85, 0.15, mix(35)),
+                point(0.2, 0.85, mix(65)),
+                point(0.8, 0.8, end),
+            ],
+        }
+    }
+}
+
+/// Drops what no file or assistant should be able to put in a fill: points that
+/// are nowhere, and more of them than can be drawn quickly.
+fn usable_points<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<ColorPoint>, D::Error> {
+    let mut points = Vec::<ColorPoint>::deserialize(d)?;
+    points.retain(|p| p.x.is_finite() && p.y.is_finite());
+    points.truncate(Freeform::POINTS);
+    for p in &mut points {
+        (p.x, p.y) = (p.x.clamp(-1.0, 2.0), p.y.clamp(-1.0, 2.0));
+    }
+    Ok(points)
 }
 
 /// How a picture tiles over a shape. The tiles start at the top left corner of
@@ -391,6 +482,25 @@ impl Default for WarpStyle {
     }
 }
 
+/// Whether the words of texts keep clear of an object.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct TextWrap {
+    pub on: bool,
+    /// Room left between the object and the words, in design units.
+    pub gap: f32,
+}
+
+impl Default for TextWrap {
+    fn default() -> Self {
+        TextWrap {
+            on: false,
+            gap: 16.0,
+        }
+    }
+}
+
 /// Declares the shared properties once and derives the matching override set.
 macro_rules! properties {
     ($( $(#[$schema:meta])* $variant:ident => $field:ident : $ty:ty ),+ $(,)?) => {
@@ -399,6 +509,9 @@ macro_rules! properties {
         #[serde(default)]
         pub struct Props {
             $( $(#[$schema])* pub $field: $ty, )+
+            /// What a text keeps clear of, worked out from the design.
+            #[serde(skip)]
+            pub around: crate::textwrap::Around,
         }
 
         #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -445,7 +558,10 @@ macro_rules! properties {
 
             /// The properties as one format sees them.
             pub fn with(&self, o: &Overrides) -> Props {
-                Props { $( $field: o.$field.clone().unwrap_or_else(|| self.$field.clone()), )+ }
+                Props {
+                    $( $field: o.$field.clone().unwrap_or_else(|| self.$field.clone()), )+
+                    around: self.around.clone(),
+                }
             }
         }
 
@@ -556,6 +672,11 @@ properties! {
     /// Bullets or numbers before every line of the words that has something in
     /// it (lines are split with "\n"). The markers are not part of the text.
     List => list: ListStyle,
+    /// Small capitals, alternate letters and ligatures of a text.
+    Features => features: TypeFeatures,
+    /// Makes the lines of every text this object lies over flow round it. Not
+    /// for texts or adjustment layers.
+    Wrap => wrap: TextWrap,
     Warp => warp: WarpStyle,
     /// Bold, italic, underline, strikethrough or colour for some characters of a text, such as one word
     /// in a headline: `[{"start": 0, "end": 4, "bold": true}]`. `start` and
@@ -632,7 +753,10 @@ impl Default for Props {
             on_path: OnPath::default(),
             area: AreaText::default(),
             list: ListStyle::Off,
+            features: TypeFeatures::default(),
             warp: WarpStyle::default(),
+            wrap: TextWrap::default(),
+            around: Default::default(),
         }
     }
 }

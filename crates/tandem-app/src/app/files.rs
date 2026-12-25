@@ -311,7 +311,7 @@ impl TandemApp {
                 if let Some((format, ..)) = at {
                     self.editor.active = format;
                 }
-                let data = if heic::is_heic(&path) {
+                let data = if heic::needs_system_codec(&path) {
                     heic::read_picture(&path)
                 } else {
                     file.bytes()

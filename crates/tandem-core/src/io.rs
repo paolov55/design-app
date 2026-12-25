@@ -7,7 +7,7 @@ use tandem_i18n::{tr, trf};
 use serde::{Deserialize, Serialize};
 
 use crate::model::Document;
-use crate::props::{LineProfile, LineStyle, ListStyle};
+use crate::props::{FillStyle, LineProfile, LineStyle, ListStyle, TypeFeatures};
 use crate::render::render_format;
 use crate::text::TextEngine;
 
@@ -17,10 +17,10 @@ pub const OLD_EXTENSION: &str = "tandem";
 /// Every extension a design of this app can have, the current one first.
 pub const EXTENSIONS: [&str; 2] = [EXTENSION, OLD_EXTENSION];
 // 2 added image edits, which older builds would silently drop. 3 added line
-// widths set by hand, 4 extra fills and lines, 5 text in a shape and 6 lists,
+// widths set by hand, 4 extra fills and lines, 5 text in a shape and 6 lists and type features,
 // which older builds would drop. A design is saved with the lowest version that holds what is in it, so
 // that older builds can still open the rest.
-const VERSION: u32 = 6;
+const VERSION: u32 = 8;
 
 fn version_of(doc: &Document) -> u32 {
     let custom = |line: LineStyle| matches!(line.profile, LineProfile::Custom(_));
@@ -51,11 +51,34 @@ fn version_of(doc: &Document) -> u32 {
     });
     let needs_6 = doc.layers.iter().any(|layer| {
         layer.shared.list != ListStyle::Off
+            || layer.shared.features != TypeFeatures::default()
+            || layer.placements.values().any(|p| {
+                let own = &p.overrides;
+                own.list.is_some_and(|l| l != ListStyle::Off)
+                    || own.features.is_some_and(|f| f != TypeFeatures::default())
+            })
+    });
+    let freeform = |style: &FillStyle| matches!(style, FillStyle::Freeform(_));
+    let needs_8 = doc.layers.iter().any(|layer| {
+        freeform(&layer.shared.fill_style)
             || layer
                 .placements
                 .values()
-                .any(|p| p.overrides.list.is_some_and(|l| l != ListStyle::Off))
+                .any(|p| p.overrides.fill_style.as_ref().is_some_and(freeform))
     });
+    if needs_8 {
+        return 8;
+    }
+    let needs_7 = doc.layers.iter().any(|layer| {
+        layer.shared.wrap.on
+            || layer
+                .placements
+                .values()
+                .any(|p| p.overrides.wrap.is_some_and(|w| w.on))
+    });
+    if needs_7 {
+        return 7;
+    }
     if needs_6 {
         return 6;
     }
@@ -89,12 +112,13 @@ pub fn from_json(json: &str) -> Result<Document, String> {
     if file.version > VERSION {
         return Err(tr("This file was made with a newer version of Kinwell Design.").into());
     }
-    let doc = serde_json::from_str::<File<Document>>(json)
+    let mut doc = serde_json::from_str::<File<Document>>(json)
         .map_err(|e| trf!("The file is damaged: {error}", error = e))?
         .document;
     if doc.formats.is_empty() {
         return Err(tr("The file has no formats.").into());
     }
+    crate::textwrap::refresh(&mut doc);
     Ok(doc)
 }
 

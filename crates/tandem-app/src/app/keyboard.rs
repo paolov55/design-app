@@ -4,7 +4,7 @@ use std::time::Instant;
 use tandem_i18n::tr;
 
 use eframe::egui::{self, Event, Key, Modifiers};
-use tandem_core::{LayerKind, TextAlign, Value};
+use tandem_core::{LayerId, LayerKind, TextAlign, Value};
 
 use crate::editor::Tool;
 use crate::image_edits::{AreaShape, ImageOp};
@@ -339,6 +339,8 @@ impl TandemApp {
                     self.editor.say(how);
                 }
             }
+            // Before the other uses of Enter and Esc.
+            ends_distort(ctx, &mut self.editor.distorting);
             self.single_keys(ctx);
             self.group_keys(ctx);
             self.arrows(ctx);
@@ -693,9 +695,50 @@ fn is_svg(text: &str) -> bool {
     starts && text.contains("<svg") && text.trim_end().ends_with("</svg>")
 }
 
+/// Distort corners is a mode of its own: Enter or Esc leaves it and does
+/// nothing else.
+fn ends_distort(ctx: &egui::Context, distorting: &mut Option<LayerId>) {
+    if distorting.is_some()
+        && ctx.input_mut(|i| {
+            takes(i, Modifiers::NONE, Key::Enter) || takes(i, Modifiers::NONE, Key::Escape)
+        })
+    {
+        *distorting = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn enter_and_escape_leave_distort_corners_and_are_used_up() {
+        let ctx = egui::Context::default();
+        for key in [Key::Enter, Key::Escape] {
+            for distorting in [Some(7), None] {
+                let input = egui::RawInput {
+                    events: vec![Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                    }],
+                    ..Default::default()
+                };
+                let mut state = distorting;
+                let mut left = false;
+                let mut output = ctx.run_ui(input, |ui| {
+                    ends_distort(ui.ctx(), &mut state);
+                    left = ui.input(|i| i.key_pressed(key));
+                });
+                output.textures_delta.clear();
+                assert_eq!(state, None);
+                // With no handles up the key is left for its other uses.
+                assert_eq!(left, distorting.is_none(), "{key:?}");
+            }
+        }
+    }
 
     #[test]
     fn two_number_keys_in_a_row_make_an_exact_figure() {

@@ -150,6 +150,12 @@ fn check_props(doc: &Document, old: Option<&Props>, new: &Props) -> Result<(), S
         return Err("A gradient needs 2 to 32 colour stops.".into());
     }
     if changed!(fill_style)
+        && let FillStyle::Freeform(fill) = &new.fill_style
+        && fill.points.is_empty()
+    {
+        return Err("A freeform gradient needs 1 to 16 points.".into());
+    }
+    if changed!(fill_style)
         && let FillStyle::Pattern(tile) = &new.fill_style
     {
         if doc.asset(tile.asset).is_none() {
