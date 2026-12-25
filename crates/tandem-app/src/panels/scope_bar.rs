@@ -15,8 +15,9 @@ use super::*;
 const HEIGHT: f32 = 32.0;
 /// Between the segments and the edge of the pill that holds them.
 const PAD: f32 = 4.0;
-/// Room beside the words of a segment.
+/// Room beside the words of a segment, and less of it when the bar is narrow.
 const SIDE: f32 = 13.0;
+const TIGHT_SIDE: f32 = 7.0;
 /// The long side of a format's little outline, and the gap after it.
 const SHAPE: f32 = 14.0;
 const GAP: f32 = 8.0;
@@ -32,14 +33,14 @@ struct Segment {
 }
 
 impl Segment {
-    fn width(&self, ui: &egui::Ui, named: bool) -> f32 {
+    fn width(&self, ui: &egui::Ui, named: bool, side: f32) -> f32 {
         let text = |text: String, font| {
             ui.painter()
                 .layout_no_wrap(text, font, theme::TEXT)
                 .size()
                 .x
         };
-        let mut width = 2.0 * SIDE;
+        let mut width = 2.0 * side;
         width += if self.format.is_some() { SHAPE } else { BARS };
         if named {
             width += GAP + text(self.name.clone(), theme::semibold(13.0));
@@ -77,7 +78,13 @@ pub fn scope_bar(
     let room = ui.available_width() - 16.0;
     let total = |widths: &[f32]| widths.iter().sum::<f32>() + after + 2.0 * PAD;
     let mut named: Vec<bool> = vec![true; segments.len()];
-    let mut widths: Vec<f32> = segments.iter().map(|s| s.width(ui, true)).collect();
+    let mut side = SIDE;
+    let mut widths: Vec<f32> = segments.iter().map(|s| s.width(ui, true, side)).collect();
+    // A narrow bar first closes up, and only then drops names.
+    if total(&widths) > room {
+        side = TIGHT_SIDE;
+        widths = segments.iter().map(|s| s.width(ui, true, side)).collect();
+    }
     // With many formats, only the one in use keeps its name.
     if total(&widths) > room {
         named = segments
@@ -87,7 +94,7 @@ pub fn scope_bar(
         widths = segments
             .iter()
             .zip(&named)
-            .map(|(s, named)| s.width(ui, *named))
+            .map(|(s, named)| s.width(ui, *named, side))
             .collect();
     }
     let width = total(&widths);
@@ -116,7 +123,7 @@ pub fn scope_bar(
                     let key = segment.format.map(|f| f.0);
                     let id = ui.scope_id().with(("scope", key));
                     let response = ui.interact(at, id, Sense::click());
-                    paint(ui, icons, segment, named, at, response.hovered());
+                    paint(ui, icons, segment, (named, side), at, response.hovered());
                     response.widget_info(|| {
                         egui::WidgetInfo::selected(
                             egui::Role::Button,
@@ -185,7 +192,7 @@ fn paint(
     ui: &egui::Ui,
     icons: &mut Icons,
     segment: &Segment,
-    named: bool,
+    (named, side): (bool, f32),
     at: Rect,
     hovered: bool,
 ) {
@@ -205,7 +212,7 @@ fn paint(
     } else {
         theme::TEXT
     };
-    let mut x = at.left() + SIDE;
+    let mut x = at.left() + side;
     let middle = at.center().y;
     match segment.format {
         // Three of the logo's slanted strokes: all of them at once.

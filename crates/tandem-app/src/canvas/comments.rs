@@ -8,6 +8,7 @@ use eframe::egui::{
 use tandem_core::{Command, FormatId};
 use tandem_i18n::{tr, trf};
 
+use crate::app::dialog;
 use crate::editor::{Editor, Tool};
 use crate::theme;
 
@@ -222,7 +223,8 @@ impl Canvas {
             .constrain_to(area)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_width(240.0);
+                    // Room for the three buttons of a posted comment in one row.
+                    ui.set_width(280.0);
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new(title).font(theme::semibold(13.0)));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -271,16 +273,16 @@ impl Canvas {
                         } else {
                             tr("Post")
                         };
-                        let post = egui::Button::new(label);
+                        let post = dialog::primary(label);
                         if ui.add_enabled(written && changed, post).clicked() {
                             ask = Ask::Submit;
                         }
                         if let Some(c) = &old {
                             let label = if c.done { tr("Reopen") } else { tr("Resolve") };
-                            if ui.button(label).clicked() {
+                            if ui.add(dialog::secondary(label)).clicked() {
                                 ask = Ask::Resolve(!c.done);
                             }
-                            if ui.button(tr("Delete")).clicked() {
+                            if ui.add(dialog::secondary(tr("Delete"))).clicked() {
                                 ask = Ask::Delete;
                             }
                         }
