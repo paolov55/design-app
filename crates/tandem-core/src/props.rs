@@ -739,6 +739,9 @@ impl Default for ExtraPaint {
 properties! {
     Visible => visible: bool,
     Text => text: String,
+    /// The link or words of a QR code; empty on every other layer. Setting it
+    /// draws the code again.
+    Qr => qr: String,
     Asset => asset: Option<u64>,
     Fill => fill: Rgba,
     Stroke => stroke: Rgba,
@@ -839,6 +842,7 @@ impl Default for Props {
         Props {
             visible: true,
             text: String::new(),
+            qr: String::new(),
             asset: None,
             fill: [217, 217, 217, 255],
             stroke: [20, 20, 20, 255],

@@ -227,7 +227,7 @@ pub(crate) fn import(
     options: &ImportOptions,
 ) -> Result<ImportedDocument> {
     let mut report = Report::default();
-    let name = name.unwrap_or("Image").to_string();
+    let name = name.unwrap_or(tr("Image")).to_string();
     let at = crate::report::At { id: 1, path: &name };
     let max = options.max_pixels.min(options.max_total_pixels);
     let raster = decode(data, format, max, &mut report, Some(at))?;

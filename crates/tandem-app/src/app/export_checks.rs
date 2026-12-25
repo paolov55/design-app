@@ -116,7 +116,7 @@ fn blurry(doc: &Document, skipped: &[FormatId], engine: &mut TextEngine) -> Vec<
                 "\"{layer}\" is enlarged up to {percent}% in {formats} and may look blurry.",
                 layer = layer.name,
                 percent = (most * 100.0).round(),
-                formats = formats.join(", ")
+                formats = tandem_i18n::join(&formats)
             ));
         }
     }

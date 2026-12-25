@@ -1,5 +1,5 @@
-//! Many versions of one design from a spreadsheet: each row of a CSV file fills
-//! the design once, in every format.
+//! Many versions of one design from a spreadsheet: each row of a CSV or Excel
+//! file fills the design once, in every format.
 //!
 //! A column fills every `{{column}}` written in a text, and every layer named
 //! like the column: a text takes the words, a picture layer takes the file the
@@ -10,10 +10,11 @@ use std::sync::Arc;
 use tandem_i18n::tr;
 
 use crate::asset::Asset;
-use crate::model::{Document, FormatId, LayerId, LayerKind, Scope};
+use crate::model::{Document, FormatId, Layer, LayerId, LayerKind, Scope};
 use crate::props::{Prop, Rgba, Value};
 use crate::runs;
 use crate::text::TextEngine;
+use crate::xlsx;
 
 /// More rows than this is more files than anyone wants at once.
 pub const MAX_ROWS: usize = 1000;
@@ -125,9 +126,22 @@ fn key(name: &str) -> String {
 }
 
 impl Table {
+    /// Reads an `.xlsx` workbook, or else text with separated cells.
     pub fn parse(bytes: &[u8]) -> Result<Table, String> {
-        let text = decode(bytes);
-        let mut records = records(&text, separator(&text)).into_iter();
+        let records = match bytes {
+            [b'P', b'K', 3, 4, ..] => xlsx::records(bytes, tandem_i18n::current(), MAX_ROWS + 1)?,
+            // The old `.xls`, and any workbook locked with a password.
+            [0xd0, 0xcf, 0x11, 0xe0, ..] => {
+                return Err(
+                    tr("Save this spreadsheet as .xlsx or CSV, without a password.").into(),
+                );
+            }
+            _ => {
+                let text = decode(bytes);
+                records(&text, separator(&text))
+            }
+        };
+        let mut records = records.into_iter();
         let columns: Vec<String> = (records.next().unwrap_or_default().iter())
             .map(|c| c.trim().to_string())
             .collect();
@@ -162,6 +176,24 @@ impl Table {
     }
 }
 
+/// What a layer says, in every format: the words of a text or of a QR code.
+fn written(layer: &Layer) -> impl Iterator<Item = &str> {
+    let code = !layer.shared.qr.is_empty();
+    let said = layer.kind == LayerKind::Text || code;
+    let own = layer.placements.values().filter_map(move |p| {
+        let text = match code {
+            true => &p.overrides.qr,
+            false => &p.overrides.text,
+        };
+        text.as_deref()
+    });
+    let shared = match code {
+        true => &layer.shared.qr,
+        false => &layer.shared.text,
+    };
+    own.chain([shared.as_str()]).filter(move |_| said)
+}
+
 /// The names written as `{{name}}` in a text.
 fn placeholders(text: &str) -> impl Iterator<Item = &str> {
     text.split("{{")
@@ -185,14 +217,7 @@ pub fn plan(doc: &Document, table: &Table) -> Plan {
     let mut missing = BTreeSet::new();
     for layer in &doc.layers {
         used.extend(table.column(&layer.name));
-        if layer.kind != LayerKind::Text {
-            continue;
-        }
-        let own = layer.placements.values();
-        let texts = own
-            .filter_map(|p| p.overrides.text.as_deref())
-            .chain([layer.shared.text.as_str()]);
-        for name in texts.flat_map(placeholders) {
+        for name in written(layer).flat_map(placeholders) {
             match table.column(name) {
                 Some(at) => {
                     used.insert(at);
@@ -267,6 +292,7 @@ impl Document {
             let placement = layer.placements.get(f);
             placement.is_some_and(|p| match prop {
                 Prop::Text => p.overrides.text.is_some(),
+                Prop::Qr => p.overrides.qr.is_some(),
                 Prop::Asset => p.overrides.asset.is_some(),
                 Prop::Fill => p.overrides.fill.is_some(),
                 _ => false,
@@ -304,6 +330,47 @@ impl Document {
     }
 }
 
+impl Document {
+    /// Writes the row into a QR code: its `{{names}}`, or else all of it from
+    /// the cell of the column the layer is named like.
+    fn fill_code(
+        &mut self,
+        id: LayerId,
+        table: &Table,
+        row: &[String],
+        cell: Option<&str>,
+    ) -> Result<(), String> {
+        let named = self.layer(id).is_some_and(|l| {
+            written(l)
+                .flat_map(placeholders)
+                .any(|n| table.column(n).is_some())
+        });
+        let mut failed = Ok(());
+        let failure = std::cell::RefCell::new(&mut failed);
+        self.fill_value(id, Prop::Qr, |doc, format, scope| {
+            let Some(layer) = doc.layer(id) else {
+                return;
+            };
+            let mut words = layer.props(format).qr;
+            if named {
+                let mut from = 0;
+                while let Some((range, cell)) = next_placeholder(&words, from, table, row) {
+                    from = range.start + cell.len();
+                    words.replace_range(range, cell);
+                }
+            } else if let Some(cell) = cell.map(str::trim).filter(|c| !c.is_empty()) {
+                words = cell.to_string();
+            } else {
+                return;
+            }
+            if let Err(why) = doc.set_qr(id, format, scope, &words) {
+                **failure.borrow_mut() = Err(why);
+            }
+        });
+        failed
+    }
+}
+
 /// Something in a row that could not be done as asked. The app words these in
 /// the person's language.
 #[derive(Clone, Debug, PartialEq)]
@@ -312,6 +379,8 @@ pub enum Problem {
     Picture { layer: String, why: String },
     /// A cell for a shape is not a colour.
     Colour { layer: String, cell: String },
+    /// A row's words do not make a QR code.
+    Code { layer: String },
     /// A text is still longer than it was in the design, in these formats.
     Crowded { layer: String, formats: String },
 }
@@ -325,10 +394,19 @@ pub fn fill(
 ) -> (Document, Vec<Problem>) {
     let mut filled = doc.clone();
     let mut problems = Vec::new();
+    let stacks = crate::autolayout::watch(doc);
     for layer in &doc.layers {
         let id = layer.id;
         let column = table.column(&layer.name);
         let cell = column.map(|at| row[at].as_str());
+        if !layer.shared.qr.is_empty() {
+            if filled.fill_code(id, table, row, cell).is_err() {
+                problems.push(Problem::Code {
+                    layer: layer.name.clone(),
+                });
+            }
+            continue;
+        }
         if layer.kind == LayerKind::Text {
             let own = layer.placements.values();
             let written = own
@@ -374,6 +452,7 @@ pub fn fill(
             LayerKind::Text | LayerKind::Adjustment => {}
         }
     }
+    crate::autolayout::refresh(&mut filled, &stacks);
     crate::textwrap::refresh(&mut filled);
     (filled, problems)
 }
@@ -386,7 +465,10 @@ pub fn shrink(before: &Document, filled: &mut Document, engine: &mut TextEngine)
         .map(|f| (f.id, f.name.clone()))
         .collect();
     for old in &before.layers {
-        if old.kind != LayerKind::Text {
+        // An auto layout makes room instead.
+        let stacked = (before.group_path(old.id).iter())
+            .any(|&g| before.group(g).is_some_and(|g| g.auto.is_some()));
+        if old.kind != LayerKind::Text || stacked {
             continue;
         }
         let mut crowded = Vec::new();
@@ -580,5 +662,27 @@ mod tests {
         assert_eq!(text(0), "Open daily");
         assert_eq!(text(1), "Open daily");
         assert_eq!(text(2), "Sundays");
+    }
+
+    #[test]
+    fn a_row_fills_the_link_of_a_qr_code() {
+        let mut doc = Document::new_social();
+        let (feed, story) = (doc.formats[0].id, doc.formats[1].id);
+        let rect = Rect::new(100.0, 100.0, 300.0, 300.0);
+        let made = doc.add_qr("shop.example/{{code}}", rect, feed, Scope::All);
+        let code = made.unwrap()[1];
+        let own = "shop.example/story/{{code}}";
+        doc.set_qr(code, story, Scope::Format, own).unwrap();
+        let table = Table::parse(b"code\nabc\n").unwrap();
+        assert_eq!(plan(&doc, &table).used, ["code"]);
+        let (filled, problems) = fill(&doc, &table, &table.rows[0], &mut no_pictures);
+        assert_eq!(problems, []);
+        let layer = filled.layer(code).unwrap();
+        assert_eq!(layer.props(feed).qr, "shop.example/abc");
+        assert_eq!(layer.props(story).qr, "shop.example/story/abc");
+        for format in [feed, story] {
+            let props = layer.props(format);
+            assert_eq!(props.outline, Some(crate::qr::outline(&props.qr).unwrap()));
+        }
     }
 }

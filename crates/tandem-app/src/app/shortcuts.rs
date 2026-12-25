@@ -116,6 +116,7 @@ const SECTIONS: &[Section] = &[
             ("X or Shift+X", noop("Swap fill and line colours")),
             ("D", noop("Default colours")),
             (noop("Alt+click an eye"), noop("Show only that layer")),
+            ("Shift+A", noop("Auto layout")),
             ("Ctrl+L, Ctrl+M, Ctrl+U", noop("Levels, curves, hue")),
             (
                 "Ctrl+I, Ctrl+Shift+U",

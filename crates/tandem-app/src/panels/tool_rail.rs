@@ -208,7 +208,7 @@ fn tip(ctx: &egui::Context, slot: &[Entry], entry: &Entry) -> String {
         .map(|e| tr(e.name))
         .collect();
     if !others.is_empty() {
-        let others = others.join(", ");
+        let others = tandem_i18n::join(&others);
         tip = trf!("{tip}\nHold or right-click for {others}", tip, others);
     }
     tip
@@ -226,6 +226,7 @@ fn double_click(tool: Tool) -> Option<(&'static str, Action)> {
 /// A line of the list that opens beside a button with several tools.
 fn choice(ui: &mut egui::Ui, icons: &mut Icons, entry: &Entry, on: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(210.0, 28.0), egui::Sense::click());
+    super::widgets::named(&response, on, tr(entry.name));
     if on || response.hovered() {
         ui.painter().rect_filled(rect, 4.0, theme::ROW_ACTIVE);
     }

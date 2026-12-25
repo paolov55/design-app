@@ -1,6 +1,7 @@
 //! Properties of the selection or of the active format.
 
 use eframe::egui::{self, Align, Layout, RichText, vec2};
+use tandem_core::autolayout::{Direction, StackAlign};
 use tandem_core::presets::PRESETS;
 use tandem_core::raster_tools::Effect;
 use tandem_core::vector_tools::arrange::Axis;
@@ -63,6 +64,15 @@ fn field(
     );
     dot(ui, &response, overridden);
     response.changed()
+}
+
+/// The text a blend mode is listed under: `Color` the mode is told apart from
+/// a colour.
+fn blend_name(mode: Blend) -> &'static str {
+    match mode {
+        Blend::Color => noop("Color##blend"),
+        mode => mode.label(),
+    }
 }
 
 /// Two number fields side by side.
@@ -470,8 +480,8 @@ fn pick_swatches(
                 egui::Stroke::new(1.0, edge),
                 egui::StrokeKind::Inside,
             );
-            let response =
-                response.on_hover_text(trf!("{a}\n{hint}", a = hex([r, g, b, a]), hint = tr(hint)));
+            let what = trf!("{a}\n{hint}", a = hex([r, g, b, a]), hint = tr(hint));
+            let response = called(response, &what).on_hover_text(what);
             if response.clicked() {
                 clicked = Some([r, g, b, a]);
             }
@@ -522,7 +532,11 @@ fn color_row(ui: &mut egui::Ui, label: &str, color: Rgba, overridden: bool) -> O
                 }
                 ui.data_mut(|d| d.remove::<String>(id));
             }
-            if color[3] > 0 && ui.small_button("✖").on_hover_text(tr("No color")).clicked() {
+            if color[3] > 0
+                && called(ui.small_button("✖"), tr("No color"))
+                    .on_hover_text(tr("No color"))
+                    .clicked()
+            {
                 out = Some([color[0], color[1], color[2], 0]);
             }
         });
@@ -578,8 +592,8 @@ fn format_inspector(
     let mut height = format.height as f32;
     let mut changed = false;
     pair(ui, |a, b| {
-        changed |= field(a, "W", &mut width, 16.0..=8192.0, false, "");
-        changed |= field(b, "H", &mut height, 16.0..=8192.0, false, "");
+        changed |= field(a, "W##width", &mut width, 16.0..=8192.0, false, "");
+        changed |= field(b, "H##height", &mut height, 16.0..=8192.0, false, "");
     });
     if changed {
         editor.run(Command::ResizeFormat {
@@ -629,6 +643,59 @@ fn format_inspector(
 }
 
 /// Every colour of the design; changing one changes it wherever it is used.
+/// Spacing and padding of the selected group, or the button that gives it them.
+fn auto_layout_section(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Action>) {
+    let found = editor.selected_stack().and_then(|group| {
+        let layout = editor.doc.auto_layout_in(group, editor.active)?;
+        Some((group, layout))
+    });
+    let Some((group, (mut stack, framed))) = found else {
+        if editor.can_auto_layout() && ui.button(tr("Add auto layout")).clicked() {
+            actions.push(Action::AutoLayout);
+        }
+        return;
+    };
+    let was = stack;
+    ui.separator();
+    heading(ui, "Auto layout");
+    ui.horizontal(|ui| {
+        ui.selectable_value(&mut stack.direction, Direction::Row, tr("Row"));
+        ui.selectable_value(&mut stack.direction, Direction::Column, tr("Column"));
+    });
+    ui.horizontal(|ui| {
+        for (name, align) in [
+            (noop("Start"), StackAlign::Start),
+            (noop("Center"), StackAlign::Center),
+            (noop("End"), StackAlign::End),
+        ] {
+            ui.selectable_value(&mut stack.align, align, tr(name));
+        }
+    });
+    let length = |ui: &mut egui::Ui, value: &mut f32, name: &str| {
+        let field = crate::sums::drag(value)
+            .range(0.0..=2000.0)
+            .max_decimals(0)
+            .prefix(format!("{}  ", tr(name)));
+        ui.add(field);
+    };
+    length(ui, &mut stack.gap, noop("Gap"));
+    if framed {
+        ui.horizontal(|ui| {
+            length(ui, &mut stack.pad_x, noop("Sides"));
+            length(ui, &mut stack.pad_y, noop("Top, bottom"));
+        });
+    }
+    ui.checkbox(&mut stack.hug, tr("Texts as wide as their words"));
+    if stack != was
+        && let Err(error) = editor.set_stack(group, Some(stack))
+    {
+        editor.say(error);
+    }
+    if ui.button(tr("Remove auto layout")).clicked() {
+        actions.push(Action::RemoveAutoLayout);
+    }
+}
+
 fn recolour_section(ui: &mut egui::Ui, editor: &mut Editor, state: &mut PanelState) {
     if !egui::Popup::is_any_open(ui.ctx()) {
         state.recolour = None;
@@ -702,6 +769,7 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::FontSize => noop("Font size"),
         Prop::Bold => noop("Bold"),
         Prop::Weight => noop("Weight"),
+        Prop::Qr => noop("QR code"),
         Prop::Stretch => noop("Width"),
         Prop::Italic => noop("Italic"),
         Prop::Underline => noop("Underline"),
@@ -803,7 +871,7 @@ fn own_changes(
                     what.push(tr(prop_name(*p)));
                 }
             }
-            Some((f.id, f.name.clone(), what.join(", ")))
+            Some((f.id, f.name.clone(), tandem_i18n::join(&what)))
         })
         .collect();
     if custom.is_empty() {
@@ -951,6 +1019,11 @@ fn layer_inspector(
         });
     }
 
+    if editor.selected_qr().is_some() && ui.button(tr("Edit QR code…")).clicked() {
+        actions.push(Action::EditQr);
+    }
+    auto_layout_section(ui, editor, actions);
+
     if editor.text_and_path().is_some() {
         if ui.button(tr("Put text on path")).clicked() {
             actions.push(Action::TextOnPath);
@@ -990,7 +1063,7 @@ fn layer_inspector(
             moved |= field(b, "Y", &mut y, -20000.0..=20000.0, placement.custom, "");
         });
         pair(ui, |a, b| {
-            moved |= field(a, "W", &mut w, 1.0..=20000.0, false, "");
+            moved |= field(a, "W##width", &mut w, 1.0..=20000.0, false, "");
             // Words and shapes bend as a live effect, which can be changed or taken off.
             let bends = match layer.kind {
                 LayerKind::Text => !props.is_on_path() && !props.is_in_area(),
@@ -998,9 +1071,11 @@ fn layer_inspector(
                 LayerKind::Image | LayerKind::Adjustment => false,
             };
             if bends {
-                b.add_enabled_ui(false, |b| field(b, "H", &mut h, 1.0..=20000.0, false, ""));
+                b.add_enabled_ui(false, |b| {
+                    field(b, "H##height", &mut h, 1.0..=20000.0, false, "")
+                });
             } else {
-                moved |= field(b, "H", &mut h, 1.0..=20000.0, false, "");
+                moved |= field(b, "H##height", &mut h, 1.0..=20000.0, false, "");
             }
         });
         let mut degrees = placement.rotation;
@@ -1087,10 +1162,10 @@ fn layer_inspector(
     }
     let mut blend = props.blend;
     ui.horizontal(|ui| {
-        let label = ui.label(tr("Blend"));
+        let label = ui.label(tr("Blend##mode"));
         dot(ui, &label, over(Prop::BlendMode));
         egui::ComboBox::from_id_salt("blend")
-            .selected_text(tr(blend.label()))
+            .selected_text(tr(blend_name(blend)))
             // Room for most of the list: there are 27 of them.
             .height(520.0)
             .show_ui(ui, |ui| {
@@ -1106,7 +1181,7 @@ fn layer_inspector(
                     ) {
                         ui.separator();
                     }
-                    ui.selectable_value(&mut blend, mode, tr(mode.label()));
+                    ui.selectable_value(&mut blend, mode, tr(blend_name(mode)));
                 }
             });
     });
@@ -1116,6 +1191,12 @@ fn layer_inspector(
     if layer.kind == LayerKind::Adjustment {
         image::adjustment_layer_section(ui, editor, id, &props, over, actions);
         return;
+    }
+    if !layer.shared.qr.is_empty() {
+        ui.add(egui::Label::new(egui::RichText::new(&props.qr).weak()).truncate());
+        if ui.button(tr("Edit QR code…")).clicked() {
+            actions.push(Action::EditQr);
+        }
     }
     if layer.kind != LayerKind::Image {
         let (colour, style) = (over(Prop::Fill), over(Prop::FillStyle));
@@ -1641,7 +1722,7 @@ fn effects_section(ui: &mut egui::Ui, editor: &mut Editor, props: &Props, overri
         });
         pair(ui, |a, b| {
             field(a, "Distance", &mut s.distance, 0.0..=1000.0, false, "");
-            field(b, "Blur", &mut s.size, 0.0..=250.0, false, "");
+            field(b, "Blur##size", &mut s.size, 0.0..=250.0, false, "");
         });
     }
 

@@ -107,6 +107,23 @@ fn sharing(layer: &Layer) -> Option<FormatId> {
     shows.first().map(|&(&id, _)| id)
 }
 
+/// `text` with every `what` in it, in capitals or not, made into `with`.
+pub fn swap(text: &str, what: &str, with: &str) -> String {
+    let search = Search {
+        what,
+        match_case: false,
+        whole_words: false,
+    };
+    let mut out = String::new();
+    let mut from = 0;
+    for (start, end) in matches(text, search) {
+        out.push_str(&text[from..start]);
+        out.push_str(with);
+        from = end;
+    }
+    out + &text[from..]
+}
+
 fn matches(text: &str, search: Search) -> Vec<(usize, usize)> {
     let what: Vec<char> = search.what.chars().collect();
     if what.is_empty() {
@@ -139,6 +156,13 @@ fn matches(text: &str, search: Search) -> Vec<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swaps_every_match_whatever_its_capitals() {
+        assert_eq!(swap("Cup cup rim", "CUP", "Mug"), "Mug Mug rim");
+        assert_eq!(swap("Été à côté", "é", "e"), "ete à côte");
+        assert_eq!(swap("Cup", "", "Mug"), "Cup");
+    }
     use crate::geom::Rect;
     use crate::props::Props;
     use crate::runs::StyleRun;

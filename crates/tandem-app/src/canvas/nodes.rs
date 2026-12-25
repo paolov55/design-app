@@ -14,6 +14,18 @@ use crate::editor::{Align, Editor, Tool};
 use super::vector::Gesture;
 use super::*;
 
+/// Corner to smooth, or back to a sharp corner.
+fn toggle_corner(path: &mut Path, r: AnchorRef) -> bool {
+    let corner = path.anchor(r.subpath, r.anchor).is_ok_and(|a| {
+        a.kind == AnchorKind::Corner && a.handle_in.is_none() && a.handle_out.is_none()
+    });
+    if corner {
+        edit::set_kind(path, r, AnchorKind::Smooth).is_ok()
+    } else {
+        edit::remove_handles(path, r).is_ok()
+    }
+}
+
 /// A drag that reshapes a path. Each frame starts again from `base`.
 pub(super) struct NodeDrag {
     format: FormatId,
@@ -28,6 +40,9 @@ pub(super) struct NodeDrag {
 
 #[derive(Clone, Copy)]
 enum Grab {
+    /// Alt on a point: a drag pulls new handles out of it, a click takes them
+    /// away or rounds a corner.
+    Convert(AnchorRef),
     Handle(AnchorRef, HandleSide),
     /// The picked anchors, held by the point that was pressed.
     Anchors(Point),
@@ -74,6 +89,10 @@ impl Canvas {
         if let Some((layer, path)) = self.edited(editor, format) {
             let grab = match hit_test(&path, at, self.reach(), &self.vector.anchors) {
                 Some(Hit::Handle(r, side)) => Some(Grab::Handle(r, side)),
+                Some(Hit::Anchor(r)) if modifiers.alt => {
+                    self.vector.anchors = vec![r];
+                    Some(Grab::Convert(r))
+                }
                 Some(Hit::Anchor(r)) => {
                     let picked = self.vector.anchors.iter().position(|a| *a == r);
                     match picked {
@@ -186,6 +205,23 @@ impl Canvas {
         let from = self.point_in(&drag.base, drag.format, drag.start);
         let mut path = drag.path.clone();
         let result = match drag.grab {
+            Grab::Convert(r) => match path.anchor(r.subpath, r.anchor) {
+                Ok(a) => {
+                    let to = if modifiers.shift {
+                        snap_45(a.pos, at)
+                    } else {
+                        at
+                    };
+                    let _ = edit::remove_handles(&mut path, r);
+                    let part = &mut path.subpaths[r.subpath];
+                    let a = &mut part.anchors[r.anchor];
+                    a.handle_out = Some(to);
+                    a.handle_in = Some(a.pos - (to - a.pos));
+                    a.kind = AnchorKind::Symmetric;
+                    Ok(())
+                }
+                Err(error) => Err(error),
+            },
             Grab::Handle(r, side) => {
                 let to = match path.anchor(r.subpath, r.anchor) {
                     Ok(a) if modifiers.shift => snap_45(a.pos, at),
@@ -218,6 +254,43 @@ impl Canvas {
                 id: drag.layer,
                 path: Box::new(path),
             });
+        }
+    }
+
+    /// Starts an Alt press on a point, from the pen or the node tool.
+    pub(super) fn begin_convert(
+        &mut self,
+        editor: &Editor,
+        format: FormatId,
+        layer: LayerId,
+        path: Path,
+        r: AnchorRef,
+        pos: Pos2,
+    ) {
+        self.vector.anchors = vec![r];
+        self.vector.picked_in = Some(layer);
+        self.vector.gesture = Gesture::Node(Box::new(NodeDrag {
+            format,
+            layer,
+            base: editor.doc.clone(),
+            path,
+            start: pos,
+            grab: Grab::Convert(r),
+            moved: false,
+        }));
+        self.drag = Drag::Vector;
+    }
+
+    /// The end of a drag on a path: a press that never moved may still mean
+    /// something.
+    pub(super) fn node_release(&mut self, editor: &mut Editor, drag: NodeDrag) {
+        let Grab::Convert(r) = drag.grab else {
+            return;
+        };
+        let mut path = drag.path;
+        if !drag.moved && toggle_corner(&mut path, r) {
+            editor.active = drag.format;
+            Self::store(editor, drag.layer, path);
         }
     }
 
@@ -351,17 +424,7 @@ impl Canvas {
             editor.active = format;
             match hit_test(&path, at, self.reach(), &[]) {
                 Some(Hit::Anchor(r)) => {
-                    let corner = path.anchor(r.subpath, r.anchor).is_ok_and(|a| {
-                        a.kind == AnchorKind::Corner
-                            && a.handle_in.is_none()
-                            && a.handle_out.is_none()
-                    });
-                    let changed = if corner {
-                        edit::set_kind(&mut path, r, AnchorKind::Smooth)
-                    } else {
-                        edit::remove_handles(&mut path, r)
-                    };
-                    if changed.is_ok() {
+                    if toggle_corner(&mut path, r) {
                         self.vector.anchors = vec![r];
                         Self::store(editor, id, path);
                     }

@@ -329,6 +329,8 @@ pub fn menu_bar(
                 let (locked, hidden) = (editor.any_locked(), editor.any_hidden());
                 act(ui, "Unlock all", "Ctrl+Alt+2", locked, Action::UnlockAll);
                 act(ui, "Show all", "Ctrl+Alt+3", hidden, Action::ShowAll);
+                let rename = Action::RenameLayers;
+                act(ui, "Rename layers…", "", selected, rename);
                 submenu(ui, "Layer colour", |ui| {
                     let tick = label_tick(editor, None);
                     act(ui, "No colour", tick, selected, Action::LabelColor(None));
@@ -435,6 +437,21 @@ pub fn menu_bar(
                 act(ui, "Table…", "", true, Action::Table);
                 let table = editor.selected_table().is_some();
                 act(ui, "Edit table…", "", table, Action::EditTable);
+                let can = editor.can_auto_layout();
+                act(ui, "Auto layout", "Shift+A", can, Action::AutoLayout);
+                let stacked = editor.selected_stack();
+                let stacked = stacked.and_then(|g| editor.doc.group(g));
+                let stacked = stacked.is_some_and(|g| g.auto.is_some());
+                act(
+                    ui,
+                    "Remove auto layout",
+                    "",
+                    stacked,
+                    Action::RemoveAutoLayout,
+                );
+                act(ui, "QR code…", "", true, Action::Qr);
+                let code = editor.selected_qr().is_some();
+                act(ui, "Edit QR code…", "", code, Action::EditQr);
                 let keys = "Ctrl+Alt+Shift+D";
                 act(ui, "Transform each…", keys, selected, Action::TransformEach);
                 submenu(ui, "Path", |ui| {
@@ -816,6 +833,13 @@ pub fn menu_bar(
                 });
                 act(ui, "AI assistant", "", true, Action::Assistant);
                 separator(ui);
+                submenu(ui, "Interface size", |ui| {
+                    let chosen = crate::interface_size::chosen(ui.ctx());
+                    for (percent, name) in crate::interface_size::SIZES {
+                        let mark = if percent == chosen { "✔" } else { "" };
+                        act(ui, name, mark, true, Action::InterfaceSize(percent));
+                    }
+                });
                 submenu(ui, "Language", |ui| {
                     let chosen = crate::language::chosen();
                     for (choice, name) in crate::language::choices() {

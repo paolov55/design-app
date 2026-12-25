@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use tandem_i18n::{fill, noop, tr, trf};
 
 use raster_tools::{EditStack, Step};
 use serde::{Deserialize, Serialize};
@@ -72,7 +73,25 @@ pub enum LayerKind {
     Adjustment,
 }
 
+/// What a new layer or group is called, from a text such as `Group {number}`,
+/// in the app's language. Names saved in a design are never changed.
+pub(crate) fn numbered(pattern: &str, number: impl std::fmt::Display) -> String {
+    fill(tr(pattern), &[("number", number.to_string())])
+}
+
 impl LayerKind {
+    /// What a new layer of this kind is called, before it is translated.
+    fn new_name(self) -> &'static str {
+        match self {
+            LayerKind::Rect => noop("Rectangle {number}"),
+            LayerKind::Ellipse => noop("Ellipse {number}"),
+            LayerKind::Text => noop("Text {number}"),
+            LayerKind::Image => noop("Image {number}"),
+            LayerKind::Path => noop("Path {number}"),
+            LayerKind::Adjustment => noop("Adjustment {number}"),
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             LayerKind::Rect => "Rectangle",
@@ -482,6 +501,7 @@ impl Document {
         self.dress(format);
         crate::adapt::with_text(|text| self.lay_tables_in(format, text));
         // So that a copy made to preview this is drawn right too.
+        crate::autolayout::restack_format(self, format);
         crate::textwrap::refresh(self);
     }
 
@@ -714,11 +734,16 @@ impl Document {
         let id = self.take_id();
         // One past the highest in use, so that no two layers get the same name
         // after some have been deleted.
-        let prefix = format!("{} ", kind.label());
+        let (before, after) = tr(kind.new_name())
+            .split_once("{number}")
+            .unwrap_or_default();
         let number = self
             .layers
             .iter()
-            .filter_map(|l| l.name.strip_prefix(&prefix)?.parse::<u32>().ok())
+            .filter_map(|l| {
+                let rest = l.name.strip_prefix(before)?;
+                rest.strip_suffix(after)?.parse::<u32>().ok()
+            })
             .max()
             .map_or(1, |n| n.saturating_add(1));
         let size = self.format(home).map_or((1080.0, 1080.0), Format::size);
@@ -768,7 +793,7 @@ impl Document {
             chart_part: None,
             table_part: None,
             id,
-            name: format!("{} {number}", kind.label()),
+            name: numbered(kind.new_name(), number),
             kind,
             locked: false,
             clipped: false,
@@ -972,7 +997,7 @@ impl Document {
     pub fn duplicate_format(&mut self, id: FormatId) -> Option<FormatId> {
         let source = self.format(id)?.clone();
         let new = self.add_format(
-            &format!("{} copy", source.name),
+            &trf!("{name} copy", name = source.name),
             source.width,
             source.height,
         );
@@ -987,6 +1012,11 @@ impl Document {
         }
         // Charts and tables have the same room in the copy.
         for group in &mut self.groups {
+            if let Some(auto) = &mut group.auto
+                && let Some(&stack) = auto.own.get(&id)
+            {
+                auto.own.insert(new, stack);
+            }
             if let Some(table) = &mut group.table
                 && let Some(&room) = table.boxes.get(&id)
             {
@@ -1128,7 +1158,7 @@ impl Document {
             chart_part: None,
             table_part: None,
             id,
-            name: name.unwrap_or_else(|| format!("{} {number}", LayerKind::Image.label())),
+            name: name.unwrap_or_else(|| numbered(LayerKind::Image.new_name(), number)),
             kind: LayerKind::Image,
             locked: false,
             clipped: true,
@@ -1306,8 +1336,25 @@ impl Document {
         }
     }
 
+    /// The properties that change together with `prop`: the words of a QR
+    /// code and the squares that say them are one thing.
+    fn with_partner(&self, id: LayerId, prop: Prop) -> Vec<Prop> {
+        let code = self.layer(id).is_some_and(|l| !l.shared.qr.is_empty());
+        match prop {
+            Prop::Qr | Prop::Outline if code => vec![Prop::Qr, Prop::Outline],
+            prop => vec![prop],
+        }
+    }
+
     /// Drops the override of one property in one format.
     pub fn reset_prop(&mut self, id: LayerId, format: FormatId, prop: Prop) {
+        for prop in self.with_partner(id, prop) {
+            self.reset_one(id, format, prop);
+        }
+    }
+
+    fn reset_one(&mut self, id: LayerId, format: FormatId, prop: Prop) {
+        let code = self.layer(id).is_some_and(|l| !l.shared.qr.is_empty());
         let mut changed = false;
         if let Some(p) = self
             .layer_mut(id)
@@ -1319,6 +1366,7 @@ impl Document {
         // The box belonged to the dropped outline, so lay the shared one out.
         if prop == Prop::Outline
             && changed
+            && !code
             && let Some(index) = self.layer_index(id)
             && let Some(size) = self.format(format).map(Format::size)
             && let Some(mut fresh) = self.adapted(index, size, Some(format))
@@ -1378,6 +1426,12 @@ impl Document {
 
     /// Makes one format's value the shared one, everywhere.
     pub fn apply_prop_to_all(&mut self, id: LayerId, format: FormatId, prop: Prop) {
+        for prop in self.with_partner(id, prop) {
+            self.spread_one(id, format, prop);
+        }
+    }
+
+    fn spread_one(&mut self, id: LayerId, format: FormatId, prop: Prop) {
         if prop == Prop::Outline
             && let Some(layer) = self.layer_mut(id)
             && let Some(shape) = layer.placements.get(&format).map(|p| p.rect)

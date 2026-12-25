@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::adapt::LayoutOption;
 use crate::align::{AlignTo, AlignX, AlignY, Alignment, Spread};
 use crate::asset::Asset;
+use crate::autolayout::Stack;
 use crate::find;
 use crate::geom::Rect;
 use crate::groups::GroupId;
@@ -169,6 +170,21 @@ pub enum Command {
     EditTable {
         group: GroupId,
         table: crate::table::Table,
+    },
+    /// A QR code of a link or some words, on a white square filling the middle
+    /// of `rect` (pixels of the given format). Set the `qr` property of the
+    /// code's layer to change what it says.
+    AddQr {
+        text: String,
+        rect: Rect,
+    },
+    /// Stacks a group's members in a row or column that follows their sizes,
+    /// or with no `layout` stops doing so. A shape at the bottom of the group
+    /// that reaches round the rest becomes its background. Lengths are pixels
+    /// of the given format.
+    SetAutoLayout {
+        group: GroupId,
+        layout: Option<Stack>,
     },
     /// Replaces the shape of a path layer; `path` is in pixels of the target
     /// format.
@@ -621,6 +637,8 @@ impl Command {
                 .map(|_| ())
                 .ok_or(trf!("There is no layer {id}.", id))
         };
+        // To stack again only the auto layouts whose members change.
+        let stacks = crate::autolayout::watch(doc);
         let image = |doc: &Document, id: LayerId| match doc.layer(id) {
             Some(l) if l.kind == LayerKind::Image => Ok(()),
             Some(_) => Err(tr("Only images can be edited this way.").to_string()),
@@ -751,7 +769,11 @@ impl Command {
             }
             Command::Set { id, value } => {
                 need(doc, *id)?;
-                doc.set_prop(*id, format, scope, value.clone());
+                match value {
+                    // The squares follow the words.
+                    Value::Qr(text) => doc.set_qr(*id, format, scope, text)?,
+                    value => doc.set_prop(*id, format, scope, value.clone()),
+                }
                 Vec::new()
             }
             Command::SetRect { id, rect } => {
@@ -900,6 +922,11 @@ impl Command {
             Command::AddTable { table, rect } => {
                 crate::adapt::with_text(|text| doc.add_table(table, *rect, format, scope, text))?
             }
+            Command::SetAutoLayout { group, layout } => {
+                doc.set_auto_layout(*group, *layout, format, scope)?;
+                Vec::new()
+            }
+            Command::AddQr { text, rect } => doc.add_qr(text, *rect, format, scope)?,
             Command::EditTable { group, table } => {
                 crate::adapt::with_text(|text| doc.edit_table(*group, table, text))?
             }
@@ -1279,6 +1306,7 @@ impl Command {
         };
         // Whatever changed the stack, groups stay whole.
         doc.tidy_groups();
+        crate::autolayout::refresh(doc, &stacks);
         crate::textwrap::refresh(doc);
         Ok(created)
     }

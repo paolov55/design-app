@@ -398,7 +398,7 @@ impl TextEngine {
     /// shape it flows in.
     fn lines(&mut self, props: &Props, size: f32, width: f32) -> Vec<Run> {
         let k = stretch_of(props);
-        let mut lines = self.unstretched(props, size, width / k);
+        let mut lines = self.unstretched(&narrowed(props, k), size, width / k);
         if k != 1.0 {
             for run in &mut lines {
                 run.indent *= k;
@@ -450,6 +450,8 @@ impl TextEngine {
         if props.is_in_area() {
             return width * props.area.ratio();
         }
+        let k = stretch_of(props);
+        let (props, width) = (&*narrowed(props, k), width / k);
         if !props.around.is_empty() {
             // Lines that moved down for an object leave room above them.
             let lines = self.flow(props, size, width).runs;
@@ -457,7 +459,6 @@ impl TextEngine {
             let line = (size * props.line_height.clamp(0.5, 4.0)).max(1.0);
             return ends.fold(line, f32::max);
         }
-        let width = width / stretch_of(props);
         if props.list != ListStyle::Off {
             let lines = self.listed(props, size, width);
             let words = lines.iter().filter(|run| !run.marker);
@@ -810,11 +811,21 @@ fn weight_of(props: &Props, bold: bool) -> Weight {
     })
 }
 
-/// How wide the letters are set. Text flowing in or round a shape is laid out
-/// by the shape, and keeps its own width.
+/// What letters are set by before being widened by `k`: what they flow round
+/// is as much narrower, like the box.
+fn narrowed(props: &Props, k: f32) -> Cow<'_, Props> {
+    if k == 1.0 || props.around.is_empty() {
+        return Cow::Borrowed(props);
+    }
+    let mut set = props.clone();
+    set.around = props.around.narrowed(k);
+    Cow::Owned(set)
+}
+
+/// How wide the letters are set. Text in a shape is laid out by the shape, and
+/// keeps its own width.
 pub(crate) fn stretch_of(props: &Props) -> f32 {
-    let flows = props.is_in_area() || !props.around.is_empty();
-    if flows || !props.stretch.is_finite() {
+    if props.is_in_area() || !props.stretch.is_finite() {
         1.0
     } else {
         props.stretch.clamp(0.5, 2.0)

@@ -412,7 +412,8 @@ pub(super) fn edit_list(
                     .collect();
                 editor.run_step(commands);
             }
-            if ui.small_button("✖").on_hover_text(tr("Remove")).clicked() {
+            let cross = called(ui.small_button("✖"), tr("Remove"));
+            if cross.on_hover_text(tr("Remove")).clicked() {
                 editor.run_step(row.iter().map(|s| Command::RemoveEdit { id, step: s.id }));
             }
         });
@@ -507,7 +508,11 @@ fn selection_section(
             }
             ui.color_edit_button_srgb(&mut editor.brush.color)
                 .on_hover_text(tr("The brush's colour"));
-            if ui.button(tr("Fill")).on_hover_text("Alt+Delete").clicked() {
+            if ui
+                .button(tr("Fill##do"))
+                .on_hover_text("Alt+Delete")
+                .clicked()
+            {
                 editor.fill_selection();
             }
             if ui

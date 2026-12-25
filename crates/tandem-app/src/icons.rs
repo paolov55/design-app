@@ -101,6 +101,10 @@ impl Icons {
             crate::theme::SOFT
         };
         self.paint(ui.painter(), rect, icon, (side * 0.64).round(), tint);
+        response.widget_info(|| {
+            let role = egui::Role::Button;
+            egui::WidgetInfo::selected(role, response.enabled(), selected, tooltip)
+        });
         response.on_hover_text(tooltip)
     }
 }
