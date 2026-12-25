@@ -337,7 +337,7 @@ pub fn menu_bar(
                     ui,
                     "Release compound path",
                     "Ctrl+Alt+8",
-                    selected,
+                    !editor.compound().is_empty(),
                     Action::ReleaseCompoundPath,
                 );
                 // Designers know the text version of this by its own name.
@@ -544,10 +544,12 @@ pub fn menu_bar(
                 let pair = editor.text_and_path().is_some();
                 act(ui, "Put text on path", "", pair, Action::TextOnPath);
                 let release = Action::ReleaseTextPath;
-                act(ui, "Release text from path", "", text, release);
+                let on = !editor.on_a_path().is_empty();
+                act(ui, "Release text from path", "", on, release);
                 act(ui, "Flow text inside shape", "", pair, Action::TextInShape);
                 let release = Action::ReleaseTextShape;
-                act(ui, "Release text from shape", "", text, release);
+                let inside = !editor.in_a_shape().is_empty();
+                act(ui, "Release text from shape", "", inside, release);
                 let outlines = Action::ConvertToPath;
                 act(ui, "Create outlines", "Ctrl+Shift+O", text, outlines);
             });
