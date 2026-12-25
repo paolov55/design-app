@@ -124,6 +124,9 @@ gradient overlays, and bevel. Their sizes follow each format's scale.
 Under **Pictures and export** the person adds pictures the AI may place and chooses a folder
 it may export to. It cannot open or write any other file.
 
+An assistant can also make one version of the design per row it is given (names, prices,
+pictures from the allowed list) into that folder, at most 25 rows at a time.
+
 Each change made by the AI is one undo step.
 
 ## Layout

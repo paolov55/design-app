@@ -55,7 +55,7 @@ async fn a_prompt_edits_the_design_and_shows_the_model_the_result() {
     assert_eq!(first["model"], "claude-opus-5-6");
     assert_eq!(first["output_config"]["effort"], "medium");
     assert_eq!(first["fallbacks"], "default");
-    assert_eq!(first["tools"].as_array().unwrap().len(), 11);
+    assert_eq!(first["tools"].as_array().unwrap().len(), 12);
     assert!(
         requests[0]
             .header("anthropic-beta")
