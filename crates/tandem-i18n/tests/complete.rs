@@ -15,7 +15,7 @@ use tandem_i18n::Lang;
 
 /// Calls that take a text to translate, with the places of the text among the
 /// arguments. The helpers after `translate` translate what they draw.
-const KEY_ARGUMENTS: [(&str, &[usize]); 19] = [
+const KEY_ARGUMENTS: [(&str, &[usize]); 20] = [
     ("tr", &[0]),
     ("noop", &[0]),
     ("trf", &[0]),
@@ -25,6 +25,7 @@ const KEY_ARGUMENTS: [(&str, &[usize]); 19] = [
     ("menu", &[1]),
     ("submenu", &[1]),
     ("heading", &[1]),
+    ("fold", &[1]),
     ("field", &[1]),
     ("color_row", &[1]),
     ("swatches", &[1, 3]),

@@ -16,6 +16,8 @@ enum Name {
     Label(&'static str),
     /// A menu, and an entry or submenu in it.
     Menu(&'static str, &'static str),
+    /// A menu, a submenu in it and an entry in that.
+    Submenu(&'static str, &'static str, &'static str),
     /// A shortcut, by the shipped one. A changed one is shown as changed.
     Key(&'static str),
     /// The button that copies one format's changes to the others.
@@ -28,14 +30,8 @@ impl Name {
     fn shown(self, ctx: &egui::Context) -> String {
         match self {
             Name::Label(text) => tr(text).to_string(),
-            Name::Menu(menu, entry) => {
-                // The sign is not mirrored in right-to-left text, so it is chosen.
-                let to = match tandem_i18n::current().is_right_to_left() {
-                    true => " ← ",
-                    false => " > ",
-                };
-                [tr(menu), tr(entry).trim_end_matches(['…', '.'])].join(to)
-            }
+            Name::Menu(menu, entry) => path(&[menu, entry]),
+            Name::Submenu(menu, submenu, entry) => path(&[menu, submenu, entry]),
             Name::Key(shipped) => crate::keymap::shown(ctx, shipped),
             Name::Apply(format) => fill(
                 tr("Apply {name} to all"),
@@ -44,6 +40,19 @@ impl Name {
             Name::Plus(panel) => format!("{} (+)", tr(panel)),
         }
     }
+}
+
+/// Where an entry is, such as "File > Export again".
+fn path(names: &[&'static str]) -> String {
+    // The sign is not mirrored in right-to-left text, so it is chosen.
+    let to = match tandem_i18n::current().is_right_to_left() {
+        true => " ← ",
+        false => " > ",
+    };
+    let shown: Vec<_> = (names.iter())
+        .map(|name| tr(name).trim_end_matches(['…', '.']))
+        .collect();
+    shown.join(to)
 }
 
 struct Step {
@@ -183,7 +192,11 @@ const TOPICS: [Topic; 6] = [
                 noop("Choose {sheet}, pick the file and look through the rows in the preview."),
                 &[(
                     "sheet",
-                    Name::Menu(noop("File"), noop("Export from spreadsheet…")),
+                    Name::Submenu(
+                        noop("File"),
+                        noop("More ways to export"),
+                        noop("Export from spreadsheet…"),
+                    ),
                 )],
             ),
             step(
@@ -275,7 +288,7 @@ const PLACES: &[(&str, &[Name])] = &[
         noop("Brand kit or libraries"),
         &[
             Name::Menu(noop("Object"), noop("Save to library")),
-            Name::Menu(noop("File"), noop("Save brand…")),
+            Name::Submenu(noop("File"), noop("Brand"), noop("Save brand…")),
         ],
     ),
     (
@@ -296,7 +309,7 @@ const PLACES: &[(&str, &[Name])] = &[
     ),
     (
         noop("Clipping masks"),
-        &[Name::Menu(noop("Object"), noop("Make clipping mask"))],
+        &[Name::Menu(noop("Object"), noop("Clipping mask"))],
     ),
     (
         noop("Removing a background"),
@@ -308,7 +321,11 @@ const PLACES: &[(&str, &[Name])] = &[
     ),
     (
         noop("Bulk create, data merge or variables"),
-        &[Name::Menu(noop("File"), noop("Export from spreadsheet…"))],
+        &[Name::Submenu(
+            noop("File"),
+            noop("More ways to export"),
+            noop("Export from spreadsheet…"),
+        )],
     ),
     (
         noop("Quick actions or command search"),
@@ -440,14 +457,20 @@ mod tests {
         });
         output.textures_delta.clear();
         for name in names() {
-            let Name::Menu(menu, entry) = name else {
-                continue;
+            let there = match name {
+                Name::Menu(menu, entry) => {
+                    let submenu = format!("{menu} › {entry}");
+                    listed
+                        .iter()
+                        .any(|c| (c.menu == menu && c.name == entry) || c.menu == submenu)
+                }
+                Name::Submenu(menu, submenu, entry) => {
+                    let place = format!("{menu} › {submenu}");
+                    listed.iter().any(|c| c.menu == place && c.name == entry)
+                }
+                _ => continue,
             };
-            let submenu = format!("{menu} › {entry}");
-            let there = listed
-                .iter()
-                .any(|c| (c.menu == menu && c.name == entry) || c.menu == submenu);
-            assert!(there, "no {menu} > {entry}");
+            assert!(there, "no {}", name.shown(&ctx));
         }
     }
 
