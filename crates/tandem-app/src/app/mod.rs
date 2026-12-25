@@ -15,6 +15,7 @@ use crate::{sample, theme};
 
 mod actions;
 mod brand_file;
+mod chart;
 mod default_button;
 mod dialogs;
 mod distort;
@@ -84,6 +85,7 @@ pub struct TandemApp {
     custom_format: Option<CustomFormat>,
     distort: Option<distort::DistortDialog>,
     transform_each: Option<transform_each::TransformEachDialog>,
+    chart: chart::ChartForm,
     templates: Option<templates::Picker>,
     chosen_template: Option<Document>,
     shortcuts_open: bool,
@@ -161,6 +163,7 @@ impl TandemApp {
             custom_format: None,
             distort: None,
             transform_each: None,
+            chart: Default::default(),
             templates: None,
             chosen_template: None,
             shortcuts_open: false,
@@ -392,6 +395,7 @@ impl eframe::App for TandemApp {
         self.grid_dialog(&ctx);
         self.distort_dialog(&ctx);
         self.transform_each_dialog(&ctx);
+        self.chart_dialog(&ctx);
         self.export_dialog(&ctx);
         // Recovering waits for an import, which would replace what came back.
         if self.importing.is_none() && self.import_notes.is_none() && self.missing_fonts.is_none() {

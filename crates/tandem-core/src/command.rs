@@ -117,6 +117,14 @@ pub enum Command {
         #[serde(default)]
         within: Option<GroupId>,
     },
+    /// A column, bar, line, pie or donut chart filling `rect` (pixels of the
+    /// target format), as grouped shapes and texts laid out anew in every
+    /// format. Returns its layers. To change the numbers, delete it and add it
+    /// again.
+    AddChart {
+        chart: crate::chart::Chart,
+        rect: Rect,
+    },
     /// Replaces the shape of a path layer; `path` is in pixels of the target
     /// format.
     SetOutline {
@@ -771,6 +779,9 @@ impl Command {
                 need(doc, *from)?;
                 need(doc, *to)?;
                 doc.blend(*from, *to, *steps, format, scope)?
+            }
+            Command::AddChart { chart, rect } => {
+                crate::adapt::with_text(|text| doc.add_chart(chart, *rect, format, scope, text))?
             }
             Command::Repeat { ids, pattern } => {
                 for id in ids {

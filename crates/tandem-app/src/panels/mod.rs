@@ -138,6 +138,8 @@ pub enum Action {
     Distort(PathOp),
     /// Opens Transform Each on the selection.
     TransformEach,
+    /// Opens the Chart window.
+    Chart,
     Blend,
     Trace(Trace),
     Join,
