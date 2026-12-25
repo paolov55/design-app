@@ -387,6 +387,10 @@ pub struct PlacementInfo {
 pub struct GroupInfo {
     pub id: u64,
     pub name: String,
+    /// For a chart, its numbers and settings, in the form `edit_chart` takes.
+    /// Given on the first layer of the chart only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chart: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

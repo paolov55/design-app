@@ -357,6 +357,8 @@ pub fn menu_bar(
                     act(ui, "Radial", "", selected, Action::Repeat(ring));
                 });
                 act(ui, "Chart…", "", true, Action::Chart);
+                let chart = editor.selected_chart().is_some();
+                act(ui, "Edit chart…", "", chart, Action::EditChart);
                 let keys = "Ctrl+Alt+Shift+D";
                 act(ui, "Transform each…", keys, selected, Action::TransformEach);
                 submenu(ui, "Path", |ui| {

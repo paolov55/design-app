@@ -19,6 +19,9 @@ pub struct Group {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<GroupId>,
+    /// The numbers of a chart, if the group is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chart: Option<Box<crate::chart::ChartData>>,
 }
 
 /// Something that moves as one among its neighbours: a layer or a whole group.
@@ -168,7 +171,12 @@ impl Document {
                 group.parent = Some(id);
             }
         }
-        self.groups.push(Group { id, name, parent });
+        self.groups.push(Group {
+            id,
+            name,
+            parent,
+            chart: None,
+        });
         let loose: Vec<LayerId> = ids
             .iter()
             .copied()
@@ -331,6 +339,7 @@ impl Document {
                     id,
                     name: group.name.clone(),
                     parent,
+                    chart: group.chart.clone(),
                 });
             }
         }
