@@ -272,8 +272,11 @@ fn keep_lockups(
         level > 0.5 * a.h.min(b.h) && across < 0.2 * a.w.min(b.w)
     };
     groups.retain(|&id, members| {
-        // A chart is a drawing made of parts, at any size.
-        if doc.group(id).is_some_and(|g| g.chart.is_some()) {
+        // A chart or table is one thing made of parts, at any size.
+        if doc
+            .group(id)
+            .is_some_and(|g| g.chart.is_some() || g.table.is_some())
+        {
             return true;
         }
         let rects: Vec<_> = members.iter().map(|&i| elements[i].rect).collect();

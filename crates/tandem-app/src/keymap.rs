@@ -87,7 +87,7 @@ impl Chord {
         })
     }
 
-    fn modifiers(self) -> Modifiers {
+    pub fn modifiers(self) -> Modifiers {
         let mac = cfg!(target_os = "macos");
         Modifiers {
             alt: self.alt,

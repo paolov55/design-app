@@ -113,15 +113,19 @@ fn mask_of(doc: &Document, format: &Format, layer: &Layer, text: &mut TextEngine
     };
     let props = layer.props(format.id);
     let (rect, scale) = (placement.rect, placement.scale);
+    let (kind, props) = match outline::bent(layer.kind, &props, rect, scale) {
+        Some(bent) => (LayerKind::Path, bent),
+        None => (layer.kind, props),
+    };
     if props.stroke_width * scale > 0.0 && props.stroke[3] > 0 || !props.appearance.is_empty() {
         return Mask::Pixels;
     }
     // Words of another colour may be seen through by another amount.
-    if layer.kind == LayerKind::Text && props.runs.iter().any(|r| r.fill.is_some()) {
+    if kind == LayerKind::Text && props.runs.iter().any(|r| r.fill.is_some()) {
         return Mask::Pixels;
     }
     let asset = props.asset.and_then(|id| doc.asset(id));
-    let alpha = match (layer.kind, asset) {
+    let alpha = match (kind, asset) {
         (LayerKind::Image, Some(asset)) => {
             let opaque = asset
                 .mips
@@ -139,7 +143,7 @@ fn mask_of(doc: &Document, format: &Format, layer: &Layer, text: &mut TextEngine
     }
     let size = props.font_size * scale;
     let radius = props.corner_radius * scale;
-    let mut commands = match layer.kind {
+    let mut commands = match kind {
         LayerKind::Text if props.is_on_path() => {
             let Some(path) = glyphs_on_path(text, &props, size, rect) else {
                 return Mask::Nothing;
@@ -168,7 +172,7 @@ fn mask_of(doc: &Document, format: &Format, layer: &Layer, text: &mut TextEngine
             if rect.w <= 0.0 || rect.h <= 0.0 {
                 return Mask::Nothing;
             }
-            vector_commands(&outline::shape_in(layer.kind, rect, radius))
+            vector_commands(&outline::shape_in(kind, rect, radius))
         }
     };
     if placement.rotation != 0.0
@@ -640,17 +644,22 @@ impl SceneBuilder {
     ) -> Option<Node> {
         let placement = layer.placements.get(&format.id)?;
         let props = layer.props(format.id);
+        let shown = outline::bent(layer.kind, &props, placement.rect, placement.scale);
+        let (kind, props) = match shown {
+            Some(bent) => (LayerKind::Path, bent),
+            None => (layer.kind, props),
+        };
         let filled_by_picture = pattern_of(doc, &props).is_some() || freeform_of(&props).is_some();
-        if tandem_core::threed::shows(props.three_d, layer.kind)
-            || filled_by_picture && pattern_needs_picture(layer.kind, &props, placement.rect)
+        if tandem_core::threed::shows(props.three_d, kind)
+            || filled_by_picture && pattern_needs_picture(kind, &props, placement.rect)
         {
             return self.pattern_picture(doc, format, layer, &props, text);
         }
-        let node = if layer.kind != LayerKind::Text {
+        let node = if kind != LayerKind::Text {
             self.shape_node(
                 doc,
                 &layer.name,
-                layer.kind,
+                kind,
                 &props,
                 placement.rect,
                 placement.scale,
@@ -672,7 +681,7 @@ impl SceneBuilder {
                 used,
             )
         };
-        let extras = appearance::extras(layer.kind, &props, placement.rect, placement.scale, text);
+        let extras = appearance::extras(kind, &props, placement.rect, placement.scale, text);
         let mut node = with_extras(&layer.name, node, extras, props.opacity)?;
         // The canvas turns a layer about the middle of the box it fills.
         if placement.rotation != 0.0

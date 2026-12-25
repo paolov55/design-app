@@ -74,6 +74,9 @@ pub fn context_menu(
     if editor.selected_chart().is_some() {
         act(ui, "Edit chart…", "", true, Action::EditChart);
     }
+    if editor.selected_table().is_some() {
+        act(ui, "Edit table…", "", true, Action::EditTable);
+    }
     act(ui, "Make symbol", "", true, Action::MakeSymbol);
     act(ui, "Save to library", "", true, Action::SaveToLibrary);
     act(ui, "Hide or show", "Ctrl+Shift+H", true, Action::Hide);

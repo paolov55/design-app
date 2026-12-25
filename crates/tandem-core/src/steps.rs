@@ -166,6 +166,7 @@ pub fn reach(before: &Document, after: &Document) -> Option<FormatId> {
             && was.group == now.group
             && was.link == now.link
             && was.chart_part == now.chart_part
+            && was.table_part == now.table_part
             && was.shared == now.shared
             && was.home == now.home;
         if !shared {
