@@ -481,6 +481,9 @@ pub fn menu_bar(
                 act(ui, "Put text on path", "", pair, Action::TextOnPath);
                 let release = Action::ReleaseTextPath;
                 act(ui, "Release text from path", "", text, release);
+                act(ui, "Flow text inside shape", "", pair, Action::TextInShape);
+                let release = Action::ReleaseTextShape;
+                act(ui, "Release text from shape", "", text, release);
                 let outlines = Action::ConvertToPath;
                 act(ui, "Create outlines", "Ctrl+Shift+O", text, outlines);
             });

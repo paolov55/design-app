@@ -585,6 +585,7 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::Focus => noop("Picture position"),
         Prop::Mask => noop("Mask"),
         Prop::OnPath => noop("Text path"),
+        Prop::AreaText => noop("Text shape"),
         Prop::Warp => noop("Warp"),
         Prop::Line => noop("Line style"),
         Prop::FillStyle => noop("Gradient"),
@@ -817,8 +818,13 @@ fn layer_inspector(
         });
     }
 
-    if editor.text_and_path().is_some() && ui.button(tr("Put text on path")).clicked() {
-        actions.push(Action::TextOnPath);
+    if editor.text_and_path().is_some() {
+        if ui.button(tr("Put text on path")).clicked() {
+            actions.push(Action::TextOnPath);
+        }
+        if ui.button(tr("Flow text inside shape")).clicked() {
+            actions.push(Action::TextInShape);
+        }
     }
     if editor.blend_ends().is_some() {
         ui.horizontal(|ui| {
@@ -852,7 +858,7 @@ fn layer_inspector(
         });
         pair(ui, |a, b| {
             moved |= field(a, "W", &mut w, 1.0..=20000.0, false, "");
-            if layer.kind == LayerKind::Text && !props.is_on_path() {
+            if layer.kind == LayerKind::Text && !props.is_on_path() && !props.is_in_area() {
                 b.add_enabled_ui(false, |b| field(b, "H", &mut h, 1.0..=20000.0, false, ""));
             } else {
                 moved |= field(b, "H", &mut h, 1.0..=20000.0, false, "");
@@ -867,7 +873,8 @@ fn layer_inspector(
             editor.run(Command::SetRotation { id, degrees });
         }
         if moved {
-            let height = if layer.kind == LayerKind::Text && !props.is_on_path() {
+            let lines = !props.is_on_path() && !props.is_in_area();
+            let height = if layer.kind == LayerKind::Text && lines {
                 placed.h
             } else {
                 h
@@ -888,6 +895,25 @@ fn layer_inspector(
                 id,
                 factor: percent / before,
             });
+        }
+    }
+
+    if props.is_in_area() {
+        ui.separator();
+        heading(ui, tr("In shape"));
+        let mut inset = props.area.inset;
+        let mut top = props.area.top;
+        let mut changed = field(ui, tr("Padding"), &mut inset, 0.0..=1000.0, false, "");
+        changed |= ui.checkbox(&mut top, tr("Start at the top")).changed();
+        if changed {
+            editor.run(Command::TextShapeOptions { id, inset, top });
+        }
+        if editor.text_overflows(id, format) {
+            let note = noop("Some words do not fit. Enlarge the shape or shrink the text.");
+            ui.colored_label(theme::LOCAL, tr(note));
+        }
+        if ui.button(tr("Release from shape")).clicked() {
+            actions.push(Action::ReleaseTextShape);
         }
     }
 
@@ -1054,7 +1080,7 @@ fn layer_inspector(
 
     effects_section(ui, editor, &props, over(Prop::Effects));
 
-    if layer.kind == LayerKind::Text && !props.is_on_path() {
+    if layer.kind == LayerKind::Text && !props.is_on_path() && !props.is_in_area() {
         ui.separator();
         heading(ui, "Warp");
         let mut warp = props.warp;

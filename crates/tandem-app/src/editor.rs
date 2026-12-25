@@ -696,6 +696,48 @@ impl Editor {
         }
     }
 
+    pub fn put_text_in_shape(&mut self) {
+        let Some((text, shape)) = self.text_and_path() else {
+            self.say("Select one text layer and one shape or closed path.");
+            return;
+        };
+        self.run_step([Command::TextInShape { text, shape }]);
+        if self.doc.layer(shape).is_none() {
+            self.selection = vec![text];
+            self.note_shared_only("Text in a shape");
+        }
+    }
+
+    pub fn release_text_from_shape(&mut self) {
+        let format = self.active;
+        let commands: Vec<Command> = self
+            .selection
+            .iter()
+            .filter(|id| {
+                self.doc
+                    .layer(**id)
+                    .is_some_and(|l| l.props(format).is_in_area())
+            })
+            .map(|id| Command::ReleaseTextInShape { id: *id })
+            .collect();
+        if !commands.is_empty() {
+            self.run_step(commands);
+        }
+    }
+
+    /// Whether some words of a text in a shape are hidden in one format.
+    pub(crate) fn text_overflows(&mut self, id: LayerId, format: FormatId) -> bool {
+        let Some(layer) = self.doc.layer(id) else {
+            return false;
+        };
+        let Some(p) = layer.placements.get(&format) else {
+            return false;
+        };
+        let props = layer.props(format);
+        let size = props.font_size * p.scale;
+        self.text.overflows(&props, size, p.rect.w)
+    }
+
     /// The colour showing at a point of a format, photos included.
     pub(crate) fn color_at(&mut self, format: FormatId, x: f32, y: f32) -> Option<Rgba> {
         let mut pixel = tiny_skia::Pixmap::new(1, 1)?;
@@ -995,6 +1037,18 @@ impl Editor {
         let rect = layer.placements.get(&format)?.rect;
         let unit = layer.props(format).outline?;
         Some(outline::place(&unit, rect))
+    }
+
+    /// The shape a text flows in, where it shows in one format.
+    pub fn area_outline(&self, id: LayerId, format: FormatId) -> Option<vector_tools::Path> {
+        let layer = self.doc.layer(id)?;
+        let props = layer.props(format);
+        if !props.is_in_area() {
+            return None;
+        }
+        let rect = layer.placements.get(&format)?.rect;
+        let path = outline::place(&props.area.path, rect);
+        Some(self.turned_path(id, format, path, 1.0))
     }
 
     /// `placed_path`, turned the way the layer shows.

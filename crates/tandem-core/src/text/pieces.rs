@@ -91,11 +91,11 @@ impl TextEngine {
     /// The lines of a text layer, split where the font changes. `size` is the
     /// font size in pixels and `width` the width of the box.
     pub fn pieces(&mut self, props: &Props, size: f32, width: f32) -> Vec<TextPiece> {
-        let buffer = self.layout(props, size, width);
+        let lines = self.lines(props, size, width);
         let marks = super::marks(props);
         let marked = |g: &LayoutGlyph| marks.get(g.metadata).copied().unwrap_or_default();
         let mut pieces = Vec::new();
-        for run in buffer.layout_runs() {
+        for run in &lines {
             let alike = |a: &LayoutGlyph, b: &LayoutGlyph| {
                 a.font_id == b.font_id
                     && a.font_size == b.font_size

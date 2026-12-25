@@ -61,24 +61,17 @@ impl TextEngine {
     /// The lines of a text box, wrapped as they are drawn. `size` is the font
     /// size in pixels and `width` the width of the box.
     pub fn caret_lines(&mut self, props: &Props, size: f32, width: f32) -> Vec<CaretLine> {
-        let buffer = self.layout(props, size, width);
-        // Where each paragraph starts in the whole text.
-        let mut starts = Vec::new();
-        let mut at = 0;
-        for line in &buffer.lines {
-            starts.push(at);
-            at += line.text().len() + line.ending().as_str().len();
-        }
+        let runs = self.lines(props, size, width);
         let empty_x = match props.align {
             TextAlign::Left => 0.0,
             TextAlign::Center => width / 2.0,
             TextAlign::Right => width,
         };
         let mut lines: Vec<CaretLine> = Vec::new();
-        for run in buffer.layout_runs() {
-            let base = starts.get(run.line_i).copied().unwrap_or(0);
+        for run in &runs {
+            let base = run.base;
             let mut stops = BTreeMap::new();
-            for glyph in run.glyphs {
+            for glyph in &run.glyphs {
                 let Some(cluster) = run.text.get(glyph.start..glyph.end) else {
                     continue;
                 };
@@ -105,9 +98,10 @@ impl TextEngine {
             });
         }
         // A line break at the very end starts a line with nothing on it yet.
-        let height = buffer.metrics().line_height;
+        let height = (size * props.line_height.clamp(0.5, 4.0)).max(1.0);
         let last = lines.last().map(CaretLine::end);
-        if lines.is_empty() || (props.text.ends_with('\n') && last < Some(props.text.len())) {
+        let trailing = props.text.ends_with('\n') && !props.is_in_area();
+        if lines.is_empty() || (trailing && last < Some(props.text.len())) {
             let top = lines.last().map_or(0.0, |l| l.top + l.height);
             lines.push(CaretLine {
                 top,

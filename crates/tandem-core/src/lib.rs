@@ -33,6 +33,7 @@ pub mod swatches;
 pub mod symbols;
 pub mod text;
 pub mod textpath;
+mod textshape;
 pub mod trace;
 
 pub use align::{AlignTo, AlignX, AlignY, Alignment, Spread};
@@ -46,8 +47,8 @@ pub use history::History;
 pub use model::{Clip, Document, Format, FormatId, Layer, LayerId, LayerKind, Placement, Scope};
 pub use outline::{PathOp, Warp};
 pub use props::{
-    ArrowKind, Blend, Cap, Color, FillStyle, Gradient, GradientKind, Join, LineStyle, OnPath,
-    PatternFill, Prop, Props, Rgba, Stop, StrokeAlign, TextAlign, Value, WarpStyle,
+    AreaText, ArrowKind, Blend, Cap, Color, FillStyle, Gradient, GradientKind, Join, LineStyle,
+    OnPath, PatternFill, Prop, Props, Rgba, Stop, StrokeAlign, TextAlign, Value, WarpStyle,
 };
 pub use props::{ExtraPaint, LineProfile, PaintKind, WIDTH_POINTS, Widths};
 pub use raster_tools;

@@ -256,6 +256,25 @@ pub enum Command {
     ReleaseTextPath {
         id: LayerId,
     },
+    /// Flows the words of a text layer inside a shape, which it takes over.
+    /// Each format uses the shape as it lies there. The text keeps its size:
+    /// words that find no room are hidden.
+    TextInShape {
+        text: LayerId,
+        shape: LayerId,
+    },
+    /// The space between the words and the edges of their shape, in design
+    /// units, and whether they start at the top instead of standing in the
+    /// middle. Both hold for every format.
+    TextShapeOptions {
+        id: LayerId,
+        inset: f32,
+        top: bool,
+    },
+    /// Turns text in a shape back into ordinary text, in the shape's box.
+    ReleaseTextInShape {
+        id: LayerId,
+    },
     /// Makes a rectangle, ellipse or text into an editable path. Text becomes
     /// outlines of its letters, in every format.
     ConvertToPath {
@@ -855,6 +874,22 @@ impl Command {
                 need(doc, *text)?;
                 need(doc, *path)?;
                 doc.text_on_path(*text, *path)?;
+                Vec::new()
+            }
+            Command::TextInShape { text, shape } => {
+                need(doc, *text)?;
+                need(doc, *shape)?;
+                doc.text_in_shape(*text, *shape)?;
+                Vec::new()
+            }
+            Command::TextShapeOptions { id, inset, top } => {
+                need(doc, *id)?;
+                doc.set_text_shape_options(*id, *inset, *top);
+                Vec::new()
+            }
+            Command::ReleaseTextInShape { id } => {
+                need(doc, *id)?;
+                doc.release_text_shape(*id);
                 Vec::new()
             }
             Command::FitIntoShape { ids, shape } => {

@@ -106,6 +106,10 @@ const ALSO: &[(&str, &str)] = &[
     (noop("Black and white"), noop("live trace vectorize")),
     (noop("Put text on path"), noop("type on a path")),
     (
+        noop("Flow text inside shape"),
+        noop("area type wrap in shape"),
+    ),
+    (
         noop("Chart…"),
         noop("graph tool column bar line pie donut infographic"),
     ),

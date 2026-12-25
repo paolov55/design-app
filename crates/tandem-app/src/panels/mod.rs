@@ -166,6 +166,8 @@ pub enum Action {
     PatternPicture,
     TextOnPath,
     ReleaseTextPath,
+    TextInShape,
+    ReleaseTextShape,
     ClipMask,
     ReleaseMask,
     ToggleMask,
