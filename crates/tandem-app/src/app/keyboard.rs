@@ -11,6 +11,48 @@ use crate::panels::Action;
 
 use super::*;
 
+/// How soon a second number key still belongs to the first, in seconds.
+const SECOND_DIGIT: f64 = 1.0;
+
+/// The figure typed with the number keys, as in Photoshop: one digit is tens
+/// of a percent with 0 for all of it, and a second one soon after makes the
+/// figure exact.
+#[derive(Default)]
+pub(super) struct TypedPercent {
+    first: Option<(u8, f64)>,
+}
+
+impl TypedPercent {
+    fn take(&mut self, digit: u8, now: f64) -> f32 {
+        let percent = match self.first.take() {
+            Some((first, at)) if now - at < SECOND_DIGIT => first * 10 + digit,
+            _ => {
+                self.first = Some((digit, now));
+                if digit == 0 { 100 } else { digit * 10 }
+            }
+        };
+        f32::from(percent) / 100.0
+    }
+}
+
+fn digit(key: Key) -> Option<u8> {
+    [
+        Key::Num0,
+        Key::Num1,
+        Key::Num2,
+        Key::Num3,
+        Key::Num4,
+        Key::Num5,
+        Key::Num6,
+        Key::Num7,
+        Key::Num8,
+        Key::Num9,
+    ]
+    .iter()
+    .position(|&k| k == key)
+    .map(|at| at as u8)
+}
+
 impl TandemApp {
     pub(super) fn keyboard(&mut self, ctx: &egui::Context) {
         let typing = ctx.egui_wants_keyboard_input() || self.canvas.is_editing_text();
@@ -524,21 +566,23 @@ impl TandemApp {
             Tool::Brush | Tool::Eraser | Tool::Clone | Tool::Heal
         );
         if !shift && (brushing || !self.editor.selection.is_empty()) {
-            for (k, opacity) in [
-                (Key::Num1, 0.1),
-                (Key::Num2, 0.2),
-                (Key::Num3, 0.3),
-                (Key::Num4, 0.4),
-                (Key::Num5, 0.5),
-                (Key::Num6, 0.6),
-                (Key::Num7, 0.7),
-                (Key::Num8, 0.8),
-                (Key::Num9, 0.9),
-                (Key::Num0, 1.0),
-            ] {
-                if !pressed(k) {
-                    continue;
-                }
+            // In the order they were typed, as two in a row make one figure.
+            let (digits, now) = ctx.input(|i| {
+                let typed = i.events.iter().filter_map(|event| match event {
+                    Event::Key {
+                        key,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                        ..
+                    } if modifiers.is_none() => digit(*key).map(|d| (*key, d)),
+                    _ => None,
+                });
+                (typed.collect::<Vec<_>>(), i.time)
+            });
+            for (key, digit) in digits {
+                pressed(key);
+                let opacity = self.typed_percent.take(digit, now);
                 if brushing {
                     self.editor.brush.opacity = opacity;
                 } else {
@@ -640,6 +684,17 @@ fn is_svg(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_number_keys_in_a_row_make_an_exact_figure() {
+        let mut typed = TypedPercent::default();
+        assert_eq!(typed.take(4, 0.0), 0.4);
+        assert_eq!(typed.take(5, 0.3), 0.45);
+        // The next one starts over, and so does one that comes late.
+        assert_eq!(typed.take(0, 0.5), 1.0);
+        assert_eq!(typed.take(7, 5.0), 0.7);
+        assert_eq!(typed.take(0, 5.2), 0.7);
+    }
 
     #[test]
     fn shifted_keys_are_known_by_the_character_they_type() {
