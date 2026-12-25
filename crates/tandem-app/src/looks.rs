@@ -99,8 +99,19 @@ const READY: [(&str, Recipe); 6] = [
     ),
 ];
 
+/// The commands that give the picture on a layer a look, in place of the one it had.
+fn give(look: &[Step], id: LayerId, props: &Props) -> Vec<Command> {
+    let had = props.edits.steps.iter().filter(|s| in_look(s));
+    let take = had.map(|s| Command::RemoveEdit { id, step: s.id });
+    let add = look.iter().map(|step| {
+        let step = Box::new(step.clone());
+        Command::AddEdit { id, step }
+    });
+    take.chain(add).collect()
+}
+
 /// The ready-made looks and the person's own, which are numbered after them.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Looks {
     pub saved: Vec<Look>,
     /// Where the saved ones are kept. Without one they last until the app closes.
@@ -140,6 +151,21 @@ impl Looks {
         READY.iter().map(|(name, _)| *name)
     }
 
+    /// Every look's name, ready-made first.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        let ready = READY.iter().map(|(name, _)| -> &str { name });
+        ready.chain(self.saved.iter().map(|l| l.name.as_str()))
+    }
+
+    /// The commands that give a picture the look called `name`, whatever its
+    /// capitals. One the person saved comes before a ready-made one of that name.
+    pub fn commands(&self, name: &str, id: LayerId, props: &Props) -> Option<Vec<Command>> {
+        let wanted = name.trim().to_lowercase();
+        let names: Vec<&str> = self.names().collect();
+        let at = names.iter().rposition(|n| n.to_lowercase() == wanted)?;
+        Some(give(&self.steps(at)?, id, props))
+    }
+
     fn steps(&self, at: usize) -> Option<Vec<Step>> {
         match READY.get(at) {
             Some((_, recipe)) => Some(
@@ -167,12 +193,7 @@ impl Editor {
         }
         let mut commands = Vec::new();
         for (id, props, _) in images {
-            let had = props.edits.steps.iter().filter(|s| in_look(s));
-            commands.extend(had.map(|s| Command::RemoveEdit { id, step: s.id }));
-            commands.extend(look.iter().map(|step| {
-                let step = Box::new(step.clone());
-                Command::AddEdit { id, step }
-            }));
+            commands.extend(give(&look, id, &props));
         }
         self.run_step(commands);
     }

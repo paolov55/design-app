@@ -1,10 +1,9 @@
 //! The QR code window: a link or some words become a code on the design.
 
+use super::dialog;
 use eframe::egui;
 use tandem_core::{Command, LayerId, Rect, Value};
 use tandem_i18n::tr;
-
-use crate::theme;
 
 use super::*;
 
@@ -93,14 +92,13 @@ impl TandemApp {
         let form = &mut self.qr;
         let mut add = false;
         let mut close = false;
-        let modal = egui::Modal::new(egui::Id::unique("qr")).show(ctx, |ui| {
+        let modal = dialog::modal("qr").show(ctx, |ui| {
             ui.set_width(360.0);
             let title = match form.editing {
                 Some(_) => tr("Edit QR code"),
                 None => tr("QR code"),
             };
-            ui.label(egui::RichText::new(title).font(theme::semibold(14.0)));
-            ui.add_space(8.0);
+            dialog::title(ui, title);
             ui.label(tr("Link or words"));
             let field = ui.add(
                 egui::TextEdit::singleline(&mut form.words)
@@ -122,8 +120,8 @@ impl TandemApp {
                     Some(_) => tr("Update"),
                     None => tr("Add QR code"),
                 };
-                add = ui.button(label).clicked() || enter;
-                close = ui.button(tr("Cancel")).clicked();
+                add = ui.add(dialog::primary(label)).clicked() || enter;
+                close = ui.add(dialog::secondary(tr("Cancel"))).clicked();
             });
         });
         if add {

@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::commands::{self, EditCommand};
 use crate::host::{DesignHost, HostError, HostHandle};
+use crate::index;
 
 /// Undo labels of AI edits start with this; the AI may only undo those.
 pub const AI_LABEL_PREFIX: &str = "AI: ";
@@ -34,7 +35,8 @@ that cannot see, such as poor contrast or text lost against a picture, and in ta
 other things in the top 14% or bottom 20%, which the platform covers. Fix what you find with \
 scope \"one\". \
 For photos, use the \"adjust_photo\" operation (brightness, warmth, black and white, crop, \
-straighten and so on) and look at the picture with view_picture before cropping. \
+straighten and so on) and look at the picture with view_picture before cropping. Its `look` \
+gives one of get_design's `looks`, so that several pictures can be made to match. \
 To centre layers or put them against an edge, do not work out coordinates: send \
 {\"op\": \"app\", \"format\": id, \"command\": {\"command\": \"align\", \"ids\": [..], \
 \"horizontal\": \"left\"|\"center\"|\"right\", \"vertical\": \"top\"|\"middle\"|\"bottom\"}}, which places \
@@ -43,8 +45,9 @@ get_design's `brand_notes`, when there, are what the person wants kept to, such 
 fonts, tone and language: follow them unless the request says otherwise. \
 get_design also lists ruler guides and the layout grid; change them with app commands such as \
 add_guide and set_grid. \
-For gradients, path shapes, combining shapes and anything else edit_design has no operation \
-for, read list_app_commands and send those with the \"app\" operation. Pictures can only come \
+For tables, QR codes, charts, auto layout, gradients, shapes, text along a shape and anything \
+else edit_design has no operation for, read the index from list_app_commands, then the forms \
+of the names you need, and send those with the \"app\" operation. Pictures can only come \
 from the `pictures` list; if the one needed is not there, ask the person to add it in Kinwell Design's \
 AI assistant window under \"Pictures the AI may use\". \
 `comments` are notes people pinned to points of the formats. When the person asks you to \
@@ -104,6 +107,15 @@ struct NoInput {}
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct CommandsInput {
+    /// Names from the index to see in full: commands, properties that "set" takes,
+    /// photo filters or sections. Leave out for the index.
+    #[serde(default)]
+    names: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct RenderInput {
     /// Format id. Leave out to see every format.
     #[serde(default)]
@@ -141,8 +153,8 @@ struct ExportInput {
     /// Format ids. Leave out to export every format.
     #[serde(default)]
     formats: Vec<u64>,
-    /// File types, sizes and quality, as `export_settings` in list_app_commands
-    /// describes. Leave out for PNG at full size.
+    /// File types, sizes and quality, as list_app_commands describes under the
+    /// name "export_settings". Leave out for PNG at full size.
     #[serde(default)]
     settings: Option<Value>,
 }
@@ -213,9 +225,11 @@ pub fn catalogue() -> Vec<ToolSpec> {
         ToolSpec {
             name: "list_app_commands",
             title: "List the app's commands",
-            description: "The JSON schema of every command of the app, for edit_design's \"app\" \
-                          operation: gradients, path shapes, combining shapes and more.",
-            input_schema: schema::<NoInput>(),
+            description: "The app's other commands, for edit_design's \"app\" operation (tables, \
+                          QR codes, charts, auto layout, gradients, shapes and more), the \
+                          layer properties they set, and photo and export settings. Without \
+                          names it gives an index; with names, the exact form of each.",
+            input_schema: schema::<CommandsInput>(),
             read_only: true,
         },
         ToolSpec {
@@ -409,9 +423,12 @@ impl ToolRunner for HostHandle {
                 .map(|_| Box::new(|h: &mut dyn DesignHost| step(h, false)) as Work),
             "redo_ai_edit" => parse::<NoInput>(arguments)
                 .map(|_| Box::new(|h: &mut dyn DesignHost| step(h, true)) as Work),
-            "list_app_commands" => parse::<NoInput>(arguments).map(|_| {
-                Box::new(|h: &mut dyn DesignHost| match h.app_commands() {
-                    Some(schema) => ToolOutput::text(schema.to_string()),
+            "list_app_commands" => parse::<CommandsInput>(arguments).map(|input| {
+                Box::new(move |h: &mut dyn DesignHost| match h.app_commands() {
+                    Some(full) => match index::answer(&full, &input.names) {
+                        Ok(answer) => ToolOutput::text(answer.to_string()),
+                        Err(e) => ToolOutput::error(e),
+                    },
                     None => ToolOutput::error("this app has no other commands"),
                 }) as Work
             }),

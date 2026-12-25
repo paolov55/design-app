@@ -47,6 +47,9 @@ To start from designs made elsewhere, open a Photoshop, Illustrator, PDF or SVG 
 Pick or drop several at once, such as a feed and a story version of one card, and they become
 one design with a format for each, sharing the layers they have in common.
 
+**Help > How to use Kinwell** walks through the common jobs and says where things are
+for someone coming from other design software. It is written in `panels/help.rs`.
+
 ## Pictures
 
 Select an image to crop it (**C**), rotate, flip, straighten and adjust its colours, from the
@@ -115,7 +118,8 @@ gradient overlays, and bevel. Their sizes follow each format's scale.
 
 * Prompts typed there use your own Anthropic API key, kept in the system's password store.
 * **Allow AI connections** lets an assistant on the same computer, such as Claude, edit
-  the open design over MCP. It is off each time the app starts.
+  the open design over MCP. It is off each time the app starts, unless the person ticks
+  **Keep this on when Kinwell Design starts**.
 
 Under **Pictures and export** the person adds pictures the AI may place and chooses a folder
 it may export to. It cannot open or write any other file.

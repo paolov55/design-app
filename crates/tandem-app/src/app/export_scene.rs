@@ -133,13 +133,7 @@ fn mask_of(doc: &Document, format: &Format, layer: &Layer, text: &mut TextEngine
     }
     let asset = props.asset.and_then(|id| doc.asset(id));
     let alpha = match (kind, asset) {
-        (LayerKind::Image, Some(asset)) => {
-            let opaque = asset
-                .mips
-                .first()
-                .is_some_and(|m| m.pixels().iter().all(|p| p.alpha() == 255));
-            opaque.then_some(255)
-        }
+        (LayerKind::Image, Some(asset)) => asset.opaque.then_some(255),
         _ => even_alpha(&props),
     };
     let Some(alpha) = alpha else {
@@ -448,7 +442,7 @@ fn image_data(asset: &Asset) -> Option<ImageData> {
             ImageData::Jpeg(data)
         })
     } else {
-        let pixels = asset.mips.first()?;
+        let pixels = asset.full();
         let raster = Raster::from_premultiplied_rgba8(
             pixels.width(),
             pixels.height(),
