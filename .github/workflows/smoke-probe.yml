@@ -1,0 +1,39 @@
+# Temporary: finds out why the smoke test's Ctrl+S did not save on Windows,
+# using an installer that is already built. Removed before review.
+name: Smoke probe (temporary)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/smoke-probe.yml"
+      - "packaging/smoke_probe.py"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install an already built installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 51824673705 --repo $env:GITHUB_REPOSITORY --name kinwell-design-windows-unsigned --dir installer
+          $setup = @(Get-ChildItem installer -Recurse -Filter *-setup.exe)[0].FullName
+          Start-Process $setup -ArgumentList '/S' -Wait
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Press Save in different ways
+        shell: pwsh
+        run: python packaging/smoke_probe.py "$env:LOCALAPPDATA/Programs/Kinwell Design/kinwell-design.exe" shots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: smoke-probe
+          path: shots
