@@ -1,6 +1,9 @@
 {
   " at quality {quality}": " en qualité {quality}",
   " px wide": " px de large",
+  "\"{layer}\" is a text with nothing in it.": "« {layer} » est un texte vide.",
+  "\"{layer}\" is enlarged up to {percent}% in {formats} and may look blurry.": "« {layer} » est agrandie jusqu’à {percent} % dans {formats} et peut paraître floue.",
+  "\"{layer}\" still says {text}.": "« {layer} » contient encore {text}.",
   "\"{layer}\" still takes more room than in the design: {formats}": "« {layer} » prend encore plus de place que dans la création : {formats}",
   "\"{layer}\": {cell} is not a colour like #1A7F4B": "« {layer} » : {cell} n’est pas une couleur comme #1A7F4B",
   "(1 file)": "(1 fichier)",
@@ -1364,6 +1367,7 @@
   "{family}, on {used} text layers": "{family}, sur {used} calques de texte",
   "{family}, on {used} text layer{plural}": "{family}, sur {used} calque{plural} de texte",
   "{file} came in with some differences": "{file} a été importé avec quelques différences",
+  "{font} isn't on this computer, so another font takes its place.": "{font} n’est pas sur cet ordinateur, une autre police la remplace.",
   "{h} px  {angle}°\nW {abs}  H {abs2}": "{h} px  {angle}°\nL {abs}  H {abs2}",
   "{join} only for {format}.": "{join} pour {format} uniquement.",
   "{label} {number}": "{label} {number}",

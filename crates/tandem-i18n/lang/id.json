@@ -1,6 +1,9 @@
 {
   " at quality {quality}": " pada kualitas {quality}",
   " px wide": " px lebar",
+  "\"{layer}\" is a text with nothing in it.": "\"{layer}\" adalah teks kosong.",
+  "\"{layer}\" is enlarged up to {percent}% in {formats} and may look blurry.": "\"{layer}\" diperbesar hingga {percent}% di {formats} dan bisa tampak buram.",
+  "\"{layer}\" still says {text}.": "\"{layer}\" masih berisi {text}.",
   "\"{layer}\" still takes more room than in the design: {formats}": "\"{layer}\" masih memakan lebih banyak ruang daripada di desain: {formats}",
   "\"{layer}\": {cell} is not a colour like #1A7F4B": "\"{layer}\": {cell} bukan warna seperti #1A7F4B",
   "(1 file)": "(1 file)",
@@ -1364,6 +1367,7 @@
   "{family}, on {used} text layers": "{family}, pada {used} layer teks",
   "{family}, on {used} text layer{plural}": "{family}, pada {used} layer{plural} teks",
   "{file} came in with some differences": "{file} dimuat dengan beberapa perbedaan",
+  "{font} isn't on this computer, so another font takes its place.": "{font} tidak ada di komputer ini, jadi font lain menggantikannya.",
   "{h} px  {angle}°\nW {abs}  H {abs2}": "{h} px  {angle}°\nW {abs}  H {abs2}",
   "{join} only for {format}.": "{join} hanya untuk {format}.",
   "{label} {number}": "{label} {number}",

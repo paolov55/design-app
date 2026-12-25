@@ -1,6 +1,9 @@
 {
   " at quality {quality}": " {quality} क्वालिटी पर",
   " px wide": " px चौड़ा",
+  "\"{layer}\" is a text with nothing in it.": "\"{layer}\" एक खाली टेक्स्ट है।",
+  "\"{layer}\" is enlarged up to {percent}% in {formats} and may look blurry.": "\"{layer}\" को {formats} में {percent}% तक बड़ा किया गया है और यह धुंधला दिख सकता है।",
+  "\"{layer}\" still says {text}.": "\"{layer}\" में अब भी {text} लिखा है।",
   "\"{layer}\" still takes more room than in the design: {formats}": "\"{layer}\" अब भी डिज़ाइन से ज़्यादा जगह लेता है: {formats}",
   "\"{layer}\": {cell} is not a colour like #1A7F4B": "\"{layer}\": {cell}, #1A7F4B जैसा रंग नहीं है",
   "(1 file)": "(1 फ़ाइल)",
@@ -1364,6 +1367,7 @@
   "{family}, on {used} text layers": "{family}, {used} टेक्स्ट लेयर पर",
   "{family}, on {used} text layer{plural}": "{family}, {used} टेक्स्ट लेयर{plural} पर",
   "{file} came in with some differences": "{file} कुछ अंतरों के साथ आई है",
+  "{font} isn't on this computer, so another font takes its place.": "{font} इस कंप्यूटर पर नहीं है, इसलिए दूसरा फ़ॉन्ट इस्तेमाल होगा।",
   "{h} px  {angle}°\nW {abs}  H {abs2}": "{h} px  {angle}°\nW {abs}  H {abs2}",
   "{join} only for {format}.": "{join} सिर्फ़ {format} के लिए।",
   "{label} {number}": "{label} {number}",
