@@ -927,3 +927,24 @@ fn a_plain_edge_is_told_from_a_busy_one() {
     });
     assert!(!select::plain_rim(&busy, 32));
 }
+
+#[cfg(feature = "ai-cutout")]
+#[test]
+fn focus_goes_to_the_subject_rather_than_to_the_busiest_part() {
+    // A plain red disc on the right of a grey wall, and a strip of small coloured
+    // checks down the left edge, which has far more contrast than the disc.
+    let mut picture = Image::new(400, 300);
+    picture.for_each_pixel(|x, y, p| {
+        let (dx, dy) = (x as f32 - 290.0, y as f32 - 150.0);
+        p.copy_from_slice(&if dx.hypot(dy) < 70.0 {
+            [200, 40, 30, 255]
+        } else if x < 30 && (x / 3 + y / 3) % 2 == 0 {
+            [20, 200, 90, 255]
+        } else {
+            [180, 180, 175, 255]
+        });
+    });
+    let at = suggest_focus(&picture);
+    assert!((at.x - 0.72).abs() < 0.06, "{at:?}");
+    assert!((0.35..0.55).contains(&at.y), "{at:?}");
+}
