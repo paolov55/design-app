@@ -6,6 +6,7 @@ use super::{Ctx, Importer, href};
 use crate::report::At;
 use crate::types::*;
 use roxmltree::Node;
+use tandem_i18n::tr;
 
 /// Longest chain of gradients inheriting from each other.
 const MAX_HREF_CHAIN: usize = 16;
@@ -43,16 +44,12 @@ impl<'a> Importer<'a> {
                         self.gradient(node, alpha, style, bbox, ctx).or(fallback)
                     }
                     other => {
-                        let what = if other == "pattern" {
-                            "Pattern fills"
+                        let message = if other == "pattern" {
+                            tr("Pattern fills cannot be imported; a plain color is used instead.")
                         } else {
-                            "This paint"
+                            tr("This paint cannot be imported; a plain color is used instead.")
                         };
-                        self.report.dropped(
-                            "svg.pattern",
-                            Some(at),
-                            format!("{what} cannot be imported; a plain color is used instead."),
-                        );
+                        self.report.dropped("svg.pattern", Some(at), message);
                         fallback.or(Some(Paint::Solid(
                             Color::rgb(128, 128, 128).with_opacity(alpha),
                         )))
@@ -178,7 +175,7 @@ impl<'a> Importer<'a> {
             self.report.approximated(
                 "svg.gradient-origin",
                 None,
-                "A gradient's rotation center was ignored.",
+                tr("A gradient's rotation center was ignored."),
             );
         }
         let user_space = attr("gradientUnits") == Some("userSpaceOnUse");
@@ -224,7 +221,7 @@ impl<'a> Importer<'a> {
             self.report.approximated(
                 "svg.gradient-linear-rgb",
                 None,
-                "A gradient blends in a different color space.",
+                tr("A gradient blends in a different color space."),
             );
         }
 
@@ -250,7 +247,7 @@ impl<'a> Importer<'a> {
                 self.report.approximated(
                     "svg.gradient-fr",
                     None,
-                    "A radial gradient's inner radius was ignored.",
+                    tr("A radial gradient's inner radius was ignored."),
                 );
             }
             let center = Point {

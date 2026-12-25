@@ -5,6 +5,7 @@
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
+use tandem_i18n::{tr, trf};
 
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{StatusCode, header};
@@ -28,9 +29,15 @@ const MIN_TOKEN_LEN: usize = 32;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
-    #[error("port {0} is already in use, possibly by another Kinwell Design window")]
+    #[error(
+        "{}",
+        trf!(
+            "port {port} is already in use, possibly by another Kinwell Design window",
+            port = .0
+        )
+    )]
     PortInUse(u16),
-    #[error("the access token is too short")]
+    #[error("{}", tr("the access token is too short"))]
     WeakToken,
     #[error(transparent)]
     Io(#[from] std::io::Error),

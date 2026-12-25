@@ -4,7 +4,7 @@
 use eframe::egui::{self, Color32, CursorIcon, Rect, Sense, TextureHandle, pos2, vec2};
 use tandem_core::render::render_format;
 use tandem_core::{Command, FormatId, LayoutOption, TextEngine, photo};
-use tandem_i18n::{noop, tr};
+use tandem_i18n::{noop, tr, trf};
 
 use super::heading;
 use crate::editor::Editor;
@@ -83,18 +83,49 @@ pub(super) fn section(ui: &mut egui::Ui, editor: &mut Editor, state: &mut Layout
             }
         });
     }
-    let by_hand = editor
-        .doc
-        .layers
-        .iter()
-        .any(|l| !l.locked && l.placements.get(&id).is_some_and(|p| p.custom));
-    if by_hand {
+    if editor.doc.moved_by_hand(id) {
         let note = tr("Choosing one replaces what was moved by hand in this format.");
         ui.label(egui::RichText::new(note).small().color(theme::DIM));
     }
     if let Some(option) = picked.filter(|&o| o != current) {
         editor.run_step([Command::ArrangeFormat { id, option }]);
+    } else if !editor.doc.unlike_layout(id).is_empty() {
+        let hint = tr("Formats it does not suit, or that you adjusted by hand, keep their layout.");
+        if ui
+            .button(tr("Use in other formats"))
+            .on_hover_text(hint)
+            .clicked()
+        {
+            use_everywhere(editor, id);
+        }
     }
+}
+
+/// Gives every other format that can take it the arrangement of `from`, as one
+/// step to undo, and says how many that was.
+fn use_everywhere(editor: &mut Editor, from: FormatId) {
+    let Some(option) = editor.doc.format(from).map(|f| f.arrangement) else {
+        return;
+    };
+    let unlike = editor.doc.unlike_layout(from);
+    let (taking, left): (Vec<_>, Vec<_>) = unlike
+        .into_iter()
+        .partition(|&id| editor.doc.takes_layout(id, option));
+    let count = taking.len();
+    editor.run_step(
+        taking
+            .into_iter()
+            .map(|id| Command::ArrangeFormat { id, option }),
+    );
+    editor.say(if left.is_empty() {
+        trf!("Formats changed: {count}.", count)
+    } else {
+        trf!(
+            "Formats changed: {count}. Left as they are: {left}.",
+            count,
+            left = left.len()
+        )
+    });
 }
 
 /// One picture with its name. Returns true when it is clicked.
@@ -234,5 +265,46 @@ mod tests {
             let size = texture.resolution();
             assert!(size[0] <= 80 && size[1] <= TALLEST as usize, "{size:?}");
         }
+    }
+
+    #[test]
+    fn a_layout_is_used_in_the_other_formats_that_can_take_it() {
+        let mut doc = Document::default();
+        let feed = doc.add_format("Feed", 1080, 1350);
+        let mut editor = Editor::new(doc, TextEngine::bundled_only());
+        editor.add_layer(
+            LayerKind::Rect,
+            Area::new(0.0, 0.0, 1080.0, 720.0),
+            Props::default(),
+        );
+        editor.add_layer(
+            LayerKind::Text,
+            Area::new(80.0, 800.0, 920.0, 240.0),
+            Props {
+                text: "Summer sale starts today".into(),
+                font_size: 96.0,
+                ..Props::default()
+            },
+        );
+        editor.commit();
+        let wide = editor.doc.add_format("Wide", 1280, 720);
+        let link = editor.doc.add_format("Link", 1200, 628);
+        let tall = editor.doc.add_format("Story", 1080, 1920);
+        editor.run_step([Command::ArrangeFormat {
+            id: wide,
+            option: LayoutOption::Swapped,
+        }]);
+        assert!(editor.doc.takes_layout(link, LayoutOption::Swapped));
+        let takes_tall = editor.doc.takes_layout(tall, LayoutOption::Swapped);
+
+        use_everywhere(&mut editor, wide);
+        let of = |doc: &Document, id| doc.format(id).expect("format").arrangement;
+        assert_eq!(of(&editor.doc, link), LayoutOption::Swapped);
+        assert_eq!(of(&editor.doc, feed), LayoutOption::Automatic);
+        assert_eq!(of(&editor.doc, tall) == LayoutOption::Swapped, takes_tall);
+
+        editor.undo();
+        assert_eq!(of(&editor.doc, link), LayoutOption::Automatic);
+        assert_eq!(of(&editor.doc, wide), LayoutOption::Swapped);
     }
 }

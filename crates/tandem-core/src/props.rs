@@ -749,6 +749,12 @@ properties! {
     FontFamily => font_family: String,
     FontSize => font_size: f32,
     Bold => bold: bool,
+    /// How heavy the letters are, from 100 (thin) to 900 (black); 0 goes by
+    /// `bold`. A variable font takes any weight, others their nearest face.
+    Weight => weight: u16,
+    /// How wide the letters are against their own shape, from 0.5 to 2. Text
+    /// in a shape, or flowing round one, keeps its own.
+    Stretch => stretch: f32,
     Italic => italic: bool,
     /// A line under each line of the text. Not drawn on text along a path.
     Underline => underline: bool,
@@ -843,6 +849,8 @@ impl Default for Props {
             font_family: crate::text::DEFAULT_FAMILY.to_string(),
             font_size: 64.0,
             bold: false,
+            weight: 0,
+            stretch: 1.0,
             italic: false,
             underline: false,
             strikethrough: false,

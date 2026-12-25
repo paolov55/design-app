@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use tandem_i18n::tr;
 
 use hayro_interpret::font::{Glyph, OutlineGlyph, PositionedGlyph};
 use hayro_interpret::hayro_cmap::BfString;
@@ -352,7 +353,7 @@ fn emit(builder: &mut Builder<'_, '_>, block: Block) {
         builder.report.approximated(
             "pdf.stretched-text",
             None,
-            "Horizontally stretched text is shown unstretched.",
+            tr("Horizontally stretched text is shown unstretched."),
         );
     }
 
@@ -477,7 +478,7 @@ fn emit(builder: &mut Builder<'_, '_>, block: Block) {
         builder.report.approximated(
             "pdf.gradient-text",
             None,
-            "Gradient filled text uses one color.",
+            tr("Gradient filled text uses one color."),
         );
     }
     let text = Text {

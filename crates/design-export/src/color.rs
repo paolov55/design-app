@@ -1,6 +1,7 @@
 //! Color profiles. Designs are assumed to be sRGB.
 
 use moxcms::{ColorProfile as Icc, DataColorSpace, Layout, RenderingIntent, TransformOptions};
+use tandem_i18n::{tr, trf};
 
 use crate::error::ExportError;
 use crate::raster::Raster;
@@ -39,7 +40,7 @@ pub(crate) struct Target {
 }
 
 fn icc_error(e: impl std::fmt::Display) -> ExportError {
-    ExportError::Invalid(format!("color profile: {e}"))
+    ExportError::Invalid(trf!("color profile: {error}", error = e))
 }
 
 pub(crate) fn srgb_icc() -> Result<Vec<u8>, ExportError> {
@@ -77,8 +78,10 @@ impl ColorProfile {
                     DataColorSpace::Rgb => Model::Rgb,
                     DataColorSpace::Cmyk => Model::Cmyk,
                     other => {
-                        return Err(ExportError::Invalid(format!(
-                            "color profile \"{name}\" is {other:?}; only RGB and CMYK profiles are supported"
+                        return Err(ExportError::Invalid(trf!(
+                            "color profile \"{name}\" is {space}; only RGB and CMYK profiles are supported",
+                            name,
+                            space = format!("{other:?}")
                         )));
                     }
                 };
@@ -122,7 +125,7 @@ impl Target {
     /// A converter from sRGB to CMYK ink amounts (0 = no ink).
     pub fn cmyk_converter(&self) -> Result<CmykConverter, ExportError> {
         let (Some(profile), Model::Cmyk) = (&self.profile, &self.model) else {
-            return Err(ExportError::Invalid("a CMYK profile is needed".into()));
+            return Err(ExportError::Invalid(tr("a CMYK profile is needed").into()));
         };
         // moxcms uses the RGBA layout for four-channel CMYK data.
         let transform = Icc::new_srgb()

@@ -21,6 +21,7 @@ rmcp = { version = "3.17", default-features = false, features = ["server", "tran
 schemars = "1.2"
 serde.workspace = true
 serde_json.workspace = true
+tandem-i18n = { path = "../tandem-i18n" }
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
 tokio-util = "0.7"

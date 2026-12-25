@@ -4,6 +4,7 @@ use super::reader::Reader;
 use crate::color::Profile;
 use crate::error::{ImportError, Result};
 use std::io::Read;
+use tandem_i18n::{noop, tr};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ColorMode {
@@ -44,7 +45,7 @@ impl ColorMode {
 }
 
 fn bad(what: &str) -> ImportError {
-    ImportError::Malformed(what.into())
+    ImportError::Malformed(tr(what).into())
 }
 
 /// Bytes in one row of a channel.
@@ -96,7 +97,9 @@ pub(super) fn decompress(
     wide: bool,
 ) -> Result<Vec<u8>> {
     let row = row_bytes(width, depth);
-    let total = row.checked_mul(rows).ok_or_else(|| bad("image size"))?;
+    let total = row
+        .checked_mul(rows)
+        .ok_or_else(|| bad(noop("image size")))?;
     if total == 0 {
         return Ok(Vec::new());
     }
@@ -113,7 +116,7 @@ pub(super) fn decompress(
             }
             // PackBits expands at most 64 times, which bounds the allocation.
             if total / 128 > r.remaining() + 1 {
-                return Err(bad("compressed image data is too short"));
+                return Err(bad(noop("compressed image data is too short")));
             }
             let mut out = vec![0; total];
             for (dst, count) in out.chunks_exact_mut(row).zip(counts) {
@@ -124,13 +127,13 @@ pub(super) fn decompress(
         2 | 3 => {
             let src = r.rest();
             if total / 1100 > src.len() + 1 {
-                return Err(bad("compressed image data is too short"));
+                return Err(bad(noop("compressed image data is too short")));
             }
             let mut out = Vec::new();
             flate2::read::ZlibDecoder::new(src)
                 .take(total as u64)
                 .read_to_end(&mut out)
-                .map_err(|_| bad("compressed image data is damaged"))?;
+                .map_err(|_| bad(noop("compressed image data is damaged")))?;
             out.resize(total, 0);
             r.skip(src.len())?;
             if compression == 3 {
@@ -140,7 +143,7 @@ pub(super) fn decompress(
             }
             Ok(out)
         }
-        _ => Err(bad("unknown compression")),
+        _ => Err(bad(noop("unknown compression"))),
     }
 }
 

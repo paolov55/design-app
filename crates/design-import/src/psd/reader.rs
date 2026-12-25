@@ -1,6 +1,7 @@
 //! Bounds-checked big-endian reading.
 
 use crate::error::{ImportError, Result};
+use tandem_i18n::tr;
 
 #[derive(Clone, Copy)]
 pub(super) struct Reader<'a> {
@@ -8,7 +9,7 @@ pub(super) struct Reader<'a> {
 }
 
 fn truncated() -> ImportError {
-    ImportError::Malformed("the file ends too early".into())
+    ImportError::Malformed(tr("the file ends too early").into())
 }
 
 impl<'a> Reader<'a> {

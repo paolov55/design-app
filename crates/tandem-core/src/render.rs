@@ -643,6 +643,11 @@ pub(crate) fn draw_layer(
     target: &mut PixmapMut<'_>,
     view: Transform,
 ) {
+    let bent = crate::outline::bent(kind, props, rect, scale);
+    let (kind, props) = match &bent {
+        Some(bent) => (LayerKind::Path, bent),
+        None => (kind, props),
+    };
     let extras = appearance::extras(kind, props, rect, scale, text);
     for behind in [true, false] {
         if !behind {

@@ -13,3 +13,11 @@ crates/tandem-app/src/icons.rs
 crates/tandem-app/src/language_fonts.rs
 crates/tandem-app/src/main.rs
 crates/tandem-app/src/sample.rs
+# What the AI tools are told and answer.
+crates/ai-bridge/src/commands.rs
+crates/ai-bridge/src/host.rs
+crates/ai-bridge/src/mcp.rs
+crates/ai-bridge/src/model.rs
+crates/ai-bridge/src/stdio.rs
+crates/ai-bridge/src/stub.rs
+crates/ai-bridge/src/tools.rs

@@ -7,6 +7,7 @@
 //! subfolder. The extension is added for you.
 
 use std::collections::HashSet;
+use tandem_i18n::{tr, trf};
 
 use crate::error::ExportError;
 
@@ -50,7 +51,12 @@ fn token(body: &str, v: &NameValues<'_>) -> Result<String, ExportError> {
         Some((k, m)) => (k, Some(m)),
         None => (body, None),
     };
-    let unknown = || ExportError::Invalid(format!("unknown file name token {{{body}}}"));
+    let unknown = || {
+        ExportError::Invalid(trf!(
+            "unknown file name token {token}",
+            token = format!("{{{body}}}")
+        ))
+    };
     let value = match key {
         "name" => v.document.to_owned(),
         "format" => v.format.to_owned(),
@@ -130,7 +136,7 @@ pub fn expand(pattern: &str, values: &NameValues<'_>) -> Result<String, ExportEr
         while let Some(open) = rest.find('{') {
             out.push_str(&rest[..open]);
             let close = rest[open..].find('}').ok_or_else(|| {
-                ExportError::Invalid("file name pattern has an unclosed {".into())
+                ExportError::Invalid(tr("file name pattern has an unclosed {").into())
             })?;
             out.push_str(&token(&rest[open + 1..open + close], values)?);
             rest = &rest[open + close + 1..];

@@ -9,6 +9,7 @@ use super::{Ctx, Importer};
 use crate::report::At;
 use crate::types::*;
 use roxmltree::Node;
+use tandem_i18n::tr;
 
 const MAX_TEXT_BYTES: usize = 200_000;
 const MAX_DEPTH: usize = 32;
@@ -81,7 +82,7 @@ impl<'a> Importer<'a> {
                 self.report.approximated(
                     "svg.text-line-spacing",
                     Some(at),
-                    "Uneven line spacing was averaged.",
+                    tr("Uneven line spacing was averaged."),
                 );
             }
             let (x, y) = (lines[0].x, lines[0].y);
@@ -96,7 +97,7 @@ impl<'a> Importer<'a> {
         self.report.approximated(
             "svg.text-split-lines",
             Some(at),
-            "Lines start at different positions, so each line is its own text layer.",
+            tr("Lines start at different positions, so each line is its own text layer."),
         );
         let mut children = Vec::new();
         for line in &lines {
@@ -250,7 +251,7 @@ impl<'a> Importer<'a> {
                 this.report.approximated(
                     "svg.text-glyph-positions",
                     Some(at),
-                    "Positions of individual letters were not kept.",
+                    tr("Positions of individual letters were not kept."),
                 );
             }
             length(v, axis, ctx.viewport, style.font_size)
@@ -269,7 +270,7 @@ impl<'a> Importer<'a> {
                 None => self.report.approximated(
                     "svg.text-glyph-positions",
                     Some(at),
-                    "A horizontal text offset was not kept.",
+                    tr("A horizontal text offset was not kept."),
                 ),
             }
         }
@@ -280,14 +281,17 @@ impl<'a> Importer<'a> {
             self.report.approximated(
                 "svg.text-adjustments",
                 Some(at),
-                "Rotated letters or a forced text width were not kept.",
+                tr("Rotated letters or a forced text width were not kept."),
             );
         }
 
         for child in node.children() {
             if cursor.bytes >= MAX_TEXT_BYTES {
-                self.report
-                    .dropped("svg.text-too-long", Some(at), "Very long text was cut off.");
+                self.report.dropped(
+                    "svg.text-too-long",
+                    Some(at),
+                    tr("Very long text was cut off."),
+                );
                 return;
             }
             if child.is_text() {
@@ -315,7 +319,7 @@ impl<'a> Importer<'a> {
                             self.report.approximated(
                                 "svg.text-on-path",
                                 Some(at),
-                                "Text along a path was imported as straight text.",
+                                tr("Text along a path was imported as straight text."),
                             );
                         }
                         let p = props(child, &self.sheet);
@@ -329,7 +333,7 @@ impl<'a> Importer<'a> {
                     _ => self.report.dropped(
                         "svg.text-content",
                         Some(at),
-                        "Some content inside the text was not imported.",
+                        tr("Some content inside the text was not imported."),
                     ),
                 }
             }
@@ -383,7 +387,7 @@ impl<'a> Importer<'a> {
                         self.report.approximated(
                             "svg.text-glyph-positions",
                             Some(at),
-                            "A new line had no horizontal position; it starts like the line above.",
+                            tr("A new line had no horizontal position; it starts like the line above."),
                         );
                     }
                     lines.push(Line {
@@ -396,7 +400,7 @@ impl<'a> Importer<'a> {
                     self.report.approximated(
                         "svg.text-glyph-positions",
                         Some(at),
-                        "Manual spacing within a line was not kept.",
+                        tr("Manual spacing within a line was not kept."),
                     );
                 }
                 if let Some(line) = lines.last_mut() {
@@ -504,7 +508,7 @@ impl<'a> Importer<'a> {
             None if painted => self.report.approximated(
                 "svg.text-gradient",
                 Some(at),
-                "A gradient or pattern on text became a single color.",
+                tr("A gradient or pattern on text became a single color."),
             ),
             _ => {}
         }

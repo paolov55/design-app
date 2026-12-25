@@ -593,7 +593,10 @@ fn format_inspector(
         .width(ui.available_width() - 8.0)
         .show_ui(ui, |ui| {
             for (name, w, h) in PRESETS {
-                if ui.button(trf!("{name}   {w} × {h}", name, w, h)).clicked() {
+                if ui
+                    .button(trf!("{name}   {w} × {h}", name = tr(name), w, h))
+                    .clicked()
+                {
                     editor.run_step([Command::ResizeFormat {
                         id,
                         width: *w,
@@ -698,6 +701,8 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::FontFamily => noop("Font"),
         Prop::FontSize => noop("Font size"),
         Prop::Bold => noop("Bold"),
+        Prop::Weight => noop("Weight"),
+        Prop::Stretch => noop("Width"),
         Prop::Italic => noop("Italic"),
         Prop::Underline => noop("Underline"),
         Prop::Strikethrough => noop("Strikethrough"),
@@ -986,7 +991,13 @@ fn layer_inspector(
         });
         pair(ui, |a, b| {
             moved |= field(a, "W", &mut w, 1.0..=20000.0, false, "");
-            if layer.kind == LayerKind::Text && !props.is_on_path() && !props.is_in_area() {
+            // Words and shapes bend as a live effect, which can be changed or taken off.
+            let bends = match layer.kind {
+                LayerKind::Text => !props.is_on_path() && !props.is_in_area(),
+                LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path => true,
+                LayerKind::Image | LayerKind::Adjustment => false,
+            };
+            if bends {
                 b.add_enabled_ui(false, |b| field(b, "H", &mut h, 1.0..=20000.0, false, ""));
             } else {
                 moved |= field(b, "H", &mut h, 1.0..=20000.0, false, "");
@@ -1079,7 +1090,7 @@ fn layer_inspector(
         let label = ui.label(tr("Blend"));
         dot(ui, &label, over(Prop::BlendMode));
         egui::ComboBox::from_id_salt("blend")
-            .selected_text(blend.label())
+            .selected_text(tr(blend.label()))
             // Room for most of the list: there are 27 of them.
             .height(520.0)
             .show_ui(ui, |ui| {
@@ -1095,7 +1106,7 @@ fn layer_inspector(
                     ) {
                         ui.separator();
                     }
-                    ui.selectable_value(&mut blend, mode, mode.label());
+                    ui.selectable_value(&mut blend, mode, tr(mode.label()));
                 }
             });
     });
@@ -1213,7 +1224,13 @@ fn layer_inspector(
         wrap_section(ui, editor, props.wrap, over(Prop::Wrap));
     }
 
-    if layer.kind == LayerKind::Text && !props.is_on_path() && !props.is_in_area() {
+    // Words and shapes bend as a live effect, which can be changed or taken off.
+    let bends = match layer.kind {
+        LayerKind::Text => !props.is_on_path() && !props.is_in_area(),
+        LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path => true,
+        LayerKind::Image | LayerKind::Adjustment => false,
+    };
+    if bends {
         ui.separator();
         heading(ui, "Warp");
         let mut warp = props.warp;
@@ -1222,7 +1239,7 @@ fn layer_inspector(
         ui.horizontal(|ui| {
             choice(ui, "warp", &mut warp.shape, &WARPS);
         });
-        // Picking a shape for straight text bends it, so that it shows.
+        // Picking a shape while straight bends it, so that it shows.
         if warp.shape != props.warp.shape && warp.bend == 0.0 {
             warp.bend = editor.warp.1;
             changed = true;
@@ -1246,25 +1263,6 @@ fn layer_inspector(
         }
         if changed {
             editor.set_selected(Value::Warp(warp));
-        }
-    } else if !matches!(layer.kind, LayerKind::Image | LayerKind::Text) {
-        ui.separator();
-        heading(ui, "Warp");
-        let (mut shape, bend) = editor.warp;
-        let mut percent = bend * 100.0;
-        ui.horizontal(|ui| {
-            choice(ui, "warp", &mut shape, &WARPS);
-            ui.add(
-                crate::sums::drag(&mut percent)
-                    .range(-100.0..=100.0)
-                    .prefix(tr("Bend  "))
-                    .suffix("%"),
-            );
-        });
-        editor.warp = (shape, percent / 100.0);
-        if ui.button(tr("Apply warp")).clicked() {
-            let bend = percent / 100.0;
-            actions.push(Action::Reshape(PathOp::Warp { shape, bend }));
         }
     }
 
@@ -1478,6 +1476,35 @@ fn text_section(
     });
     if set_tracking {
         editor.set_selected(Value::Tracking(tracking));
+    }
+    // A variable font takes any weight it has; others go to their nearest face.
+    let axis = editor.text.weight_axis(&props.font_family);
+    let (lightest, heaviest) = axis.unwrap_or((100, 900));
+    let mut weight = match props.weight {
+        0 if props.bold => 700,
+        0 => 400,
+        own => own,
+    };
+    let slider = egui::Slider::new(&mut weight, lightest..=heaviest)
+        .step_by(if axis.is_some() { 1.0 } else { 100.0 })
+        .text(tr("Weight"));
+    let heavy = ui.add(slider);
+    dot(ui, &heavy, over(Prop::Weight));
+    if heavy.changed() {
+        editor.set_selected(Value::Weight(weight));
+        if props.bold {
+            editor.set_selected(Value::Bold(false));
+        }
+    }
+    let mut width = props.stretch * 100.0;
+    let slider = egui::Slider::new(&mut width, 50.0..=200.0)
+        .fixed_decimals(0)
+        .suffix("%")
+        .text(tr("Width"));
+    let wide = ui.add(slider);
+    dot(ui, &wide, over(Prop::Stretch));
+    if wide.changed() {
+        editor.set_selected(Value::Stretch(width / 100.0));
     }
     ui.horizontal(|ui| {
         let bold = icons.button(ui, Icon::Bold, 28.0, props.bold, tr("Bold (Ctrl+B)"));

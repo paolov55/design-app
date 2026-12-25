@@ -1,6 +1,7 @@
 //! Sorts imported layers into artboards of app layers.
 
 use std::sync::Arc;
+use tandem_i18n::{tr, trf};
 
 use design_import as di;
 use tandem_core::props::Blend;
@@ -414,7 +415,7 @@ impl Converter<'_> {
         }
         if adjust::masked(layer) {
             self.notes
-                .add("Masked adjustment layers were not applied", &layer.name);
+                .add(tr("Masked adjustment layers were not applied"), &layer.name);
             return None;
         }
         Some(adjust::step(adjustment, layer, inherited.opacity))
@@ -637,7 +638,7 @@ impl Converter<'_> {
             return;
         };
         self.notes.add(
-            "Clipping masks over see-through layers became one picture",
+            tr("Clipping masks over see-through layers became one picture"),
             &base.name,
         );
         let mut item = self.item(base, inherited, LayerKind::Image);
@@ -708,8 +709,10 @@ impl Converter<'_> {
                     return self.layer(&moved, area, inherited, out);
                 }
                 if layer.style.is_some() {
-                    self.notes
-                        .add("Effects on layer groups were not carried over", &layer.name);
+                    self.notes.add(
+                        tr("Effects on layer groups were not carried over"),
+                        &layer.name,
+                    );
                 }
                 let mut inner = inherited.clone();
                 // A faded group keeps its adjustment layers to itself.
@@ -810,7 +813,7 @@ impl Converter<'_> {
                 return false;
             }
             self.notes.add(
-                "Text with mixed sizes or fonts became a layer for each",
+                tr("Text with mixed sizes or fonts became a layer for each"),
                 &layer.name,
             );
             return true;
@@ -869,25 +872,23 @@ impl Converter<'_> {
             return false;
         }
         if !has_family(self.text, &block.props.font_family) {
-            self.notes.add(
-                &format!(
-                    "The font \"{}\" is not installed, so another one is used",
-                    block.props.font_family
-                ),
-                &layer.name,
+            let message = trf!(
+                "The font \"{font}\" is not installed, so another one is used",
+                font = block.props.font_family
             );
+            self.notes.add(&message, &layer.name).missing_font = true;
         }
         // Only point text can be split to lift some of its characters.
         let wrapped = !matches!(text.frame, di::TextFrame::Point) || text.warp.is_some();
         if (wrapped || text.path.is_some()) && text.runs.iter().any(|r| r.style.rise != 0.0) {
             self.notes.add(
-                "Raised or lowered characters were moved to the baseline",
+                tr("Raised or lowered characters were moved to the baseline"),
                 &layer.name,
             );
         }
         if !holds_all_styles(text) {
             self.notes.add(
-                "Text with mixed sizes or fonts uses the most common one",
+                tr("Text with mixed sizes or fonts uses the most common one"),
                 &layer.name,
             );
         }
@@ -896,7 +897,7 @@ impl Converter<'_> {
             let found = gradient_of(&paint, Affine::IDENTITY);
             if found.is_none() {
                 self.notes
-                    .add("A gradient on text became a single colour", &layer.name);
+                    .add(tr("A gradient on text became a single colour"), &layer.name);
             }
             found
         });
@@ -1067,7 +1068,7 @@ impl Converter<'_> {
         };
         if !matches!(layer.kind, di::LayerKind::Image(_)) {
             self.notes.add(
-                "Patterns, masks and other details the app cannot edit yet became pictures",
+                tr("Patterns, masks and other details the app cannot edit yet became pictures"),
                 &layer.name,
             );
         }
@@ -1099,7 +1100,7 @@ impl Converter<'_> {
             return;
         };
         self.notes.add(
-            "Effects on layers with reduced Fill became part of the picture",
+            tr("Effects on layers with reduced Fill became part of the picture"),
             &layer.name,
         );
         let mut item = self.item(layer, inherited, LayerKind::Image);
@@ -1155,7 +1156,7 @@ impl Converter<'_> {
         };
         let rect = di::Rect::new(x, y, pixmap.width().into(), pixmap.height().into());
         self.notes.add(
-            "Blurred layers became pictures, with a blur you can still change",
+            tr("Blurred layers became pictures, with a blur you can still change"),
             &layer.name,
         );
         let mut item = self.item(layer, inherited, LayerKind::Image);
@@ -1207,7 +1208,7 @@ impl Converter<'_> {
             return;
         };
         self.notes.add(
-            "Clipping masks became pictures cut to the shape below",
+            tr("Clipping masks became pictures cut to the shape below"),
             &layer.name,
         );
         let mut item = self.item(layer, inherited, LayerKind::Image);

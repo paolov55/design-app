@@ -85,7 +85,10 @@ fn editable_text(
     styled: bool,
 ) -> Option<PsdText> {
     let props = layer.props(format.id);
-    if layer.kind != LayerKind::Text || !plain(&props, styled) {
+    if layer.kind != LayerKind::Text
+        || !plain(&props, styled)
+        || super::export_scene::reshaped(&props, text)
+    {
         return None;
     }
     let placement = layer.placements.get(&format.id)?;
@@ -434,6 +437,7 @@ fn shape_layer(doc: &Document, layer: &Layer, format: &Format, scale: f32) -> Op
         LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path
     ) || props.fill_style != FillStyle::Solid
         || props.three_d.is_on()
+        || props.is_warped()
         || !props.appearance.is_empty()
         || props.mask.is_some()
         || !matches!(props.fill[3], 0 | 255)

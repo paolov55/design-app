@@ -10,6 +10,7 @@ use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::{LetterCase, ListStyle, PathOp, TextAlign};
 
+use crate::app::workspace::Part;
 use crate::canvas::Canvas;
 use crate::editor::{Editor, Same};
 use crate::image_edits::ImageOp;
@@ -490,11 +491,13 @@ pub fn menu_bar(
                     act(ui, "Fit into top shape", "", pair, Action::FitIntoShape);
                 });
                 submenu(ui, "Warp", |ui| {
-                    let bend = editor.warp.1;
+                    let can = !editor.bendable().is_empty();
                     for (shape, label) in WARPS {
-                        let op = PathOp::Warp { shape, bend };
-                        act(ui, label, "", selected, Action::Reshape(op));
+                        act(ui, label, "", can, Action::Warp(Some(shape)));
                     }
+                    ui.separator();
+                    let bent = editor.is_bent();
+                    act(ui, "Remove warp", "", bent, Action::Warp(None));
                 });
                 for (label, horizontal) in [
                     (noop("Flip horizontal"), true),
@@ -761,6 +764,47 @@ pub fn menu_bar(
                     true,
                     Action::TogglePanels,
                 );
+                let shown = crate::app::workspace::shown(ui.ctx());
+                for (part, on, hide, show) in [
+                    (
+                        Part::Tools,
+                        shown.tools,
+                        noop("Hide tools"),
+                        noop("Show tools"),
+                    ),
+                    (
+                        Part::Layers,
+                        shown.layers,
+                        noop("Hide layers panel"),
+                        noop("Show layers panel"),
+                    ),
+                    (
+                        Part::Properties,
+                        shown.properties,
+                        noop("Hide properties panel"),
+                        noop("Show properties panel"),
+                    ),
+                ] {
+                    act(ui, pick(on, hide, show), "", true, Action::TogglePart(part));
+                }
+                submenu(ui, "Workspace", |ui| {
+                    let mark = |on: bool| if on { "✔" } else { "" };
+                    let usual = mark(shown.usual);
+                    act(ui, "Default", usual, true, Action::Workspace(None));
+                    for (at, name) in shown.saved.iter().enumerate() {
+                        let chosen = mark(shown.chosen == Some(at));
+                        act(ui, name, chosen, true, Action::Workspace(Some(at)));
+                    }
+                    separator(ui);
+                    act(ui, "Save workspace…", "", true, Action::SaveWorkspace);
+                    ui.add_enabled_ui(!shown.saved.is_empty(), |ui| {
+                        submenu(ui, "Delete workspace", |ui| {
+                            for (at, name) in shown.saved.iter().enumerate() {
+                                act(ui, name, "", true, Action::DeleteWorkspace(at));
+                            }
+                        });
+                    });
+                });
                 act(ui, "AI assistant", "", true, Action::Assistant);
                 separator(ui);
                 submenu(ui, "Language", |ui| {

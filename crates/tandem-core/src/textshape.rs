@@ -6,21 +6,22 @@
 use crate::model::{Document, LayerId, LayerKind};
 use crate::outline::{differs, split};
 use crate::props::{AreaText, OnPath, Prop, Value, WarpStyle};
+use tandem_i18n::tr;
 
 impl Document {
     /// Flows the words of `text` inside the outline of `shape`, in every format,
     /// and removes the shape's own layer.
     pub fn text_in_shape(&mut self, text: LayerId, shape: LayerId) -> Result<(), String> {
-        let layer = self.layer(text).ok_or("The layer disappeared")?;
+        let layer = self.layer(text).ok_or(tr("The layer disappeared"))?;
         if layer.kind != LayerKind::Text {
-            return Err("Pick a text layer and a shape or path.".into());
+            return Err(tr("Pick a text layer and a shape or path.").into());
         }
-        let around = self.layer(shape).ok_or("The layer disappeared")?;
+        let around = self.layer(shape).ok_or(tr("The layer disappeared"))?;
         if matches!(around.kind, LayerKind::Text | LayerKind::Image) {
-            return Err("Text can only flow inside a shape or closed path.".into());
+            return Err(tr("Text can only flow inside a shape or closed path.").into());
         }
         if layer.locked || around.locked {
-            return Err("Unlock both layers first.".into());
+            return Err(tr("Unlock both layers first.").into());
         }
         let home = around.home;
         let outlines: Vec<_> = self
@@ -40,10 +41,10 @@ impl Document {
             .find(|o| o.0 == home)
             .or_else(|| outlines.first())
             .map(|o| o.1.0.clone())
-            .ok_or("Text can only flow inside a shape or closed path.")?;
+            .ok_or(tr("Text can only flow inside a shape or closed path."))?;
 
         self.remove_layers(&[shape]);
-        let layer = self.layer_mut(text).ok_or("The layer disappeared")?;
+        let layer = self.layer_mut(text).ok_or(tr("The layer disappeared"))?;
         layer.shared.on_path = OnPath::default();
         layer.shared.warp = WarpStyle::default();
         layer.shared.area = AreaText {

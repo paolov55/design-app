@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
+use tandem_i18n::{tr, trf};
 
 use crate::adapt::unit;
 use crate::geom::Rect;
@@ -83,19 +84,24 @@ impl Table {
     fn check(&self) -> Result<(), String> {
         let columns = self.columns();
         if self.rows.is_empty() || columns == 0 {
-            return Err("A table needs at least one row and one column.".into());
+            return Err(tr("A table needs at least one row and one column.").into());
         }
         if self.rows.len() > MAX_ROWS || columns > MAX_COLUMNS {
-            return Err(format!(
-                "A table can have at most {MAX_ROWS} rows and {MAX_COLUMNS} columns."
+            return Err(trf!(
+                "A table can have at most {rows} rows and {columns} columns.",
+                rows = MAX_ROWS,
+                columns = MAX_COLUMNS
             ));
         }
         let cells = self.rows.iter().flatten();
         if cells.clone().any(|c| c.chars().count() > MAX_CELL) {
-            return Err(format!("A cell can have at most {MAX_CELL} letters."));
+            return Err(trf!(
+                "A cell can have at most {count} letters.",
+                count = MAX_CELL
+            ));
         }
         if cells.clone().all(|c| c.trim().is_empty()) {
-            return Err("The table has no words.".into());
+            return Err(tr("The table has no words.").into());
         }
         Ok(())
     }
@@ -296,10 +302,12 @@ impl Key {
     /// What the layer of a part is called.
     fn name(self) -> String {
         match self {
-            Key::Frame => "Table background".to_string(),
-            Key::Band(r) => format!("Table row {}", r + 1),
-            Key::RowRule(_) | Key::ColumnRule(_) => "Table line".to_string(),
-            Key::Cell(r, c) => format!("Table cell {}, {}", r + 1, c + 1),
+            Key::Frame => tr("Table background").to_string(),
+            Key::Band(r) => trf!("Table row {number}", number = r + 1),
+            Key::RowRule(_) | Key::ColumnRule(_) => tr("Table line").to_string(),
+            Key::Cell(r, c) => {
+                trf!("Table cell {row}, {column}", row = r + 1, column = c + 1)
+            }
         }
     }
 
@@ -853,9 +861,12 @@ impl Document {
             .iter()
             .all(|v| v.is_finite());
         if !finite || area.w < 40.0 || area.h < 40.0 {
-            return Err("The table needs a box of at least 40 by 40.".into());
+            return Err(tr("The table needs a box of at least 40 by 40.").into());
         }
-        let home_size = self.format(format).ok_or("The format disappeared")?.size();
+        let home_size = self
+            .format(format)
+            .ok_or_else(|| tr("The format disappeared").to_string())?
+            .size();
         let mut table = table.clone();
         let columns = table.columns();
         for row in &mut table.rows {
@@ -889,12 +900,12 @@ impl Document {
         let taken = self
             .groups
             .iter()
-            .filter(|g| g.name.starts_with("Table"))
+            .filter(|g| g.name.starts_with(tr("Table")))
             .count();
         if let Some(group) = self.groups.iter_mut().find(|g| g.id == group) {
             group.name = match taken {
-                0 => "Table".into(),
-                n => format!("Table {}", n + 1),
+                0 => tr("Table").into(),
+                n => trf!("Table {number}", number = n + 1),
             };
             let boxes = areas
                 .iter()
@@ -1010,23 +1021,25 @@ impl Document {
         let data = self
             .group(group)
             .and_then(|g| g.table.clone())
-            .ok_or("That is not a table.")?;
-        let was = self.table(group).ok_or("That is not a table.")?;
+            .ok_or_else(|| tr("That is not a table.").to_string())?;
+        let was = self
+            .table(group)
+            .ok_or_else(|| tr("That is not a table.").to_string())?;
         let members = self.group_members(group);
         let parts = self.table_parts(group);
         for layer in parts.values().filter_map(|&id| self.layer(id)) {
             if layer.locked {
-                return Err(format!("{} is locked.", layer.name));
+                return Err(trf!("{name} is locked.", name = layer.name));
             }
             if layer.link.is_some() {
-                return Err("Detach the table from its symbol first.".into());
+                return Err(tr("Detach the table from its symbol first.").into());
             }
         }
         let home = self
             .home_of_table(&parts)
-            .ok_or("There is no format to draw in.")?;
+            .ok_or_else(|| tr("There is no format to draw in.").to_string())?;
         if parts.is_empty() {
-            return Err("The table has lost its parts.".into());
+            return Err(tr("The table has lost its parts.").into());
         }
         let mut table = table.clone();
         let columns = table.columns();
@@ -1179,7 +1192,7 @@ impl Document {
             .layers
             .iter()
             .rposition(|l| members.contains(&l.id))
-            .ok_or("The table has lost its parts.")?;
+            .ok_or_else(|| tr("The table has lost its parts.").to_string())?;
         self.layers.splice(
             top + 1..top + 1,
             new_layers.into_iter().map(|mut l| {

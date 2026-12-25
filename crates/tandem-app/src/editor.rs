@@ -1758,6 +1758,59 @@ impl Editor {
         self.commit();
     }
 
+    /// The selected texts and shapes that can be warped.
+    pub(crate) fn bendable(&self) -> Vec<LayerId> {
+        let format = self.active;
+        let takes = |id: &&LayerId| {
+            let layer = self.doc.layer(**id);
+            layer.is_some_and(|l| match l.kind {
+                LayerKind::Text => {
+                    let props = l.props(format);
+                    !props.is_on_path() && !props.is_in_area()
+                }
+                LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path => true,
+                LayerKind::Image | LayerKind::Adjustment => false,
+            })
+        };
+        self.selection.iter().filter(takes).copied().collect()
+    }
+
+    pub(crate) fn is_bent(&self) -> bool {
+        let format = self.active;
+        self.bendable().into_iter().any(|id| {
+            let layer = self.doc.layer(id);
+            layer.is_some_and(|l| l.props(format).is_warped())
+        })
+    }
+
+    /// Bends the selected texts and shapes in one step, keeping how far each
+    /// was already bent, or straightens them.
+    pub fn warp_selected(&mut self, shape: Option<Warp>) {
+        let format = self.active;
+        let commands: Vec<Command> = self
+            .bendable()
+            .into_iter()
+            .filter_map(|id| {
+                let mut warp = self.doc.layer(id)?.props(format).warp;
+                match shape {
+                    Some(shape) => {
+                        warp.shape = shape;
+                        if warp.bend == 0.0 {
+                            warp.bend = self.warp.1;
+                        }
+                    }
+                    None => warp.bend = 0.0,
+                }
+                let value = Value::Warp(warp);
+                Some(Command::Set { id, value })
+            })
+            .collect();
+        if !commands.is_empty() {
+            self.commit();
+            self.run_step(commands);
+        }
+    }
+
     /// Gives the selected texts and shapes depth and a turn, or flattens them.
     pub fn set_three_d(&mut self, on: bool) {
         let value = Value::ThreeD(if on { ThreeD::START } else { ThreeD::default() });
@@ -2706,16 +2759,32 @@ fn covers(
     // Test a turned layer in its own upright frame.
     let degrees = layer.placements.get(&format).map_or(0.0, |p| p.rotation);
     let (x, y) = turn((x, y), r.center(), -degrees);
+    let scale = layer.placements.get(&format).map_or(1.0, |p| p.scale);
+    let props = layer.props(format);
+    // A warped shape is picked where it is drawn.
+    let shown = layer
+        .placements
+        .get(&format)
+        .and_then(|p| outline::bent(layer.kind, &props, p.rect, p.scale));
+    let warped = shown.is_some();
+    let (kind, props) = match shown {
+        Some(bent) => (LayerKind::Path, bent),
+        None => (layer.kind, props),
+    };
     // Extra lines and fills can be picked where they stand out of the shape.
     if let Some(p) = layer.placements.get(&format) {
         let at = tandem_core::vector_tools::Point::new(f64::from(x), f64::from(y));
-        let extras = appearance::extras(layer.kind, &layer.props(format), p.rect, p.scale, text);
+        let extras = appearance::extras(kind, &props, p.rect, p.scale, text);
         if extras.iter().any(|e| e.path.contains(at)) {
             return true;
         }
     }
-    if brushed_at(layer, format, r, x, y) {
+    if brushed_at(kind, &props, scale, r, x, y) {
         return true;
+    }
+    // It may stand well outside its box, where only the shape itself counts.
+    if warped {
+        return path_hit(&props, scale, r, x, y, reach);
     }
     // The walls of a 3D layer stick out of its box.
     if let Some(p) = layer.placements.get(&format) {
@@ -2732,7 +2801,7 @@ fn covers(
             r.w + reach * 2.0,
             r.h + reach * 2.0,
         );
-        return near.contains(x, y) && path_hit(layer, format, r, x, y, reach);
+        return near.contains(x, y) && path_hit(&props, scale, r, x, y, reach);
     }
     if layer.kind == LayerKind::Text {
         let props = layer.props(format);
@@ -2812,20 +2881,16 @@ fn see_through(width: u32, height: u32) -> Result<Vec<u8>, String> {
     empty.encode_png().map_err(|e| e.to_string())
 }
 
-/// Whether a point is on the fill or the line of a path layer.
-fn brushed_at(layer: &tandem_core::Layer, format: FormatId, rect: Rect, x: f32, y: f32) -> bool {
-    let props = layer.props(format);
-    let Some(placement) = layer.placements.get(&format) else {
-        return false;
-    };
-    let width = props.stroke_width * placement.scale;
+/// Whether a point is on a line drawn with a brush.
+fn brushed_at(kind: LayerKind, props: &Props, scale: f32, rect: Rect, x: f32, y: f32) -> bool {
+    let width = props.stroke_width * scale;
     if props.line.brush == Brush::None || width <= 0.0 || props.stroke[3] == 0 {
         return false;
     }
-    let line = match (layer.kind, &props.outline) {
+    let line = match (kind, &props.outline) {
         (LayerKind::Path, Some(unit)) => outline::place(unit, rect),
         (LayerKind::Rect | LayerKind::Ellipse, _) => {
-            outline::shape_in(layer.kind, rect, props.corner_radius * placement.scale)
+            outline::shape_in(kind, rect, props.corner_radius * scale)
         }
         _ => return false,
     };
@@ -2834,15 +2899,8 @@ fn brushed_at(layer: &tandem_core::Layer, format: FormatId, rect: Rect, x: f32, 
     tandem_core::vector_tools::kurbo::Shape::winding(&covered, at) != 0
 }
 
-fn path_hit(
-    layer: &tandem_core::Layer,
-    format: FormatId,
-    rect: Rect,
-    x: f32,
-    y: f32,
-    reach: f32,
-) -> bool {
-    let props = layer.props(format);
+/// Whether a point is on the fill or the line of a path.
+fn path_hit(props: &Props, scale: f32, rect: Rect, x: f32, y: f32, reach: f32) -> bool {
     let Some(unit) = &props.outline else {
         return false;
     };
@@ -2851,7 +2909,6 @@ fn path_hit(
     if props.has_fill() && path.contains(at) {
         return true;
     }
-    let scale = layer.placements.get(&format).map_or(1.0, |p| p.scale);
     let grab = f64::from(reach.max(props.stroke_width * scale / 2.0));
     path.nearest(at).is_some_and(|n| n.distance <= grab)
 }
@@ -3514,6 +3571,28 @@ mod tests {
         assert_eq!((size(&e, a), size(&e, b)), (42.0, 92.0));
         e.undo();
         assert_eq!((size(&e, a), size(&e, b)), (40.0, 90.0));
+    }
+
+    #[test]
+    fn a_warped_shape_bends_where_it_is_drawn_and_straightens_again() {
+        let mut e = editor();
+        let at = Rect::new(100.0, 400.0, 600.0, 100.0);
+        let id = e.add_layer(LayerKind::Rect, at, Props::default()).unwrap();
+        e.selection = vec![id];
+        assert!(!e.is_bent());
+        let outline = e.doc.outline_in(id, e.active);
+        let format = e.active;
+        // Above the middle of the flat rectangle.
+        let above = (400.0, 380.0);
+        assert_ne!(e.hit(format, above.0, above.1), Some(id));
+        e.warp_selected(Some(Warp::Arc));
+        assert!(e.is_bent());
+        assert_eq!(e.hit(format, above.0, above.1), Some(id));
+        // The shape under the warp is as it was.
+        assert_eq!(e.doc.outline_in(id, format), outline);
+        e.warp_selected(None);
+        assert!(!e.is_bent());
+        assert_ne!(e.hit(format, above.0, above.1), Some(id));
     }
 
     #[test]

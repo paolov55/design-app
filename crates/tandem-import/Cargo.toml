@@ -6,4 +6,5 @@ edition.workspace = true
 [dependencies]
 design-import = { path = "../design-import" }
 tandem-core = { path = "../tandem-core" }
+tandem-i18n = { path = "../tandem-i18n" }
 tiny-skia.workspace = true

@@ -20,6 +20,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::Read;
 use style::{PaintRef, Style};
+use tandem_i18n::{tr, trf};
 use units::{Axis, Viewport, length};
 
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
@@ -322,9 +323,9 @@ fn import_here(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument>
         flate2::read::GzDecoder::new(data)
             .take(options.max_file_bytes + 1)
             .read_to_end(&mut out)
-            .map_err(|e| ImportError::Malformed(format!("compressed data: {e}")))?;
+            .map_err(|e| ImportError::Malformed(trf!("compressed data: {error}", error = e)))?;
         if out.len() as u64 > options.max_file_bytes {
-            return Err(ImportError::TooLarge("the decompressed SVG".into()));
+            return Err(ImportError::TooLarge(tr("the decompressed SVG").into()));
         }
         unpacked = out;
         &unpacked[..]
@@ -335,7 +336,7 @@ fn import_here(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument>
     let text = text.trim_start_matches('\u{feff}');
     if xml_depth(text) > MAX_XML_DEPTH {
         return Err(ImportError::Malformed(
-            "elements are nested too deeply".into(),
+            tr("elements are nested too deeply").into(),
         ));
     }
     let xml_options = roxmltree::ParsingOptions {
@@ -386,23 +387,27 @@ fn import_here(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument>
         importer.report.approximated(
             "svg.css-rules",
             None,
-            "Only the first style rules were applied.",
+            tr("Only the first style rules were applied."),
         );
     }
     if css.contains("@media") || css.contains("@import") || css.contains("@font-face") {
         importer.report.approximated(
             "svg.css-at-rules",
             None,
-            "Embedded fonts, imported style sheets and media queries were not loaded.",
+            tr("Embedded fonts, imported style sheets and media queries were not loaded."),
         );
     }
 
     let (width, height, root_transform, viewport) = importer.canvas_of(root);
     if !(width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0) {
-        return Err(ImportError::Malformed("the canvas has no size".into()));
+        return Err(ImportError::Malformed(tr("the canvas has no size").into()));
     }
     if width * height > options.max_pixels as f64 {
-        return Err(ImportError::TooLarge(format!("{width} × {height} canvas")));
+        return Err(ImportError::TooLarge(trf!(
+            "{width} × {height} canvas",
+            width,
+            height
+        )));
     }
     importer.canvas = Rect::new(0.0, 0.0, width, height);
 
@@ -422,7 +427,7 @@ fn import_here(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument>
         importer.report.approximated(
             "svg.root-transform",
             None,
-            "A transform on the whole page may be placed differently.",
+            tr("A transform on the whole page may be placed differently."),
         );
     }
     let mut layers = importer.children(root, &ctx)?;
@@ -430,7 +435,7 @@ fn import_here(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument>
         importer.report.dropped(
             "svg.background",
             None,
-            "The page background color was not imported.",
+            tr("The page background color was not imported."),
         );
     }
 
@@ -532,7 +537,7 @@ impl<'a> Importer<'a> {
             self.report.approximated(
                 "svg.no-size",
                 None,
-                "The file does not state a canvas size; a default was used.",
+                tr("The file does not state a canvas size; a default was used."),
             );
         }
         let transform = match vb {
@@ -573,7 +578,7 @@ impl<'a> Importer<'a> {
                 self.report.dropped(
                     "svg.animation",
                     None,
-                    "Animations and scripts are not imported.",
+                    tr("Animations and scripts are not imported."),
                 );
                 return Ok(());
             }
@@ -584,7 +589,7 @@ impl<'a> Importer<'a> {
                 self.report.dropped(
                     &format!("svg.element.{other}"),
                     None,
-                    format!("<{other}> elements cannot be imported."),
+                    trf!("<{element}> elements cannot be imported.", element = other),
                 );
                 return Ok(());
             }
@@ -592,13 +597,13 @@ impl<'a> Importer<'a> {
 
         self.visits += 1;
         if self.visits > self.options.max_layers.saturating_mul(2) {
-            return Err(ImportError::TooLarge("too many elements".into()));
+            return Err(ImportError::TooLarge(tr("too many elements").into()));
         }
         if ctx.depth >= MAX_DEPTH {
             self.report.dropped(
                 "svg.nesting",
                 None,
-                "Very deeply nested content was not imported.",
+                tr("Very deeply nested content was not imported."),
             );
             return Ok(());
         }
@@ -612,7 +617,7 @@ impl<'a> Importer<'a> {
                 self.report.dropped(
                     "svg.transform",
                     None,
-                    "An element with an invalid transform was skipped.",
+                    tr("An element with an invalid transform was skipped."),
                 );
                 return Ok(());
             };
@@ -632,7 +637,7 @@ impl<'a> Importer<'a> {
         };
 
         if self.next_id as usize > self.options.max_layers {
-            return Err(ImportError::TooLarge("too many layers".into()));
+            return Err(ImportError::TooLarge(tr("too many layers").into()));
         }
         let mut name = given_name(node);
         let explicit_name = !name.is_empty();
@@ -679,7 +684,7 @@ impl<'a> Importer<'a> {
                 None => self.report.approximated(
                     "svg.blend-mode",
                     None,
-                    "An unknown blend mode became Normal.",
+                    tr("An unknown blend mode became Normal."),
                 ),
             }
         }
@@ -706,7 +711,7 @@ impl<'a> Importer<'a> {
                     None => self.report.approximated(
                         "svg.mask",
                         Some(at),
-                        "A mask was not imported, so hidden parts are visible.",
+                        tr("A mask was not imported, so hidden parts are visible."),
                     ),
                 },
             }
@@ -829,13 +834,13 @@ impl<'a> Importer<'a> {
             self.report.approximated(
                 "svg.filter",
                 Some(at),
-                "A filter effect (blur or other) was not imported.",
+                tr("A filter effect (blur or other) was not imported."),
             );
         } else if !reading.complete {
             self.report.approximated(
                 "svg.filter",
                 Some(at),
-                "Only part of a filter effect was imported.",
+                tr("Only part of a filter effect was imported."),
             );
         }
         (style, blur)
@@ -850,14 +855,14 @@ impl<'a> Importer<'a> {
             self.report.approximated(
                 "svg.paint-order",
                 Some(at),
-                "The outline is drawn over the fill instead of behind it.",
+                tr("The outline is drawn over the fill instead of behind it."),
             );
         }
         if props.contains_key("pathLength") && set("stroke-dasharray") {
             self.report.approximated(
                 "svg.path-length",
                 Some(at),
-                "Dash spacing may differ from the original.",
+                tr("Dash spacing may differ from the original."),
             );
         }
         if !in_marker
@@ -868,14 +873,14 @@ impl<'a> Importer<'a> {
             self.report.approximated(
                 "svg.context-paint",
                 Some(at),
-                "A color inherited from a copy was not applied.",
+                tr("A color inherited from a copy was not applied."),
             );
         }
         if props.get("vector-effect") == Some(&"non-scaling-stroke") {
             self.report.approximated(
                 "svg.non-scaling-stroke",
                 Some(at),
-                "A fixed-width outline now scales with its shape.",
+                tr("A fixed-width outline now scales with its shape."),
             );
         }
     }
@@ -984,7 +989,7 @@ impl<'a> Importer<'a> {
             self.report.dropped(
                 "svg.use",
                 Some(at),
-                "A copy of another object could not be resolved.",
+                tr("A copy of another object could not be resolved."),
             );
             return Ok(Vec::new());
         };
@@ -992,7 +997,7 @@ impl<'a> Importer<'a> {
             self.report.dropped(
                 "svg.use",
                 Some(at),
-                "An object that contains a copy of itself was skipped.",
+                tr("An object that contains a copy of itself was skipped."),
             );
             return Ok(Vec::new());
         }
@@ -1041,7 +1046,7 @@ impl<'a> Importer<'a> {
             self.report.approximated(
                 "svg.clip-path",
                 Some(at),
-                "A clipping path could not be imported.",
+                tr("A clipping path could not be imported."),
             );
             return None;
         };
@@ -1054,7 +1059,7 @@ impl<'a> Importer<'a> {
                 self.report.approximated(
                     "svg.clip-path",
                     Some(at),
-                    "A clipping path could not be imported.",
+                    tr("A clipping path could not be imported."),
                 );
                 return None;
             };
@@ -1073,7 +1078,7 @@ impl<'a> Importer<'a> {
             self.report.approximated(
                 "svg.clip-path",
                 Some(at),
-                "A clipping path that is itself clipped or re-centered is only partly applied.",
+                tr("A clipping path that is itself clipped or re-centered is only partly applied."),
             );
         }
         let parent_style = {
@@ -1117,7 +1122,7 @@ impl<'a> Importer<'a> {
                     self.report.approximated(
                         "svg.clip-path",
                         Some(at),
-                        "Part of a clipping path (such as text) was not imported.",
+                        tr("Part of a clipping path (such as text) was not imported."),
                     );
                 }
                 None => {}
@@ -1406,7 +1411,7 @@ impl<'a> Importer<'a> {
                     self.report.approximated(
                         "svg.path-data",
                         Some(at),
-                        "A damaged path was cut off at the error.",
+                        tr("A damaged path was cut off at the error."),
                     );
                 }
                 if segments.len() < 2 {
@@ -1478,7 +1483,7 @@ impl<'a> Importer<'a> {
                 self.report.approximated(
                     "svg.pattern-tiling",
                     Some(at),
-                    "A repeated image fill was imported as a single copy.",
+                    tr("A repeated image fill was imported as a single copy."),
                 );
             }
             picture.kind = LayerKind::Image(raster);
@@ -1499,7 +1504,7 @@ impl<'a> Importer<'a> {
                 self.report.approximated(
                     "svg.clip-path",
                     Some(at),
-                    "A second clipping path on an image was ignored.",
+                    tr("A second clipping path on an image was ignored."),
                 );
             }
             out.push(picture);
