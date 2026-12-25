@@ -1,6 +1,6 @@
 {
   " at quality {quality}": " کوالٹی {quality} پر",
-  " px wide": " px چوڑائی",
+  " px wide": " px",
   "\"Blend If\" settings were not imported.": "‏\"Blend If\" سیٹنگز درآمد نہیں کی گئیں۔",
   "\"{find}\" was not found": "‏\"{find}\" نہیں ملا",
   "\"{layer}\" is a text with nothing in it.": "\"{layer}\" ایک خالی متن ہے۔",
@@ -583,7 +583,7 @@
   "Eyedropper, copy the whole style": "آئی ڈراپر، پورا اسٹائل کاپی کریں",
   "FILE NAMES": "فائلوں کے نام",
   "FILE TYPES": "فائل کی اقسام",
-  "FILES ({count}{total})": "فائلیں ({count}{total})",
+  "FILES ({count}{total})": "فائلیں (‎{count}{total}‎)",
   "FORMATS": "فارمیٹس",
   "Facebook cover": "Facebook کور",
   "Facebook post": "Facebook پوسٹ",

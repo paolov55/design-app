@@ -1,6 +1,6 @@
 {
   " at quality {quality}": " بجودة {quality}",
-  " px wide": " px عرضا",
+  " px wide": " px",
   "\"Blend If\" settings were not imported.": "لم يتم استيراد إعدادات \"Blend If\".",
   "\"{find}\" was not found": "لم يتم العثور على \"{find}\"",
   "\"{layer}\" is a text with nothing in it.": "\"{layer}\" نص لا يحتوي على شيء.",
@@ -583,7 +583,7 @@
   "Eyedropper, copy the whole style": "القطارة، نسخ النمط كله",
   "FILE NAMES": "أسماء الملفات",
   "FILE TYPES": "أنواع الملفات",
-  "FILES ({count}{total})": "الملفات ({count}{total})",
+  "FILES ({count}{total})": "الملفات (‎{count}{total}‎)",
   "FORMATS": "المقاسات",
   "Facebook cover": "غلاف Facebook",
   "Facebook post": "منشور Facebook",
