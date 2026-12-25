@@ -14,9 +14,14 @@ pub(super) fn heading(ui: &mut egui::Ui, title: &str) {
     );
 }
 
+/// How tall a row of the formats and layers lists is.
+pub(super) const ROW_HEIGHT: f32 = 28.0;
+
 pub(super) fn row(ui: &mut egui::Ui, fill: Color32) -> (Rect, egui::Response) {
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click_and_drag());
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), ROW_HEIGHT),
+        Sense::click_and_drag(),
+    );
     let fill = if fill == Color32::TRANSPARENT && response.hovered() {
         theme::ROW_ACTIVE.linear_multiply(0.5)
     } else {

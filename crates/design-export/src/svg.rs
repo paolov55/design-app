@@ -1,6 +1,6 @@
 //! SVG with named layers, editable shapes, gradients and text.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use base64::Engine;
@@ -9,8 +9,8 @@ use crate::encode::{self, PngMeta};
 use crate::error::ExportError;
 use crate::report::{Note, NoteKind, Notes};
 use crate::scene::{
-    Align, Blend, Color, Content, Effect, ImageData, LineCap, LineJoin, Node, Paint, PathCmd,
-    Scene, Shape, Stroke, Text, TextRun,
+    Align, Blend, Color, Content, Effect, ImageBox, ImageData, LineCap, LineJoin, Node, Paint,
+    PathCmd, Scene, Shape, Stroke, Text, TextRun,
 };
 use crate::text::{self, Face};
 use crate::vector::{self, TextMode};
@@ -46,8 +46,10 @@ pub fn to_svg(scene: &Scene, settings: &SvgSettings) -> Result<Svg, ExportError>
         ids: HashSet::new(),
         next_def: 0,
         used_fonts: BTreeSet::new(),
+        pictures: HashMap::new(),
         notes: Notes::default(),
     };
+    count_pictures(&scene.nodes, &mut writer.pictures);
     if let Some(background) = scene.background {
         let id = writer.unique_id("Background");
         let _ = write!(
@@ -74,7 +76,36 @@ struct Writer<'a> {
     ids: HashSet<String>,
     next_def: u32,
     used_fonts: BTreeSet<usize>,
+    pictures: HashMap<Picture<'a>, Placed>,
     notes: Notes,
+}
+
+/// A picture by what it holds: its kind, the width of bare pixels, and bytes.
+type Picture<'a> = (u8, u32, &'a [u8]);
+
+#[derive(Default)]
+struct Placed {
+    times: u32,
+    /// Set once the picture is in `<defs>`, with the size it has there.
+    shared: Option<(String, f32, f32)>,
+}
+
+fn picture(data: &ImageData) -> Picture<'_> {
+    match data {
+        ImageData::Png(d) => (0, 0, d),
+        ImageData::Jpeg(d) => (1, 0, d),
+        ImageData::Pixels(r) => (2, r.width(), r.data()),
+    }
+}
+
+fn count_pictures<'a>(nodes: &'a [Node], pictures: &mut HashMap<Picture<'a>, Placed>) {
+    for node in nodes {
+        match &node.content {
+            Content::Group(children) => count_pictures(children, pictures),
+            Content::Image(image) => pictures.entry(picture(&image.data)).or_default().times += 1,
+            _ => {}
+        }
+    }
 }
 
 fn num(v: f32) -> String {
@@ -376,7 +407,7 @@ impl<'a> Writer<'a> {
         id
     }
 
-    fn node(&mut self, node: &Node, top_level: bool) -> Result<(), ExportError> {
+    fn node(&mut self, node: &'a Node, top_level: bool) -> Result<(), ExportError> {
         let id = self.unique_id(&node.name);
         let name = escape(&node.name);
         let mut open = format!(r#"<g id="{id}" data-name="{name}""#);
@@ -451,29 +482,7 @@ impl<'a> Writer<'a> {
                 let _ = writeln!(self.body, "{}{paints}/>", shape_start(shape));
             }
             Content::Text(t) => self.text(&node.name, t),
-            Content::Image(image) => {
-                let (mime, data) = match &image.data {
-                    ImageData::Png(d) => ("image/png", d.as_ref().clone()),
-                    ImageData::Jpeg(d) => ("image/jpeg", d.as_ref().clone()),
-                    ImageData::Pixels(r) => {
-                        let meta = PngMeta {
-                            icc: None,
-                            srgb_chunk: true,
-                            dpi: None,
-                        };
-                        ("image/png", encode::png_truecolor(r, &meta)?)
-                    }
-                };
-                let _ = writeln!(
-                    self.body,
-                    r#"<image x="{}" y="{}" width="{}" height="{}" preserveAspectRatio="none" xlink:href="data:{mime};base64,{}"/>"#,
-                    num(image.x),
-                    num(image.y),
-                    num(image.w.max(0.0)),
-                    num(image.h.max(0.0)),
-                    base64::engine::general_purpose::STANDARD.encode(data)
-                );
-            }
+            Content::Image(image) => self.image(image)?,
         }
 
         if !inner.is_empty() {
@@ -481,6 +490,58 @@ impl<'a> Writer<'a> {
         }
         self.body.push_str("</g>\n");
         Ok(())
+    }
+
+    /// A picture placed more than once, such as a logo, is written once and
+    /// pointed to from each place, so that the file does not grow with every use.
+    fn image(&mut self, image: &'a ImageBox) -> Result<(), ExportError> {
+        let (x, y) = (image.x, image.y);
+        let (w, h) = (image.w.max(0.0), image.h.max(0.0));
+        let key = picture(&image.data);
+        let placed = self.pictures.get(&key);
+        if let Some((id, dw, dh)) = placed.and_then(|p| p.shared.as_ref()) {
+            let (sx, sy) = (w / dw, h / dh);
+            let _ = writeln!(
+                self.body,
+                r##"<use xlink:href="#{id}" transform="matrix({sx} 0 0 {sy} {} {})"/>"##,
+                num(x),
+                num(y)
+            );
+            return Ok(());
+        }
+        let share = placed.is_some_and(|p| p.times > 1) && w > 0.0 && h > 0.0;
+        let (mime, data) = match &image.data {
+            ImageData::Png(d) => ("image/png", d.as_ref().clone()),
+            ImageData::Jpeg(d) => ("image/jpeg", d.as_ref().clone()),
+            ImageData::Pixels(r) => {
+                let meta = PngMeta {
+                    icc: None,
+                    srgb_chunk: true,
+                    dpi: None,
+                };
+                ("image/png", encode::png_truecolor(r, &meta)?)
+            }
+        };
+        let data = base64::engine::general_purpose::STANDARD.encode(data);
+        let (w_text, h_text) = (num(w), num(h));
+        if !share {
+            let _ = writeln!(
+                self.body,
+                r#"<image x="{}" y="{}" width="{w_text}" height="{h_text}" preserveAspectRatio="none" xlink:href="data:{mime};base64,{data}"/>"#,
+                num(x),
+                num(y)
+            );
+            return Ok(());
+        }
+        let id = self.def_id("image");
+        let _ = writeln!(
+            self.defs,
+            r#"<image id="{id}" width="{w_text}" height="{h_text}" preserveAspectRatio="none" xlink:href="data:{mime};base64,{data}"/>"#
+        );
+        if let Some(placed) = self.pictures.get_mut(&key) {
+            placed.shared = Some((id, w, h));
+        }
+        self.image(image)
     }
 
     fn outlined(&mut self, layer: &str, run: &TextRun, align: Align) {
