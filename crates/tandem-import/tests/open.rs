@@ -984,6 +984,29 @@ fn raised_characters_stay_raised() {
 }
 
 #[test]
+fn stripes_become_a_pattern_fill_that_starts_where_they_did() {
+    let source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+            <defs><pattern id="p" width="20" height="20" patternUnits="userSpaceOnUse">
+                <rect width="10" height="20" fill="#f00"/></pattern></defs>
+            <rect x="10" width="80" height="100" fill="url(#p)"/>
+        </svg>"##,
+    );
+    let mut text = TextEngine::bundled_only();
+    let doc = convert_document(&source, "x", &mut text).unwrap().document;
+    let format = doc.formats[0].id;
+    let tandem_core::FillStyle::Pattern(tile) = doc.layers[0].props(format).fill_style else {
+        panic!("{:?}", doc.layers[0].props(format).fill_style);
+    };
+    assert!(doc.asset(tile.asset).is_some());
+    // The stripes sit at 0 to 10, 20 to 30 and so on across the canvas, not
+    // from the shape's own left edge.
+    let drawn = render_format(&doc, format, &mut text, 1.0).unwrap();
+    let red = |x| drawn.pixel(x, 50).unwrap().green() < 128;
+    assert!(!red(15) && red(25) && !red(35) && red(45));
+}
+
+#[test]
 fn the_group_around_the_whole_design_is_not_kept() {
     let source = import(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="500" height="500">
