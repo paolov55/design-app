@@ -127,6 +127,9 @@ pub struct Layer {
     /// Which part of a chart the layer is; see `chart`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chart_part: Option<String>,
+    /// Which part of a table this is, such as "cell:1:2".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_part: Option<String>,
     pub shared: Props,
     /// The format that new formats adapt this layer from.
     pub home: FormatId,
@@ -653,6 +656,7 @@ impl Document {
         }
         self.layers.push(Layer {
             chart_part: None,
+            table_part: None,
             id,
             name: format!("{} {number}", kind.label()),
             kind,
@@ -870,6 +874,19 @@ impl Document {
                 layer.placements.insert(new, p);
             }
         }
+        // Charts and tables have the same room in the copy.
+        for group in &mut self.groups {
+            if let Some(table) = &mut group.table
+                && let Some(&room) = table.boxes.get(&id)
+            {
+                table.boxes.insert(new, room);
+            }
+            if let Some(chart) = &mut group.chart
+                && let Some(&room) = chart.boxes.get(&id)
+            {
+                chart.boxes.insert(new, room);
+            }
+        }
         self.copy_guides(id, new);
         Some(new)
     }
@@ -997,6 +1014,7 @@ impl Document {
         }
         let picture = Layer {
             chart_part: None,
+            table_part: None,
             id,
             name: name.unwrap_or_else(|| format!("{} {number}", LayerKind::Image.label())),
             kind: LayerKind::Image,

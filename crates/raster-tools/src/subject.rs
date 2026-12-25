@@ -148,6 +148,10 @@ fn likelihood(colours: &[usize], subject: &[bool]) -> Vec<f32> {
 }
 
 /// The pixels of the picture's subject; nothing where none stands out.
+/// Where the network sees the subject, as parts of the width and height.
+#[cfg(feature = "ai-cutout")]
+pub(crate) use network::focus;
+
 pub fn subject(image: &Image) -> Mask {
     #[cfg(feature = "ai-cutout")]
     if let Some(mask) = network::subject(image) {
@@ -273,6 +277,7 @@ mod network {
 
     use subject_model::{SIDE, saliency};
 
+    use crate::geom::Point;
     use crate::image::{Image, Mask};
     use crate::select;
 
@@ -344,17 +349,55 @@ mod network {
         Some(found)
     }
 
-    /// `None` when the network cannot run or sees no subject.
-    pub fn subject(image: &Image) -> Option<Mask> {
+    /// What the network saw and the range of it, if there is a subject there.
+    fn found(image: &Image) -> Option<(Arc<Vec<f32>>, f32, f32)> {
         if image.width < 8 || image.height < 8 {
             return None;
         }
         let found = look(image)?;
         let low = found.iter().copied().fold(f32::MAX, f32::min);
         let high = found.iter().copied().fold(f32::MIN, f32::max);
-        if !(high >= 0.5 && high - low > 0.3) {
-            return None;
+        (high >= 0.5 && high - low > 0.3).then_some((found, low, high))
+    }
+
+    /// The point a crop should keep in view: the middle of the subject across,
+    /// and no lower than three tenths of the way down it, where heads are.
+    pub fn focus(image: &Image) -> Option<Point> {
+        let (found, low, high) = found(image)?;
+        let mut columns = [0.0f32; SIDE];
+        let mut rows = [0.0f32; SIDE];
+        for (i, &v) in found.iter().enumerate() {
+            let weight = ((v - low) / (high - low) - 0.5).max(0.0);
+            columns[i % SIDE] += weight;
+            rows[i / SIDE] += weight;
         }
+        let total: f32 = rows.iter().sum();
+        let middle = |sums: &[f32; SIDE]| {
+            let moment: f32 = (0..SIDE).map(|i| (i as f32 + 0.5) * sums[i]).sum();
+            moment / total / SIDE as f32
+        };
+        // Where a share of the subject lies above, so that a stray speck does
+        // not count as its top or bottom.
+        let down_to = |share: f32| {
+            let mut above = 0.0;
+            let row = rows.iter().position(|&v| {
+                above += v;
+                above >= share * total
+            });
+            row.unwrap_or(SIDE - 1) as f32 / SIDE as f32
+        };
+        let (top, bottom) = (down_to(0.02), down_to(0.98));
+        (total > 0.0).then(|| {
+            Point::new(
+                middle(&columns),
+                middle(&rows).min(top + 0.3 * (bottom - top)),
+            )
+        })
+    }
+
+    /// `None` when the network cannot run or sees no subject.
+    pub fn subject(image: &Image) -> Option<Mask> {
+        let (found, low, high) = found(image)?;
         let at = |x: usize, y: usize| found[y.min(SIDE - 1) * SIDE + x.min(SIDE - 1)];
         let (fx, fy) = (
             SIDE as f32 / image.width as f32,

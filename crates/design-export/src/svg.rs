@@ -623,7 +623,7 @@ impl<'a> Writer<'a> {
         }
 
         self.body.push_str(r#"<text xml:space="preserve">"#);
-        for run in &editable {
+        for (at, run) in editable.iter().enumerate() {
             let source = &scene.fonts[run.font];
             self.used_fonts.insert(run.font);
             // Anchoring keeps the alignment if the reader's font differs, but
@@ -674,10 +674,20 @@ impl<'a> Writer<'a> {
             if !decoration.is_empty() {
                 let _ = write!(attributes, r#" text-decoration="{decoration}""#);
             }
+            // Words placed apart, such as a list's marker and its item, need a
+            // space for other programs to read them apart. The next run has its
+            // own position, so it does not move.
+            let apart = width.zip(editable.get(at + 1)).is_some_and(|(w, next)| {
+                next.y == run.y
+                    && next.x - (run.x + w) > 0.18 * run.size
+                    && !run.text.ends_with(' ')
+                    && !next.text.starts_with(' ')
+            });
+            let space = if apart { " " } else { "" };
             let paints = self.paints(Some(&run.fill), false, run.stroke.as_ref());
             let _ = write!(
                 self.body,
-                "<tspan{attributes}{paints}>{}</tspan>",
+                "<tspan{attributes}{paints}>{}{space}</tspan>",
                 escape(&run.text)
             );
         }
