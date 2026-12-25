@@ -166,6 +166,15 @@ fn chained_operations() {
     }
 }
 
+#[test]
+fn countless_dashes_are_drawn_solid_instead() {
+    let line = Path::from_svg("M0 0 L10000000 10000000").unwrap();
+    let mut style = StrokeStyle::new(2.0);
+    style.dashes = vec![0.001, 0.001];
+    let drawn = stroke::render_outline(&line, &style).unwrap();
+    assert!(drawn.elements().len() < 100);
+}
+
 /// A hand drawn shape that crosses itself came out of Unite with a corner
 /// moved, when a straight edge cut through one of its long curves.
 #[test]

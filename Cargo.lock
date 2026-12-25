@@ -1355,6 +1355,7 @@ dependencies = [
  "svgtypes",
  "tandem-i18n",
  "thiserror 2.0.24",
+ "zip",
  "zune-core",
  "zune-jpeg",
 ]

@@ -1,6 +1,7 @@
 //! Lets the AI bridge read and edit the open document, through the same commands
 //! as the rest of the app.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tandem_i18n::trf;
 
@@ -11,10 +12,11 @@ use ai_bridge::model::{
 };
 use ai_bridge::{
     ApplyReport, Color, CommentInfo, DesignHost, EditCommand, Exported, HostError, Rendered,
-    Scope as AiScope, TemplateInfo,
+    Scope as AiScope, TemplateInfo, Versions,
 };
 use serde_json::json;
 use tandem_core::adapt::unit;
+use tandem_core::merge;
 use tandem_core::raster_tools::Effect;
 use tandem_core::render::{layer_rect, render_format};
 use tandem_core::{
@@ -23,7 +25,7 @@ use tandem_core::{
 };
 use tandem_templates::Library;
 
-use crate::app::{ExportOptions, export_for_ai};
+use crate::app::{ExportOptions, export_for_ai, versions_for_ai};
 use crate::editor::Editor;
 use crate::looks::Looks;
 
@@ -783,6 +785,39 @@ impl Batch<'_> {
 }
 
 /// Tells the AI what its edit broke, so it can put it right.
+/// Whether the commands rewrite words and arrange nothing themselves.
+fn only_words(commands: &[(Target, Command)]) -> bool {
+    let mut words = false;
+    for (_, command) in commands {
+        match command {
+            Command::Set {
+                value: Value::Text(_),
+                ..
+            }
+            | Command::ReplaceText { .. }
+            | Command::ChangeCase { .. } => words = true,
+            Command::Set {
+                value: Value::FontSize(_),
+                ..
+            }
+            | Command::SetRect { .. }
+            | Command::Translate { .. }
+            | Command::Align { .. }
+            | Command::Distribute { .. }
+            | Command::Scale { .. }
+            | Command::ScaleLengths { .. }
+            | Command::SetRotation { .. }
+            | Command::AddLayer { .. }
+            | Command::AddImage { .. }
+            | Command::AddFormat { .. }
+            | Command::ResizeFormat { .. }
+            | Command::ArrangeFormat { .. } => return false,
+            _ => {}
+        }
+    }
+    words
+}
+
 fn note_new_problems(report: &mut ApplyReport, doc: &Document, before: &Problems, after: Problems) {
     let mut new = Vec::new();
     for ((layer, format), problems) in after {
@@ -824,6 +859,124 @@ fn to_core(scope: AiScope) -> Scope {
     }
 }
 
+/// What both ways of exporting start from.
+struct ExportJob {
+    doc: Document,
+    options: ExportOptions,
+    stem: String,
+    /// The folder the person chose for the AI.
+    parent: PathBuf,
+}
+
+impl EditorHost<'_> {
+    fn export_job(
+        &self,
+        formats: &[FormatId],
+        settings: Option<&serde_json::Value>,
+    ) -> Result<ExportJob, HostError> {
+        let options: ExportOptions = match settings {
+            Some(settings) => serde_json::from_value(settings.clone())
+                .map_err(|e| HostError::Rejected(format!("those are not export settings: {e}")))?,
+            None => ExportOptions::default(),
+        };
+        let parent = self.shares.export_folder.clone().ok_or_else(|| {
+            HostError::Rejected(
+                "the person has not chosen an export folder; ask them to pick one in Kinwell Design's \
+                 AI assistant window"
+                    .into(),
+            )
+        })?;
+        let mut doc = self.editor.doc.clone();
+        if !formats.is_empty() {
+            if let Some(id) = formats.iter().find(|id| doc.format(**id).is_none()) {
+                return Err(HostError::Rejected(format!("there is no format {id}")));
+            }
+            doc.formats.retain(|f| formats.contains(&f.id));
+        }
+        Ok(ExportJob {
+            doc,
+            options,
+            stem: self.editor.stem(),
+            parent,
+        })
+    }
+
+    /// Tells the person where the files are, and the AI only their names: the
+    /// full path is the person's business.
+    fn exported(&mut self, folder: &Path, files: Vec<String>, notes: Vec<String>) -> Exported {
+        self.editor
+            .say(format!("The AI exported to {}", folder.display()));
+        let name = folder
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Exported {
+            files: files.iter().map(|f| format!("{name}/{f}")).collect(),
+            notes,
+        }
+    }
+}
+
+/// The most rows one call makes, so that the app is not held up for long.
+const MAX_VERSIONS: usize = 25;
+const MAX_CELL: usize = 2000;
+
+/// The rows as the app's spreadsheet versions take them.
+fn table_of(asked: &Versions) -> Result<merge::Table, String> {
+    let columns = asked.columns.len();
+    if columns == 0 || columns > 100 {
+        return Err("give 1 to 100 columns".into());
+    }
+    if asked.rows.is_empty() || asked.rows.len() > MAX_VERSIONS {
+        return Err(format!(
+            "give 1 to {MAX_VERSIONS} rows a call; call again for more"
+        ));
+    }
+    let cells = asked.columns.iter().chain(asked.rows.iter().flatten());
+    if cells.clone().any(|c| c.chars().count() > MAX_CELL) {
+        return Err(format!("a cell holds at most {MAX_CELL} characters"));
+    }
+    if asked.rows.iter().any(|row| row.len() > columns) {
+        return Err("a row has more cells than there are columns".into());
+    }
+    let rows = asked.rows.iter().map(|row| {
+        let mut row = row.clone();
+        row.resize(columns, String::new());
+        row
+    });
+    Ok(merge::Table {
+        columns: asked.columns.clone(),
+        rows: rows.collect(),
+    })
+}
+
+/// A picture the AI may use, by the name `pictures` gives it, with or without
+/// its ending, or by its id. Never a file.
+fn picture_named(doc: &Document, shares: &Shares, cell: &str) -> Result<Arc<Asset>, String> {
+    let wanted = cell.trim().to_lowercase();
+    let stem = |name: &str| {
+        name.rsplit_once('.')
+            .map_or(name, |(stem, _)| stem)
+            .to_owned()
+    };
+    let allowed = doc.assets.iter().map(|a| (a.0.id, &a.0));
+    let allowed = allowed.chain(shares.pictures().iter().map(|(id, a)| (*id, a)));
+    let named = |exact: bool| {
+        allowed.clone().find(|(id, a)| {
+            let name = a.name.to_lowercase();
+            if exact {
+                name == wanted || id.to_string() == wanted
+            } else {
+                stem(&name) == wanted
+            }
+        })
+    };
+    named(true)
+        .or_else(|| named(false))
+        .map(|(_, a)| a.clone())
+        .ok_or_else(|| format!("there is no picture called {cell:?} among `pictures`"))
+}
+
 impl DesignHost for EditorHost<'_> {
     fn snapshot(&mut self) -> Snapshot {
         self.history.sync(self.editor);
@@ -844,6 +997,7 @@ impl DesignHost for EditorHost<'_> {
         let mut layers = Vec::with_capacity(editor.doc.layers.len());
         // Charts already told about.
         let mut charted = std::collections::HashSet::new();
+        let mut stacked = std::collections::HashSet::new();
         for layer in &editor.doc.layers {
             #[allow(unreachable_patterns)]
             let kind = match layer.kind {
@@ -953,12 +1107,18 @@ impl DesignHost for EditorHost<'_> {
                             .filter(|_| charted.insert(g.id))
                             .and_then(|_| editor.doc.table(g.id))
                             .and_then(|t| serde_json::to_value(&t).ok()),
+                        auto_layout: g
+                            .auto
+                            .as_ref()
+                            .filter(|_| stacked.insert(g.id))
+                            .and_then(|a| serde_json::to_value(a).ok()),
                     })
                     .collect(),
                 picture: layer
                     .shared
                     .asset
                     .filter(|_| layer.kind == LayerKind::Image),
+                qr: Some(layer.shared.qr.clone()).filter(|q| !q.is_empty()),
             });
         }
         let picture = |id: u64, asset: &Asset, source| PictureInfo {
@@ -1062,6 +1222,7 @@ impl DesignHost for EditorHost<'_> {
                         id: s.id,
                         name: s.name.clone(),
                         instances: instances.into_values().collect(),
+                        variants: s.variants.iter().map(|v| v.name.clone()).collect(),
                     }
                 })
                 .collect(),
@@ -1111,9 +1272,16 @@ impl DesignHost for EditorHost<'_> {
         .unwrap_or_else(|_| Err("Kinwell Design could not carry that out.".into()))
         .map_err(HostError::Rejected)?;
         let before = checks::text_problems(&self.editor.doc, &mut self.editor.text);
+        let was = only_words(&batch.commands).then(|| self.editor.doc.clone());
         self.editor
             .apply_batch(&batch.commands)
             .map_err(HostError::Rejected)?;
+        // Rewriting, a translation say, leaves the arranging to the app.
+        if let Some(was) = was {
+            self.editor.amend(|doc, text| {
+                tandem_core::makeroom::make_room(&was, doc, text);
+            });
+        }
         let after = checks::text_problems(&self.editor.doc, &mut self.editor.text);
         note_new_problems(&mut batch.report, &self.editor.doc, &before, after);
         if !batch.commands.is_empty() {
@@ -1155,6 +1323,23 @@ impl DesignHost for EditorHost<'_> {
     }
 
     fn app_commands(&mut self) -> Option<serde_json::Value> {
+        let doc = &self.editor.doc;
+        // The format the design was made in has no choices.
+        let choices: Vec<_> = doc
+            .formats
+            .iter()
+            .filter_map(|f| {
+                let options = doc.layout_options(f.id);
+                (!options.is_empty()).then(|| {
+                    json!({
+                        "format": f.id,
+                        "name": f.name,
+                        "now": f.arrangement,
+                        "choices": options,
+                    })
+                })
+            })
+            .collect();
         Some(json!({
             "how": "Send as edit_design's operation {\"op\": \"app\", \"format\": id, \
                     \"scope\": \"all\" or \"one\", \"command\": ...}. Colours are [r, g, b, a]. \
@@ -1163,6 +1348,11 @@ impl DesignHost for EditorHost<'_> {
             "export_settings": schemars::schema_for!(ExportOptions).to_value(),
             "photo_filters": photo::filter_tools(),
             "photo_filter_data": photo::data_settings(),
+            "layout_choices": {
+                "how": "Command {\"command\": \"arrange_format\", \"id\": format, \"option\": \
+                        choice} lays that format out again. Render it to compare.",
+                "formats": choices,
+            },
             "layer_effects": {
                 "how": "Command {\"command\": \"set\", \"id\": layer, \"value\": {\"effects\": \
                         [...]}}. The list replaces the layer's effects, which get_layer shows. \
@@ -1249,48 +1439,63 @@ impl DesignHost for EditorHost<'_> {
         formats: &[FormatId],
         settings: Option<&serde_json::Value>,
     ) -> Result<Exported, HostError> {
-        let settings: ExportOptions = match settings {
-            Some(settings) => serde_json::from_value(settings.clone())
-                .map_err(|e| HostError::Rejected(format!("those are not export settings: {e}")))?,
-            None => ExportOptions::default(),
-        };
-        let parent = self.shares.export_folder.as_ref().ok_or_else(|| {
-            HostError::Rejected(
-                "the person has not chosen an export folder; ask them to pick one in Kinwell Design's \
-                 AI assistant window"
-                    .into(),
-            )
-        })?;
-        let mut doc = self.editor.doc.clone();
-        if !formats.is_empty() {
-            if let Some(id) = formats.iter().find(|id| doc.format(**id).is_none()) {
-                return Err(HostError::Rejected(format!("there is no format {id}")));
-            }
-            doc.formats.retain(|f| formats.contains(&f.id));
-        }
-        let stem = self.editor.stem();
-        let folder =
-            new_folder(parent, &format!("{stem} AI export")).map_err(HostError::Rejected)?;
-        let exported = export_for_ai(doc, &stem, &settings, folder.clone()).map_err(|error| {
+        let job = self.export_job(formats, settings)?;
+        let folder = new_folder(&job.parent, &format!("{} AI export", job.stem))
+            .map_err(HostError::Rejected)?;
+        let exported = export_for_ai(job.doc, &job.stem, &job.options, folder.clone());
+        let exported = exported.map_err(|error| {
             // Nothing went into the folder that was just made.
             let _ = std::fs::remove_dir(&folder);
             HostError::Rejected(error)
         })?;
-        self.editor
-            .say(format!("The AI exported to {}", folder.display()));
-        // Names only: the full path is the person's business.
-        let name = folder
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        Ok(Exported {
-            files: exported
-                .files
-                .iter()
-                .map(|f| format!("{name}/{f}"))
-                .collect(),
-            notes: exported.notes,
-        })
+        Ok(self.exported(&folder, exported.files, exported.notes))
+    }
+
+    fn make_versions(&mut self, asked: &Versions) -> Result<Exported, HostError> {
+        let table = table_of(asked).map_err(HostError::Rejected)?;
+        let job = self.export_job(&asked.formats, asked.settings.as_ref())?;
+        let plan = merge::plan(&job.doc, &table);
+        if plan.used.is_empty() {
+            return Err(HostError::Rejected(
+                "nothing in the design takes these columns: write {{column}} in a text, or give \
+                 a layer the column's name"
+                    .into(),
+            ));
+        }
+        let folder = new_folder(&job.parent, &format!("{} AI versions", job.stem))
+            .map_err(HostError::Rejected)?;
+        let (doc, shares) = (&self.editor.doc, self.shares);
+        let mut pictures = |cell: &str| picture_named(doc, shares, cell);
+        let shrink = asked.shrink.unwrap_or(true);
+        let made = versions_for_ai(
+            &job.doc,
+            &table,
+            job.options,
+            &job.stem,
+            &folder,
+            shrink,
+            &mut pictures,
+        );
+        let made = made.map_err(|error| {
+            let _ = std::fs::remove_dir(&folder);
+            HostError::Rejected(error)
+        })?;
+        let mut notes = made.problems;
+        for (columns, what) in [
+            (&plan.unused, "Columns that filled nothing"),
+            (&plan.missing, "Written as {{name}} with no column"),
+        ] {
+            if !columns.is_empty() {
+                notes.push(format!("{what}: {}.", columns.join(", ")));
+            }
+        }
+        let files = (made.files.iter())
+            .map(|f| {
+                let inside = f.strip_prefix(&folder).unwrap_or(f);
+                inside.to_string_lossy().replace('\\', "/")
+            })
+            .collect();
+        Ok(self.exported(&folder, files, notes))
     }
 
     fn templates(&mut self) -> Result<Vec<TemplateInfo>, HostError> {
@@ -1693,6 +1898,75 @@ mod tests {
     }
 
     #[test]
+    fn qr_codes_auto_layout_and_layout_choices_are_told_and_can_be_used() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let mut rest = Rest::default();
+        let feed = editor.doc.formats[0].id;
+        let story = editor.doc.formats[1].id;
+        let mut host = rest.host(&mut editor, &mut history);
+        let app = |command: serde_json::Value| EditCommand::App {
+            format: feed,
+            scope: S::All,
+            command,
+        };
+        let created = host
+            .apply(
+                &[
+                    headline(feed),
+                    app(json!({"command": "add_qr", "text": "https://example.com",
+                               "rect": {"x": 390.0, "y": 800.0, "w": 300.0, "h": 300.0}})),
+                ],
+                "AI: add",
+            )
+            .unwrap()
+            .created_layers;
+        let group = app(json!({"command": "group", "ids": created}));
+        let grouped = host.apply(&[group], "AI: group").unwrap().notes;
+        let group: u64 = grouped
+            .iter()
+            .find_map(|n| {
+                n.strip_prefix("Made group ")?
+                    .strip_suffix('.')?
+                    .parse()
+                    .ok()
+            })
+            .unwrap();
+        let stack = app(json!({"command": "set_auto_layout", "group": group,
+                               "layout": {"direction": "column", "gap": 24.0}}));
+        host.apply(&[stack], "AI: stack").unwrap();
+
+        let snapshot = host.snapshot();
+        let codes: Vec<_> = (snapshot.layers.iter())
+            .filter_map(|l| l.qr.as_deref())
+            .collect();
+        assert_eq!(codes, ["https://example.com"]);
+        let stacks: Vec<_> = (snapshot.layers.iter())
+            .flat_map(|l| &l.groups)
+            .filter_map(|g| g.auto_layout.as_ref())
+            .collect();
+        assert_eq!(stacks.len(), 1, "given once per group");
+        assert_eq!(stacks[0]["stack"]["direction"], "column");
+
+        // Feed is where the layers were made, so only other formats have choices.
+        let choices = host.app_commands().unwrap()["layout_choices"]["formats"].clone();
+        let listed = choices.as_array().unwrap();
+        assert!(listed.iter().all(|c| c["format"] != feed), "{choices}");
+        let other = listed.iter().find(|c| c["format"] == story).unwrap();
+        for choice in other["choices"].as_array().unwrap() {
+            let arrange = app(json!({"command": "arrange_format", "id": story, "option": choice}));
+            host.apply(&[arrange], "AI: arrange").unwrap();
+            let now = host.app_commands().unwrap()["layout_choices"]["formats"].clone();
+            let now = now
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["format"] == story);
+            assert_eq!(&now.unwrap()["now"], choice);
+        }
+    }
+
+    #[test]
     fn a_look_goes_on_by_name_and_takes_the_place_of_the_earlier_one() {
         let mut editor = editor();
         let mut history = AiHistory::default();
@@ -1750,6 +2024,61 @@ mod tests {
                 assert!(described.get(tool.id).is_some(), "{}", tool.id);
             }
         }
+    }
+
+    #[test]
+    fn a_version_is_made_for_each_row_and_only_from_allowed_pictures() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let feed = editor.doc.formats[0].id;
+        editor.add_image("Photo.png", png(8, 8), None).unwrap();
+        let mut rest = Rest::default();
+        let out = std::env::temp_dir().join(format!("kinwell-versions-{}", std::process::id()));
+        std::fs::create_dir_all(&out).unwrap();
+        // A real file the AI names by its path, which must not be read.
+        let outside = out.join("outside.png");
+        std::fs::write(&outside, png(8, 8)).unwrap();
+        rest.shares.add_picture("Ana.png", png(4, 4)).unwrap();
+        let mut host = rest.host(&mut editor, &mut history);
+        let mut greeting = headline(feed);
+        if let EditCommand::AddLayer { text, .. } = &mut greeting {
+            *text = Some("Meet {{name}}".into());
+        }
+        host.apply(&[greeting], "AI: add").unwrap();
+        let before = host.editor.doc.clone();
+        let asked = |columns: &[&str], rows: &[&[&str]]| Versions {
+            columns: columns.iter().map(|c| c.to_string()).collect(),
+            rows: rows
+                .iter()
+                .map(|r| r.iter().map(|c| c.to_string()).collect())
+                .collect(),
+            formats: vec![feed],
+            ..Versions::default()
+        };
+        let rows: &[&[&str]] = &[&["Ana", "ana"], &["Bruno", outside.to_str().unwrap()]];
+        let named = asked(&["name", "Photo"], rows);
+        assert!(host.make_versions(&named).is_err(), "no folder chosen yet");
+        rest.shares.export_folder = Some(out.clone());
+        let mut host = rest.host(&mut editor, &mut history);
+        let made = host.make_versions(&named).unwrap();
+        assert_eq!(made.files.len(), 2, "{:?}", made.files);
+        assert!(made.files[0].ends_with(".png") && made.files[0].contains("Ana"));
+        assert!(out.join(&made.files[1]).is_file(), "{:?}", made.files);
+        let refused: Vec<_> = (made.notes.iter())
+            .filter(|n| n.contains("no picture called"))
+            .collect();
+        assert_eq!(refused.len(), 1, "{:?}", made.notes);
+        let same = host.editor.doc.layers == before.layers && host.editor.can_undo();
+        assert!(same, "the design stays as it was");
+        // Columns nothing takes, too many rows and ragged rows are turned down.
+        assert!(host.make_versions(&asked(&["price"], &[&["1"]])).is_err());
+        assert!(
+            host.make_versions(&asked(&["name"], &[&["a", "b"]]))
+                .is_err()
+        );
+        let many = vec![&["x"][..]; MAX_VERSIONS + 1];
+        assert!(host.make_versions(&asked(&["name"], &many)).is_err());
+        let _ = std::fs::remove_dir_all(&out);
     }
 
     #[test]
@@ -2247,5 +2576,52 @@ mod tests {
         host.undo().unwrap();
         assert!(host.editor.doc.layers.is_empty());
         assert!(rest.fit);
+    }
+
+    #[test]
+    fn a_translation_makes_room_and_is_one_step() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let feed = editor.doc.formats[0].id;
+        let mut rest = Rest::default();
+        let mut host = rest.host(&mut editor, &mut history);
+        let below = EditCommand::AddLayer {
+            kind: NewLayerKind::Text,
+            format: feed,
+            scope: S::All,
+            x: 90.0,
+            y: 640.0,
+            width: 900.0,
+            height: 60.0,
+            name: Some("Details".into()),
+            text: Some("Ends on Sunday".into()),
+            style: Some(StylePatch {
+                font_size: Some(40.0),
+                ..StylePatch::default()
+            }),
+        };
+        let report = host.apply(&[headline(feed), below], "AI: texts").unwrap();
+        let [title, details] = report.created_layers[..] else {
+            panic!("two layers");
+        };
+        let top = |host: &EditorHost, id: LayerId| {
+            host.editor.doc.layer(id).unwrap().placements[&feed].rect.y
+        };
+        let was = top(&host, details);
+        let words = EditCommand::SetText {
+            layer: title,
+            scope: S::All,
+            format: None,
+            text: "Grande liquidação de verão em toda a loja".into(),
+        };
+        let report = host.apply(&[words], "AI: translate").unwrap();
+        assert!(top(&host, details) > was);
+        assert!(
+            !report.notes.iter().any(|n| n.contains("overlaps")),
+            "{:?}",
+            report.notes
+        );
+        host.undo().unwrap();
+        assert_eq!(top(&host, details), was);
     }
 }

@@ -214,10 +214,12 @@ pub fn flatten_document(
         });
     }
     let longest = doc.width.max(doc.height).max(1.0);
-    let scale = (SHARP_SIDE / longest)
-        .floor()
-        .max(1.0)
-        .min(MAX_SIDE / longest);
+    // Each effect is worked over the whole picture, so a file with very many
+    // layers is not painted larger than it is.
+    let mut layers = 0usize;
+    doc.walk(&mut |_, _| layers += 1);
+    let sharp = if layers > 300 { longest } else { SHARP_SIDE };
+    let scale = (sharp / longest).floor().max(1.0).min(MAX_SIDE / longest);
     let size = |length: f64| (length * scale).ceil().max(1.0) as u32;
     let mut pixmap = tiny_skia::Pixmap::new(size(doc.width), size(doc.height))
         .ok_or(tr("The file is too large to place."))?;

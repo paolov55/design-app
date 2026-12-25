@@ -3,10 +3,11 @@
 /System/Library/ColorSync/Profiles/sRGB Profile.icc
 AaBbÇã
 Adobe RGB (1998)
-PowerPoint
 Cmd
 Ctrl
 Display P3
+Google Shape
+PowerPoint
 is not installed, so another one is used
 {} {} {name} {english} {other}
 Brand: {}\n{notes}
