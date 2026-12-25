@@ -14,6 +14,7 @@ use crate::panels::{self, PanelState};
 use crate::{sample, theme};
 
 mod actions;
+mod brand_file;
 mod dialogs;
 mod distort;
 mod export_again;
@@ -98,6 +99,8 @@ pub struct TandemApp {
     autosave: recovery::Autosave,
     importing: Option<import::Importing>,
     import_notes: Option<import::ImportNotes>,
+    /// A brand file being saved or added.
+    sharing: Option<brand_file::Sharing>,
     missing_fonts: Option<fonts::MissingFonts>,
 }
 
@@ -160,6 +163,7 @@ impl TandemApp {
             autosave,
             importing: None,
             import_notes: None,
+            sharing: None,
             missing_fonts: None,
         };
         if let Some(path) = foreign {
@@ -352,6 +356,7 @@ impl eframe::App for TandemApp {
             self.recovery_dialog(&ctx);
         }
         self.import_dialogs(&ctx);
+        self.brand_dialog(&ctx);
         self.missing_fonts_dialog(&ctx);
         let format = self.editor.format_name(self.editor.active);
         self.ai.window(&ctx, &format);

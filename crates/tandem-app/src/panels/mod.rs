@@ -70,6 +70,8 @@ pub enum Action {
     Save,
     SaveAs,
     PlaceImage,
+    SaveBrand,
+    OpenBrand,
     /// An empty layer to paint on.
     NewPaintLayer,
     ReplaceImage,

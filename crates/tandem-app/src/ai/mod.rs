@@ -78,6 +78,34 @@ pub struct Ai {
 }
 
 impl Ai {
+    /// What is written about a brand, as it is on disk now.
+    pub(crate) fn notes_of(&mut self, name: &str) -> String {
+        self.brands.reload();
+        (self.brands.get(name)).map_or_else(String::new, |b| b.notes.clone())
+    }
+
+    /// Adds a brand that came from a file, or finds the one of that name. Notes
+    /// that came with it take the place of the ones here. Returns its name here.
+    pub(crate) fn take_brand(&mut self, name: &str, notes: &str) -> Result<String, String> {
+        let name = self.brands.add(name);
+        if let Some(name) = &name
+            && !notes.trim().is_empty()
+        {
+            self.brands.set_notes(name, notes);
+        }
+        match (name, &self.brands.problem) {
+            (Some(name), None) => Ok(name),
+            (_, problem) => Err(problem
+                .clone()
+                .unwrap_or_else(|| "The brand has no name.".into())),
+        }
+    }
+
+    /// Whether a request is running, during which the design keeps its brand.
+    pub(crate) fn is_busy(&self) -> bool {
+        self.service.as_ref().is_some_and(|s| s.is_busy())
+    }
+
     pub fn new(ctx: &egui::Context) -> Self {
         let ctx = ctx.clone();
         let prefs = prefs::Prefs::load(prefs::Prefs::default_path());
