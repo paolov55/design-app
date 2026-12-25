@@ -104,3 +104,92 @@ fn an_outlined_price_list_keeps_its_rows() {
         }
     }
 }
+
+/// A flat picture cut to a shape, as a flattened file keeps a drawn one.
+fn cut_out(doc: &mut Document, w: u32, h: u32, color: Color) -> u64 {
+    let mut pixmap = Pixmap::new(w, h).expect("size");
+    let mut paint = Paint::default();
+    paint.set_color(color);
+    let oval = tiny_skia::Rect::from_xywh(0.0, 0.0, w as f32, h as f32)
+        .and_then(tiny_skia::PathBuilder::from_oval)
+        .expect("oval");
+    pixmap.fill_path(
+        &oval,
+        &paint,
+        tiny_skia::FillRule::Winding,
+        Transform::identity(),
+        None,
+    );
+    let data = pixmap.encode_png().expect("encodes");
+    doc.add_asset(Asset::decode("part.png", data).expect("decodes"))
+}
+
+fn picture(doc: &mut Document, feed: FormatId, r: Rect, color: Color) -> LayerId {
+    let asset = cut_out(doc, r.w as u32, r.h as u32, color);
+    let props = Props {
+        asset: Some(asset),
+        ..Props::default()
+    };
+    doc.add_layer(LayerKind::Image, feed, r, props)
+}
+
+#[test]
+fn a_drawing_in_pieces_stays_whole() {
+    let (mut doc, feed) = feed();
+    let body = Rect::new(390.0, 600.0, 300.0, 260.0);
+    let handle = Rect::new(660.0, 660.0, 130.0, 130.0);
+    let steam = Rect::new(500.0, 470.0, 40.0, 120.0);
+    let parts = [body, handle, steam].map(|r| picture(&mut doc, feed, r, Color::WHITE));
+    for (name, w, h) in WIDE.into_iter().chain([("Story", 1080, 1920)]) {
+        let format = doc.add_format(name, w, h);
+        let [b, a, s] = parts.map(|p| placed(&doc, p, format));
+        let scale = b.w / body.w;
+        for (now, was) in [(a, handle), (s, steam)] {
+            assert!(
+                (now.x - b.x - (was.x - body.x) * scale).abs() < 2.0
+                    && (now.y - b.y - (was.y - body.y) * scale).abs() < 2.0,
+                "{name}: {now:?} next to {b:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_circle_running_off_the_canvas_does_not_push_the_words_aside() {
+    let (mut doc, feed) = feed();
+    let ground = Color::from_rgba8(40, 90, 80, 255);
+    // Only what is inside the canvas is kept: the circle's right side is flat.
+    picture(
+        &mut doc,
+        feed,
+        Rect::new(610.0, 250.0, 470.0, 660.0),
+        ground,
+    );
+    let white = Color::WHITE;
+    for r in [
+        Rect::new(468.0, 500.0, 24.0, 125.0),
+        Rect::new(550.0, 500.0, 24.0, 125.0),
+        Rect::new(633.0, 703.0, 184.0, 184.0),
+        Rect::new(340.0, 680.0, 360.0, 270.0),
+    ] {
+        picture(&mut doc, feed, r, white);
+    }
+    let title = doc.add_layer(
+        LayerKind::Text,
+        feed,
+        Rect::new(277.0, 110.0, 525.0, 294.0),
+        Props {
+            text: "Winter\nBlend".into(),
+            font_size: 122.0,
+            align: tandem_core::TextAlign::Center,
+            ..Props::default()
+        },
+    );
+    let button = Rect::new(315.0, 1120.0, 450.0, 118.0);
+    doc.add_layer(LayerKind::Rect, feed, button, Props::default());
+    for (name, w, h) in [("Story", 1080, 1920), ("Square", 1080, 1080)] {
+        let format = doc.add_format(name, w, h);
+        let r = placed(&doc, title, format);
+        assert!((r.x + r.w / 2.0 - 540.0).abs() < 40.0, "{name}: {r:?}");
+    }
+}

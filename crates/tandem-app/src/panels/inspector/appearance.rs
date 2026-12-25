@@ -6,6 +6,7 @@ use tandem_core::{ExtraPaint, PaintKind, Value};
 use tandem_i18n::tr;
 
 use super::*;
+use crate::panels::widgets::called;
 
 /// The line or fill that a button adds to what is there, on a layer filled with
 /// `fill`.
@@ -61,7 +62,8 @@ pub(super) fn section(
                     PaintKind::Fill => tr("Fill"),
                 });
                 ui.checkbox(&mut extra.behind, tr("Behind"));
-                if ui.button("✖").on_hover_text(tr("Remove")).clicked() {
+                let cross = called(ui.button("✖"), tr("Remove"));
+                if cross.on_hover_text(tr("Remove")).clicked() {
                     removed = Some(i);
                 }
             });

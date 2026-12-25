@@ -121,6 +121,7 @@ const SLOTS: &[&[Entry]] = &[
     &[
         entry(Tool::Eyedropper, Icon::Eyedropper, noop("Eyedropper"), "I"),
         entry(Tool::Measure, Icon::Measure, noop("Measure"), "Shift+I"),
+        entry(Tool::Comment, Icon::Comment, noop("Comment"), "Shift+C"),
     ],
     &[entry(
         Tool::Hand,
@@ -226,6 +227,7 @@ fn double_click(tool: Tool) -> Option<(&'static str, Action)> {
 /// A line of the list that opens beside a button with several tools.
 fn choice(ui: &mut egui::Ui, icons: &mut Icons, entry: &Entry, on: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(210.0, 28.0), egui::Sense::click());
+    super::widgets::named(&response, on, tr(entry.name));
     if on || response.hovered() {
         ui.painter().rect_filled(rect, 4.0, theme::ROW_ACTIVE);
     }
@@ -384,7 +386,7 @@ mod tests {
         for (at, tool) in listed.iter().enumerate() {
             assert!(!listed[at + 1..].contains(tool), "{tool:?}");
         }
-        assert_eq!(listed.len(), 41);
+        assert_eq!(listed.len(), 42);
     }
 
     #[test]

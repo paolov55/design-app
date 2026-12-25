@@ -26,5 +26,5 @@ pub use commands::{EditCommand, Scope};
 pub use host::{
     ApplyReport, DesignHost, Exported, HostError, HostHandle, HostPump, Rendered, TemplateInfo,
 };
-pub use model::{Color, FormatId, FormatInfo, LayerId, LayerInfo, Paint, Snapshot};
+pub use model::{Color, CommentInfo, FormatId, FormatInfo, LayerId, LayerInfo, Paint, Snapshot};
 pub use service::{AiService, Connection, ServiceEvent};

@@ -494,6 +494,18 @@ pub struct SwatchInfo {
     pub color: Color,
 }
 
+/// A comment someone pinned to a point of a format, in the format's units.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CommentInfo {
+    pub id: u64,
+    pub format: FormatId,
+    pub x: f32,
+    pub y: f32,
+    pub text: String,
+    #[serde(default)]
+    pub done: bool,
+}
+
 /// A text style saved in the design. `apply_text_style` gives it to text.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TextStyleInfo {
@@ -553,6 +565,8 @@ pub struct Snapshot {
     /// What the person wants this design work to keep to, in their words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brand_notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub comments: Vec<CommentInfo>,
 }
 
 impl Snapshot {

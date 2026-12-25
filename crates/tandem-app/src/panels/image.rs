@@ -8,7 +8,7 @@ use serde_json::json;
 use tandem_core::adjustment::MASK_SIDE;
 use tandem_core::raster_tools::{
     Adjustment, Combine, Filter, Framing, Histogram, Image, Kind, MaskPart, MaskShape, MaskSpec,
-    Op, Point, Step, create_step, histogram,
+    Op, Point, Retouch, Step, create_step, histogram,
 };
 use tandem_core::render::render_format;
 use tandem_core::{Command, FormatId, LayerId, Prop, Props};
@@ -412,7 +412,8 @@ pub(super) fn edit_list(
                     .collect();
                 editor.run_step(commands);
             }
-            if ui.small_button("✖").on_hover_text(tr("Remove")).clicked() {
+            let cross = called(ui.small_button("✖"), tr("Remove"));
+            if cross.on_hover_text(tr("Remove")).clicked() {
                 editor.run_step(row.iter().map(|s| Command::RemoveEdit { id, step: s.id }));
             }
         });
@@ -453,7 +454,9 @@ pub(super) fn edit_list(
 
 /// Whether an edit was drawn with a brush.
 fn is_stroke(op: &Op) -> bool {
+    // A removed object is a whole edit of its own, not one stroke of many.
     matches!(op, Op::Paint { .. } | Op::Erase { .. } | Op::Retouch(_))
+        && !matches!(op, Op::Retouch(Retouch::Patch { .. }))
 }
 
 /// A slider for how far the edge of a selection or mask moves or softens, in the
@@ -483,6 +486,14 @@ fn selection_section(
                 .clicked()
             {
                 editor.content_aware_fill();
+            }
+            #[cfg(feature = "ai-remove")]
+            if ui
+                .button(tr("Remove object (AI)"))
+                .on_hover_text(tr("Draw the background where the selected object is"))
+                .clicked()
+            {
+                editor.removal_asked = true;
             }
             if ui
                 .button(tr("Mask to selection"))
@@ -529,6 +540,19 @@ fn selection_section(
                 editor.deselect_area();
             }
         });
+        #[cfg(feature = "ai-remove")]
+        {
+            use crate::app::remove_object::{delete_model, has_model, megabytes};
+            let size = megabytes(inpaint_model::BYTES);
+            if has_model()
+                && ui
+                    .small_button(tandem_i18n::trf!("Delete downloaded model ({size})", size))
+                    .on_hover_text(tr("Remove object (AI) will ask to download it again"))
+                    .clicked()
+            {
+                delete_model();
+            }
+        }
         if let Some(area) = editor.area.as_mut().filter(|a| a.layer == id) {
             let (mut grow, mut feather) = (area.mask.grow, area.mask.feather);
             let expanded = ui
