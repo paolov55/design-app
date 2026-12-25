@@ -113,6 +113,51 @@ impl Canvas {
     }
 }
 
+impl Editor {
+    /// Image > Crop to selection: the picture is cropped to the smallest box
+    /// that holds what is selected of it, and the selection is let go.
+    pub fn crop_to_selection(&mut self) -> bool {
+        let Some(id) = self.area.as_ref().map(|a| a.layer) else {
+            return false;
+        };
+        let format = self.active;
+        let Some(layer) = self.doc.layer(id).filter(|l| !l.locked) else {
+            return false;
+        };
+        let props = layer.props(format);
+        let (Some(rect), Some(mask), Some(asset)) = (
+            self.rect(id, format),
+            self.area_of(id),
+            props.asset.and_then(|a| self.doc.asset(a)),
+        ) else {
+            return false;
+        };
+        let Some((w, h, alpha)) = photo::mask_view(asset, &props, mask, rect.w, rect.h) else {
+            return false;
+        };
+        let (mut left, mut top, mut right, mut bottom) = (w, h, 0, 0);
+        for (i, _) in alpha.iter().enumerate().filter(|(_, a)| **a >= 128) {
+            let (x, y) = (i as u32 % w, i as u32 / w);
+            (left, top) = (left.min(x), top.min(y));
+            (right, bottom) = (right.max(x + 1), bottom.max(y + 1));
+        }
+        if right == 0 || (left, top, right, bottom) == (0, 0, w, h) {
+            return false;
+        }
+        let at = |x: u32, y: u32| {
+            let point = (
+                rect.x + rect.w * x as f32 / w as f32,
+                rect.y + rect.h * y as f32 / h as f32,
+            );
+            turn(point, rect.center(), self.rotation(id, format))
+        };
+        let (a, b) = (at(left, top), at(right, bottom));
+        crop_to(self, format, id, a, b);
+        self.deselect_area();
+        true
+    }
+}
+
 /// Keeps the part of picture `id` between the corners `a` and `b`, in pixels of
 /// `format`: the layer's box becomes that rectangle and shows what was under it.
 /// On a turned layer the rectangle is turned with it.
@@ -254,6 +299,65 @@ mod tests {
     }
 
     #[test]
+    fn dragging_inside_a_selection_moves_its_outline() {
+        use tandem_core::raster_tools::{Combine, MaskShape};
+        let (mut editor, id) = editor_with_photo();
+        editor.selection = vec![id];
+        editor.tool = Tool::Area;
+        let left = SourceRect::new(0.0, 0.0, 20.0, 20.0);
+        editor.select_area(id, MaskShape::Rect { rect: left }, Combine::Replace);
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let mut canvas = Canvas::default();
+        let mut time = 0.0;
+        let mut frame = |canvas: &mut Canvas, editor: &mut Editor, events: Vec<Event>| {
+            time += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1200.0, 800.0))),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                canvas.show(ui, editor);
+            });
+            output.textures_delta.clear();
+        };
+        frame(&mut canvas, &mut editor, Vec::new());
+        frame(&mut canvas, &mut editor, Vec::new());
+
+        let format = editor.active;
+        let placed = editor.doc.layer(id).unwrap().placements[&format].rect;
+        let board = canvas.board(&editor.doc, format).unwrap();
+        let at = |x: f32| {
+            let y = placed.y + placed.h / 2.0;
+            canvas.to_screen(board.min + egui::vec2(placed.x + placed.w * x, y))
+        };
+        let (from, to) = (at(0.25), at(0.75));
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(&mut canvas, &mut editor, vec![Event::PointerMoved(from)]);
+        frame(&mut canvas, &mut editor, vec![button(from, true)]);
+        frame(&mut canvas, &mut editor, vec![Event::PointerMoved(to)]);
+        frame(&mut canvas, &mut editor, vec![button(to, false)]);
+
+        let parts = &editor.area.as_ref().unwrap().mask.parts;
+        let MaskShape::Moved { x, y, .. } = parts[0].shape else {
+            panic!("{parts:?}");
+        };
+        assert!((x - 20.0).abs() < 0.5 && y.abs() < 0.5, "{x} {y}");
+
+        // A click inside it, without dragging, lets go.
+        frame(&mut canvas, &mut editor, vec![button(to, true)]);
+        frame(&mut canvas, &mut editor, vec![button(to, false)]);
+        assert!(editor.area.is_none());
+    }
+
+    #[test]
     fn cropping_keeps_what_was_under_the_drag() {
         let (mut editor, id) = editor_with_photo();
         let format = editor.active;
@@ -267,6 +371,36 @@ mod tests {
         assert_eq!((rect.x, rect.w, rect.h), (a.0, before.w / 2.0, before.h));
         let crop = layer.props(format).framing.crop.unwrap();
         assert_eq!((crop.x, crop.y, crop.w, crop.h), (20.0, 0.0, 20.0, 20.0));
+    }
+
+    #[test]
+    fn cropping_to_a_selection_keeps_the_box_around_it() {
+        use tandem_core::raster_tools::{Combine, MaskShape};
+        for degrees in [0.0, 180.0] {
+            let (mut editor, id) = editor_with_photo();
+            let format = editor.active;
+            editor.run_step([Command::SetRotation { id, degrees }]);
+            let before = editor.doc.layer(id).unwrap().placements[&format].rect;
+            editor.selection = vec![id];
+            assert!(!editor.crop_to_selection());
+            // The right half of the photo, as stored.
+            let rect = SourceRect::new(20.0, 0.0, 20.0, 20.0);
+            editor.select_area(id, MaskShape::Rect { rect }, Combine::Replace);
+            assert!(editor.crop_to_selection());
+            assert!(editor.area.is_none());
+            let layer = editor.doc.layer(id).unwrap();
+            let after = layer.placements[&format].rect;
+            assert!((after.w - before.w / 2.0).abs() < 2.0, "{after:?}");
+            // Upside down, that half is on the left.
+            let x = if degrees == 0.0 {
+                before.x + before.w / 2.0
+            } else {
+                before.x
+            };
+            assert!((after.x - x).abs() < 2.0, "{after:?}");
+            let crop = layer.props(format).framing.crop.unwrap();
+            assert!((crop.x - 20.0).abs() < 0.5, "{crop:?}");
+        }
     }
 
     #[test]

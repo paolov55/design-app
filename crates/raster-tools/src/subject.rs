@@ -7,6 +7,7 @@
 use std::collections::VecDeque;
 
 use crate::image::{Image, Mask, luma};
+use crate::select;
 
 const SIDE: u32 = 400;
 /// Colours are told apart in 16 steps a channel.
@@ -23,27 +24,8 @@ struct Grid {
 }
 
 impl Grid {
-    /// The mean of the square of side `2 * r + 1` round each point, the rim repeated.
     fn mean(&self, values: &[f32], r: usize) -> Vec<f32> {
-        let size = (2 * r + 1) as f32;
-        let line = |from: &[f32], to: &mut [f32], n: usize, step: usize| {
-            let at = |i: isize| from[i.clamp(0, n as isize - 1) as usize * step];
-            let r = r as isize;
-            let mut sum: f32 = (-r..=r).map(at).sum();
-            for i in 0..n as isize {
-                to[i as usize * step] = sum / size;
-                sum += at(i + r + 1) - at(i - r);
-            }
-        };
-        let mut across = vec![0.0; values.len()];
-        for y in 0..self.h {
-            line(&values[y * self.w..], &mut across[y * self.w..], self.w, 1);
-        }
-        let mut out = vec![0.0; values.len()];
-        for x in 0..self.w {
-            line(&across[x..], &mut out[x..], self.h, self.w);
-        }
-        out
+        select::mean(values, self.w, r)
     }
 
     /// Spreads from `seeds` over every joined point where `open`.
@@ -270,5 +252,6 @@ pub fn subject(image: &Image) -> Mask {
         };
         *v = if inside { 255 } else { 0 };
     });
-    mask
+    // Hair and fur end where the picture says, not in steps.
+    select::refine(&mask, image, long as f32 / 125.0)
 }

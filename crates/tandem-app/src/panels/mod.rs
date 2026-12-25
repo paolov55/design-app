@@ -29,6 +29,7 @@ mod thumbs;
 mod tone;
 mod tool_rail;
 mod widgets;
+pub(crate) use widgets::was_shown;
 
 use formats::formats;
 use layers::layers;
@@ -118,6 +119,8 @@ pub enum Action {
     SelectAll,
     /// Selects what stands out from the backdrop of the selected picture.
     SelectSubject,
+    /// Crops the picture to what is selected of it.
+    CropToSelection,
     SelectSame(crate::editor::Same),
     Deselect,
     Forward,
@@ -141,6 +144,10 @@ pub enum Action {
     Distort(PathOp),
     /// Opens Transform Each on the selection.
     TransformEach,
+    /// Opens the Chart window.
+    Chart,
+    /// Opens the Chart window on the selected chart.
+    EditChart,
     Blend,
     Trace(Trace),
     Join,
@@ -172,6 +179,7 @@ pub enum Action {
     ToggleSafeZones,
     ToggleSnapping,
     ToggleRulers,
+    ToggleHistory,
     ToggleGuides,
     LockGuides,
     ClearGuides,

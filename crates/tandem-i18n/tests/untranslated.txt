@@ -1,0 +1,2 @@
+# Texts that read like words but that no translation should change: names,
+# paths and the like. One per line, exactly as in the source.

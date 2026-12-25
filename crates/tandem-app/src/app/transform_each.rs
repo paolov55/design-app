@@ -140,6 +140,7 @@ impl TandemApp {
         let before = dialog.settings;
         let mut choice = None;
         let id = egui::Id::unique("transform-each");
+        let enter = super::default_button::entered(ctx, "transform-each");
         // Off to the side and without dimming, so the objects stay in view.
         let area = egui::Modal::default_area(id).anchor(Align2::RIGHT_TOP, vec2(-16.0, 96.0));
         let modal = egui::Modal::new(id)
@@ -163,6 +164,8 @@ impl TandemApp {
             });
         if choice.is_none() && modal.should_close() {
             choice = Some(false);
+        } else if choice.is_none() && enter {
+            choice = Some(true);
         }
         if dialog.settings != before {
             self.editor
@@ -188,7 +191,7 @@ fn settings(ui: &mut egui::Ui, each: &mut Each) {
                 } else {
                     -10_000.0..=10_000.0
                 };
-                ui.add(egui::DragValue::new(value).range(range).suffix(unit))
+                ui.add(crate::sums::drag(value).range(range).suffix(unit))
                     .labelled_by(name.id);
                 ui.end_row();
             };

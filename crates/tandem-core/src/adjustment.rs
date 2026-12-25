@@ -27,6 +27,7 @@ fn stretched(spec: &MaskSpec, width: f32, height: f32) -> MaskSpec {
     let mut spec = spec.clone();
     spec.grow *= sx;
     spec.feather *= sx;
+    spec.refine *= sx;
     for part in &mut spec.parts {
         match &mut part.shape {
             MaskShape::Rect { rect } | MaskShape::Ellipse { rect } => *rect = boxed(*rect),
@@ -37,6 +38,10 @@ fn stretched(spec: &MaskSpec, width: f32, height: f32) -> MaskSpec {
                 (*center, *radius) = (at(*center), *radius * sx);
             }
             MaskShape::Nested { mask } => **mask = stretched(mask, width, height),
+            MaskShape::Moved { mask, x, y } => {
+                **mask = stretched(mask, width, height);
+                (*x, *y) = (*x * sx, *y * sy);
+            }
             MaskShape::Brush { stroke } | MaskShape::Quick { stroke, .. } => {
                 stroke.brush.size *= sx;
                 for p in &mut stroke.points {

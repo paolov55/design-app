@@ -209,6 +209,7 @@ impl TandemApp {
         let Some(report) = &self.import_notes else {
             return;
         };
+        let enter = super::default_button::entered(ctx, "import-notes");
         let modal = egui::Modal::new(egui::Id::unique("import-notes")).show(ctx, |ui| {
             ui.set_width(440.0);
             ui.label(
@@ -232,7 +233,7 @@ impl TandemApp {
             ui.add_space(8.0);
             ui.button("OK").clicked()
         });
-        if modal.inner || modal.should_close() {
+        if modal.inner || enter || modal.should_close() {
             self.import_notes = None;
         }
     }

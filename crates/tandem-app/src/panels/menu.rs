@@ -363,6 +363,9 @@ pub fn menu_bar(
                     let ring = Pattern::Radial { count, radius };
                     act(ui, "Radial", "", selected, Action::Repeat(ring));
                 });
+                act(ui, "Chart…", "", true, Action::Chart);
+                let chart = editor.selected_chart().is_some();
+                act(ui, "Edit chart…", "", chart, Action::EditChart);
                 let keys = "Ctrl+Alt+Shift+D";
                 act(ui, "Transform each…", keys, selected, Action::TransformEach);
                 submenu(ui, "Path", |ui| {
@@ -515,6 +518,9 @@ pub fn menu_bar(
                 ] {
                     act(ui, label, "", on, Action::Image(op));
                 }
+                let part = editor.area.as_ref();
+                let part = part.is_some_and(|a| editor.selection.contains(&a.layer));
+                act(ui, "Crop to selection", "", part, Action::CropToSelection);
                 ui.separator();
                 for (label, keys, op) in [
                     ("Auto tone", "", ImageOp::AutoTone),
@@ -603,6 +609,7 @@ pub fn menu_bar(
                     Action::ToggleOutlineView,
                 );
                 ui.separator();
+                act(ui, "History", "", true, Action::ToggleHistory);
                 act(ui, "Show or hide panels", "Tab", true, Action::TogglePanels);
                 act(ui, "AI assistant", "", true, Action::Assistant);
             });

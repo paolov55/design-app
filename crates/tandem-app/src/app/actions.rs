@@ -97,6 +97,11 @@ impl TandemApp {
                 }
             }
             Action::SelectAll => self.editor.select_all(),
+            Action::CropToSelection => {
+                if !self.editor.crop_to_selection() {
+                    self.editor.say("Select the part to keep first.");
+                }
+            }
             Action::SelectSubject => {
                 if !self.editor.select_subject() {
                     self.editor.say("Select a picture first.");
@@ -143,6 +148,8 @@ impl TandemApp {
             Action::ConvertToPath => self.editor.convert_selected_to_path(),
             Action::Distort(op) => self.open_distort(op),
             Action::TransformEach => self.open_transform_each(),
+            Action::Chart => self.open_chart(),
+            Action::EditChart => self.open_edit_chart(),
             Action::Combine(op) => self.editor.combine_selected(op),
             Action::Reshape(op) => self.editor.reshape_selected(op),
             Action::Blend => self.editor.blend_selected(),
@@ -176,6 +183,7 @@ impl TandemApp {
                 self.canvas.show_safe_zones = !self.canvas.show_safe_zones;
             }
             Action::ToggleSnapping => self.canvas.snapping = !self.canvas.snapping,
+            Action::ToggleHistory => self.history.open = !self.history.open,
             Action::ToggleRulers => self.canvas.show_rulers = !self.canvas.show_rulers,
             Action::ToggleOutlineView => self.canvas.outline_view = !self.canvas.outline_view,
             Action::ToggleGuides => self.canvas.show_guides = !self.canvas.show_guides,

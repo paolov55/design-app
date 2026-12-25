@@ -800,6 +800,8 @@ impl DesignHost for EditorHost<'_> {
             .collect();
         let mut problems = checks::text_problems(&editor.doc, &mut editor.text);
         let mut layers = Vec::with_capacity(editor.doc.layers.len());
+        // Charts already told about.
+        let mut charted = std::collections::HashSet::new();
         for layer in &editor.doc.layers {
             #[allow(unreachable_patterns)]
             let kind = match layer.kind {
@@ -890,6 +892,11 @@ impl DesignHost for EditorHost<'_> {
                     .map(|g| GroupInfo {
                         id: g.id,
                         name: g.name.clone(),
+                        chart: g
+                            .chart
+                            .as_ref()
+                            .filter(|_| charted.insert(g.id))
+                            .and_then(|c| serde_json::to_value(&c.chart).ok()),
                     })
                     .collect(),
                 picture: layer
@@ -1857,6 +1864,37 @@ mod tests {
         let of = |id| snapshot.layer(id).unwrap().groups.clone();
         assert_eq!(of(ids[0]).len(), 1);
         assert_eq!(of(ids[0]), of(ids[1]));
+    }
+
+    #[test]
+    fn the_ai_reads_the_numbers_of_a_chart_and_changes_them() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let feed = editor.doc.formats[0].id;
+        let mut rest = Rest::default();
+        let mut host = rest.host(&mut editor, &mut history);
+        let data = json!([{"label": "Yes", "value": 7}, {"label": "No", "value": 3}]);
+        let add = json!({
+            "command": "add_chart",
+            "chart": {"kind": "Pie", "data": data},
+            "rect": {"x": 100, "y": 100, "w": 800, "h": 500},
+        });
+        let ids = host
+            .apply(&[app(feed, add)], "AI: chart")
+            .unwrap()
+            .created_layers;
+        let snapshot = host.snapshot();
+        let group = |id| snapshot.layer(id).unwrap().groups[0].clone();
+        let mut chart = group(ids[0]).chart.unwrap();
+        assert_eq!(chart["data"][0]["value"], 7.0);
+        assert!(group(ids[1]).chart.is_none());
+
+        chart["data"][0]["value"] = json!(1);
+        let edit = json!({"command": "edit_chart", "group": group(ids[0]).id, "chart": chart});
+        host.apply(&[app(feed, edit)], "AI: numbers").unwrap();
+        let snapshot = host.snapshot();
+        let now = snapshot.layer(ids[0]).unwrap().groups[0].chart.clone();
+        assert_eq!(now.unwrap()["data"][0]["value"], 1.0);
     }
 
     #[test]

@@ -14,8 +14,11 @@ pub(super) fn heading(ui: &mut egui::Ui, title: &str) {
     );
 }
 
+/// How tall a row of the formats and layers lists is.
+pub(super) const ROW_HEIGHT: f32 = 28.0;
+
 pub(super) fn row(ui: &mut egui::Ui, fill: Color32) -> (Rect, egui::Response) {
-    tall_row(ui, fill, 28.0)
+    tall_row(ui, fill, ROW_HEIGHT)
 }
 
 pub(super) fn tall_row(ui: &mut egui::Ui, fill: Color32, height: f32) -> (Rect, egui::Response) {
@@ -73,6 +76,16 @@ pub(super) fn name_field(
         color,
     );
     None
+}
+
+/// Whether `id` asked this on the frame before too, which tells something that
+/// has just opened from something already open.
+pub(crate) fn was_shown(ctx: &egui::Context, id: egui::Id) -> bool {
+    let now = ctx.cumulative_pass_nr();
+    let id = id.with("shown");
+    let last: Option<u64> = ctx.data_mut(|d| d.get_temp(id));
+    ctx.data_mut(|d| d.insert_temp(id, now));
+    last.is_some_and(|last| last + 1 >= now)
 }
 
 #[cfg(test)]

@@ -7,6 +7,8 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use unicode_linebreak::linebreaks;
 
 use layout_adapt as engine;
 
@@ -166,8 +168,19 @@ impl engine::TextMeasurer for Shaper {
     }
 
     fn longest_word_width(&self, spec: &engine::TextSpec, font_size: f32) -> f32 {
-        spec.content
-            .split_whitespace()
+        // Where a line may break is not only at spaces: Chinese and Japanese
+        // are written without them.
+        let mut start = 0;
+        let pieces: BTreeSet<&str> = linebreaks(&spec.content)
+            .map(|(end, _)| {
+                let piece = spec.content[start..end].trim();
+                start = end;
+                piece
+            })
+            .filter(|piece| !piece.is_empty())
+            .collect();
+        pieces
+            .into_iter()
             .filter_map(|word| {
                 let props = measured(spec, word);
                 with_text(|t| t.path(&props, font_size, 100_000.0)).map(|p| p.bounds().right())
@@ -211,6 +224,46 @@ fn is_logo(doc: &Document, asset: u64, rect: Rect, canvas: (f32, f32)) -> bool {
                 .last()
                 .is_some_and(|m| m.pixels().iter().any(|p| p.alpha() < 250))
         })
+}
+
+/// Marks the groups that are one object to the eye (a price set in pieces,
+/// stars beside their score), so they stay together. A group that fills much of
+/// the canvas, or holds texts that are only stacked, is there to tidy the layer
+/// list: its texts are still free to rewrap and move.
+fn keep_lockups(
+    doc: &Document,
+    ids: &[LayerId],
+    elements: &mut [engine::Element],
+    (w, h): (f32, f32),
+) {
+    let mut groups: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
+    let paths: Vec<_> = ids.iter().map(|&id| doc.group_path(id)).collect();
+    for (i, path) in paths.iter().enumerate() {
+        for &group in path {
+            groups.entry(group).or_default().push(i);
+        }
+    }
+    let side_by_side = |a: engine::Rect, b: engine::Rect| {
+        let level = a.bottom().min(b.bottom()) - a.y.max(b.y);
+        let across = a.right().min(b.right()) - a.x.max(b.x);
+        level > 0.5 * a.h.min(b.h) && across < 0.2 * a.w.min(b.w)
+    };
+    groups.retain(|_, members| {
+        let rects: Vec<_> = members.iter().map(|&i| elements[i].rect).collect();
+        let Some(all) = rects.iter().copied().reduce(|a, b| a.union(&b)) else {
+            return false;
+        };
+        all.h <= 0.35 * h
+            && all.w * all.h <= 0.25 * w * h
+            && rects
+                .iter()
+                .any(|&a| rects.iter().any(|&b| side_by_side(a, b)))
+    });
+    for (element, path) in elements.iter_mut().zip(paths) {
+        // The outermost such group holds the ones inside it.
+        let group = path.iter().find(|g| groups.contains_key(g));
+        element.group = group.map(u64::to_string);
+    }
 }
 
 /// Lays the layers shown in format `source` out in format `target`, leaving out
@@ -308,6 +361,7 @@ pub(crate) fn layout(
         turns.push((placement.scale, placement.rotation));
         elements.push(engine::Element::new(layer.id.to_string(), rect, kind));
     }
+    keep_lockups(doc, &ids, &mut elements, from.size());
     let design = engine::Design {
         format: engine_format(from),
         elements,

@@ -1555,8 +1555,6 @@ dependencies = [
 [[package]]
 name = "epaint"
 version = "0.38.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e3c896059bf64a121101c8f6c2f45d067f95a8856e197f31a1b362c3e7380ba"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -1572,6 +1570,7 @@ dependencies = [
  "self_cell",
  "skrifa 0.49.0",
  "smallvec",
+ "unicode-bidi",
  "unicode-general-category",
  "unicode-properties",
  "unicode-segmentation",
@@ -5385,6 +5384,7 @@ dependencies = [
  "serde_json",
  "tandem-core",
  "tandem-cursor",
+ "tandem-i18n",
  "tandem-icons",
  "tandem-import",
  "tandem-macos-open",
@@ -5408,6 +5408,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tiny-skia 0.12.0",
+ "unicode-linebreak",
  "unicode-segmentation",
  "vector-tools",
 ]
@@ -5421,6 +5422,15 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "raw-window-handle",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tandem-i18n"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "serde_json",
+ "sys-locale",
 ]
 
 [[package]]

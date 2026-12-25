@@ -1,5 +1,7 @@
 //! The list of layers.
 
+use std::collections::HashMap;
+
 use eframe::egui::{self, Align2, Color32, Rect, RichText, Sense, Stroke, pos2, vec2};
 use tandem_core::{Command, GroupId, LayerId, LayerKind, Scope, Value};
 
@@ -30,8 +32,6 @@ enum Item {
         kind: LayerKind,
         visible: bool,
         locked: bool,
-        /// How it stands in each format, in the order of the formats.
-        links: Vec<Link>,
         clipped: bool,
     },
     Group {
@@ -54,8 +54,18 @@ fn lines(editor: &Editor, state: &PanelState) -> Vec<Line> {
     let format = editor.active;
     let mut out = Vec::new();
     let mut inside: Vec<GroupId> = Vec::new();
-    for l in doc.layers.iter().rev() {
-        let path = doc.group_chain(l.group);
+    // Gathered in one pass: asking the document group by group would look through
+    // every layer for each of them, on every frame.
+    let chains: Vec<Vec<GroupId>> = (doc.layers.iter())
+        .map(|l| doc.group_chain(l.group))
+        .collect();
+    let mut members: HashMap<GroupId, Vec<LayerId>> = HashMap::new();
+    for (l, chain) in doc.layers.iter().zip(&chains) {
+        for group in chain {
+            members.entry(*group).or_default().push(l.id);
+        }
+    }
+    for (l, path) in doc.layers.iter().zip(chains).rev() {
         let shared = inside.iter().zip(&path).take_while(|(a, b)| a == b).count();
         let hidden = |depth: usize| path[..depth].iter().any(|g| state.collapsed.contains(g));
         for depth in shared..path.len() {
@@ -67,7 +77,7 @@ fn lines(editor: &Editor, state: &PanelState) -> Vec<Line> {
                     item: Item::Group {
                         id: group.id,
                         name: group.name.clone(),
-                        members: doc.group_members(group.id),
+                        members: members.get(&group.id).cloned().unwrap_or_default(),
                         open: !state.collapsed.contains(&group.id),
                     },
                     path: path[..depth].to_vec(),
@@ -82,7 +92,6 @@ fn lines(editor: &Editor, state: &PanelState) -> Vec<Line> {
                     kind: l.kind,
                     visible: l.props(format).visible,
                     locked: l.locked,
-                    links: links(doc, l),
                     clipped: l.clipped,
                 },
                 path: path.clone(),
@@ -187,6 +196,15 @@ fn fill_of(editor: &Editor, selected: bool) -> Color32 {
     }
 }
 
+/// Whether this row's name is being typed, so that it must stay drawn.
+fn is_renaming(state: &PanelState, item: &Item) -> bool {
+    let what = match item {
+        Item::Layer { id, .. } => Renamed::Layer(*id),
+        Item::Group { id, .. } => Renamed::Group(*id),
+    };
+    (state.renaming.as_ref()).is_some_and(|(target, ..)| *target == what)
+}
+
 /// The layers a row stands for.
 fn holds(line: &Line) -> &[LayerId] {
     match &line.item {
@@ -272,6 +290,14 @@ pub(super) fn layers(
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             for line in &list {
+                // A row scrolled out of sight only keeps its room: a design with
+                // hundreds of layers would otherwise draw them all on every frame.
+                let room = vec2(ui.available_width(), ROW);
+                let here = Rect::from_min_size(ui.cursor().min, room);
+                if !ui.is_rect_visible(here) && !is_renaming(state, &line.item) {
+                    rows.push(ui.allocate_space(room).1);
+                    continue;
+                }
                 let inset = line.path.len() as f32 * INDENT;
                 let rect = match line.item.clone() {
                     Item::Layer {
@@ -280,7 +306,6 @@ pub(super) fn layers(
                         kind,
                         visible,
                         locked,
-                        links,
                         clipped,
                     } => {
                         let fill = fill_of(editor, editor.selection.contains(&id));
@@ -323,6 +348,10 @@ pub(super) fn layers(
                             let lock_icon = if locked { Icon::Lock } else { Icon::Unlock };
                             icons.paint(ui.painter(), lock.rect, lock_icon, 14.0, theme::DIM);
                         }
+                        // Only for rows in sight: it looks at every format.
+                        let links = (editor.doc.layer(id))
+                            .map(|l| links(&editor.doc, l))
+                            .unwrap_or_default();
                         let formats = editor.doc.formats.len();
                         let marked = shows_links(rect.width(), formats);
                         let mut name_end = rect.right() - 62.0;
