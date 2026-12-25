@@ -62,11 +62,11 @@ fn deck() -> Vec<u8> {
         )
     };
     let bullets = format!(
-        r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="TextBox 2"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{}</p:spPr><p:txBody><a:bodyPr lIns="0" tIns="0" rIns="0" bIns="0" anchor="b"/><a:p><a:pPr><a:buChar char="•"/></a:pPr><a:r><a:rPr sz="1500" b="1"/><a:t>Bread</a:t></a:r></a:p><a:p><a:pPr><a:buChar char="•"/></a:pPr><a:r><a:rPr sz="1500" b="1"/><a:t>Cake</a:t></a:r></a:p></p:txBody></p:sp>"#,
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="TextBox 2"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{}</p:spPr><p:txBody><a:bodyPr lIns="0" tIns="0" rIns="0" bIns="0" anchor="b"/><a:p><a:pPr><a:buChar char="•"/></a:pPr><a:r><a:rPr sz="1500" b="1"/><a:t>Bread</a:t></a:r></a:p><a:p><a:pPr><a:buChar char="•"/></a:pPr><a:r><a:rPr sz="1500" b="1"/><a:t>Cake</a:t></a:r></a:p><a:p><a:pPr lvl="1"><a:buChar char="-"/></a:pPr><a:r><a:rPr sz="1500" b="1"/><a:t>Rye</a:t></a:r></a:p></p:txBody></p:sp>"#,
         at(100, 300, 400, 200)
     );
     let shape = format!(
-        r#"<p:sp><p:nvSpPr><p:cNvPr id="4" name="Oval 3"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{}<a:prstGeom prst="ellipse"/><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></p:spPr></p:sp>"#,
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="4" name="Oval 3"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{}<a:prstGeom prst="ellipse"/><a:solidFill><a:schemeClr val="accent1"/></a:solidFill><a:ln w="19050"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:custDash><a:ds d="300000" sp="100000"/></a:custDash></a:ln></p:spPr></p:sp>"#,
         at(600, 100, 200, 100)
     );
     let photo = format!(
@@ -196,7 +196,7 @@ fn slides_become_artboards_with_what_they_inherit() {
     let LayerKind::Text(text) = &bullets.kind else {
         panic!("not text");
     };
-    assert_eq!(text.content, "• Bread\n• Cake");
+    assert_eq!(text.content, "• Bread\n• Cake\n    – Rye");
     assert_eq!(text.runs.len(), 1);
     assert_eq!(
         (text.runs[0].style.size, text.runs[0].style.weight),
@@ -209,6 +209,8 @@ fn slides_become_artboards_with_what_they_inherit() {
         panic!("not a shape");
     };
     assert_eq!(shape.fill, Some(Paint::Solid(Color::rgb(0x20, 0xA0, 0x60))));
+    // Dashes are shares of the line's width, here 2 px.
+    assert_eq!(shape.stroke.as_ref().unwrap().dash, [6.0, 2.0]);
 
     // The right half of the picture fills its box.
     let LayerKind::Image(image) = &photo.kind else {
