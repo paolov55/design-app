@@ -67,6 +67,42 @@ pub fn alternatives(
     out
 }
 
+/// The design with its main picture spread behind everything else, when that
+/// can be done without covering anything: every word and mark is drawn over
+/// the picture, and only a backdrop lies under it.
+fn behind(design: &Design) -> Option<Design> {
+    let canvas = design.format.canvas();
+    let covers = |r: Rect| r.w >= 0.95 * canvas.w && r.h >= 0.95 * canvas.h;
+    let (at, picture) = design
+        .elements
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| {
+            matches!(&e.kind, ElementKind::Image(i) if i.fit == ImageFit::Cover)
+                && e.rect.area() >= 0.15 * canvas.area()
+        })
+        .max_by(|a, b| a.1.rect.area().total_cmp(&b.1.rect.area()))?;
+    let under = &design.elements[..at];
+    // A shape drawn on the picture may mark a spot of it, such as a pin on a
+    // map, which a different crop would move.
+    let marked = design.elements[at + 1..].iter().any(|e| {
+        e.kind == ElementKind::Shape && picture.rect.contains_point(e.rect.cx(), e.rect.cy())
+    });
+    if covers(picture.rect)
+        || marked
+        || !under.iter().all(|e| covers(e.rect))
+        || !design.elements.iter().any(|e| e.kind.is_words())
+    {
+        return None;
+    }
+    let mut design = design.clone();
+    let picture = &mut design.elements[at];
+    picture.rect = canvas;
+    picture.constraints = Constraints::default();
+    picture.group = None;
+    Some(design)
+}
+
 /// Whether what belongs together in the automatic result still does in `other`:
 /// shared left edges, rows such as a name and its price, lines set close under
 /// one another, and, on a wide canvas without pictures, both halves in use.
@@ -299,6 +335,14 @@ fn sanitized(design: &Design) -> Cow<'_, Design> {
 
 /// Full control over measuring and manual overrides.
 pub fn adapt_with(design: &Design, target: &Format, opts: Options<'_>) -> Adaptation {
+    if opts.variant == Variant::PictureBehind {
+        let opts = Options {
+            variant: Variant::Automatic,
+            ..opts
+        };
+        let behind = behind(design);
+        return adapt_with(behind.as_ref().unwrap_or(design), target, opts);
+    }
     let authored = design;
     let design = &*sanitized(design);
     let source = &design.format;

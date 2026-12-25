@@ -29,6 +29,7 @@ pub mod render;
 pub mod repeat;
 pub mod runs;
 pub mod scale;
+mod shade;
 pub mod shapebuild;
 pub mod steps;
 pub mod styles;

@@ -13,6 +13,7 @@ use tandem_core::{LetterCase, ListStyle, PathOp, TextAlign};
 use crate::canvas::Canvas;
 use crate::editor::{Editor, Same};
 use crate::image_edits::ImageOp;
+use crate::looks::Looks;
 
 use super::image::{ADJUSTMENT_LAYERS, MORE_ADJUSTMENTS};
 use super::*;
@@ -489,11 +490,13 @@ pub fn menu_bar(
                     act(ui, "Fit into top shape", "", pair, Action::FitIntoShape);
                 });
                 submenu(ui, "Warp", |ui| {
-                    let bend = editor.warp.1;
+                    let can = !editor.bendable().is_empty();
                     for (shape, label) in WARPS {
-                        let op = PathOp::Warp { shape, bend };
-                        act(ui, label, "", selected, Action::Reshape(op));
+                        act(ui, label, "", can, Action::Warp(Some(shape)));
                     }
+                    ui.separator();
+                    let bent = editor.is_bent();
+                    act(ui, "Remove warp", "", bent, Action::Warp(None));
                 });
                 for (label, horizontal) in [
                     (noop("Flip horizontal"), true),
@@ -650,6 +653,30 @@ pub fn menu_bar(
                         act(ui, label, "", on, Action::Filter(tool));
                     }
                 });
+                submenu(ui, "Looks", |ui| {
+                    for (at, name) in Looks::ready_names().enumerate() {
+                        act(ui, name, "", on, Action::ApplyLook(at));
+                    }
+                    let saved = &editor.looks.saved;
+                    if !saved.is_empty() {
+                        ui.separator();
+                    }
+                    for (at, look) in saved.iter().enumerate() {
+                        let apply = Action::ApplyLook(Looks::READY + at);
+                        act(ui, &look.name, "", on, apply);
+                    }
+                    ui.separator();
+                    let can_save = editor.look_source().is_some();
+                    act(ui, "Save as look…", "", can_save, Action::SaveLook);
+                    ui.add_enabled_ui(!saved.is_empty(), |ui| {
+                        submenu(ui, "Delete look", |ui| {
+                            for (at, look) in saved.iter().enumerate() {
+                                let delete = Action::DeleteLook(Looks::READY + at);
+                                act(ui, &look.name, "", true, delete);
+                            }
+                        });
+                    });
+                });
                 submenu(ui, "New adjustment layer", |ui| {
                     for (label, tool) in ADJUSTMENT_LAYERS {
                         act(ui, label, "", true, Action::NewAdjustmentLayer(tool));
@@ -750,6 +777,7 @@ pub fn menu_bar(
                 let search = Action::SearchCommands;
                 act(ui, "Search commands…", "Ctrl+K", true, search);
                 act(ui, "Keyboard shortcuts", "", true, Action::Shortcuts);
+                act(ui, "Getting started", "", true, Action::Guide);
                 separator(ui);
                 let mark = if crate::updates::enabled() { "✔" } else { "" };
                 act(

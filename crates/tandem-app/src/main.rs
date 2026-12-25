@@ -11,6 +11,7 @@ mod image_edits;
 mod keymap;
 mod language;
 mod language_fonts;
+mod looks;
 mod palette;
 mod panels;
 mod sample;

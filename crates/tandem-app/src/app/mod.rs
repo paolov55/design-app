@@ -11,6 +11,7 @@ use crate::ai::Ai;
 use crate::canvas::Canvas;
 use crate::editor::{Editor, Tool};
 use crate::icons::Icons;
+use crate::looks::Looks;
 use crate::panels::{self, PanelState};
 use crate::{sample, theme};
 
@@ -44,9 +45,11 @@ mod change_keys;
 mod files;
 mod fonts;
 mod grid;
+mod guide;
 mod import;
 mod keyboard;
 pub(crate) mod library;
+mod look_dialog;
 #[cfg(target_os = "macos")]
 mod mac_menu;
 mod recent;
@@ -116,9 +119,12 @@ pub struct TandemApp {
     keyed: Vec<String>,
     search: Option<panels::Search>,
     grid_open: bool,
+    guide: guide::Guide,
     /// The menus, in the Mac's own menu bar.
     #[cfg(target_os = "macos")]
     mac_menu: mac_menu::MacMenu,
+    /// What is typed in the dialog that saves a look, while it is open.
+    look_name: Option<String>,
     tabs: tabs::Tabs,
     find_replace: find_replace::FindReplace,
     export_window: Option<export_window::ExportWindow>,
@@ -187,6 +193,7 @@ impl TandemApp {
             .as_ref()
             .map(|(options, _)| export_again::LastExport::remembered(options.clone()));
         let (export_options, export_folder_before) = recalled.unwrap_or_default();
+        editor.looks = Looks::load(Looks::default_path());
         let keys_path = crate::keymap::Keymap::default_path();
         let keymap = crate::keymap::Keymap::load(keys_path.as_ref());
         crate::keymap::publish(&cc.egui_ctx, &keymap);
@@ -213,8 +220,10 @@ impl TandemApp {
             keyed: Vec::new(),
             search: None,
             grid_open: false,
+            guide: guide::Guide::start(),
             #[cfg(target_os = "macos")]
             mac_menu: mac_menu::MacMenu::new(&cc.egui_ctx),
+            look_name: None,
             tabs: Default::default(),
             find_replace: Default::default(),
             export_window: None,
@@ -447,7 +456,7 @@ impl eframe::App for TandemApp {
         }
         self.tab_strip(root, &mut actions);
         // Over the canvas alone, and kept when the panels are hidden.
-        egui::Panel::top("scope")
+        let scope = egui::Panel::top("scope")
             .exact_size(56.0)
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(theme::CANVAS))
@@ -480,6 +489,8 @@ impl eframe::App for TandemApp {
                 }
             });
 
+        self.guide.show(&ctx, scope.response.rect);
+
         for action in actions {
             self.run(&ctx, action);
         }
@@ -496,6 +507,7 @@ impl TandemApp {
         self.change_keys_window(ctx);
         self.dialogs(ctx);
         self.grid_dialog(ctx);
+        self.look_dialog(ctx);
         self.find_replace_dialog(ctx);
         self.distort_dialog(ctx);
         self.transform_each_dialog(ctx);

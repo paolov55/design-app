@@ -162,6 +162,8 @@ pub enum Action {
     ConvertToPath,
     Combine(BooleanOp),
     Reshape(PathOp),
+    /// Bends the selected texts and shapes, or straightens them.
+    Warp(Option<Warp>),
     /// Opens the settings of a Distort effect.
     Distort(PathOp),
     /// Opens Transform Each on the selection.
@@ -224,6 +226,10 @@ pub enum Action {
     ToggleGrid,
     ToggleOutlineView,
     GridSettings,
+    /// The ready-made look or saved one at this place.
+    ApplyLook(usize),
+    SaveLook,
+    DeleteLook(usize),
     TogglePanels,
     Shortcuts,
     /// Turns bold, italic or a line on the selected text on or off.
@@ -249,6 +255,8 @@ pub enum Action {
     SelectStep {
         up: bool,
     },
+    /// Shows the first-use guide again.
+    Guide,
     /// Opens the window for choosing other keys.
     ChangeShortcuts,
     /// Opens the search for tools and commands.
