@@ -709,17 +709,21 @@ impl Editor {
         }
     }
 
-    pub fn release_text_from_path(&mut self) {
+    /// Which are the selected texts on a path.
+    pub(crate) fn on_a_path(&self) -> Vec<LayerId> {
         let format = self.active;
+        let found = |id: &&LayerId| {
+            let layer = self.doc.layer(**id);
+            layer.is_some_and(|l| l.props(format).is_on_path())
+        };
+        self.selection.iter().filter(found).copied().collect()
+    }
+
+    pub fn release_text_from_path(&mut self) {
         let commands: Vec<Command> = self
-            .selection
-            .iter()
-            .filter(|id| {
-                self.doc
-                    .layer(**id)
-                    .is_some_and(|l| l.props(format).is_on_path())
-            })
-            .map(|id| Command::ReleaseTextPath { id: *id })
+            .on_a_path()
+            .into_iter()
+            .map(|id| Command::ReleaseTextPath { id })
             .collect();
         if !commands.is_empty() {
             self.run_step(commands);
@@ -738,17 +742,21 @@ impl Editor {
         }
     }
 
-    pub fn release_text_from_shape(&mut self) {
+    /// Which are the selected texts inside a shape.
+    pub(crate) fn in_a_shape(&self) -> Vec<LayerId> {
         let format = self.active;
+        let found = |id: &&LayerId| {
+            let layer = self.doc.layer(**id);
+            layer.is_some_and(|l| l.props(format).is_in_area())
+        };
+        self.selection.iter().filter(found).copied().collect()
+    }
+
+    pub fn release_text_from_shape(&mut self) {
         let commands: Vec<Command> = self
-            .selection
-            .iter()
-            .filter(|id| {
-                self.doc
-                    .layer(**id)
-                    .is_some_and(|l| l.props(format).is_in_area())
-            })
-            .map(|id| Command::ReleaseTextInShape { id: *id })
+            .in_a_shape()
+            .into_iter()
+            .map(|id| Command::ReleaseTextInShape { id })
             .collect();
         if !commands.is_empty() {
             self.run_step(commands);
@@ -1291,14 +1299,20 @@ impl Editor {
     }
 
     /// Releases every selected compound path into its pieces.
+    /// Which selected layers are made of several outlines.
+    pub(crate) fn compound(&self) -> Vec<LayerId> {
+        let mut ids = self.unlocked_selection();
+        ids.retain(|&id| {
+            let path = self.doc.outline_in(id, self.active);
+            path.is_some_and(|p| p.subpaths.len() > 1)
+        });
+        ids
+    }
+
     pub fn release_compound(&mut self) {
         let commands: Vec<Command> = self
-            .unlocked_selection()
+            .compound()
             .into_iter()
-            .filter(|&id| {
-                let path = self.doc.outline_in(id, self.active);
-                path.is_some_and(|p| p.subpaths.len() > 1)
-            })
             .map(|id| Command::ReleaseCompoundPath { id })
             .collect();
         if commands.is_empty() {
@@ -2818,6 +2832,25 @@ fn path_hit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn releases_are_offered_only_where_there_is_something_to_release() {
+        let doc = Document::new_social();
+        let mut editor = Editor::new(doc, TextEngine::bundled_only());
+        editor.active = editor.doc.formats[0].id;
+        let text = editor
+            .add_layer(
+                LayerKind::Text,
+                Rect::new(10.0, 10.0, 300.0, 80.0),
+                Props::default(),
+            )
+            .unwrap();
+        editor.selection = vec![text];
+        assert!(editor.has_text_selected());
+        assert!(editor.on_a_path().is_empty());
+        assert!(editor.in_a_shape().is_empty());
+        assert!(editor.compound().is_empty());
+    }
 
     #[test]
     fn a_paste_is_moved_aside_only_from_what_it_would_hide() {
