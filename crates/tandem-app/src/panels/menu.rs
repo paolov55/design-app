@@ -7,7 +7,7 @@ use eframe::egui::{self, vec2};
 use tandem_core::raster_tools::catalog;
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
-use tandem_core::{PathOp, TextAlign};
+use tandem_core::{LetterCase, PathOp, TextAlign};
 
 use crate::canvas::Canvas;
 use crate::editor::{Editor, Same};
@@ -464,6 +464,16 @@ pub fn menu_bar(
                 ] {
                     act(ui, label, keys, text, Action::TextStyle(style));
                 }
+                submenu(ui, "Change case", |ui| {
+                    for (label, case) in [
+                        ("UPPERCASE", LetterCase::Upper),
+                        ("lowercase", LetterCase::Lower),
+                        ("Title Case", LetterCase::Title),
+                        ("Sentence case", LetterCase::Sentence),
+                    ] {
+                        act(ui, label, "", text, Action::ChangeCase(case));
+                    }
+                });
                 ui.separator();
                 let bigger = Action::TextSize(2.0);
                 act(ui, "Increase size", "Ctrl+Shift+>", text, bigger);
