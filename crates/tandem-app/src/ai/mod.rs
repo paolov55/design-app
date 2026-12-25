@@ -5,6 +5,7 @@ use ai_bridge::server::DEFAULT_PORT;
 use ai_bridge::{AiService, Connection, ServiceEvent};
 use eframe::egui;
 use tandem_core::Command;
+use tandem_i18n::{tr, trf};
 use tandem_templates::Library;
 
 use crate::app::IMAGE_TYPES;
@@ -97,7 +98,7 @@ impl Ai {
             (Some(name), None) => Ok(name),
             (_, problem) => Err(problem
                 .clone()
-                .unwrap_or_else(|| "The brand has no name.".into())),
+                .unwrap_or_else(|| tr("The brand has no name.").into())),
         }
     }
 
@@ -187,7 +188,7 @@ impl Ai {
                 service.new_conversation();
                 if !self.lines.is_empty() {
                     self.lines.push(Line::Step(
-                        "The brand changed, so the assistant starts afresh.".into(),
+                        tr("The brand changed, so the assistant starts afresh.").into(),
                     ));
                 }
             }
@@ -337,8 +338,8 @@ impl Ai {
     /// Lets the person pick pictures the AI may place.
     fn share_pictures(&mut self) {
         let Some(paths) = rfd::FileDialog::new()
-            .set_title("Pictures the AI may use")
-            .add_filter("Images", &IMAGE_TYPES)
+            .set_title(tr("Pictures the AI may use"))
+            .add_filter(tr("Images"), &IMAGE_TYPES)
             .pick_files()
         else {
             return;
@@ -349,7 +350,7 @@ impl Ai {
                 .file_name()
                 .map_or_else(|| "picture".into(), |n| n.to_string_lossy().into_owned());
             let added = std::fs::read(&path)
-                .map_err(|e| format!("{name}: {e}"))
+                .map_err(|e| trf!("{name}: {e}", name, e))
                 .and_then(|data| self.shares.add_picture(&name, data));
             if let Err(problem) = added {
                 self.share_problem = Some(problem);
@@ -359,7 +360,7 @@ impl Ai {
 
     fn choose_export_folder(&mut self) {
         let folder = rfd::FileDialog::new()
-            .set_title("Folder the AI may export to")
+            .set_title(tr("Folder the AI may export to"))
             .pick_folder();
         if folder.is_some() {
             self.shares.export_folder = folder;
@@ -370,6 +371,6 @@ impl Ai {
         MODELS
             .iter()
             .find(|(id, _)| *id == self.settings.model)
-            .map_or("Model", |(_, name)| name)
+            .map_or(tr("Model"), |(_, name)| name)
     }
 }

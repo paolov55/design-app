@@ -5,6 +5,7 @@
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
+use tandem_i18n::tr;
 
 use eframe::egui::{self, RichText, vec2};
 use tandem_core::{Document, TextEngine, render::render_format};
@@ -115,10 +116,12 @@ impl TandemApp {
         let modal = egui::Modal::new(egui::Id::unique("templates")).show(ctx, |ui| {
             let gap = ui.spacing().item_spacing.x;
             ui.set_width(PICTURE.x * COLUMNS as f32 + gap * (COLUMNS - 1) as f32);
-            ui.label(RichText::new("New from template").font(theme::semibold(14.0)));
+            ui.label(RichText::new(tr("New from template")).font(theme::semibold(14.0)));
             ui.label(
-                RichText::new("Each one comes in Feed, Story, Square, Link preview and Pin.")
-                    .color(theme::DIM),
+                RichText::new(tr(
+                    "Each one comes in Feed, Story, Square, Link preview and Pin.",
+                ))
+                .color(theme::DIM),
             );
             ui.add_space(8.0);
             // Leave room for the heading and the button on small windows.
@@ -139,12 +142,12 @@ impl TandemApp {
                     if picker.loading {
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            ui.label(RichText::new("Loading templates…").color(theme::DIM));
+                            ui.label(RichText::new(tr("Loading templates…")).color(theme::DIM));
                         });
                     }
                 });
             ui.add_space(4.0);
-            if ui.button("Cancel").clicked() {
+            if ui.button(tr("Cancel")).clicked() {
                 choice = Some(Choice::Close);
             }
         });
@@ -179,9 +182,14 @@ fn card_button(ui: &mut egui::Ui, card: &Card) -> bool {
                 egui::StrokeKind::Outside,
             );
         }
-        ui.label(RichText::new(card.info.title).font(theme::semibold(12.5)));
+        ui.label(RichText::new(tr(card.info.title)).font(theme::semibold(12.5)));
         ui.add(
-            egui::Label::new(RichText::new(card.info.about).color(theme::DIM).size(11.0)).wrap(),
+            egui::Label::new(
+                RichText::new(tr(card.info.about))
+                    .color(theme::DIM)
+                    .size(11.0),
+            )
+            .wrap(),
         );
         picture.clicked()
     })

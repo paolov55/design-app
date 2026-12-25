@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use tandem_i18n::{tr, trf};
 
 use tandem_core::Asset;
 
@@ -44,7 +45,7 @@ pub fn new_folder(parent: &Path, name: &str) -> Result<PathBuf, String> {
     for n in 1..1000 {
         let folder = match n {
             1 => parent.join(name),
-            _ => parent.join(format!("{name} {n}")),
+            _ => parent.join(trf!("{name} {n}", name, n)),
         };
         match std::fs::create_dir(&folder) {
             Ok(()) => return Ok(folder),
@@ -52,5 +53,5 @@ pub fn new_folder(parent: &Path, name: &str) -> Result<PathBuf, String> {
             Err(e) => return Err(e.to_string()),
         }
     }
-    Err("There are too many exports in that folder.".into())
+    Err(tr("There are too many exports in that folder.").into())
 }

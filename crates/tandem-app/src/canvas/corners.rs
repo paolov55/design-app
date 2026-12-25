@@ -3,6 +3,7 @@
 
 use eframe::egui::{Align2, Color32, FontId, Painter, Pos2, Stroke, Vec2, vec2};
 use tandem_core::{Command, Document, LayerId, LayerKind, Value};
+use tandem_i18n::trf;
 
 use crate::editor::{Editor, Tool};
 use crate::theme;
@@ -137,7 +138,10 @@ impl Canvas {
             painter.circle(at, 4.0, Color32::WHITE, Stroke::new(1.5, accent));
         }
         if let (Drag::Corner(_), Some(pointer)) = (&self.drag, painter.ctx().pointer_latest_pos()) {
-            let text = format!("Radius {:.0}", rounded.radius / self.zoom);
+            let text = trf!(
+                "Radius {zoom}",
+                zoom = format!("{:.0}", rounded.radius / self.zoom)
+            );
             painter.text(
                 pointer + vec2(14.0, 14.0),
                 Align2::LEFT_TOP,

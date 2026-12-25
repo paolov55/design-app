@@ -2,6 +2,7 @@
 
 use eframe::egui::{self, Align, Layout, RichText};
 use tandem_core::{Command, LayerId, LayerKind, Props, Rgba, Swatch, TextStyle};
+use tandem_i18n::{tr, trf};
 
 use super::{heading, swatches};
 use crate::editor::Editor;
@@ -15,7 +16,7 @@ pub(super) fn section(ui: &mut egui::Ui, editor: &mut Editor, state: &mut PanelS
     heading(ui, "Saved colours");
     let saved: Vec<Swatch> = editor.doc.swatches.clone();
     if !saved.is_empty() {
-        let note = "Changing a saved colour changes it everywhere it is used.";
+        let note = tr("Changing a saved colour changes it everywhere it is used.");
         ui.label(RichText::new(note).small().color(theme::DIM));
     }
     if !ui.input(|i| i.pointer.any_down()) {
@@ -48,7 +49,9 @@ fn row(ui: &mut egui::Ui, editor: &mut Editor, state: &mut PanelState, swatch: &
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui
                 .small_button("✖")
-                .on_hover_text("Forget this colour. The design keeps it where it is used.")
+                .on_hover_text(tr(
+                    "Forget this colour. The design keeps it where it is used.",
+                ))
                 .clicked()
             {
                 editor.run_step([Command::DeleteSwatch { id: swatch.id }]);
@@ -97,7 +100,7 @@ fn style_list(ui: &mut egui::Ui, editor: &mut Editor) {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
                         .small_button("✖")
-                        .on_hover_text("Forget this style. Text keeps its look.")
+                        .on_hover_text(tr("Forget this style. Text keeps its look."))
                         .clicked()
                     {
                         editor.run_step([Command::DeleteTextStyle { style: style.id }]);
@@ -136,8 +139,8 @@ fn symbol_list(ui: &mut egui::Ui, editor: &mut Editor) {
         ui.push_id(("symbol", symbol), |ui| {
             ui.horizontal(|ui| {
                 if ui
-                    .small_button("Place")
-                    .on_hover_text("Add a linked copy to this design")
+                    .small_button(tr("Place"))
+                    .on_hover_text(tr("Add a linked copy to this design"))
                     .clicked()
                 {
                     editor.selection = editor.run_step([Command::PlaceSymbol {
@@ -148,7 +151,9 @@ fn symbol_list(ui: &mut egui::Ui, editor: &mut Editor) {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
                         .small_button("✖")
-                        .on_hover_text("Forget this symbol. Its copies stay as ordinary layers.")
+                        .on_hover_text(tr(
+                            "Forget this symbol. Its copies stay as ordinary layers.",
+                        ))
                         .clicked()
                     {
                         editor.run_step([Command::DeleteSymbol { symbol }]);
@@ -169,28 +174,26 @@ pub(super) fn symbol_row(ui: &mut egui::Ui, editor: &mut Editor, layer: LayerId)
         return;
     };
     let (id, name) = (symbol.id, symbol.name.clone());
-    ui.label(RichText::new(format!("Symbol: {name}")).color(theme::DIM));
+    ui.label(RichText::new(trf!("Symbol: {name}", name)).color(theme::DIM));
     let mut swap = None;
     ui.horizontal_wrapped(|ui| {
         if ui
-            .button("Update all copies")
-            .on_hover_text(
-                "Make every copy of the symbol look like this one. \
-                 Each keeps its place and size.",
-            )
+            .button(tr("Update all copies"))
+            .on_hover_text(tr("Make every copy of the symbol look like this one. \
+                 Each keeps its place and size."))
             .clicked()
         {
             editor.run_step([Command::UpdateSymbol { layer }]);
         }
         if ui
-            .button("Break link")
-            .on_hover_text("Make this copy ordinary layers")
+            .button(tr("Break link"))
+            .on_hover_text(tr("Make this copy ordinary layers"))
             .clicked()
         {
             editor.run_step([Command::DetachSymbol { ids: vec![layer] }]);
         }
         if editor.doc.symbols.len() > 1 {
-            ui.menu_button("Replace with", |ui| {
+            ui.menu_button(tr("Replace with"), |ui| {
                 for other in editor.doc.symbols.iter().filter(|s| s.id != id) {
                     if ui.button(&other.name).clicked() {
                         swap = Some(other.id);
@@ -212,16 +215,16 @@ pub(super) fn style_row(ui: &mut egui::Ui, editor: &mut Editor, layer: LayerId, 
     let current = editor.doc.text_style(props.text_style).cloned();
     let changed = current.as_ref().is_some_and(|s| !s.matches(props));
     let shown = match &current {
-        Some(s) if changed => format!("{} (changed)", s.name),
+        Some(s) if changed => trf!("{name} (changed)", name = s.name),
         Some(s) => s.name.clone(),
-        None => "None".to_string(),
+        None => tr("None").to_string(),
     };
     let mut chosen = None;
     egui::ComboBox::from_id_salt("text style")
         .selected_text(shown)
         .width(ui.available_width() - 8.0)
         .show_ui(ui, |ui| {
-            if ui.selectable_label(current.is_none(), "None").clicked() {
+            if ui.selectable_label(current.is_none(), tr("None")).clicked() {
                 chosen = Some(0);
             }
             for s in &editor.doc.text_styles {
@@ -235,8 +238,10 @@ pub(super) fn style_row(ui: &mut egui::Ui, editor: &mut Editor, layer: LayerId, 
         });
     ui.horizontal_wrapped(|ui| {
         if ui
-            .button("Save as new")
-            .on_hover_text("Save this text's font, size, spacing and colour as a style")
+            .button(tr("Save as new"))
+            .on_hover_text(tr(
+                "Save this text's font, size, spacing and colour as a style",
+            ))
             .clicked()
         {
             editor.run_step([Command::SaveTextStyle {
@@ -248,8 +253,8 @@ pub(super) fn style_row(ui: &mut egui::Ui, editor: &mut Editor, layer: LayerId, 
             return;
         };
         if ui
-            .button("Update style")
-            .on_hover_text("Give every text with this style the look of this one")
+            .button(tr("Update style"))
+            .on_hover_text(tr("Give every text with this style the look of this one"))
             .clicked()
         {
             editor.run_step([Command::SetTextStyle {
@@ -259,7 +264,7 @@ pub(super) fn style_row(ui: &mut egui::Ui, editor: &mut Editor, layer: LayerId, 
                 values: Vec::new(),
             }]);
         }
-        if ui.button("Reapply").clicked() {
+        if ui.button(tr("Reapply")).clicked() {
             chosen = Some(style.id);
         }
     });

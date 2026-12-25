@@ -1,6 +1,7 @@
 //! The history list: every step that can be undone, to jump back to.
 
 use eframe::egui::{self, RichText, vec2};
+use tandem_i18n::tr;
 
 use super::*;
 use crate::theme;
@@ -30,7 +31,7 @@ impl TandemApp {
         let mut open = true;
         // Out of the way of the cards, beside the properties.
         let corner = ctx.content_rect().right_top() + vec2(-520.0, 96.0);
-        egui::Window::new("History")
+        egui::Window::new(tr("History"))
             .id(egui::Id::unique("history"))
             .open(&mut open)
             .default_pos(corner)

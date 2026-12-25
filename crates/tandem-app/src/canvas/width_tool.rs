@@ -9,6 +9,7 @@ use tandem_core::{
     Command, Document, FormatId, LayerId, LayerKind, LineProfile, LineStyle, Value, WIDTH_POINTS,
     Widths,
 };
+use tandem_i18n::tr;
 
 use crate::editor::{Editor, Tool};
 
@@ -254,9 +255,9 @@ impl Canvas {
             return;
         }
         editor.say(if bare {
-            "This shape has no line to widen. Give it one in Properties."
+            tr("This shape has no line to widen. Give it one in Properties.")
         } else {
-            "Press on a shape's line and drag away from it."
+            tr("Press on a shape's line and drag away from it.")
         });
     }
 

@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use tandem_i18n::{tr, trf};
 
 use eframe::egui::{self, Align, Layout, RichText, vec2};
 use tandem_core::{
@@ -53,7 +54,7 @@ impl Shelf {
         let message = library
             .problem
             .clone()
-            .unwrap_or_else(|| format!("Saved \"{name}\" to the library."));
+            .unwrap_or_else(|| trf!("Saved \"{name}\" to the library.", name));
         editor.say(message);
     }
 }
@@ -74,10 +75,10 @@ pub(super) fn kit(ui: &mut egui::Ui, editor: &mut Editor, shelf: &mut Shelf) {
         || !editor.doc.text_styles.iter().all(kept_style);
     if unkept
         && ui
-            .button("Keep for other designs")
+            .button(tr("Keep for other designs"))
             .on_hover_text(match brand {
-                Some(_) => "Offer these colours and text styles to this brand's designs",
-                None => "Offer these colours and text styles to every design",
+                Some(_) => tr("Offer these colours and text styles to this brand's designs"),
+                None => tr("Offer these colours and text styles to every design"),
             })
             .clicked()
     {
@@ -95,8 +96,8 @@ pub(super) fn kit(ui: &mut egui::Ui, editor: &mut Editor, shelf: &mut Shelf) {
         .collect();
     if !new_colours.is_empty() {
         let colors: Vec<_> = new_colours.iter().map(|s| s.color).collect();
-        let hint = "Click to add to this design, right-click to stop keeping it";
-        let (added, forgotten) = pick_swatches(ui, "Kept colours", &colors, hint);
+        let hint = tr("Click to add to this design, right-click to stop keeping it");
+        let (added, forgotten) = pick_swatches(ui, tr("Kept colours"), &colors, hint);
         if let Some(swatch) = added.and_then(|c| new_colours.iter().find(|s| s.color == c)) {
             editor.run_step([Command::AddSwatch {
                 name: swatch.name.clone(),
@@ -108,12 +109,16 @@ pub(super) fn kit(ui: &mut egui::Ui, editor: &mut Editor, shelf: &mut Shelf) {
         }
     }
     if !new_styles.is_empty() {
-        ui.label(RichText::new("Kept text styles").small().color(theme::DIM));
+        ui.label(
+            RichText::new(tr("Kept text styles"))
+                .small()
+                .color(theme::DIM),
+        );
         ui.horizontal_wrapped(|ui| {
             for style in &new_styles {
-                let button = ui
-                    .button(format!("+ {}", style.name))
-                    .on_hover_text("Click to add to this design, right-click to stop keeping it");
+                let button = ui.button(format!("+ {}", style.name)).on_hover_text(tr(
+                    "Click to add to this design, right-click to stop keeping it",
+                ));
                 if button.clicked() {
                     add_style(editor, style);
                 }
@@ -151,10 +156,12 @@ pub(super) fn section(ui: &mut egui::Ui, editor: &mut Editor, shelf: &mut Shelf)
         .cloned()
         .collect();
     let note = if elements.is_empty() {
-        "Keep logos and other elements here to use in any design: select them, \
-         then Object > Save to library."
+        tr(
+            "Keep logos and other elements here to use in any design: select them, \
+         then Object > Save to library.",
+        )
     } else {
-        "Click a picture to place it in this design."
+        tr("Click a picture to place it in this design.")
     };
     ui.label(RichText::new(note).small().color(theme::DIM));
     for element in elements {
@@ -191,7 +198,7 @@ fn row(ui: &mut egui::Ui, editor: &mut Editor, shelf: &mut Shelf, element: &Elem
             let at = egui::Rect::from_center_size(rect.center(), size);
             ui.painter().image(thumb.id(), at, uv, egui::Color32::WHITE);
         }
-        if response.on_hover_text("Place in this design").clicked()
+        if response.on_hover_text(tr("Place in this design")).clicked()
             && let Some(clip) = shelf.library().open(element)
         {
             editor.selection = editor.run_step([Command::Paste {
@@ -201,10 +208,10 @@ fn row(ui: &mut egui::Ui, editor: &mut Editor, shelf: &mut Shelf, element: &Elem
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let asked = shelf.deleting.as_ref() == Some(&element.file);
-            let label = if asked { "Delete?" } else { "✖" };
+            let label = if asked { tr("Delete?") } else { "✖" };
             if ui
                 .small_button(label)
-                .on_hover_text("Delete from the library. Designs that use it keep it.")
+                .on_hover_text(tr("Delete from the library. Designs that use it keep it."))
                 .clicked()
             {
                 if asked {

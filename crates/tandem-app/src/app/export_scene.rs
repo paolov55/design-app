@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use tandem_i18n::{tr, trf};
 
 use design_export::Raster;
 use design_export::scene::{
@@ -372,7 +373,7 @@ fn with_extras(name: &str, node: Option<Node>, extras: Vec<Painted>, opacity: f3
     }
     let shape = |extra: &Painted| {
         Node::new(
-            format!("{name} paint"),
+            trf!("{name} paint", name),
             Content::Shape {
                 shape: Shape::Path(vector_commands(&extra.path)),
                 fill: Some(Paint::Solid(with_opacity(extra.color, opacity))),
@@ -570,7 +571,7 @@ impl SceneBuilder {
                     scene.nodes = vec![picture];
                     self.note(
                         &base.name,
-                        "everything under it became one picture in PDF and SVG",
+                        tr("everything under it became one picture in PDF and SVG"),
                     );
                 }
                 continue;
@@ -597,10 +598,10 @@ impl SceneBuilder {
                     {
                         self.note(
                             &base.name,
-                            "what is clipped to it may look a little different in PDF and SVG",
+                            tr("what is clipped to it may look a little different in PDF and SVG"),
                         );
                     }
-                    let name = format!("Clipped to {}", base.name);
+                    let name = trf!("Clipped to {name}", name = base.name);
                     let clip = Shape::Path(outline);
                     scene.nodes.extend(clipped(name, inside, clip, opacity));
                 }
@@ -707,7 +708,7 @@ impl SceneBuilder {
         let mut node = picture_node(&layer.name, &pixels);
         self.note(
             &layer.name,
-            "its pattern fill made it a picture in PDF and SVG",
+            tr("its pattern fill made it a picture in PDF and SVG"),
         );
         if !props.effects.is_empty() {
             node = self.with_effects(doc, format, layer, props, node, text);
@@ -730,7 +731,7 @@ impl SceneBuilder {
         if groups.is_empty() {
             return None;
         }
-        self.note(name, "its text on a path became shapes in PDF and SVG");
+        self.note(name, tr("its text on a path became shapes in PDF and SVG"));
         let mut nodes = Vec::new();
         // The outline goes behind the fill, twice as wide, as for other text.
         let width = props.stroke_width * scale;
@@ -744,7 +745,7 @@ impl SceneBuilder {
                     Stroke::new(with_opacity(props.stroke, props.opacity), width * 2.0);
                 stroke.join = LineJoin::Round;
                 nodes.push(Node::new(
-                    format!("{name} outline"),
+                    trf!("{name} outline", name),
                     Content::Shape {
                         shape: shape.clone(),
                         fill: None,
@@ -820,7 +821,7 @@ impl SceneBuilder {
         let mut node = picture_node(&layer.name, &picture)?;
         self.note(
             &layer.name,
-            "became a picture in PDF and SVG, to clip it as on screen",
+            tr("became a picture in PDF and SVG, to clip it as on screen"),
         );
         self.set_blend(&mut node, &layer.name, layer.props(format.id).blend);
         Some(node)
@@ -863,12 +864,15 @@ impl SceneBuilder {
             return node;
         };
         if !behind {
-            self.note(&layer.name, "its effects made it a picture in PDF and SVG");
+            self.note(
+                &layer.name,
+                tr("its effects made it a picture in PDF and SVG"),
+            );
             return Some(picture);
         }
         self.note(
             &layer.name,
-            "its shadow or glow is a picture in PDF and SVG",
+            tr("its shadow or glow is a picture in PDF and SVG"),
         );
         match node {
             Some(node) => Some(Node::new(
@@ -885,16 +889,16 @@ impl SceneBuilder {
             Some(mode) => node.blend = mode,
             None => self.note(
                 layer,
-                &format!(
-                    "PDF and SVG have no {} blending, so it exports as Normal",
-                    mode.label()
+                &trf!(
+                    "PDF and SVG have no {label} blending, so it exports as Normal",
+                    label = mode.label()
                 ),
             ),
         }
     }
 
     fn note(&mut self, layer: &str, what: &str) {
-        let note = format!("{layer}: {what}");
+        let note = trf!("{layer}: {what}", layer, what);
         if !self.changed.contains(&note) {
             self.changed.push(note);
         }
@@ -945,10 +949,10 @@ impl SceneBuilder {
             } else {
                 let style = line.stroke_style(width, scale);
                 if let Ok(expanded) = render_outline(path, &style) {
-                    self.note(name, "its line became a shape in PDF and SVG");
+                    self.note(name, tr("its line became a shape in PDF and SVG"));
                     let expanded = VectorPath::from_bez(&expanded);
                     return Some(Node::new(
-                        format!("{name} line"),
+                        trf!("{name} line", name),
                         Content::Shape {
                             shape: Shape::Path(vector_commands(&expanded)),
                             fill: Some(color.into()),
@@ -960,7 +964,7 @@ impl SceneBuilder {
             }
         }
         Some(Node::new(
-            format!("{name} outline"),
+            trf!("{name} outline", name),
             Content::Shape {
                 shape: geometry,
                 fill: None,
@@ -1139,7 +1143,7 @@ impl SceneBuilder {
                 radius,
                 stops,
             })) => {
-                self.note(name, "its radial gradient is round in PDF and SVG");
+                self.note(name, tr("its radial gradient is round in PDF and SVG"));
                 Paint::Radial {
                     center: (area.x + center.0 * area.w, area.y + center.1 * area.h),
                     radius: radius * (area.w * area.h).sqrt(),
@@ -1164,7 +1168,7 @@ impl SceneBuilder {
             );
             stroke.join = LineJoin::Round;
             let clear = Paint::Solid([0, 0, 0, 0]);
-            passes.push((format!("{name} outline"), clear, Some(stroke)));
+            passes.push((trf!("{name} outline", name), clear, Some(stroke)));
         }
         passes.push((name.to_string(), fill, None));
 
@@ -1180,9 +1184,9 @@ impl SceneBuilder {
                 };
                 if let Some(path) = &piece.outline {
                     let why = if props.is_warped() {
-                        "its warped text became shapes in PDF and SVG"
+                        tr("its warped text became shapes in PDF and SVG")
                     } else {
-                        "its variable font became shapes in PDF and SVG"
+                        tr("its variable font became shapes in PDF and SVG")
                     };
                     self.note(name, why);
                     nodes.push(Node::new(
