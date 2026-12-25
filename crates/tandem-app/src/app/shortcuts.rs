@@ -43,6 +43,7 @@ const SECTIONS: &[Section] = &[
                 noop("Eyedropper, copy the whole style"),
             ),
             ("Shift+I", noop("Measure")),
+            ("Shift+C", noop("Comment")),
             ("Shift+K", noop("Scissors")),
             ("Shift+R", noop("Rotate about a centre")),
             ("Shift+G", noop("Paint bucket")),

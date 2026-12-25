@@ -336,7 +336,7 @@ fn move_missing(old: &Path, new: &Path) {
     let _ = fs::remove_dir(old);
 }
 
-fn age(saved: SystemTime) -> String {
+pub(super) fn age(saved: SystemTime) -> String {
     let minutes = saved.elapsed().map_or(0, |d| d.as_secs() / 60);
     match minutes {
         0 => tr("moments ago").into(),

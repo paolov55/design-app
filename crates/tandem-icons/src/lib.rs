@@ -44,6 +44,7 @@ icons! {
     ChevronRight => "chevron-right",
     ChevronUp => "chevron-up",
     Close => "close",
+    Comment => "comment",
     Copy => "copy",
     CornerRadius => "corner-radius",
     Crop => "crop",
