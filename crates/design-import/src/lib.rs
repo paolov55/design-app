@@ -15,6 +15,7 @@
 mod color;
 mod error;
 mod fonts;
+mod palette;
 mod pdf;
 mod psd;
 mod raster;
@@ -25,6 +26,7 @@ mod types;
 use std::path::{Path, PathBuf};
 
 pub use error::{ImportError, Result};
+pub use palette::{PALETTE_EXTENSIONS, PaletteColor, read_palette};
 pub use raster_tools::Adjustment;
 pub use types::*;
 
