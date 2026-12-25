@@ -99,6 +99,8 @@ impl TandemApp {
     /// Makes a tab for a design about to be opened, unless the one showing is
     /// new and untouched. Returns whether it made one.
     pub(super) fn make_room(&mut self) -> bool {
+        // The first screen gives way to what is being opened.
+        self.start = None;
         self.canvas.finish_text_editing(&mut self.editor);
         if self.editor.untouched() {
             return false;

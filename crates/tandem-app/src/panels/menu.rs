@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use eframe::egui::{self, Align, Layout, RichText, vec2};
+use eframe::egui::{self, vec2};
 use tandem_core::raster_tools::catalog;
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
@@ -12,7 +12,6 @@ use tandem_core::{PathOp, TextAlign};
 use crate::canvas::Canvas;
 use crate::editor::{Editor, Same};
 use crate::image_edits::ImageOp;
-use crate::theme;
 
 use super::image::{ADJUSTMENT_LAYERS, MORE_ADJUSTMENTS};
 use super::*;
@@ -139,8 +138,10 @@ pub fn menu_bar(
     presets: &[&str],
     recent: &[PathBuf],
     actions: &mut Vec<Action>,
-) {
+) -> f32 {
     let selected = !editor.selection.is_empty();
+    // Where the last menu ends, so that the rest of the bar can follow it.
+    let mut end = ui.cursor().left();
     ui.horizontal_centered(|ui| {
         egui::MenuBar::new().ui(ui, |ui| {
             let mut act = |ui: &mut egui::Ui, label: &str, keys: &str, on: bool, action: Action| {
@@ -627,37 +628,10 @@ pub fn menu_bar(
                 act(ui, "Search commands…", "Ctrl+K", true, search);
                 act(ui, "Keyboard shortcuts", "", true, Action::Shortcuts);
             });
-        });
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let export = egui::Button::new(
-                RichText::new("Export all")
-                    .color(theme::ON_ACCENT)
-                    .font(theme::semibold(12.5)),
-            )
-            .fill(theme::TEXT)
-            .min_size(vec2(92.0, 28.0));
-            if ui.add(export).clicked() {
-                actions.push(Action::ExportAll);
-            }
-            if ui.button("Ask AI").clicked() {
-                actions.push(Action::Assistant);
-            }
-            let search = ui
-                .button("Search")
-                .on_hover_text(if cfg!(target_os = "macos") {
-                    "Find any tool or command (Cmd+K)"
-                } else {
-                    "Find any tool or command (Ctrl+K)"
-                });
-            if search.clicked() {
-                actions.push(Action::SearchCommands);
-            }
-            let mark = if editor.dirty { "  •" } else { "" };
-            let space = ui.available_width();
-            ui.add_space((space / 2.0 - 80.0).max(8.0));
-            ui.label(RichText::new(format!("{}{mark}", editor.title())).color(theme::DIM));
+            end = ui.cursor().left();
         });
     });
+    end
 }
 
 #[cfg(test)]

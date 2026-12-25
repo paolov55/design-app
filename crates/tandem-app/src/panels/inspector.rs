@@ -447,7 +447,8 @@ fn format_inspector(ui: &mut egui::Ui, editor: &mut Editor, canvas: &mut Canvas)
     let Some(format) = editor.doc.format(id).cloned() else {
         return;
     };
-    ui.label(RichText::new(&format.name).font(theme::semibold(13.0)));
+    title(ui, &format.name, tr("Format"));
+    scope_banner(ui, editor);
     ui.separator();
     heading(ui, "Size");
     let mut width = format.width as f32;
@@ -593,6 +594,133 @@ fn prop_name(prop: Prop) -> &'static str {
     }
 }
 
+/// What the panel is about, in large letters, and what kind of thing it is.
+fn title(ui: &mut egui::Ui, name: &str, kind: &str) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(name).font(theme::semibold(20.0)));
+        if !kind.is_empty() {
+            ui.label(RichText::new(kind).color(theme::DIM));
+        }
+    });
+}
+
+fn kind_name(kind: LayerKind) -> &'static str {
+    match kind {
+        LayerKind::Rect | LayerKind::Ellipse => noop("Shape"),
+        LayerKind::Text => noop("Text"),
+        LayerKind::Path => noop("Path"),
+        LayerKind::Image => noop("Picture"),
+        LayerKind::Adjustment => noop("Adjustment"),
+    }
+}
+
+/// Says which formats an edit made now reaches.
+fn scope_banner(ui: &mut egui::Ui, editor: &Editor) {
+    let count = editor.doc.formats.len();
+    if count < 2 {
+        return;
+    }
+    let (link, color, text) = match editor.scope {
+        Scope::All => (
+            Link::Shared,
+            theme::SHARED,
+            trf!("Editing all {count} formats", count),
+        ),
+        Scope::Format => (
+            Link::Own,
+            theme::LOCAL,
+            trf!(
+                "Editing only {name}",
+                name = editor.format_name(editor.active)
+            ),
+        ),
+    };
+    egui::Frame::new()
+        .fill(theme::FIELD)
+        .corner_radius(12.0)
+        .inner_margin(egui::Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let (at, _) = ui.allocate_exact_size(vec2(10.0, 16.0), egui::Sense::hover());
+                mark(ui.painter(), at.center(), link);
+                ui.label(RichText::new(text).color(color));
+            });
+        });
+}
+
+/// The formats this layer was changed for, each with a way back.
+fn own_changes(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    layer: &tandem_core::Layer,
+    actions: &mut Vec<Action>,
+) {
+    let custom: Vec<_> = (editor.doc.formats.iter())
+        .filter(|f| layer.is_custom(f.id))
+        .filter_map(|f| {
+            let placement = layer.placements.get(&f.id)?;
+            let mut what: Vec<&str> = Vec::new();
+            if placement.custom {
+                what.push(tr("Position or size"));
+            }
+            for p in Prop::ALL {
+                if placement.overrides.has(*p) && !what.contains(&tr(prop_name(*p))) {
+                    what.push(tr(prop_name(*p)));
+                }
+            }
+            Some((f.id, f.name.clone(), what.join(", ")))
+        })
+        .collect();
+    if custom.is_empty() {
+        return;
+    }
+    ui.add_space(4.0);
+    heading(ui, "Own changes");
+    let mut back = None;
+    for (format, name, what) in &custom {
+        ui.horizontal(|ui| {
+            let (at, _) = ui.allocate_exact_size(vec2(8.0, 16.0), egui::Sense::hover());
+            mark(ui.painter(), at.center(), Link::Own);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let button = egui::Button::new(RichText::new(tr("Link")).small())
+                    .fill(egui::Color32::TRANSPARENT)
+                    .stroke(egui::Stroke::new(1.0, theme::OUTLINE))
+                    .corner_radius(99.0);
+                let tip = trf!(
+                    "Reset to shared: {name} follows the other formats again",
+                    name
+                );
+                if ui.add(button).on_hover_text(tip).clicked() {
+                    back = Some(*format);
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    let text = trf!("{name}: {what}", name, what);
+                    ui.add(egui::Label::new(RichText::new(text)).wrap());
+                });
+            });
+        });
+    }
+    if custom.iter().any(|c| c.0 == editor.active) {
+        let name = editor.format_name(editor.active);
+        let apply = RichText::new(trf!("Apply {name} to all", name)).color(theme::LOCAL);
+        if ui.link(apply).clicked() {
+            actions.push(Action::ApplyToAll);
+        }
+    }
+    if let Some(format) = back {
+        editor.commit();
+        let target = tandem_core::Target {
+            format,
+            scope: editor.scope,
+        };
+        let command = Command::ResetToShared { id: layer.id };
+        if let Err(error) = editor.apply_batch(&[(target, command)]) {
+            editor.say(error);
+        }
+    }
+}
+
 fn layer_inspector(
     ui: &mut egui::Ui,
     editor: &mut Editor,
@@ -613,49 +741,15 @@ fn layer_inspector(
     let over = |p: Prop| placement.overrides.has(p);
     let scale = placement.scale.max(0.001);
 
-    let title = if count > 1 {
-        trf!("{count} layers", count)
+    if count > 1 {
+        title(ui, &trf!("{count} layers", count), "");
     } else {
-        layer.name.clone()
-    };
-    ui.label(RichText::new(title).font(theme::semibold(13.0)));
+        title(ui, &layer.name, tr(kind_name(layer.kind)));
+    }
+    scope_banner(ui, editor);
     saved::symbol_row(ui, editor, id);
-
-    if count == 1 && layer.is_custom(format) {
-        let mut what: Vec<&str> = Vec::new();
-        if placement.custom {
-            what.push(tr("Position or size"));
-        }
-        for p in Prop::ALL {
-            if over(*p) && !what.contains(&tr(prop_name(*p))) {
-                what.push(tr(prop_name(*p)));
-            }
-        }
-        egui::Frame::new()
-            .fill(theme::SELECTED_THIS)
-            .corner_radius(6.0)
-            .inner_margin(8.0)
-            .show(ui, |ui| {
-                ui.label(trf!(
-                    "{join} only for {format}.",
-                    join = what.join(", "),
-                    format = editor.format_name(format)
-                ));
-                ui.horizontal(|ui| {
-                    if ui
-                        .link(RichText::new(tr("Reset to shared")).color(theme::LOCAL))
-                        .clicked()
-                    {
-                        actions.push(Action::ResetToShared);
-                    }
-                    if ui
-                        .link(RichText::new(tr("Apply to all")).color(theme::LOCAL))
-                        .clicked()
-                    {
-                        actions.push(Action::ApplyToAll);
-                    }
-                });
-            });
+    if count == 1 {
+        own_changes(ui, editor, &layer, actions);
     }
 
     ui.separator();

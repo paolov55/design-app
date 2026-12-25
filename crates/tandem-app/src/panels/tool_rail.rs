@@ -41,7 +41,36 @@ const SLOTS: &[&[Entry]] = &[
     ],
     &[entry(Tool::Format, Icon::Format, noop("Format"), "F")],
     &[],
-    &[entry(Tool::Text, Icon::Text, noop("Text"), "T")],
+    &[entry(
+        Tool::Image,
+        Icon::Image,
+        noop("Place image"),
+        "Ctrl+Shift+K",
+    )],
+    &[
+        entry(Tool::Crop, Icon::Crop, noop("Crop image"), "C"),
+        entry(
+            Tool::Area,
+            Icon::SelectArea,
+            noop("Select part of a picture"),
+            "W",
+        ),
+    ],
+    &[
+        entry(Tool::Brush, Icon::Brush, noop("Brush"), "B"),
+        entry(Tool::Eraser, Icon::Eraser, noop("Eraser"), "E"),
+        entry(
+            Tool::BlobBrush,
+            Icon::BlobBrush,
+            noop("Blob Brush"),
+            "Shift+B",
+        ),
+    ],
+    &[
+        entry(Tool::Clone, Icon::Stamp, noop("Clone stamp"), "S"),
+        entry(Tool::Heal, Icon::Heal, noop("Healing"), "J"),
+    ],
+    &[],
     &[
         entry(Tool::Pen, Icon::Pen, noop("Pen"), "P"),
         entry(Tool::Pencil, Icon::Pencil, noop("Pencil"), "Shift+P"),
@@ -78,35 +107,7 @@ const SLOTS: &[&[Entry]] = &[
             "Shift+M",
         ),
     ],
-    &[entry(
-        Tool::Image,
-        Icon::Image,
-        noop("Place image"),
-        "Ctrl+Shift+K",
-    )],
-    &[
-        entry(Tool::Crop, Icon::Crop, noop("Crop image"), "C"),
-        entry(
-            Tool::Area,
-            Icon::SelectArea,
-            noop("Select part of a picture"),
-            "W",
-        ),
-    ],
-    &[
-        entry(Tool::Brush, Icon::Brush, noop("Brush"), "B"),
-        entry(Tool::Eraser, Icon::Eraser, noop("Eraser"), "E"),
-        entry(
-            Tool::BlobBrush,
-            Icon::BlobBrush,
-            noop("Blob Brush"),
-            "Shift+B",
-        ),
-    ],
-    &[
-        entry(Tool::Clone, Icon::Stamp, noop("Clone stamp"), "S"),
-        entry(Tool::Heal, Icon::Heal, noop("Healing"), "J"),
-    ],
+    &[entry(Tool::Text, Icon::Text, noop("Text"), "T")],
     &[],
     &[
         entry(Tool::Gradient, Icon::Gradient, noop("Gradient"), "G"),
@@ -129,6 +130,17 @@ const SLOTS: &[&[Entry]] = &[
     )],
     &[entry(Tool::Zoom, Icon::Zoom, noop("Zoom"), "Z")],
 ];
+
+/// The name over a group, drawn above the button of the slot that starts with
+/// this tool.
+const LABELS: &[(Tool, &str)] = &[(Tool::Image, noop("Photo")), (Tool::Pen, noop("Vector"))];
+
+/// The height the rail takes with buttons and gaps of these sizes.
+fn height_of(size: f32, gap: f32) -> f32 {
+    let dividers = SLOTS.iter().filter(|slot| slot.is_empty()).count() as f32;
+    let buttons = SLOTS.len() as f32 - dividers;
+    4.0 + buttons * (size + gap) + dividers * (6.0 + gap) + LABELS.len() as f32 * (15.0 + gap)
+}
 
 /// How long a press takes to open the other tools of a button, in seconds.
 const HOLD: f64 = 0.3;
@@ -246,10 +258,10 @@ pub fn tool_rail(
 ) -> f32 {
     // Smaller buttons in a short window, and scrolling when even those do not fit.
     let room = ui.available_height();
-    let (size, gap) = if room < SLOTS.len() as f32 * 36.0 {
+    let (size, gap) = if room < height_of(36.0, 4.0) {
         (30.0, 2.0)
     } else {
-        (32.0, 4.0)
+        (36.0, 4.0)
     };
     let output = egui::ScrollArea::vertical()
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
@@ -261,6 +273,12 @@ pub fn tool_rail(
                     if slot.is_empty() {
                         ui.separator();
                         continue;
+                    }
+                    if let Some((_, label)) = LABELS.iter().find(|l| l.0 == slot[0].tool) {
+                        let text = egui::RichText::new(tr(label))
+                            .font(theme::semibold(10.5))
+                            .color(theme::DIM);
+                        ui.label(text);
                     }
                     let entry = shown(ui, slot, at, editor.tool);
                     let selected = editor.tool == entry.tool;
@@ -330,6 +348,7 @@ mod tests {
 
     /// The window's smallest height, less the menu, context and status bars.
     const SHORTEST: f32 = 700.0 - crate::app::MENU_HEIGHT - 40.0 - 28.0;
+    const WIDE: f32 = crate::app::RAIL_WIDTH;
 
     #[test]
     fn every_button_fits_the_smallest_window() {
@@ -343,7 +362,7 @@ mod tests {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 pos2(0.0, 0.0),
-                vec2(44.0, SHORTEST),
+                vec2(WIDE, SHORTEST),
             )),
             ..Default::default()
         };

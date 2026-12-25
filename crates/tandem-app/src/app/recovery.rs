@@ -335,6 +335,11 @@ pub struct Autosave {
 }
 
 impl Autosave {
+    /// Whether there is work from an earlier run waiting to be recovered.
+    pub(super) fn has_orphans(&self) -> bool {
+        !self.orphans.is_empty()
+    }
+
     pub fn start(editor: &mut Editor) -> Self {
         let Some(folder) = default_folder() else {
             return Autosave::default();
