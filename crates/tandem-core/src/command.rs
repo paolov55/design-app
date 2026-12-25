@@ -16,7 +16,7 @@ use crate::find;
 use crate::geom::Rect;
 use crate::groups::GroupId;
 use crate::guides::{Grid, GuideId};
-use crate::model::{Clip, Document, FormatId, LayerId, LayerKind, Scope};
+use crate::model::{Clip, Document, FormatId, LayerColor, LayerId, LayerKind, Scope};
 use crate::props::{Prop, Props, Rgba, Value};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -353,6 +353,12 @@ pub enum Command {
     SetLocked {
         id: LayerId,
         locked: bool,
+    },
+    /// Marks layers with a colour in the list, or with none takes it off. The
+    /// design looks the same.
+    SetLabel {
+        ids: Vec<LayerId>,
+        label: Option<LayerColor>,
     },
     /// One step, or all the way, up or down the stack.
     Reorder {
@@ -996,6 +1002,17 @@ impl Command {
                 need(doc, *id)?;
                 if let Some(layer) = doc.layer_mut(*id) {
                     layer.name = name.clone();
+                }
+                Vec::new()
+            }
+            Command::SetLabel { ids, label } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                for id in ids {
+                    if let Some(layer) = doc.layer_mut(*id) {
+                        layer.label = *label;
+                    }
                 }
                 Vec::new()
             }

@@ -130,6 +130,20 @@ pub struct Placement {
     pub around: Around,
 }
 
+/// The colours a layer can be marked with in the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum LayerColor {
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Blue,
+    Violet,
+    Gray,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Layer {
     pub id: LayerId,
@@ -137,6 +151,10 @@ pub struct Layer {
     pub kind: LayerKind,
     #[serde(default)]
     pub locked: bool,
+    /// Tells layers apart in the list. It is no part of the design, and is
+    /// shared by all formats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<LayerColor>,
     /// Shows only where the first unclipped layer below it has pixels. Shared
     /// by all formats, like the stacking order.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -725,6 +743,7 @@ impl Document {
             }
         }
         self.layers.push(Layer {
+            label: None,
             chart_part: None,
             table_part: None,
             id,
@@ -1084,6 +1103,7 @@ impl Document {
             };
         }
         let picture = Layer {
+            label: None,
             chart_part: None,
             table_part: None,
             id,

@@ -273,6 +273,7 @@ impl StubDocument {
                     name,
                     kind,
                     locked: false,
+                    label: None,
                     style: shared,
                     placements,
                     groups: Vec::new(),
