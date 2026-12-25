@@ -45,6 +45,7 @@ fn stretched(spec: &MaskSpec, width: f32, height: f32) -> MaskSpec {
             }
             MaskShape::All
             | MaskShape::ColorRange { .. }
+            | MaskShape::Subject
             | MaskShape::NotBackground { .. }
             | MaskShape::Luminosity { .. }
             | MaskShape::Bitmap { .. } => {}

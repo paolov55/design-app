@@ -95,6 +95,11 @@ impl TandemApp {
                 }
             }
             Action::SelectAll => self.editor.select_all(),
+            Action::SelectSubject => {
+                if !self.editor.select_subject() {
+                    self.editor.say("Select a picture first.");
+                }
+            }
             Action::SelectSame(what) => self.editor.select_same(what),
             // A part of a picture is let go of first, as with Esc.
             Action::Deselect => {
