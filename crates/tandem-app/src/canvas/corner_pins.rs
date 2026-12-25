@@ -1,7 +1,7 @@
 //! Image > Distort corners: the four corners of a picture can be dragged one by
 //! one, to lay a screenshot onto a phone or a poster onto a wall.
 
-use eframe::egui::{Color32, Key, Modifiers, Painter, Pos2, Shape, Stroke, vec2};
+use eframe::egui::{Color32, Painter, Pos2, Shape, Stroke, vec2};
 use tandem_core::{LayerId, photo, turn};
 
 use crate::editor::{Editor, Tool};
@@ -10,14 +10,13 @@ use crate::theme;
 use super::*;
 
 impl Canvas {
-    /// Leaves the mode once the picture is let go of, or with Enter.
-    pub(super) fn settle_pins(&self, ui: &egui::Ui, editor: &mut Editor) {
+    /// Leaves the mode once the picture is let go of. Enter and Esc are read
+    /// with the other keys.
+    pub(super) fn settle_pins(&self, editor: &mut Editor) {
         let Some(id) = editor.distorting else {
             return;
         };
-        let typing = ui.ctx().egui_wants_keyboard_input();
-        let done = !typing && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
-        if done || editor.selection != [id] || editor.tool != Tool::Move {
+        if editor.selection != [id] || editor.tool != Tool::Move {
             editor.distorting = None;
         }
     }
