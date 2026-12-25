@@ -391,6 +391,10 @@ pub struct GroupInfo {
     /// Given on the first layer of the chart only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chart: Option<serde_json::Value>,
+    /// For a table, its words and settings, in the form `edit_table` takes.
+    /// Given on the first layer of the table only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

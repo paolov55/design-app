@@ -102,6 +102,10 @@ pub struct Placement {
     pub custom: bool,
     #[serde(default, skip_serializing_if = "Overrides::is_empty")]
     pub overrides: Overrides,
+    /// What the format's layout changes in the look here, such as light words
+    /// over a photo. `overrides` come on top.
+    #[serde(default, skip_serializing_if = "Overrides::is_empty")]
+    pub styled: Overrides,
     /// What a text keeps clear of here, worked out by `textwrap::refresh`.
     #[serde(skip)]
     pub around: Around,
@@ -127,6 +131,9 @@ pub struct Layer {
     /// Which part of a chart the layer is; see `chart`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chart_part: Option<String>,
+    /// Which part of a table this is, such as "cell:1:2".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_part: Option<String>,
     pub shared: Props,
     /// The format that new formats adapt this layer from.
     pub home: FormatId,
@@ -138,7 +145,7 @@ impl Layer {
     pub fn props(&self, format: FormatId) -> Props {
         match self.placements.get(&format) {
             Some(p) => {
-                let mut props = self.shared.with(&p.overrides);
+                let mut props = self.shared.with(&p.styled).with(&p.overrides);
                 if props.is_in_area() {
                     props.area.ratio = p.rect.h / p.rect.w.max(1.0);
                 }
@@ -342,6 +349,7 @@ impl Document {
             rotation: p.rotation,
             custom: false,
             overrides: Overrides::default(),
+            styled: Overrides::default(),
             around: Around::default(),
         })
     }
@@ -373,6 +381,14 @@ impl Document {
             return Vec::new();
         };
         let mut options = layout_options(self, source, target);
+        // A photo behind the words only where they miss its subject.
+        if options.contains(&LayoutOption::PictureBehind) {
+            let mut tried = self.clone();
+            tried.arrange_format(format, LayoutOption::PictureBehind);
+            if tried.covers_subject(format) {
+                options.retain(|&o| o != LayoutOption::PictureBehind);
+            }
+        }
         // The one in use is always listed.
         if !options.contains(&target.arrangement) {
             options.push(target.arrangement);
@@ -419,6 +435,9 @@ impl Document {
                 p.overrides.clear(Prop::Outline);
             }
         }
+        self.dress(format);
+        // So that a copy made to preview this is drawn right too.
+        crate::textwrap::refresh(self);
     }
 
     pub fn remove_format(&mut self, id: FormatId) {
@@ -477,6 +496,7 @@ impl Document {
                 p.scale *= ratio;
             }
         }
+        self.dress(id);
     }
 
     /// Adds a layer drawn at `rect` in `home`, and lays it out in every format.
@@ -495,6 +515,7 @@ impl Document {
         for format in self.formats.clone() {
             if format.id != home {
                 self.make_room(&[id], home, &format);
+                self.dress(format.id);
             }
         }
         id
@@ -632,6 +653,7 @@ impl Document {
                 rotation: 0.0,
                 custom: false,
                 overrides: Overrides::default(),
+                styled: Overrides::default(),
                 around: Around::default(),
             },
         );
@@ -646,6 +668,7 @@ impl Document {
                         rotation: 0.0,
                         custom: false,
                         overrides: Overrides::default(),
+                        styled: Overrides::default(),
                         around: Around::default(),
                     },
                 );
@@ -653,6 +676,7 @@ impl Document {
         }
         self.layers.push(Layer {
             chart_part: None,
+            table_part: None,
             id,
             name: format!("{} {number}", kind.label()),
             kind,
@@ -864,10 +888,24 @@ impl Document {
         );
         if let Some(f) = self.format_mut(new) {
             f.background = source.background;
+            f.arrangement = source.arrangement;
         }
         for layer in &mut self.layers {
             if let Some(p) = layer.placements.get(&id).cloned() {
                 layer.placements.insert(new, p);
+            }
+        }
+        // Charts and tables have the same room in the copy.
+        for group in &mut self.groups {
+            if let Some(table) = &mut group.table
+                && let Some(&room) = table.boxes.get(&id)
+            {
+                table.boxes.insert(new, room);
+            }
+            if let Some(chart) = &mut group.chart
+                && let Some(&room) = chart.boxes.get(&id)
+            {
+                chart.boxes.insert(new, room);
             }
         }
         self.copy_guides(id, new);
@@ -997,6 +1035,7 @@ impl Document {
         }
         let picture = Layer {
             chart_part: None,
+            table_part: None,
             id,
             name: name.unwrap_or_else(|| format!("{} {number}", LayerKind::Image.label())),
             kind: LayerKind::Image,
@@ -1348,6 +1387,7 @@ impl Document {
             p.custom = false;
             p.overrides = Overrides::default();
         }
+        self.dress(format);
     }
 }
 

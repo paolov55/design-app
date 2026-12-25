@@ -95,15 +95,16 @@ impl TandemApp {
         }
     }
 
-    /// One file opens as it is. Several design files become one design with a
-    /// format for each.
-    fn open_paths(&mut self, ctx: &egui::Context, mut paths: Vec<PathBuf>) {
-        if paths.len() > 1 && paths.iter().all(|p| can_import(p)) {
-            self.import_together(ctx, paths);
-        } else if paths.len() > 1 {
-            self.editor
-                .say("A Kinwell design opens on its own. Pick one, or only other files.");
-        } else if let Some(path) = paths.pop() {
+    /// Designs each open in their own tab. Several files of other kinds
+    /// become one design with a format for each.
+    pub(super) fn open_paths(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
+        let (one_by_one, mut others) = opening_order(paths);
+        for path in one_by_one {
+            self.open_path(ctx, &path);
+        }
+        if others.len() > 1 {
+            self.import_together(ctx, others);
+        } else if let Some(path) = others.pop() {
             self.open_path(ctx, &path);
         }
     }
@@ -367,4 +368,39 @@ pub(super) fn placeable_hovering(ctx: &egui::Context) -> bool {
             })
         })
     })
+}
+
+/// The files opened one at a time, in order, and the ones from other software.
+/// Palettes, brand files and spreadsheets go into a design, so they follow the
+/// designs.
+fn opening_order(paths: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let goes_into = |p: &PathBuf| {
+        palette::is_palette(p) || [brand_file::EXTENSION, "csv"].contains(&extension(p).as_str())
+    };
+    let (mut with, rest): (Vec<_>, Vec<_>) = paths.into_iter().partition(goes_into);
+    let (others, mut designs): (Vec<_>, Vec<_>) = rest.into_iter().partition(|p| can_import(p));
+    designs.append(&mut with);
+    (designs, others)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn designs_open_first_and_other_files_stay_together() {
+        let paths = |names: &[&str]| names.iter().map(PathBuf::from).collect::<Vec<_>>();
+        let (one_by_one, others) = opening_order(paths(&[
+            "prices.csv",
+            "feed.kinwell",
+            "art.svg",
+            "old.tandem",
+            "photo.png",
+        ]));
+        assert_eq!(
+            one_by_one,
+            paths(&["feed.kinwell", "old.tandem", "prices.csv"])
+        );
+        assert_eq!(others, paths(&["art.svg", "photo.png"]));
+    }
 }

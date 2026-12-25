@@ -38,6 +38,7 @@ fn name(option: LayoutOption) -> &'static str {
         LayoutOption::OneColumn => noop("One column"),
         LayoutOption::PictureFirst => noop("Picture first"),
         LayoutOption::PictureLast => noop("Picture last"),
+        LayoutOption::PictureBehind => noop("Photo behind"),
         LayoutOption::Larger => noop("Larger type"),
         LayoutOption::Airy => noop("More space"),
     }
