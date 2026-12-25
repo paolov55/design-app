@@ -882,6 +882,11 @@ impl<'a> Device<'a> for Builder<'_, '_> {
                 ),
                 None => (Face::unknown(), None),
             };
+            // A see-through pass draws nothing. Writers use one to lay an
+            // outline down by itself, and kept, it would split the lines apart.
+            if color.a == 0 && gradient.is_none() {
+                continue;
+            }
             let line = stroke.map(|s| {
                 // The line width is in user space, not in glyph space.
                 let [a, b, c, d, ..] = props.transform.as_coeffs();

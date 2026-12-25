@@ -190,6 +190,8 @@ pub struct Canvas {
     /// Draws the designs as wireframes.
     pub outline_view: bool,
     pub space_held: bool,
+    /// The layers under the last right click, topmost first, for its menu.
+    pub under_menu: Vec<LayerId>,
     drag: Drag,
     last_pan: Option<Pos2>,
     editing: Option<TextEditing>,
@@ -224,6 +226,7 @@ impl Default for Canvas {
             fit_requested: true,
             zoom_to: None,
             fit_selection_requested: false,
+            under_menu: Vec::new(),
             show_safe_zones: true,
             snapping: true,
             show_rulers: false,
@@ -276,9 +279,10 @@ impl Canvas {
         self.fit_requested = true;
     }
 
-    /// How far in and where the canvas is looking.
-    pub fn view(&self) -> (f32, Vec2) {
-        (self.zoom, self.center)
+    /// How far in and where the canvas is looking; none while the design has
+    /// yet to be fitted, so that it is fitted when shown again.
+    pub fn view(&self) -> Option<(f32, Vec2)> {
+        (!self.fit_requested).then_some((self.zoom, self.center))
     }
 
     /// Looks at another design the way it was left.
@@ -697,6 +701,16 @@ mod view_tests {
             ..Canvas::default()
         };
         (canvas, editor)
+    }
+
+    #[test]
+    fn a_design_never_fitted_has_no_view_to_keep() {
+        let mut canvas = Canvas::default();
+        assert_eq!(canvas.view(), None);
+        canvas.show_again((0.5, vec2(10.0, 20.0)));
+        assert_eq!(canvas.view(), Some((0.5, vec2(10.0, 20.0))));
+        canvas.reset();
+        assert_eq!(canvas.view(), None);
     }
 
     fn on_screen(canvas: &Canvas, editor: &Editor, at: Vec2) -> Pos2 {

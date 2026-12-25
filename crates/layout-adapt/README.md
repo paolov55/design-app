@@ -77,7 +77,8 @@ overrides.record(&presets::instagram_story(), element, story.placement(&element.
 
 `alternatives` returns the automatic result and, beside it, those made with one choice
 taken differently (`Options.variant`): the two sides swapped, one column on a wide canvas,
-pictures first or last, larger type or more space. Only those are listed that look
+pictures first or last, the main picture behind everything (the host has to keep the words
+readable; the app adds a shade and light type), larger type or more space. Only those are listed that look
 different, add no warning, keep type at 80% of the automatic size or more, and keep together
 what belongs together: shared left edges, rows, a headline and the line under it, and both
 halves of a wide canvas in use.

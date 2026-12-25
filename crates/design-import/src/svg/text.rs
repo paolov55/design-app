@@ -482,10 +482,15 @@ impl<'a> Importer<'a> {
             .flat_map(|l| &l.spans)
             .filter(|(text, ..)| !text.trim().is_empty());
         let first = &spans.next()?.1;
-        let same = spans.all(|(_, s, _)| s.fill == first.fill);
-        let mut found = same
-            .then(|| self.text_gradient(&first.fill, first.fill_opacity, first, ctx))
-            .flatten();
+        let mut found = self.text_gradient(&first.fill, first.fill_opacity, first, ctx);
+        // Some writers give each line a gradient of its own, all alike.
+        let same = spans.all(|(_, s, _)| {
+            s.fill == first.fill
+                || (found.is_some() && self.text_gradient(&s.fill, s.fill_opacity, s, ctx) == found)
+        });
+        if !same {
+            found = None;
+        }
         let painted = lines
             .iter()
             .flat_map(|l| &l.spans)
@@ -552,6 +557,8 @@ impl<'a> Importer<'a> {
             underline: style.underline,
             strikethrough: style.strikethrough,
             rise: 0.0,
+            small_caps: false,
+            no_ligatures: false,
         }
     }
 

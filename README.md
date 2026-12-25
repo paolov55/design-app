@@ -39,7 +39,8 @@ it offers that copy at the next start. Your own file is only written when you sa
 
 A format other than the one the design was made in can be arranged in more than one way.
 With nothing selected, **Layout** in the panel on the right shows each as a small picture,
-such as the two sides swapped, a single column or larger type. The format keeps the one
+such as the two sides swapped, a single column, larger type, or the photo behind the words
+(with a shade on it and light type so that they stay readable). The format keeps the one
 picked, and later changes to the design follow it.
 
 To start from designs made elsewhere, open a Photoshop, Illustrator, PDF or SVG file.
@@ -78,6 +79,8 @@ rest by hand: the brush brings back and the eraser hides.
 **Select subject** finds the subject with a small AI model that runs on your computer (no picture
 is sent anywhere), and **Remove background** uses it when the backdrop is not plain. The
 **Refine edge** slider lets a selection or mask follow hair and fur.
+**Centre on subject** in the panel finds the subject the same way and keeps it, head first, in
+view wherever a format crops the picture.
 **Image > Distort corners** drags a picture's four corners, to lay it onto a screen or a wall.
 Drag inside a selection to move its outline; **Image > Crop to selection** keeps the box around it. Masks stick to the picture, so
 they cover the same things in every format. With a selection, **Delete** clears what is selected
