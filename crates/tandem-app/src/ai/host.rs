@@ -898,6 +898,12 @@ impl DesignHost for EditorHost<'_> {
                             .as_ref()
                             .filter(|_| charted.insert(g.id))
                             .and_then(|c| serde_json::to_value(&c.chart).ok()),
+                        table: g
+                            .table
+                            .as_ref()
+                            .filter(|_| charted.insert(g.id))
+                            .and_then(|_| editor.doc.table(g.id))
+                            .and_then(|t| serde_json::to_value(&t).ok()),
                     })
                     .collect(),
                 picture: layer

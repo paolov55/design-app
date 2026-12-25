@@ -6,8 +6,9 @@ use tandem_core::raster_tools::Effect;
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::{
-    ArrowKind, Cap, Color, ColorPoint, FillStyle, Freeform, Gradient, GradientKind, Join,
-    LineProfile, LineStyle, PathOp, PatternFill, Props, StrokeAlign, TextWrap, ThreeD,
+    ArrowKind, ArtShape, Brush, Cap, Color, ColorPoint, FillStyle, Freeform, Gradient,
+    GradientKind, Join, LineProfile, LineStyle, PathOp, PatternFill, Props, StrokeAlign, TextWrap,
+    ThreeD, Tip,
 };
 use tandem_core::{
     Blend, Command, LayerKind, Pattern, Prop, Rect as DocRect, Rgba, Scope, TextAlign, Value,
@@ -260,6 +261,74 @@ fn pattern_settings(
     }
 }
 
+/// What follows the line of a shape or path: a pen, a stretched shape or
+/// scattered ones.
+fn brush_settings(ui: &mut egui::Ui, brush: &mut Brush) {
+    let nib = Brush::Calligraphic {
+        angle: 45.0,
+        roundness: 0.2,
+    };
+    // The settings of the one in use stay with it in the list.
+    let keep = |wanted: Brush| match (*brush, wanted) {
+        (Brush::Calligraphic { .. }, Brush::Calligraphic { .. }) => *brush,
+        (
+            Brush::Scatter {
+                spacing, jitter, ..
+            },
+            Brush::Scatter { tip, .. },
+        ) => Brush::Scatter {
+            tip,
+            spacing,
+            jitter,
+        },
+        _ => wanted,
+    };
+    let art = |shape| Brush::Art { shape };
+    let tips = |tip| Brush::Scatter {
+        tip,
+        spacing: 1.5,
+        jitter: 0.3,
+    };
+    let kinds = [
+        (keep(Brush::None), tr("No brush")),
+        (keep(nib), tr("Calligraphic")),
+        (keep(art(ArtShape::DryBrush)), tr("Dry brush")),
+        (keep(art(ArtShape::Ribbon)), tr("Ribbon")),
+        (keep(art(ArtShape::Arrow)), tr("Arrow banner")),
+        (keep(tips(Tip::Dot)), tr("Dots")),
+        (keep(tips(Tip::Square)), tr("Squares")),
+        (keep(tips(Tip::Star)), tr("Stars")),
+        (keep(tips(Tip::Heart)), tr("Hearts")),
+        (keep(tips(Tip::Leaf)), tr("Leaves")),
+    ];
+    choice(ui, "brush", brush, &kinds);
+    match brush {
+        Brush::Calligraphic { angle, roundness } => {
+            let mut percent = *roundness * 100.0;
+            pair(ui, |a, b| {
+                field(a, "Angle", angle, -180.0..=180.0, false, "°");
+                if field(b, "Roundness", &mut percent, 5.0..=100.0, false, "%") {
+                    *roundness = percent / 100.0;
+                }
+            });
+        }
+        Brush::Scatter {
+            spacing, jitter, ..
+        } => {
+            let (mut apart, mut vary) = (*spacing * 100.0, *jitter * 100.0);
+            pair(ui, |a, b| {
+                if field(a, "Spacing", &mut apart, 20.0..=2000.0, false, "%") {
+                    *spacing = apart / 100.0;
+                }
+                if field(b, "Scatter", &mut vary, 0.0..=100.0, false, "%") {
+                    *jitter = vary / 100.0;
+                }
+            });
+        }
+        Brush::None | Brush::Art { .. } => {}
+    }
+}
+
 /// Ends, corners, placement, dashes and arrowheads of a line.
 fn line_section(ui: &mut egui::Ui, line: &mut LineStyle, scale: f32, open: bool, overridden: bool) {
     pair(ui, |a, b| {
@@ -310,6 +379,7 @@ fn line_section(ui: &mut egui::Ui, line: &mut LineStyle, scale: f32, open: bool,
         profiles.push((line.profile, tr("Custom widths")));
     }
     choice(ui, "profile", &mut line.profile, &profiles);
+    brush_settings(ui, &mut line.brush);
     if open {
         let arrows = [
             (None, tr("No arrow")),

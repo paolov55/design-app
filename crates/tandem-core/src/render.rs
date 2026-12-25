@@ -20,7 +20,6 @@ use crate::props::{
 use crate::text::TextEngine;
 use crate::threed;
 use raster_tools::blend::blend_at;
-use vector_tools::stroke::render_outline;
 
 /// The box a layer occupies in a format. Text boxes grow with their content.
 pub fn layer_rect(text: &mut TextEngine, layer: &Layer, format: FormatId) -> Option<Rect> {
@@ -334,9 +333,8 @@ fn stroke_line(
     let line = props.line;
     let width = props.stroke_width * scale;
     if !line.is_plain() {
-        let style = line.stroke_style(width, scale);
         // If the geometry cannot be built, a plain line still shows.
-        if let Ok(shape) = render_outline(outline, &style) {
+        if let Some(shape) = line.area(outline, width, scale) {
             if let Some(path) = skia_path(&vector_tools::Path::from_bez(&shape)) {
                 target.fill_path(&path, paint, FillRule::Winding, view, None);
             }

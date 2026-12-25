@@ -449,7 +449,7 @@ pub(super) fn layers(
                                 ui.close();
                             }
                             ui.separator();
-                            context_menu(ui, editor, actions);
+                            context_menu(ui, editor, &[], actions);
                         });
                         if response.drag_started() {
                             state.dragged_layer = Some(id);
@@ -545,7 +545,7 @@ pub(super) fn layers(
                                 ui.close();
                             }
                             ui.separator();
-                            context_menu(ui, editor, actions);
+                            context_menu(ui, editor, &[], actions);
                         });
                         if response.drag_started() {
                             state.dragged_group = Some(id);

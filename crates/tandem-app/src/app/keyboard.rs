@@ -61,11 +61,13 @@ impl TandemApp {
             || self.custom_format.is_some()
             || self.distort.is_some()
             || self.chart.open
+            || self.table.open
             || self.templates.is_some()
             || self.shortcuts_open
             || self.change_keys.is_some()
             || self.find_replace.open
             || self.grid_open
+            || self.look_name.is_some()
             || self.export_window.is_some()
             // Each of these works on the design showing, which a shortcut
             // for tabs would swap from under it.
@@ -430,6 +432,12 @@ impl TandemApp {
 
     /// Text copied from elsewhere becomes a text layer.
     pub(super) fn paste_text(&mut self, text: &str) {
+        if let Some(done) = self.editor.paste_cells(text) {
+            if let Err(error) = done {
+                self.editor.say(error);
+            }
+            return;
+        }
         let Some(size) = self.editor.doc.format(self.editor.active).map(|f| f.size()) else {
             return;
         };

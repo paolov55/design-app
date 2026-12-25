@@ -1,6 +1,7 @@
 //! Finding a command by name, including the name Photoshop or Illustrator
 //! gives it.
 
+use crate::looks::Looks;
 use std::path::PathBuf;
 use tandem_i18n::{noop, tr, trf};
 
@@ -135,6 +136,11 @@ const ALSO: &[(&str, &str)] = &[
         noop("graph tool column bar line pie donut infographic"),
     ),
     (noop("Edit chart…"), noop("graph data numbers")),
+    (
+        noop("Table…"),
+        noop("rows columns cells price list schedule"),
+    ),
+    (noop("Edit table…"), noop("rows columns cells refit")),
     (
         noop("Fit into top shape"),
         noop("envelope distort make with top object warp text"),
@@ -420,7 +426,11 @@ const UNLISTED: &[(&str, &str)] = &[
 fn passing(action: Action) -> bool {
     matches!(
         action,
-        Action::OpenRecent(_) | Action::ExportPreset(_) | Action::ExportFormat(_)
+        Action::OpenRecent(_)
+            | Action::ExportPreset(_)
+            | Action::ExportFormat(_)
+            | Action::ApplyLook(Looks::READY..)
+            | Action::DeleteLook(_)
     )
 }
 

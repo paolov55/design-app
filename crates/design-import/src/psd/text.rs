@@ -390,13 +390,6 @@ fn style(sheet: &Sheet<'_>, fonts: &[&str], report: &mut Report, at: At<'_>) -> 
         );
     }
     let caps = sheet.number("FontCaps").unwrap_or(0.0) as i64;
-    if caps == 1 {
-        report.approximated(
-            "psd.text-small-caps",
-            Some(at),
-            tr("Small caps were not kept."),
-        );
-    }
     let filled = sheet.get("FillFlag").and_then(|d| d.bool(&[])) != Some(false);
     let stroked = sheet.flag("StrokeFlag");
     let stroke = sheet
@@ -422,6 +415,8 @@ fn style(sheet: &Sheet<'_>, fonts: &[&str], report: &mut Report, at: At<'_>) -> 
         underline: sheet.flag("Underline"),
         strikethrough: sheet.flag("Strikethrough"),
         rise,
+        small_caps: caps == 1,
+        no_ligatures: sheet.get("Ligatures").and_then(|d| d.bool(&[])) == Some(false),
     };
     (style, caps == 2)
 }

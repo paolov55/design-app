@@ -10,6 +10,7 @@ use std::thread::JoinHandle;
 use design_export::{Control, Outcome};
 use eframe::egui::{self, RichText};
 use tandem_core::merge::{self, Problem, Table};
+use tandem_core::render::render_format;
 use tandem_core::{Asset, Document, LayerKind, TextEngine};
 use tandem_i18n::{noop, tr, trf};
 
@@ -184,6 +185,46 @@ pub(crate) fn export_from_file(
     Ok(versions)
 }
 
+/// The most room a preview of one format takes, in points.
+const PREVIEW: egui::Vec2 = egui::Vec2::new(200.0, 140.0);
+
+/// How every format looks with one row filled in, and what did not work out in
+/// it. `detail` is the pixels drawn for each point shown.
+fn filled_row(
+    doc: &Document,
+    table: &Table,
+    beside: &Path,
+    row: usize,
+    shrink: bool,
+    engine: &mut TextEngine,
+    detail: f32,
+) -> (Vec<(String, egui::ColorImage)>, Vec<String>) {
+    let mut pictures = Pictures::new(beside);
+    let cells = &table.rows[row];
+    let (mut filled, mut found) = merge::fill(doc, table, cells, &mut |cell| pictures.open(cell));
+    if shrink {
+        found.extend(merge::shrink(doc, &mut filled, engine));
+    }
+    let drawn = filled.formats.iter().filter_map(|format| {
+        let (width, height) = format.size();
+        let fit = (PREVIEW.x / width).min(PREVIEW.y / height);
+        let pixels = render_format(&filled, format.id, engine, fit * detail)?;
+        let size = [pixels.width() as usize, pixels.height() as usize];
+        let image = egui::ColorImage::from_rgba_premultiplied(size, pixels.data());
+        Some((format.name.clone(), image))
+    });
+    (drawn.collect(), found.into_iter().map(words).collect())
+}
+
+/// The pictures of one row, and what they were drawn from.
+struct Preview {
+    row: usize,
+    shrink: bool,
+    revision: u64,
+    formats: Vec<(String, egui::TextureHandle)>,
+    problems: Vec<String>,
+}
+
 const NOTHING_TO_FILL: &str = noop(
     "Nothing in this design takes these columns. Write {{column}} in a text, or give a layer the \
      column's name.",
@@ -213,6 +254,9 @@ pub(super) struct DataMerge {
     preset: Option<String>,
     shrink: bool,
     folder: Option<PathBuf>,
+    /// The row to look at before exporting, counted from 0.
+    row: usize,
+    preview: Option<Preview>,
     stage: Stage,
 }
 
@@ -259,6 +303,8 @@ impl DataMerge {
             preset: None,
             shrink: true,
             folder: None,
+            row: 0,
+            preview: None,
             stage: Stage::Choosing,
         })
     }
@@ -353,6 +399,39 @@ impl TandemApp {
                 result.unwrap_or_else(|_| Err(tr("The export stopped working.").into())),
             );
         }
+        let revision = self.editor.revision;
+        let wanted = (window.row, window.shrink, revision);
+        let drawn = (window.preview.as_ref()).map(|p| (p.row, p.shrink, p.revision));
+        // Not while its number is being dragged, which would draw every row passed.
+        if matches!(window.stage, Stage::Choosing)
+            && !window.plan.used.is_empty()
+            && drawn != Some(wanted)
+            && (drawn.is_none() || !ctx.input(|i| i.pointer.is_decidedly_dragging()))
+        {
+            let (formats, problems) = filled_row(
+                &self.editor.doc,
+                &window.table,
+                &window.beside,
+                window.row,
+                window.shrink,
+                &mut self.editor.text,
+                ctx.pixels_per_point(),
+            );
+            let formats = (formats.into_iter())
+                .map(|(name, image)| {
+                    let id = format!("merge-{name}");
+                    let texture = ctx.load_texture(id, image, egui::TextureOptions::LINEAR);
+                    (name, texture)
+                })
+                .collect();
+            window.preview = Some(Preview {
+                row: window.row,
+                shrink: window.shrink,
+                revision,
+                formats,
+                problems,
+            });
+        }
         let presets: Vec<String> = self.export_presets.offered().map(str::to_owned).collect();
         let formats = self.editor.doc.formats.len();
         let (mut start, mut close) = (false, false);
@@ -393,6 +472,42 @@ impl TandemApp {
                     if !window.lost.is_empty() {
                         let list = some(&window.lost);
                         warn(trf!("Pictures not found: {list}", list));
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.label(tr("Preview row"));
+                        if ui
+                            .add_enabled(window.row > 0, egui::Button::new("<"))
+                            .clicked()
+                        {
+                            window.row -= 1;
+                        }
+                        let mut number = window.row + 1;
+                        ui.add(crate::sums::drag(&mut number).range(1..=rows));
+                        window.row = number.clamp(1, rows) - 1;
+                        let more = window.row + 1 < rows;
+                        if ui.add_enabled(more, egui::Button::new(">")).clicked() {
+                            window.row += 1;
+                        }
+                        ui.label(trf!("of {rows}", rows));
+                    });
+                    if let Some(preview) = &window.preview {
+                        egui::ScrollArea::vertical()
+                            .id_salt("merge-preview")
+                            .max_height(2.0 * PREVIEW.y + 40.0)
+                            .show(ui, |ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    for (name, texture) in &preview.formats {
+                                        let size =
+                                            texture.resolution_vec2() / ui.pixels_per_point();
+                                        ui.add(egui::Image::new((texture.id(), size)))
+                                            .on_hover_text(name);
+                                    }
+                                });
+                                for problem in &preview.problems {
+                                    ui.label(RichText::new(problem).color(theme::LOCAL));
+                                }
+                            });
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
@@ -514,5 +629,31 @@ mod tests {
         assert_eq!(versions.problems.len(), 1, "{:?}", versions.problems);
         assert!(versions.problems[0].starts_with("Row 2: \"photo\": gone.png"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_row_can_be_looked_at_in_every_format_before_exporting() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let text = Props {
+            text: "Hi {{name}}".into(),
+            fill: [0, 0, 0, 255],
+            font_size: 200.0,
+            ..Props::default()
+        };
+        let rect = Rect::new(80.0, 80.0, 900.0, 300.0);
+        doc.add_layer(LayerKind::Text, feed, rect, text);
+        let table = Table::parse(b"name\nAna\nBartholomew\n").unwrap();
+        let mut engine = TextEngine::bundled_only();
+        let mut look = |row| filled_row(&doc, &table, Path::new(""), row, true, &mut engine, 1.0);
+        let (first, problems) = look(0);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(first.len(), doc.formats.len());
+        for (_, image) in &first {
+            let [width, height] = image.resolution();
+            assert!(width <= 200 && height <= 140, "{width} x {height}");
+        }
+        let (second, _) = look(1);
+        assert!(first[0].1.as_raw() != second[0].1.as_raw());
     }
 }

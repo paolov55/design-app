@@ -17,13 +17,14 @@ use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::vector_tools::paint::Color;
 use tandem_core::vector_tools::{self, Affine, Point};
 use tandem_core::{
-    Asset, Clip, Command, Document, FillStyle, FormatId, Freeform, Gradient, GradientKind, GroupId,
-    History, LayerId, LayerKind, LetterCase, PathOp, Pattern, PatternFill, Props, Rect, Rgba,
-    Scope, Target, TextEngine, ThreeD, Trace, Value, Warp, WarpStyle, command, io, steps, turn,
-    wrap_degrees,
+    Asset, Brush, Clip, Command, Document, FillStyle, FormatId, Freeform, Gradient, GradientKind,
+    GroupId, History, LayerId, LayerKind, LetterCase, PathOp, Pattern, PatternFill, Props, Rect,
+    Rgba, Scope, Target, TextEngine, ThreeD, Trace, Value, Warp, WarpStyle, command, io, steps,
+    turn, wrap_degrees,
 };
 
 use crate::image_edits::{Area, AreaShape, BrushSettings, CloneSource};
+use crate::looks::Looks;
 use crate::panels::Feature;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -365,6 +366,8 @@ pub struct Editor {
     pub masking: Option<LayerId>,
     /// The picture whose corners are being dragged, to distort it.
     pub distorting: Option<LayerId>,
+    /// Ready-made and saved looks for pictures.
+    pub looks: Looks,
     pub brush: BrushSettings,
     /// Where the clone stamp and healing brush copy from.
     pub clone_from: Option<CloneSource>,
@@ -429,6 +432,7 @@ impl Editor {
             fuzziness: 40.0,
             masking: None,
             distorting: None,
+            looks: Looks::default(),
             brush: BrushSettings::default(),
             clone_from: None,
             copied: None,
@@ -643,6 +647,18 @@ impl Editor {
         self.topmost(format, x, y, false)
     }
 
+    /// Every layer shown at a point of a format, topmost first: locked ones
+    /// too, so that they can be chosen by name.
+    pub fn layers_under(&mut self, format: FormatId, x: f32, y: f32) -> Vec<LayerId> {
+        let mut found = Vec::new();
+        for index in (0..self.doc.layers.len()).rev() {
+            if self.shows_at(index, format, x, y, true) {
+                found.push(self.doc.layers[index].id);
+            }
+        }
+        found
+    }
+
     fn topmost(
         &mut self,
         format: FormatId,
@@ -650,32 +666,43 @@ impl Editor {
         y: f32,
         through_unpainted: bool,
     ) -> Option<LayerId> {
-        for (index, layer) in self.doc.layers.iter().enumerate().rev() {
-            if layer.locked || !layer.props(format).visible {
-                continue;
+        for index in (0..self.doc.layers.len()).rev() {
+            if !self.doc.layers[index].locked
+                && self.shows_at(index, format, x, y, through_unpainted)
+            {
+                return Some(self.doc.layers[index].id);
             }
-            // An adjustment layer has nothing to click on: it is picked in the list.
-            if layer.kind == LayerKind::Adjustment {
-                continue;
-            }
-            if !covers(layer, format, &mut self.text, self.reach, x, y) {
-                continue;
-            }
-            // A clipped layer is only there where its mask is.
-            if let Some(base) = self.doc.clip_base(index) {
-                let base = &self.doc.layers[base];
-                if !base.props(format).visible
-                    || !covers(base, format, &mut self.text, self.reach, x, y)
-                {
-                    continue;
-                }
-            }
-            if through_unpainted && unpainted(&self.doc, layer, format, &mut self.text, x, y) {
-                continue;
-            }
-            return Some(layer.id);
         }
         None
+    }
+
+    /// Whether the layer at `index` can be seen and clicked at a point.
+    fn shows_at(
+        &mut self,
+        index: usize,
+        format: FormatId,
+        x: f32,
+        y: f32,
+        through_unpainted: bool,
+    ) -> bool {
+        let layer = &self.doc.layers[index];
+        // An adjustment layer has nothing to click on: it is picked in the list.
+        if !layer.props(format).visible
+            || layer.kind == LayerKind::Adjustment
+            || !covers(layer, format, &mut self.text, self.reach, x, y)
+        {
+            return false;
+        }
+        // A clipped layer is only there where its mask is.
+        if let Some(base) = self.doc.clip_base(index) {
+            let base = &self.doc.layers[base];
+            if !base.props(format).visible
+                || !covers(base, format, &mut self.text, self.reach, x, y)
+            {
+                return false;
+            }
+        }
+        !through_unpainted || !unpainted(&self.doc, layer, format, &mut self.text, x, y)
     }
 
     /// The selected text layer and shape, if text can be put on that shape.
@@ -709,17 +736,21 @@ impl Editor {
         }
     }
 
-    pub fn release_text_from_path(&mut self) {
+    /// Which are the selected texts on a path.
+    pub(crate) fn on_a_path(&self) -> Vec<LayerId> {
         let format = self.active;
+        let found = |id: &&LayerId| {
+            let layer = self.doc.layer(**id);
+            layer.is_some_and(|l| l.props(format).is_on_path())
+        };
+        self.selection.iter().filter(found).copied().collect()
+    }
+
+    pub fn release_text_from_path(&mut self) {
         let commands: Vec<Command> = self
-            .selection
-            .iter()
-            .filter(|id| {
-                self.doc
-                    .layer(**id)
-                    .is_some_and(|l| l.props(format).is_on_path())
-            })
-            .map(|id| Command::ReleaseTextPath { id: *id })
+            .on_a_path()
+            .into_iter()
+            .map(|id| Command::ReleaseTextPath { id })
             .collect();
         if !commands.is_empty() {
             self.run_step(commands);
@@ -738,17 +769,21 @@ impl Editor {
         }
     }
 
-    pub fn release_text_from_shape(&mut self) {
+    /// Which are the selected texts inside a shape.
+    pub(crate) fn in_a_shape(&self) -> Vec<LayerId> {
         let format = self.active;
+        let found = |id: &&LayerId| {
+            let layer = self.doc.layer(**id);
+            layer.is_some_and(|l| l.props(format).is_in_area())
+        };
+        self.selection.iter().filter(found).copied().collect()
+    }
+
+    pub fn release_text_from_shape(&mut self) {
         let commands: Vec<Command> = self
-            .selection
-            .iter()
-            .filter(|id| {
-                self.doc
-                    .layer(**id)
-                    .is_some_and(|l| l.props(format).is_in_area())
-            })
-            .map(|id| Command::ReleaseTextInShape { id: *id })
+            .in_a_shape()
+            .into_iter()
+            .map(|id| Command::ReleaseTextInShape { id })
             .collect();
         if !commands.is_empty() {
             self.run_step(commands);
@@ -1291,14 +1326,20 @@ impl Editor {
     }
 
     /// Releases every selected compound path into its pieces.
+    /// Which selected layers are made of several outlines.
+    pub(crate) fn compound(&self) -> Vec<LayerId> {
+        let mut ids = self.unlocked_selection();
+        ids.retain(|&id| {
+            let path = self.doc.outline_in(id, self.active);
+            path.is_some_and(|p| p.subpaths.len() > 1)
+        });
+        ids
+    }
+
     pub fn release_compound(&mut self) {
         let commands: Vec<Command> = self
-            .unlocked_selection()
+            .compound()
             .into_iter()
-            .filter(|&id| {
-                let path = self.doc.outline_in(id, self.active);
-                path.is_some_and(|p| p.subpaths.len() > 1)
-            })
             .map(|id| Command::ReleaseCompoundPath { id })
             .collect();
         if commands.is_empty() {
@@ -2673,6 +2714,9 @@ fn covers(
             return true;
         }
     }
+    if brushed_at(layer, format, r, x, y) {
+        return true;
+    }
     // The walls of a 3D layer stick out of its box.
     if let Some(p) = layer.placements.get(&format) {
         let three = layer.props(format).three_d;
@@ -2769,6 +2813,27 @@ fn see_through(width: u32, height: u32) -> Result<Vec<u8>, String> {
 }
 
 /// Whether a point is on the fill or the line of a path layer.
+fn brushed_at(layer: &tandem_core::Layer, format: FormatId, rect: Rect, x: f32, y: f32) -> bool {
+    let props = layer.props(format);
+    let Some(placement) = layer.placements.get(&format) else {
+        return false;
+    };
+    let width = props.stroke_width * placement.scale;
+    if props.line.brush == Brush::None || width <= 0.0 || props.stroke[3] == 0 {
+        return false;
+    }
+    let line = match (layer.kind, &props.outline) {
+        (LayerKind::Path, Some(unit)) => outline::place(unit, rect),
+        (LayerKind::Rect | LayerKind::Ellipse, _) => {
+            outline::shape_in(layer.kind, rect, props.corner_radius * placement.scale)
+        }
+        _ => return false,
+    };
+    let at = Point::new(f64::from(x), f64::from(y));
+    let covered = tandem_core::brush::area(&line, props.line.brush, width);
+    tandem_core::vector_tools::kurbo::Shape::winding(&covered, at) != 0
+}
+
 fn path_hit(
     layer: &tandem_core::Layer,
     format: FormatId,
@@ -2794,6 +2859,25 @@ fn path_hit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn releases_are_offered_only_where_there_is_something_to_release() {
+        let doc = Document::new_social();
+        let mut editor = Editor::new(doc, TextEngine::bundled_only());
+        editor.active = editor.doc.formats[0].id;
+        let text = editor
+            .add_layer(
+                LayerKind::Text,
+                Rect::new(10.0, 10.0, 300.0, 80.0),
+                Props::default(),
+            )
+            .unwrap();
+        editor.selection = vec![text];
+        assert!(editor.has_text_selected());
+        assert!(editor.on_a_path().is_empty());
+        assert!(editor.in_a_shape().is_empty());
+        assert!(editor.compound().is_empty());
+    }
 
     #[test]
     fn a_paste_is_moved_aside_only_from_what_it_would_hide() {
@@ -3444,6 +3528,27 @@ mod tests {
             .unwrap();
         assert_eq!(e.hit(e.active, 50.0, 50.0), Some(id));
         assert_eq!(e.hit(e.active, 3.0, 3.0), None);
+    }
+
+    #[test]
+    fn every_layer_under_a_point_is_listed_topmost_first() {
+        let mut e = editor();
+        let square = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let mut add = |rect| {
+            e.add_layer(LayerKind::Rect, rect, Props::default())
+                .unwrap()
+        };
+        let bottom = add(square);
+        let top = add(square);
+        add(Rect::new(500.0, 500.0, 10.0, 10.0));
+        e.run_step([Command::SetLocked {
+            id: top,
+            locked: true,
+        }]);
+        // A locked layer is listed, though a click goes through it.
+        assert_eq!(e.layers_under(e.active, 50.0, 50.0), [top, bottom]);
+        assert_eq!(e.hit(e.active, 50.0, 50.0), Some(bottom));
+        assert!(e.layers_under(e.active, 300.0, 300.0).is_empty());
     }
 
     #[test]

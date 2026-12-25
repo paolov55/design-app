@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
-use tandem_i18n::{tr, trf};
+use tandem_i18n::{noop, tr, trf};
 
 use design_export::{
     Artboard, ColorProfile, Control, ExportReport, ExportRequest, ImageFormat, ImageSettings,
@@ -142,6 +142,31 @@ impl Default for ExportOptions {
             folder: None,
         }
     }
+}
+
+/// The largest picture each place takes, in thousands of bytes, as its own help
+/// pages said on 2026-12-25. They do change, so the number can be typed over.
+/// LinkedIn is missing because its page could not be read.
+const PLATFORM_LIMITS: [(&str, u32); 5] = [
+    // docs.x.com/x-api/media/quickstart/best-practices
+    (noop("X post"), 5_000),
+    // facebook.com/business/ads-guide/update/image
+    (noop("Facebook and Instagram ads"), 30_000),
+    // help.pinterest.com/en/article/review-pin-specs
+    (noop("Pinterest Pin"), 20_000),
+    // support.google.com/youtube/answer/72431
+    (noop("YouTube thumbnail"), 50_000),
+    // support.google.com/google-ads/answer/1722096
+    (noop("Google Ads display"), 150),
+];
+
+/// How a platform's limit reads in the list.
+fn platform_limit(name: &str, kb: u32) -> String {
+    let size = match kb {
+        kb if kb >= 1000 => format!("{} MB", kb / 1000),
+        kb => format!("{kb} KB"),
+    };
+    format!("{}: {size}", tr(name))
 }
 
 fn is_cmyk(color: &ColorProfile) -> bool {
@@ -665,6 +690,23 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
                         .suffix(" KB"),
                 );
             });
+            let used = PLATFORM_LIMITS
+                .iter()
+                .find(|(_, kb)| o.limit_size && *kb == o.limit_kb);
+            egui::ComboBox::from_id_salt("export-platform-limit")
+                .width(220.0)
+                .selected_text(match used {
+                    Some((name, kb)) => platform_limit(name, *kb),
+                    None => tr("Limit of a platform…").to_string(),
+                })
+                .show_ui(ui, |ui| {
+                    for (name, kb) in PLATFORM_LIMITS {
+                        let on = used.is_some_and(|(chosen, _)| *chosen == name);
+                        if ui.selectable_label(on, platform_limit(name, kb)).clicked() {
+                            (o.limit_size, o.limit_kb) = (true, kb);
+                        }
+                    }
+                });
             if o.limit_size {
                 ui.checkbox(
                     &mut o.allow_smaller,
@@ -1533,5 +1575,17 @@ mod tests {
         let today = today();
         assert_eq!(today.len(), 10);
         assert!(today.as_str() > "2025-01-01", "{today}");
+    }
+
+    #[test]
+    fn platform_limits_fit_what_the_field_takes() {
+        for (name, kb) in PLATFORM_LIMITS {
+            assert!((10..=100_000).contains(&kb), "{name}");
+        }
+        assert_eq!(platform_limit("X post", 5_000), "X post: 5 MB");
+        assert_eq!(
+            platform_limit("Google Ads display", 150),
+            "Google Ads display: 150 KB"
+        );
     }
 }

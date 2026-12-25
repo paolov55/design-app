@@ -2014,8 +2014,15 @@ pub fn problems(
         }
         for (j, other) in layers.iter().enumerate() {
             let meant = overlap(was[i], was[j]) > 0.0;
-            // Words on words or pictures that were apart.
-            let pictured = matches!(other.kind, LayerKind::Image);
+            // Words on words or pictures that were apart. A shaded photo that a
+            // layout lays behind everything is there to be written on.
+            let shaded = other
+                .placements
+                .get(&format)
+                .is_some_and(|p| p.styled.effects.is_some())
+                && now[j].w >= 0.98 * w
+                && now[j].h >= 0.98 * h;
+            let pictured = matches!(other.kind, LayerKind::Image) && !shaded;
             if words
                 && ((other.kind == LayerKind::Text && j > i) || pictured)
                 && !meant

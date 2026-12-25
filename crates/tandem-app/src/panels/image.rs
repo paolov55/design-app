@@ -18,6 +18,7 @@ use crate::image_edits::{
     ImageOp, black_and_white, edit_name, panel_step, settings, sharpen, starting_settings,
     straighten_of, with_setting,
 };
+use crate::looks::Looks;
 use crate::theme;
 
 use super::inspector::dot;
@@ -310,6 +311,30 @@ pub(super) fn image_section(
                     actions.push(Action::Filter(tool));
                     ui.close();
                 }
+            }
+        });
+        ui.menu_button(tr("Looks"), |ui| {
+            let mut choose = |ui: &mut egui::Ui, name: &str, at| {
+                if ui.button(name).clicked() {
+                    actions.push(Action::ApplyLook(at));
+                    ui.close();
+                }
+            };
+            for (at, name) in Looks::ready_names().enumerate() {
+                choose(ui, tr(name), at);
+            }
+            if !editor.looks.saved.is_empty() {
+                ui.separator();
+            }
+            for (at, look) in editor.looks.saved.iter().enumerate() {
+                choose(ui, &look.name, Looks::READY + at);
+            }
+            ui.separator();
+            let can_save = editor.look_source().is_some();
+            let save = egui::Button::new(tr("Save as look…"));
+            if ui.add_enabled(can_save, save).clicked() {
+                actions.push(Action::SaveLook);
+                ui.close();
             }
         });
     });

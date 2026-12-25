@@ -24,6 +24,9 @@ pub struct Group {
     /// The numbers of a chart, if the group is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chart: Option<Box<crate::chart::ChartData>>,
+    /// The settings of a table, if the group is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table: Option<Box<crate::table::TableData>>,
 }
 
 /// Something that moves as one among its neighbours: a layer or a whole group.
@@ -178,6 +181,7 @@ impl Document {
             name,
             parent,
             chart: None,
+            table: None,
         });
         let loose: Vec<LayerId> = ids
             .iter()
@@ -342,6 +346,7 @@ impl Document {
                     name: group.name.clone(),
                     parent,
                     chart: group.chart.clone(),
+                    table: group.table.clone(),
                 });
             }
         }
