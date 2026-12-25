@@ -26,6 +26,9 @@ pub struct Group {
     /// The settings of a table, if the group is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub table: Option<Box<crate::table::TableData>>,
+    /// How the members stack themselves, if the group has auto layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto: Option<Box<crate::autolayout::AutoLayout>>,
 }
 
 /// Something that moves as one among its neighbours: a layer or a whole group.
@@ -181,6 +184,7 @@ impl Document {
             parent,
             chart: None,
             table: None,
+            auto: None,
         });
         let loose: Vec<LayerId> = ids
             .iter()
@@ -346,6 +350,7 @@ impl Document {
                     parent,
                     chart: group.chart.clone(),
                     table: group.table.clone(),
+                    auto: group.auto.clone(),
                 });
             }
         }

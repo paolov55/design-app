@@ -463,6 +463,7 @@ impl Document {
         }
         self.dress(format);
         // So that a copy made to preview this is drawn right too.
+        crate::autolayout::restack_format(self, format);
         crate::textwrap::refresh(self);
     }
 
@@ -923,6 +924,11 @@ impl Document {
         }
         // Charts and tables have the same room in the copy.
         for group in &mut self.groups {
+            if let Some(auto) = &mut group.auto
+                && let Some(&stack) = auto.own.get(&id)
+            {
+                auto.own.insert(new, stack);
+            }
             if let Some(table) = &mut group.table
                 && let Some(&room) = table.boxes.get(&id)
             {

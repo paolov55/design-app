@@ -380,6 +380,7 @@ pub fn fill(
 ) -> (Document, Vec<Problem>) {
     let mut filled = doc.clone();
     let mut problems = Vec::new();
+    let stacks = crate::autolayout::watch(doc);
     for layer in &doc.layers {
         let id = layer.id;
         let column = table.column(&layer.name);
@@ -437,6 +438,7 @@ pub fn fill(
             LayerKind::Text | LayerKind::Adjustment => {}
         }
     }
+    crate::autolayout::refresh(&mut filled, &stacks);
     crate::textwrap::refresh(&mut filled);
     (filled, problems)
 }
@@ -449,7 +451,10 @@ pub fn shrink(before: &Document, filled: &mut Document, engine: &mut TextEngine)
         .map(|f| (f.id, f.name.clone()))
         .collect();
     for old in &before.layers {
-        if old.kind != LayerKind::Text {
+        // An auto layout makes room instead.
+        let stacked = (before.group_path(old.id).iter())
+            .any(|&g| before.group(g).is_some_and(|g| g.auto.is_some()));
+        if old.kind != LayerKind::Text || stacked {
             continue;
         }
         let mut crowded = Vec::new();
