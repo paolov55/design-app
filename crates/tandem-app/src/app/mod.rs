@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::time::Instant;
+use tandem_i18n::{tr, trf};
 
 use eframe::egui::{self};
 use tandem_core::{Document, TextEngine};
@@ -449,7 +450,11 @@ impl eframe::App for TandemApp {
         self.recent.follow(self.editor.path.as_deref());
 
         let mark = if self.editor.dirty { " •" } else { "" };
-        let title = format!("{}{mark} - Kinwell Design", self.editor.title());
+        let title = trf!(
+            "{title}{mark} - Kinwell Design",
+            title = self.editor.title(),
+            mark
+        );
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;
@@ -467,8 +472,11 @@ fn start_buttons(ctx: &egui::Context, canvas: egui::Rect, actions: &mut Vec<pane
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 for (label, action) in [
-                    ("Start from a template…", panels::Action::NewFromTemplate),
-                    ("Open a file…", panels::Action::Open),
+                    (
+                        tr("Start from a template…"),
+                        panels::Action::NewFromTemplate,
+                    ),
+                    (tr("Open a file…"), panels::Action::Open),
                 ] {
                     let button = egui::Button::new(label)
                         .fill(theme::PANEL)

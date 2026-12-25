@@ -273,7 +273,8 @@ fn list(name: &str) -> BTreeSet<String> {
     let text = fs::read_to_string(path).unwrap_or_default();
     text.lines()
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(str::to_string)
+        // A line break in a text is written `\n`.
+        .map(|l| l.replace("\\n", "\n"))
         .collect()
 }
 

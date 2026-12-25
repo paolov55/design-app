@@ -5,6 +5,7 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
+use tandem_i18n::{tr, trf};
 
 use serde::{Deserialize, Serialize};
 
@@ -65,7 +66,7 @@ impl Brands {
                 true
             }
             Err(e) => {
-                self.problem = Some(format!("Your brands could not be read: {e}"));
+                self.problem = Some(trf!("Your brands could not be read: {e}", e));
                 false
             }
         }
@@ -79,7 +80,7 @@ impl Brands {
         }
         edit(&mut self.list);
         let Some(path) = &self.path else {
-            self.problem = Some("Brands will be forgotten when Kinwell Design closes.".into());
+            self.problem = Some(tr("Brands will be forgotten when Kinwell Design closes.").into());
             return;
         };
         let write = || {
@@ -93,7 +94,7 @@ impl Brands {
         };
         self.problem = write()
             .err()
-            .map(|e: std::io::Error| format!("Your brands could not be saved: {e}"));
+            .map(|e: std::io::Error| trf!("Your brands could not be saved: {e}", e));
     }
 
     pub fn names(&self) -> impl Iterator<Item = &str> {

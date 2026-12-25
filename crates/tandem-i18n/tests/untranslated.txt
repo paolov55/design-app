@@ -7,3 +7,8 @@ Ctrl
 Display P3
 is not installed, so another one is used
 {} {} {name} {english} {other}
+Brand: {}\n{notes}
+Kinwell Design
+Library/Application Support
+Recovery
+Tandem

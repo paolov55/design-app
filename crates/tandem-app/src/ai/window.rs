@@ -2,6 +2,7 @@
 
 use ai_bridge::agent::MODELS;
 use eframe::egui::{self, Align2, Key, Modifiers, RichText, vec2};
+use tandem_i18n::{tr, trf};
 
 use super::{Ai, Line, brands, ideas};
 use crate::theme;
@@ -15,7 +16,7 @@ impl Ai {
             return;
         }
         let mut open = true;
-        egui::Window::new("AI assistant")
+        egui::Window::new(tr("AI assistant"))
             .open(&mut open)
             .default_width(340.0)
             .resizable(true)
@@ -26,7 +27,7 @@ impl Ai {
 
     fn contents(&mut self, ui: &mut egui::Ui, format: &str) {
         if self.service.is_none() {
-            ui.label("The AI features could not be started on this computer.");
+            ui.label(tr("The AI features could not be started on this computer."));
             return;
         }
         let has_key = *self
@@ -42,22 +43,22 @@ impl Ai {
         }
         ui.separator();
         let title = match &self.design_brand {
-            Some(name) => format!("Brand: {name}"),
-            None => "Brand: none".into(),
+            Some(name) => trf!("Brand: {name}", name),
+            None => tr("Brand: none").into(),
         };
         egui::CollapsingHeader::new(title)
             .id_salt("ai-brand-section")
             .show(ui, |ui| {
                 self.brand(ui);
             });
-        egui::CollapsingHeader::new("Pictures and export").show(ui, |ui| {
+        egui::CollapsingHeader::new(tr("Pictures and export")).show(ui, |ui| {
             self.sharing(ui);
         });
-        egui::CollapsingHeader::new("Connect an assistant (MCP)").show(ui, |ui| {
+        egui::CollapsingHeader::new(tr("Connect an assistant (MCP)")).show(ui, |ui| {
             self.connections(ui);
         });
         if has_key {
-            egui::CollapsingHeader::new("Settings").show(ui, |ui| {
+            egui::CollapsingHeader::new(tr("Settings")).show(ui, |ui| {
                 egui::ComboBox::from_id_salt("ai-model")
                     .selected_text(self.model_name())
                     .width(260.0)
@@ -70,7 +71,7 @@ impl Ai {
                             }
                         }
                     });
-                if ui.button("Remove API key").clicked() {
+                if ui.button(tr("Remove API key")).clicked() {
                     self.set_key("");
                 }
             });
@@ -83,13 +84,15 @@ impl Ai {
             return;
         };
         ui.separator();
-        ui.label(RichText::new("Changed by your connected assistant").font(theme::semibold(12.5)));
+        ui.label(
+            RichText::new(tr("Changed by your connected assistant")).font(theme::semibold(12.5)),
+        );
         egui::ScrollArea::vertical()
             .id_salt("ai-connected-review")
             .max_height(280.0)
             .auto_shrink([false, true])
             .show(ui, |ui| review.show(ui));
-        if ui.button("Undo all of these changes").clicked() {
+        if ui.button(tr("Undo all of these changes")).clicked() {
             self.undo_review = true;
             ui.ctx().request_repaint();
         }
@@ -97,21 +100,21 @@ impl Ai {
 
     fn brand(&mut self, ui: &mut egui::Ui) {
         ui.label(
-            RichText::new(
+            RichText::new(tr(
                 "Each design can be made for one brand. What you write about it is sent \
                  with your requests and shown to assistants you connect. It stays on this \
                  computer; the design file only holds the brand's name.",
-            )
+            ))
             .small()
             .color(theme::DIM),
         );
         let chosen = self.design_brand.clone();
         let mut picked = chosen.clone();
         egui::ComboBox::from_id_salt("ai-brand")
-            .selected_text(chosen.as_deref().unwrap_or("None"))
+            .selected_text(chosen.as_deref().unwrap_or(tr("None")))
             .width(260.0)
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut picked, None, "None");
+                ui.selectable_value(&mut picked, None, tr("None"));
                 for name in self.brands.names() {
                     ui.selectable_value(&mut picked, Some(name.to_string()), name);
                 }
@@ -126,9 +129,12 @@ impl Ai {
                 None => {
                     ui.colored_label(
                         theme::LOCAL,
-                        format!("“{name}” is not on this computer, so nothing about it is sent."),
+                        trf!(
+                            "“{name}” is not on this computer, so nothing about it is sent.",
+                            name
+                        ),
                     );
-                    if ui.button("Add it here").clicked() {
+                    if ui.button(tr("Add it here")).clicked() {
                         self.brands.add(name);
                     }
                 }
@@ -140,10 +146,10 @@ impl Ai {
                 egui::TextEdit::singleline(&mut self.new_brand)
                     .desired_width(200.0)
                     .char_limit(brands::MAX_NAME_CHARS)
-                    .hint_text("New brand or client"),
+                    .hint_text(tr("New brand or client")),
             );
             let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            if (ui.button("Add").clicked() || entered)
+            if (ui.button(tr("Add")).clicked() || entered)
                 && let Some(name) = self.brands.add(&self.new_brand)
             {
                 self.new_brand.clear();
@@ -163,19 +169,19 @@ impl Ai {
             .desired_rows(4)
             .desired_width(f32::INFINITY)
             .char_limit(brands::MAX_CHARS)
-            .hint_text(
+            .hint_text(tr(
                 "Colours, fonts, tone, language. Our green is #173C36. Write in Portuguese.",
-            );
+            ));
         if ui.add(field).changed() {
             self.brands.set_notes(name, notes);
         }
         ui.horizontal(|ui| {
             if !self.delete_asked {
-                self.delete_asked = ui.small_button("Delete this brand").clicked();
+                self.delete_asked = ui.small_button(tr("Delete this brand")).clicked();
                 return;
             }
             if ui
-                .small_button("Delete it and its notes for good")
+                .small_button(tr("Delete it and its notes for good"))
                 .clicked()
             {
                 self.brands.remove(name);
@@ -183,24 +189,26 @@ impl Ai {
                 self.delete_asked = false;
                 ui.ctx().request_repaint();
             }
-            if ui.small_button("Keep").clicked() {
+            if ui.small_button(tr("Keep")).clicked() {
                 self.delete_asked = false;
             }
         });
     }
 
     fn key_entry(&mut self, ui: &mut egui::Ui) {
-        ui.label("To edit by writing what you want, Kinwell Design needs an Anthropic API key.");
-        ui.label("1. Open the keys page and sign in.");
-        ui.hyperlink_to("Get a key", KEYS_PAGE);
-        ui.label("2. Choose Create key and copy it.");
-        ui.label("3. Paste it here.");
+        ui.label(tr(
+            "To edit by writing what you want, Kinwell Design needs an Anthropic API key.",
+        ));
+        ui.label(tr("1. Open the keys page and sign in."));
+        ui.hyperlink_to(tr("Get a key"), KEYS_PAGE);
+        ui.label(tr("2. Choose Create key and copy it."));
+        ui.label(tr("3. Paste it here."));
         ui.label(
-            RichText::new(
+            RichText::new(tr(
                 "Use is billed to that account, separately from a claude.ai subscription. The \
                  key is kept in your system's password store. Your prompts and pictures of the \
                  design are sent to Anthropic.",
-            )
+            ))
             .small()
             .color(theme::DIM),
         );
@@ -211,7 +219,7 @@ impl Ai {
                 .desired_width(f32::INFINITY),
         );
         let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-        if (ui.button("Save key").clicked() || entered) && !self.key_field.trim().is_empty() {
+        if (ui.button(tr("Save key")).clicked() || entered) && !self.key_field.trim().is_empty() {
             let key = self.key_field.clone();
             self.set_key(&key);
         }
@@ -234,10 +242,10 @@ impl Ai {
             .show(ui, |ui| {
                 if self.lines.is_empty() {
                     ui.label(
-                        RichText::new(
+                        RichText::new(tr(
                             "Say what to change, for example “Make the headline bigger in every \
                              format”. Each change can be undone.",
-                        )
+                        ))
                         .color(theme::DIM),
                     );
                     ui.horizontal_wrapped(|ui| picked = ideas::buttons(ui, format));
@@ -252,7 +260,7 @@ impl Ai {
                             ui.label(text);
                         }
                         Line::Step(text) => {
-                            ui.label(RichText::new(format!("• {text}")).color(theme::DIM));
+                            ui.label(RichText::new(trf!("• {text}", text)).color(theme::DIM));
                         }
                         Line::Problem(text) => {
                             ui.colored_label(theme::LOCAL, text);
@@ -269,7 +277,7 @@ impl Ai {
         // Outside the scrolling part, so it stays in sight however many formats changed.
         if self.review.is_some()
             && !self.review_connected
-            && ui.button("Undo all of these changes").clicked()
+            && ui.button(tr("Undo all of these changes")).clicked()
         {
             self.undo_review = true;
             ui.ctx().request_repaint();
@@ -283,29 +291,29 @@ impl Ai {
                 .id(id)
                 .desired_rows(2)
                 .desired_width(f32::INFINITY)
-                .hint_text("Describe a change"),
+                .hint_text(tr("Describe a change")),
         );
         ui.horizontal(|ui| {
             if busy {
                 ui.spinner();
-                if ui.button("Stop").clicked()
+                if ui.button(tr("Stop")).clicked()
                     && let Some(service) = &mut self.service
                 {
                     service.cancel_prompt();
                 }
             } else {
-                if ui.button("Send").clicked() || send_key {
+                if ui.button(tr("Send")).clicked() || send_key {
                     self.send();
                 }
                 if !self.lines.is_empty() {
-                    if ui.button("New conversation").clicked() {
+                    if ui.button(tr("New conversation")).clicked() {
                         if let Some(service) = &mut self.service {
                             service.new_conversation();
                         }
                         self.lines.clear();
                         self.review = None;
                     }
-                    ui.menu_button("Ideas", |ui| picked = ideas::buttons(ui, format));
+                    ui.menu_button(tr("Ideas"), |ui| picked = ideas::buttons(ui, format));
                 }
             }
         });
@@ -318,17 +326,21 @@ impl Ai {
 
     fn sharing(&mut self, ui: &mut egui::Ui) {
         ui.label(
-            RichText::new(
+            RichText::new(tr(
                 "The AI can use the pictures already in the design and the ones you add here. \
                  It cannot open other files.",
-            )
+            ))
             .small()
             .color(theme::DIM),
         );
         let mut removed = None;
         for (id, asset) in self.shares.pictures() {
             ui.horizontal(|ui| {
-                if ui.small_button("✖").on_hover_text("Stop sharing").clicked() {
+                if ui
+                    .small_button("✖")
+                    .on_hover_text(tr("Stop sharing"))
+                    .clicked()
+                {
                     removed = Some(*id);
                 }
                 ui.add(egui::Label::new(&asset.name).truncate());
@@ -337,7 +349,7 @@ impl Ai {
         if let Some(id) = removed {
             self.shares.remove_picture(id);
         }
-        if ui.button("Add pictures…").clicked() {
+        if ui.button(tr("Add pictures…")).clicked() {
             self.share_pictures();
         }
         if let Some(problem) = &self.share_problem {
@@ -346,18 +358,21 @@ impl Ai {
         ui.add_space(6.0);
         match &self.shares.export_folder {
             Some(folder) => {
-                ui.add(egui::Label::new(format!("Exports go to {}", folder.display())).wrap());
+                ui.add(
+                    egui::Label::new(trf!("Exports go to {folder}", folder = folder.display()))
+                        .wrap(),
+                );
                 ui.horizontal(|ui| {
-                    if ui.button("Change…").clicked() {
+                    if ui.button(tr("Change…")).clicked() {
                         self.choose_export_folder();
                     }
-                    if ui.button("Stop exporting").clicked() {
+                    if ui.button(tr("Stop exporting")).clicked() {
                         self.shares.export_folder = None;
                     }
                 });
             }
             None => {
-                if ui.button("Let the AI export to a folder…").clicked() {
+                if ui.button(tr("Let the AI export to a folder…")).clicked() {
                     self.choose_export_folder();
                 }
             }
@@ -366,7 +381,10 @@ impl Ai {
 
     fn connections(&mut self, ui: &mut egui::Ui) {
         let mut allow = self.connection.is_some();
-        if ui.checkbox(&mut allow, "Allow AI connections").changed() {
+        if ui
+            .checkbox(&mut allow, tr("Allow AI connections"))
+            .changed()
+        {
             self.allow_connections(allow);
             // Turned off means off, next time as well.
             if !allow {
@@ -379,10 +397,10 @@ impl Ai {
         }
         let Some(connection) = &self.connection else {
             ui.label(
-                RichText::new(
+                RichText::new(tr(
                     "Lets an assistant on this computer, such as Claude, read and edit the open \
                      design. Off each time Kinwell Design starts, unless you ask to keep it on.",
-                )
+                ))
                 .small()
                 .color(theme::DIM),
             );
@@ -390,18 +408,18 @@ impl Ai {
         };
         let keep = &mut self.prefs.saved.keep_connections;
         if ui
-            .checkbox(keep, "Keep this on when Kinwell Design starts")
+            .checkbox(keep, tr("Keep this on when Kinwell Design starts"))
             .changed()
         {
             self.prefs.save();
         }
-        let add = ui.button("Add to Claude Desktop").clicked();
+        let add = ui.button(tr("Add to Claude Desktop")).clicked();
         match &self.desktop_note {
             Some(Ok(())) => {
-                ui.label(
+                ui.label(tr(
                     "Added. Quit Claude Desktop completely, open it again and ask it to change \
                      your design. Kinwell Design has to be open with AI connections allowed.",
-                );
+                ));
             }
             Some(Err(problem)) => {
                 ui.colored_label(theme::LOCAL, problem);
@@ -409,17 +427,17 @@ impl Ai {
             None => {}
         }
         let mut new_token = false;
-        egui::CollapsingHeader::new("Other assistants").show(ui, |ui| {
-            ui.label(format!("Listening on {}", connection.url));
-            if ui.button("Copy command for Claude Code").clicked() {
+        egui::CollapsingHeader::new(tr("Other assistants")).show(ui, |ui| {
+            ui.label(trf!("Listening on {url}", url = connection.url));
+            if ui.button(tr("Copy command for Claude Code")).clicked() {
                 ui.ctx().copy_text(connection.claude_code.clone());
             }
-            if ui.button("Copy settings for Claude Desktop").clicked() {
+            if ui.button(tr("Copy settings for Claude Desktop")).clicked() {
                 ui.ctx().copy_text(connection.claude_desktop.clone());
             }
             new_token = ui
-                .button("New access token")
-                .on_hover_text("Assistants set up earlier can no longer connect")
+                .button(tr("New access token"))
+                .on_hover_text(tr("Assistants set up earlier can no longer connect"))
                 .clicked();
         });
         if add {

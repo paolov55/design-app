@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
+use tandem_i18n::{tr, trf};
 
 use eframe::egui;
 use tandem_core::{Document, io};
@@ -38,7 +39,7 @@ impl Orphan {
             .as_deref()
             .and_then(Path::file_name)
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Untitled".into())
+            .unwrap_or_else(|| tr("Untitled").into())
     }
 
     pub fn open(&self) -> Result<Document, String> {
@@ -124,7 +125,7 @@ impl Recovery {
     /// until it wants to be called again, when a write is waiting.
     pub fn tick(&mut self, editor: &mut Editor, now: Instant) -> Option<Duration> {
         if let Ok(error) = self.errors.try_recv() {
-            editor.say(format!("Autosave failed: {error}"));
+            editor.say(trf!("Autosave failed: {error}", error));
             // Try again with the next change or after the delay.
             self.written = None;
         }
@@ -315,12 +316,14 @@ fn move_missing(old: &Path, new: &Path) {
 
 fn age(saved: SystemTime) -> String {
     let minutes = saved.elapsed().map_or(0, |d| d.as_secs() / 60);
-    let plural = |n: u64, what: &str| format!("{n} {what}{} ago", if n == 1 { "" } else { "s" });
     match minutes {
-        0 => "moments ago".into(),
-        1..60 => plural(minutes, "minute"),
-        60..1440 => plural(minutes / 60, "hour"),
-        _ => plural(minutes / 1440, "day"),
+        0 => tr("moments ago").into(),
+        1 => tr("1 minute ago").into(),
+        2..60 => trf!("{n} minutes ago", n = minutes),
+        60..120 => tr("1 hour ago").into(),
+        120..1440 => trf!("{n} hours ago", n = minutes / 60),
+        1440..2880 => tr("1 day ago").into(),
+        _ => trf!("{n} days ago", n = minutes / 1440),
     }
 }
 
@@ -346,7 +349,7 @@ impl Autosave {
                 orphans,
             },
             Err(error) => {
-                editor.say(format!("Autosave is off: {error}"));
+                editor.say(trf!("Autosave is off: {error}", error));
                 Autosave::default()
             }
         }
@@ -414,7 +417,7 @@ impl Autosave {
                 true
             }
             Err(error) => {
-                editor.say(format!("Could not recover: {error}"));
+                editor.say(trf!("Could not recover: {error}", error));
                 false
             }
         }
@@ -431,8 +434,8 @@ impl TandemApp {
         let mut later = false;
         let modal = egui::Modal::new(egui::Id::unique("recovery")).show(ctx, |ui| {
             ui.set_width(380.0);
-            ui.label(egui::RichText::new("Recover unsaved work").font(theme::semibold(14.0)));
-            ui.label("Kinwell Design closed before these changes were saved.");
+            ui.label(egui::RichText::new(tr("Recover unsaved work")).font(theme::semibold(14.0)));
+            ui.label(tr("Kinwell Design closed before these changes were saved."));
             ui.add_space(8.0);
             egui::ScrollArea::vertical()
                 .max_height(240.0)
@@ -443,10 +446,10 @@ impl TandemApp {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui.button("Delete").clicked() {
+                                    if ui.button(tr("Delete")).clicked() {
                                         delete = Some(i);
                                     }
-                                    if ui.button("Recover").clicked() {
+                                    if ui.button(tr("Recover")).clicked() {
                                         recover = Some(i);
                                     }
                                 },
@@ -455,7 +458,7 @@ impl TandemApp {
                     }
                 });
             ui.add_space(8.0);
-            later = ui.button("Ask me next time").clicked();
+            later = ui.button(tr("Ask me next time")).clicked();
         });
         if let Some(i) = delete {
             self.autosave.orphans.remove(i).delete();

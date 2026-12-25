@@ -625,7 +625,7 @@ pub fn menu_bar(
                 submenu(ui, "Language", |ui| {
                     let chosen = crate::language::chosen();
                     for (choice, name) in crate::language::choices() {
-                        let mark = if choice == chosen { "•" } else { "" };
+                        let mark = if choice == chosen { "✔" } else { "" };
                         act(ui, name, mark, true, Action::Language(choice));
                     }
                 });
