@@ -1,10 +1,9 @@
 //! Modal dialogs.
 
+use super::dialog;
 use eframe::egui::{self};
 use tandem_core::Command;
 use tandem_i18n::{tr, trf};
-
-use crate::theme;
 
 use super::default_button::entered;
 use super::*;
@@ -15,25 +14,20 @@ impl TandemApp {
         if let Some(leaving) = self.leaving.clone() {
             let mut choice = None;
             let enter = entered(ctx, "unsaved");
-            let modal = egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
+            let modal = dialog::modal("unsaved").show(ctx, |ui| {
                 ui.set_width(300.0);
-                ui.label(
-                    egui::RichText::new(trf!(
-                        "Save changes to {title}?",
-                        title = self.editor.title()
-                    ))
-                    .font(theme::semibold(14.0)),
-                );
+                let name = self.editor.title();
+                dialog::title(ui, trf!("Save changes to {title}?", title = name));
                 ui.label(tr("Unsaved changes will be lost if you don't save them."));
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button(tr("Save")).clicked() {
+                    if ui.add(dialog::primary(tr("Save"))).clicked() {
                         choice = Some(Some(true));
                     }
-                    if ui.button(tr("Don't save")).clicked() {
+                    if ui.add(dialog::secondary(tr("Don't save"))).clicked() {
                         choice = Some(Some(false));
                     }
-                    if ui.button(tr("Cancel")).clicked() {
+                    if ui.add(dialog::secondary(tr("Cancel"))).clicked() {
                         choice = Some(None);
                     }
                 });
@@ -64,9 +58,9 @@ impl TandemApp {
             let name_id = egui::Id::unique("custom-format-name");
             let opened = !panels::was_shown(ctx, name_id);
             let enter = entered(ctx, "custom-format");
-            let modal = egui::Modal::new(egui::Id::unique("custom-format")).show(ctx, |ui| {
+            let modal = dialog::modal("custom-format").show(ctx, |ui| {
                 ui.set_width(260.0);
-                ui.label(egui::RichText::new(tr("New format")).font(theme::semibold(14.0)));
+                dialog::title(ui, tr("New format"));
                 let name = ui.add(egui::TextEdit::singleline(&mut custom.name).id(name_id));
                 if opened {
                     // Typing right away names the format.
@@ -87,10 +81,10 @@ impl TandemApp {
                 });
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button(tr("Add")).clicked() {
+                    if ui.add(dialog::primary(tr("Add"))).clicked() {
                         choice = Some(true);
                     }
-                    if ui.button(tr("Cancel")).clicked() {
+                    if ui.add(dialog::secondary(tr("Cancel"))).clicked() {
                         choice = Some(false);
                     }
                 });

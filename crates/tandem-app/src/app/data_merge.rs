@@ -1,6 +1,7 @@
 //! File > Export from spreadsheet: every row of a CSV or Excel file fills the design,
 //! and each filled design is exported in every format.
 
+use super::dialog;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -464,17 +465,16 @@ impl TandemApp {
         let presets: Vec<String> = self.export_presets.offered().map(str::to_owned).collect();
         let formats = self.editor.doc.formats.len();
         let (mut start, mut close) = (false, false);
-        let modal = egui::Modal::new(egui::Id::unique("data-merge")).show(ctx, |ui| {
+        let modal = dialog::modal("data-merge").show(ctx, |ui| {
             ui.set_width(420.0);
             let title = trf!("Export from {file}", file = window.file);
-            ui.label(RichText::new(title).font(theme::semibold(14.0)));
-            ui.add_space(6.0);
+            dialog::title(ui, title);
             let rows = window.table.rows.len();
             match &window.stage {
                 Stage::Choosing if window.plan.used.is_empty() => {
                     ui.label(tr(NOTHING_TO_FILL));
                     ui.add_space(8.0);
-                    close = ui.button(tr("Close")).clicked();
+                    close = dialog::alone(ui, dialog::primary(tr("Close"))).clicked();
                 }
                 Stage::Choosing => {
                     ui.label(trf!(
@@ -570,9 +570,9 @@ impl TandemApp {
                     ui.horizontal(|ui| {
                         let ready = window.folder.is_some();
                         start = ui
-                            .add_enabled(ready, egui::Button::new(tr("Export")))
+                            .add_enabled(ready, dialog::primary(tr("Export")))
                             .clicked();
-                        close = ui.button(tr("Cancel")).clicked();
+                        close = ui.add(dialog::secondary(tr("Cancel"))).clicked();
                     });
                 }
                 Stage::Running(job) => {
@@ -581,7 +581,7 @@ impl TandemApp {
                     ui.label(trf!("Row {line} of {rows}", line, rows));
                     ui.add(egui::ProgressBar::new(done as f32 / rows as f32));
                     ui.add_space(8.0);
-                    if ui.button(tr("Stop")).clicked() {
+                    if dialog::alone(ui, dialog::secondary(tr("Stop"))).clicked() {
                         job.cancel.store(true, Ordering::Relaxed);
                     }
                 }
@@ -603,7 +603,7 @@ impl TandemApp {
                         }
                     }
                     ui.add_space(8.0);
-                    close = ui.button(tr("Close")).clicked();
+                    close = dialog::alone(ui, dialog::primary(tr("Close"))).clicked();
                 }
             }
         });

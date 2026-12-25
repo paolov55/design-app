@@ -3,6 +3,7 @@
 //! Templates are laid out and drawn on a background thread, so the window stays
 //! responsive while the cards appear one by one.
 
+use super::dialog;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 use tandem_i18n::tr;
@@ -113,10 +114,10 @@ impl TandemApp {
         };
         picker.receive(ctx);
         let mut choice = None;
-        let modal = egui::Modal::new(egui::Id::unique("templates")).show(ctx, |ui| {
+        let modal = dialog::modal("templates").show(ctx, |ui| {
             let gap = ui.spacing().item_spacing.x;
             ui.set_width(PICTURE.x * COLUMNS as f32 + gap * (COLUMNS - 1) as f32);
-            ui.label(RichText::new(tr("New from template")).font(theme::semibold(14.0)));
+            dialog::title(ui, tr("New from template"));
             ui.label(
                 RichText::new(tr(
                     "Each one comes in Feed, Story, Square, Link preview and Pin.",
@@ -125,7 +126,7 @@ impl TandemApp {
             );
             ui.add_space(8.0);
             // Leave room for the heading and the button on small windows.
-            let height = (ui.ctx().content_rect().height() - 180.0).max(200.0);
+            let height = (ui.ctx().content_rect().height() - 240.0).max(200.0);
             egui::ScrollArea::vertical()
                 .max_height(height)
                 .show(ui, |ui| {
@@ -147,7 +148,7 @@ impl TandemApp {
                     }
                 });
             ui.add_space(4.0);
-            if ui.button(tr("Cancel")).clicked() {
+            if dialog::alone(ui, dialog::secondary(tr("Cancel"))).clicked() {
                 choice = Some(Choice::Close);
             }
         });

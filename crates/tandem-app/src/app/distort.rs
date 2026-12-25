@@ -1,10 +1,9 @@
 //! Settings for the Distort effects, previewed on the canvas as they change.
 
+use super::dialog;
 use eframe::egui::{self, Align2, Color32, vec2};
 use tandem_core::{LayerId, PathOp};
 use tandem_i18n::{noop, tr};
-
-use crate::theme;
 
 use super::*;
 
@@ -51,15 +50,15 @@ impl TandemApp {
             .show(ctx, |ui| {
                 ui.set_width(240.0);
                 let title = title(&dialog.op);
-                ui.label(egui::RichText::new(tr(title)).font(theme::semibold(14.0)));
+                dialog::title(ui, tr(title));
                 ui.add_space(8.0);
                 settings(ui, &mut dialog.op);
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button("OK").clicked() {
+                    if ui.add(dialog::primary("OK")).clicked() {
                         choice = Some(true);
                     }
-                    if ui.button(tr("Cancel")).clicked() {
+                    if ui.add(dialog::secondary(tr("Cancel"))).clicked() {
                         choice = Some(false);
                     }
                 });
