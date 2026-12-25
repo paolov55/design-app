@@ -9,6 +9,7 @@ use tandem_core::{
 };
 use tandem_i18n::noop;
 
+use crate::app::workspace::Part;
 use crate::canvas::Canvas;
 use crate::editor::Editor;
 use crate::icons::Icons;
@@ -229,6 +230,12 @@ pub enum Action {
     SaveLook,
     DeleteLook(usize),
     TogglePanels,
+    /// Puts one panel away, or back.
+    TogglePart(Part),
+    /// A saved workspace by its place in the list, or None for the shipped one.
+    Workspace(Option<usize>),
+    SaveWorkspace,
+    DeleteWorkspace(usize),
     Shortcuts,
     /// Turns bold, italic or a line on the selected text on or off.
     TextStyle(TextStyle),
@@ -300,6 +307,14 @@ impl PanelState {
         self.recolour = None;
         self.swatch_drag = None;
         self.history.forget();
+    }
+
+    pub(crate) fn history_shown(&self) -> bool {
+        !self.history.hidden
+    }
+
+    pub(crate) fn show_history(&mut self, shown: bool) {
+        self.history.hidden = !shown;
     }
 
     /// Shows or hides the history list under the layers.
