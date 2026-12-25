@@ -45,6 +45,8 @@ mod history_window;
 mod import;
 mod keyboard;
 pub(crate) mod library;
+#[cfg(target_os = "macos")]
+mod mac_menu;
 mod recent;
 mod recovery;
 mod shortcuts;
@@ -110,6 +112,9 @@ pub struct TandemApp {
     keyed: Vec<String>,
     search: Option<panels::Search>,
     grid_open: bool,
+    /// The menus, in the Mac's own menu bar.
+    #[cfg(target_os = "macos")]
+    mac_menu: mac_menu::MacMenu,
     tabs: tabs::Tabs,
     find_replace: find_replace::FindReplace,
     history: history_window::HistoryWindow,
@@ -204,6 +209,8 @@ impl TandemApp {
             keyed: Vec::new(),
             search: None,
             grid_open: false,
+            #[cfg(target_os = "macos")]
+            mac_menu: mac_menu::MacMenu::new(&cc.egui_ctx),
             tabs: Default::default(),
             find_replace: Default::default(),
             history: Default::default(),
@@ -283,6 +290,11 @@ impl eframe::App for TandemApp {
         self.autosave.update(ctx, &mut self.editor, unfinished);
     }
 
+    #[cfg(target_os = "macos")]
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        self.mac_menu_input(ctx, input);
+    }
+
     fn on_exit(&mut self) {
         // `quitting` means the user chose to close, saved or not.
         self.autosave.close(&self.editor, self.quitting);
@@ -308,6 +320,8 @@ impl eframe::App for TandemApp {
         let drag_at = files::file_drag_position(&ctx, frame);
         self.dropped_files(&ctx, drag_at);
         self.system_opened_files(&ctx);
+        #[cfg(target_os = "macos")]
+        self.mac_menu_frame(&ctx);
         let mut asked = Vec::new();
         if self.start_screen(root, &mut asked) {
             for action in asked {
@@ -341,6 +355,10 @@ impl eframe::App for TandemApp {
                         ui.add_space(6.0);
                         self.icons.wordmark(ui, 18.0);
                         ui.add_space(12.0);
+                        // On the Mac the menus are in the menu bar.
+                        if cfg!(target_os = "macos") {
+                            return ui.cursor().left();
+                        }
                         panels::menu_bar(
                             ui,
                             &self.editor,

@@ -23,6 +23,8 @@ mod image;
 mod inspector;
 mod layers;
 mod menu;
+#[cfg(any(target_os = "macos", test))]
+mod native_menu;
 mod scope_bar;
 mod search;
 mod status;
@@ -42,6 +44,10 @@ pub use header::header;
 pub use inspector::inspector;
 pub use inspector::{EFFECTS, has_effect, toggle_effect};
 pub use menu::menu_bar;
+#[cfg(target_os = "macos")]
+pub use native_menu::{
+    Answer, Node, Situation, Typed, answer, greying, menu_tree, same_but_greying, typed,
+};
 pub use scope_bar::scope_bar;
 pub use search::{Found, Outcome, Search, command_search, keyed, shortcut_list};
 pub use status::status_bar;

@@ -26,6 +26,12 @@ tandem-icons = { path = "../tandem-icons", features = ["raster"] }
 tandem-macos-open = { path = "../tandem-macos-open" }
 tandem-cursor = { path = "../tandem-cursor" }
 
+# The Mac's own menu bar.
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "0.22", default-features = false }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSResponder"] }
+
 [build-dependencies]
 winresource = "0.1"
 
