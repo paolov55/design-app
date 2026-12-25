@@ -230,7 +230,7 @@ fn verb(was: &Layer, now: &Layer) -> &'static str {
 
 fn changing(prop: Prop) -> &'static str {
     match prop {
-        Prop::Text | Prop::Runs => noop("Edit text of {what}"),
+        Prop::Text | Prop::Runs | Prop::Qr => noop("Edit text of {what}"),
         Prop::Fill | Prop::FillStyle => noop("Change fill of {what}"),
         Prop::Stroke | Prop::StrokeWidth | Prop::Line => noop("Change stroke of {what}"),
         Prop::CornerRadius => noop("Round corners of {what}"),

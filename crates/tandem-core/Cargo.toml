@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 unicode-segmentation.workspace = true
 unicode-linebreak.workspace = true
+qrcodegen.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 schemars = { version = "1.2", optional = true }
@@ -17,6 +18,9 @@ layout-adapt = { path = "../layout-adapt", default-features = false, features = 
 vector-tools = { path = "../vector-tools" }
 raster-tools = { path = "../raster-tools" }
 tandem-i18n = { path = "../tandem-i18n" }
+
+[dev-dependencies]
+rqrr = { version = "0.11", default-features = false }
 
 [features]
 # JSON schema of the commands, so AI clients can use any of them.

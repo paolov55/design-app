@@ -276,10 +276,12 @@ fn keep_lockups(
         level > 0.5 * a.h.min(b.h) && across < 0.2 * a.w.min(b.w)
     };
     groups.retain(|&id, members| {
-        // A chart or table is one thing made of parts, at any size.
+        // A chart, table or QR code is one thing made of parts, at any size.
+        let code = |&i: &usize| doc.layer(ids[i]).is_some_and(|l| !l.shared.qr.is_empty());
         if doc
             .group(id)
             .is_some_and(|g| g.chart.is_some() || g.table.is_some())
+            || members.len() == 2 && members.iter().any(code)
         {
             return true;
         }
@@ -435,6 +437,8 @@ fn design_of(
                     })
                 }
             }
+            // A QR code must stay square to be read.
+            _ if !props.qr.is_empty() => engine::ElementKind::Lettering,
             // Text turned into outlines (Figma does so on export) reads as
             // words: it must not be taken for a drawing next to the shapes.
             _ if props

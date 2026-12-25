@@ -1215,8 +1215,25 @@ impl Document {
         }
     }
 
+    /// The properties that change together with `prop`: the words of a QR
+    /// code and the squares that say them are one thing.
+    fn with_partner(&self, id: LayerId, prop: Prop) -> Vec<Prop> {
+        let code = self.layer(id).is_some_and(|l| !l.shared.qr.is_empty());
+        match prop {
+            Prop::Qr | Prop::Outline if code => vec![Prop::Qr, Prop::Outline],
+            prop => vec![prop],
+        }
+    }
+
     /// Drops the override of one property in one format.
     pub fn reset_prop(&mut self, id: LayerId, format: FormatId, prop: Prop) {
+        for prop in self.with_partner(id, prop) {
+            self.reset_one(id, format, prop);
+        }
+    }
+
+    fn reset_one(&mut self, id: LayerId, format: FormatId, prop: Prop) {
+        let code = self.layer(id).is_some_and(|l| !l.shared.qr.is_empty());
         let mut changed = false;
         if let Some(p) = self
             .layer_mut(id)
@@ -1228,6 +1245,7 @@ impl Document {
         // The box belonged to the dropped outline, so lay the shared one out.
         if prop == Prop::Outline
             && changed
+            && !code
             && let Some(index) = self.layer_index(id)
             && let Some(size) = self.format(format).map(Format::size)
             && let Some(mut fresh) = self.adapted(index, size, Some(format))
@@ -1287,6 +1305,12 @@ impl Document {
 
     /// Makes one format's value the shared one, everywhere.
     pub fn apply_prop_to_all(&mut self, id: LayerId, format: FormatId, prop: Prop) {
+        for prop in self.with_partner(id, prop) {
+            self.spread_one(id, format, prop);
+        }
+    }
+
+    fn spread_one(&mut self, id: LayerId, format: FormatId, prop: Prop) {
         if prop == Prop::Outline
             && let Some(layer) = self.layer_mut(id)
             && let Some(shape) = layer.placements.get(&format).map(|p| p.rect)

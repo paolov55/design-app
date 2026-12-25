@@ -425,6 +425,9 @@ pub fn menu_bar(
                 act(ui, "Table…", "", true, Action::Table);
                 let table = editor.selected_table().is_some();
                 act(ui, "Edit table…", "", table, Action::EditTable);
+                act(ui, "QR code…", "", true, Action::Qr);
+                let code = editor.selected_qr().is_some();
+                act(ui, "Edit QR code…", "", code, Action::EditQr);
                 let keys = "Ctrl+Alt+Shift+D";
                 act(ui, "Transform each…", keys, selected, Action::TransformEach);
                 submenu(ui, "Path", |ui| {
