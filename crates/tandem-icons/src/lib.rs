@@ -169,6 +169,9 @@ impl Icon {
     }
 }
 
+/// The Kinwell logo, in its own colours, for a dark background.
+pub const LOGO: &str = include_str!("../brand/kinwell.svg");
+
 /// App and document icons.
 pub mod app {
     /// 256x256 PNG for the window and taskbar (`eframe::icon_data::from_png_bytes`).
@@ -181,6 +184,32 @@ pub mod app {
 pub mod raster {
     use resvg::{tiny_skia, usvg};
 
+    /// Renders an SVG `height` pixels tall, as wide as its shape asks, to
+    /// straight-alpha RGBA. Returns the width, the height and the pixels.
+    pub fn rgba_tall(svg: &str, height: u32) -> (u32, u32, Vec<u8>) {
+        let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).expect("valid SVG");
+        let scale = height as f32 / tree.size().height();
+        let width = (tree.size().width() * scale).ceil() as u32;
+        let mut pixmap = tiny_skia::Pixmap::new(width, height).expect("size above zero");
+        resvg::render(
+            &tree,
+            tiny_skia::Transform::from_scale(scale, scale),
+            &mut pixmap.as_mut(),
+        );
+        (width, height, straight(&pixmap))
+    }
+
+    fn straight(pixmap: &tiny_skia::Pixmap) -> Vec<u8> {
+        pixmap
+            .pixels()
+            .iter()
+            .flat_map(|p| {
+                let c = p.demultiply();
+                [c.red(), c.green(), c.blue(), c.alpha()]
+            })
+            .collect()
+    }
+
     /// Renders any square SVG to straight-alpha RGBA.
     pub fn rgba(svg: &str, size: u32) -> Vec<u8> {
         let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).expect("valid SVG");
@@ -191,13 +220,6 @@ pub mod raster {
             tiny_skia::Transform::from_scale(scale, scale),
             &mut pixmap.as_mut(),
         );
-        pixmap
-            .pixels()
-            .iter()
-            .flat_map(|p| {
-                let c = p.demultiply();
-                [c.red(), c.green(), c.blue(), c.alpha()]
-            })
-            .collect()
+        straight(&pixmap)
     }
 }

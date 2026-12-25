@@ -14,6 +14,7 @@ use crate::panels::{self, PanelState};
 use crate::{sample, theme};
 
 mod actions;
+mod brand_file;
 mod chart;
 mod dialogs;
 mod distort;
@@ -44,6 +45,8 @@ mod shortcuts;
 pub(crate) use recovery::default_folder as recovery_folder;
 mod templates;
 
+/// The bar with the logo and the menus.
+pub(crate) const MENU_HEIGHT: f32 = 44.0;
 /// Put on the system clipboard so that paste events arrive for copied layers.
 pub(super) const CLIPBOARD_MARKER: &str = "tandem:layers";
 pub(crate) const IMAGE_TYPES: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
@@ -88,6 +91,8 @@ pub struct TandemApp {
     keymap: crate::keymap::Keymap,
     keys_path: Option<PathBuf>,
     change_keys: Option<change_keys::ChangeKeys>,
+    /// Commands whose own keys were just pressed.
+    keyed: Vec<String>,
     search: Option<panels::Search>,
     grid_open: bool,
     export_window: Option<export_window::ExportWindow>,
@@ -104,6 +109,8 @@ pub struct TandemApp {
     autosave: recovery::Autosave,
     importing: Option<import::Importing>,
     import_notes: Option<import::ImportNotes>,
+    /// A brand file being saved or added.
+    sharing: Option<brand_file::Sharing>,
     missing_fonts: Option<fonts::MissingFonts>,
 }
 
@@ -123,10 +130,13 @@ impl TandemApp {
         // A file from other software is read once the window exists.
         let mut foreign = None;
         let mut together = Vec::new();
+        let mut brand = None;
         if open.len() > 1 && open.iter().all(|p| import::can_import(p)) {
             together = open;
         } else if let Some(path) = open.pop() {
-            if import::can_import(&path) {
+            if import::extension(&path) == brand_file::EXTENSION {
+                brand = Some(path);
+            } else if import::can_import(&path) {
                 foreign = Some(path);
             } else if let Err(error) = editor.open(&path) {
                 editor.say(error);
@@ -159,6 +169,7 @@ impl TandemApp {
             keymap,
             keys_path,
             change_keys: None,
+            keyed: Vec::new(),
             search: None,
             grid_open: false,
             export_window: None,
@@ -173,8 +184,12 @@ impl TandemApp {
             autosave,
             importing: None,
             import_notes: None,
+            sharing: None,
             missing_fonts: None,
         };
+        if let Some(path) = brand {
+            app.open_brand(&path);
+        }
         if let Some(path) = foreign {
             app.import_design(&cc.egui_ctx, path);
         } else if !together.is_empty() {
@@ -260,19 +275,38 @@ impl eframe::App for TandemApp {
         let side = egui::Frame::new().fill(theme::PANEL).inner_margin(12);
 
         egui::Panel::top("menu")
-            .exact_size(40.0)
+            .exact_size(MENU_HEIGHT)
             .frame(bar(theme::PANEL))
             .show(root, |ui| {
                 let presets: Vec<&str> = self.export_presets.offered().collect();
                 let recent = self.recent.files();
-                panels::menu_bar(
-                    ui,
-                    &self.editor,
-                    &self.canvas,
-                    &presets,
-                    recent,
-                    &mut actions,
-                );
+                ui.horizontal_centered(|ui| {
+                    ui.add_space(6.0);
+                    self.icons.wordmark(ui, 18.0);
+                    ui.add_space(12.0);
+                    panels::menu_bar(
+                        ui,
+                        &self.editor,
+                        &self.canvas,
+                        &presets,
+                        recent,
+                        &mut actions,
+                    );
+                });
+                if !self.keyed.is_empty() {
+                    let ids = std::mem::take(&mut self.keyed);
+                    let editor = &self.editor;
+                    let found = panels::keyed(ui, editor, &self.canvas, &presets, recent, &ids);
+                    for found in found {
+                        match found {
+                            panels::Found::Run(action) => actions.push(action),
+                            panels::Found::Tool(Tool::Image) => {
+                                actions.push(panels::Action::PlaceImage)
+                            }
+                            panels::Found::Tool(tool) => self.editor.tool = tool,
+                        }
+                    }
+                }
             });
         egui::Panel::top("context")
             .exact_size(40.0)
@@ -367,6 +401,7 @@ impl eframe::App for TandemApp {
             self.recovery_dialog(&ctx);
         }
         self.import_dialogs(&ctx);
+        self.brand_dialog(&ctx);
         self.missing_fonts_dialog(&ctx);
         let format = self.editor.format_name(self.editor.active);
         self.ai.window(&ctx, &format);
@@ -386,7 +421,7 @@ impl eframe::App for TandemApp {
         self.recent.follow(self.editor.path.as_deref());
 
         let mark = if self.editor.dirty { " •" } else { "" };
-        let title = format!("{}{mark} - Tandem", self.editor.title());
+        let title = format!("{}{mark} - Kinwell Design", self.editor.title());
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;

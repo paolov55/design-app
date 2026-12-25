@@ -7,7 +7,7 @@ use eframe::egui::{self, Align2, Key, Modifiers, RichText, vec2};
 
 use crate::canvas::Canvas;
 use crate::editor::{Align, Editor, Tool};
-use crate::keymap::Chord;
+use crate::keymap::{Chord, Target, id_of};
 use crate::theme;
 
 use super::menu::{Command, commands};
@@ -38,6 +38,7 @@ pub enum Outcome {
 const ALSO: &[(&str, &str)] = &[
     ("Move", "selection tool"),
     ("Edit points", "direct selection tool anchor"),
+    ("Subject", "select subject object"),
     ("Format", "artboard"),
     (
         "Select part of a picture",
@@ -316,7 +317,7 @@ fn row(ui: &mut egui::Ui, line: &Line, marked: bool) -> egui::Response {
     ui.painter().text(
         rect.right_center() - vec2(8.0, 0.0),
         Align2::RIGHT_CENTER,
-        crate::keymap::shown(ui.ctx(), &line.keys).replace("Ctrl", command),
+        crate::keymap::shown_for(ui.ctx(), &line.keys, &line.found).replace("Ctrl", command),
         small,
         theme::DIM,
     );
@@ -343,43 +344,103 @@ const UNLISTED: &[(&str, &str)] = &[
     ("Shift+0", "Actual size"),
 ];
 
-/// Every shortcut with what it runs: the tools, then the menus, then the rest.
-/// Keys used by two commands are one line.
+/// Whether a command names something of the person's, such as a recent file,
+/// which would not be the same thing later.
+fn passing(action: Action) -> bool {
+    matches!(
+        action,
+        Action::OpenRecent(_) | Action::ExportPreset(_) | Action::ExportFormat(_)
+    )
+}
+
+/// Everything that can have a shortcut, with its name: the tools, then the
+/// menus, then the keys no menu shows. Keys used by two commands are one line.
 pub fn shortcut_list(
     ui: &mut egui::Ui,
     editor: &Editor,
     canvas: &Canvas,
     presets: &[&str],
     recent: &[PathBuf],
-) -> Vec<(Chord, String)> {
-    let mut list: Vec<(Chord, String)> = Vec::new();
-    let mut add = |keys: &str, name: &str, join: bool| {
-        // A tool may have two keys, as in `R or M`.
-        for part in keys.split(" or ").flat_map(|p| p.split(", ")) {
-            let Some(chord) = Chord::parse(part).filter(|c| !c.reserved()) else {
-                continue;
-            };
-            let name = name.trim_end_matches('…');
-            match list.iter_mut().find(|row| row.0 == chord) {
-                // A menu may spell out what a tool's name says in short.
-                Some(row) if join && !row.1.split(" / ").any(|n| name.starts_with(n)) => {
-                    row.1 = format!("{} / {name}", row.1);
-                }
-                Some(_) => {}
-                None => list.push((chord, name.to_string())),
+) -> Vec<(Target, String)> {
+    let mut list: Vec<(Target, String)> = Vec::new();
+    let mut add = |target: Target, name: &str, join: bool| {
+        let name = name.trim_end_matches('…');
+        match list.iter_mut().find(|row| row.0 == target) {
+            // A menu may spell out what a tool's name says in short.
+            Some(row) if join && !row.1.split(" / ").any(|n| name.starts_with(n)) => {
+                row.1 = format!("{} / {name}", row.1);
             }
+            Some(_) => {}
+            None => list.push((target, name.to_string())),
         }
     };
-    for (_, name, keys) in tool_rail::tools() {
-        add(keys, name, true);
+    // A tool may have two keys, as in `R or M`.
+    let chords = |keys: &str| -> Vec<Chord> {
+        let parts = keys.split(" or ").flat_map(|p| p.split(", "));
+        parts
+            .filter_map(Chord::parse)
+            .filter(|c| !c.reserved())
+            .collect()
+    };
+    for (tool, name, keys) in tool_rail::tools() {
+        if keys.is_empty() {
+            add(Target::Command(id_of(&Found::Tool(tool))), name, false);
+        }
+        for chord in chords(keys) {
+            add(Target::Key(chord), name, true);
+        }
     }
     for command in commands(ui, editor, canvas, presets, recent) {
-        add(&command.keys, &command.name, true);
+        if passing(command.action) {
+            continue;
+        }
+        if command.keys.is_empty() {
+            let id = id_of(&Found::Run(command.action));
+            // An effect's menu line says Remove while the layer has it.
+            let name = match command.action {
+                Action::Effect(which) => EFFECTS[which],
+                _ => &command.name,
+            };
+            add(
+                Target::Command(id),
+                &format!("{} › {name}", command.menu),
+                false,
+            );
+        }
+        for chord in chords(&command.keys) {
+            add(Target::Key(chord), &command.name, true);
+        }
     }
     for (keys, name) in UNLISTED {
-        add(keys, name, false);
+        for chord in chords(keys) {
+            add(Target::Key(chord), name, false);
+        }
     }
     list
+}
+
+/// What the commands with these ids do now, leaving out those greyed in the
+/// menus.
+pub fn keyed(
+    ui: &mut egui::Ui,
+    editor: &Editor,
+    canvas: &Canvas,
+    presets: &[&str],
+    recent: &[PathBuf],
+    ids: &[String],
+) -> Vec<Found> {
+    let commands = commands(ui, editor, canvas, presets, recent);
+    let tools: Vec<Found> = tool_rail::tools()
+        .map(|(tool, ..)| Found::Tool(tool))
+        .collect();
+    let found = |id: &String| {
+        let runs = commands.iter().filter(|c| c.enabled);
+        let mut all = runs
+            .map(|c| Found::Run(c.action))
+            .chain(tools.iter().copied());
+        all.find(|f| id_of(f) == *id)
+    };
+    ids.iter().filter_map(found).collect()
 }
 
 #[cfg(test)]
@@ -418,6 +479,19 @@ mod tests {
         assert!(matching(lines(), "qqqq").is_empty());
         // What needs a selection is listed all the same, greyed.
         assert!(!matching(lines(), "align left")[0].enabled);
+    }
+
+    #[test]
+    fn a_key_given_to_a_command_cannot_reach_another() {
+        let lines = lines();
+        for line in &lines {
+            let same = lines
+                .iter()
+                .filter(|l| id_of(&l.found) == id_of(&line.found));
+            for other in same {
+                assert_eq!(other.found, line.found, "{}", id_of(&line.found));
+            }
+        }
     }
 
     #[test]

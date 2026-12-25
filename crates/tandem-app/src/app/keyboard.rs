@@ -31,10 +31,11 @@ impl TandemApp {
             return;
         }
         let keymap = &self.keymap;
-        ctx.input_mut(|i| {
+        let pressed = ctx.input_mut(|i| {
             number_row(&mut i.events);
-            keymap.translate(&mut i.events, &mut i.modifiers, typing);
+            keymap.translate(&mut i.events, &mut i.modifiers, typing)
         });
+        self.keyed = pressed;
         let mut actions = Vec::new();
         let command = Modifiers::COMMAND;
         let shift = Modifiers::SHIFT;
