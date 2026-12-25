@@ -121,6 +121,7 @@ const SLOTS: &[&[Entry]] = &[
     &[
         entry(Tool::Eyedropper, Icon::Eyedropper, noop("Eyedropper"), "I"),
         entry(Tool::Measure, Icon::Measure, noop("Measure"), "Shift+I"),
+        entry(Tool::Comment, Icon::Comment, noop("Comment"), "Shift+C"),
     ],
     &[entry(
         Tool::Hand,
@@ -385,7 +386,7 @@ mod tests {
         for (at, tool) in listed.iter().enumerate() {
             assert!(!listed[at + 1..].contains(tool), "{tool:?}");
         }
-        assert_eq!(listed.len(), 41);
+        assert_eq!(listed.len(), 42);
     }
 
     #[test]
