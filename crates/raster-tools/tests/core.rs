@@ -784,3 +784,20 @@ fn thin_dark_gaps_do_not_let_the_backdrop_eat_into_a_subject() {
         (0, 0, 0)
     );
 }
+
+#[test]
+fn colour_range_follows_a_colour_through_shade_but_not_to_another_hue() {
+    // A leaf green, the same green in shadow, and the grey-brown of fur.
+    let mut picture = Image::new(3, 1);
+    picture.set_pixel(0, 0, [133, 150, 76, 255]);
+    picture.set_pixel(1, 0, [112, 127, 64, 255]);
+    picture.set_pixel(2, 0, [137, 118, 112, 255]);
+    let range = MaskShape::ColorRange {
+        color: [133, 150, 76],
+        fuzziness: 40.0,
+    };
+    let mask = range.render(&picture, 1.0);
+    assert_eq!(mask.get(0, 0), 255);
+    assert!(mask.get(1, 0) > 200, "{}", mask.get(1, 0));
+    assert_eq!(mask.get(2, 0), 0);
+}

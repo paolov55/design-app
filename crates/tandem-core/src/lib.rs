@@ -28,6 +28,7 @@ pub mod scale;
 pub mod shapebuild;
 pub mod styles;
 pub mod swatches;
+pub mod symbols;
 pub mod text;
 pub mod textpath;
 pub mod trace;
@@ -52,6 +53,7 @@ pub use repeat::Pattern;
 pub use runs::{CharStyle, StyleRun};
 pub use styles::{STYLE_PROPS, TextStyle};
 pub use swatches::Swatch;
+pub use symbols::{Link, Symbol};
 pub use text::TextEngine;
 /// The vector library, for building paths to put in `Props::outline`.
 pub use trace::Trace;

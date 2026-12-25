@@ -399,6 +399,42 @@ pub enum Command {
     DeleteTextStyle {
         style: u64,
     },
+    /// Makes a symbol of layers, such as a logo, and returns its id. The layers
+    /// become its first instance. The design's symbols are in `symbols`.
+    MakeSymbol {
+        ids: Vec<LayerId>,
+        #[serde(default)]
+        name: String,
+    },
+    /// Adds an instance of a symbol on top and returns its layers. `offset` is
+    /// design units from where the symbol was saved.
+    PlaceSymbol {
+        symbol: u64,
+        #[serde(default)]
+        offset: f32,
+    },
+    /// Makes every instance of a symbol show what the instance holding `layer`
+    /// shows. Each keeps its own place, size, turn and opacity.
+    UpdateSymbol {
+        layer: LayerId,
+    },
+    /// Gives the instance holding `layer` another symbol, fitted into its room.
+    SwapSymbol {
+        layer: LayerId,
+        symbol: u64,
+    },
+    /// Makes the instances holding these layers ordinary layers.
+    DetachSymbol {
+        ids: Vec<LayerId>,
+    },
+    RenameSymbol {
+        symbol: u64,
+        name: String,
+    },
+    /// Forgets a symbol; its instances stay as ordinary layers.
+    DeleteSymbol {
+        symbol: u64,
+    },
     /// Uses the font family `to` wherever text is set in `from`, in every
     /// format.
     ReplaceFont {
@@ -935,6 +971,28 @@ impl Command {
             }
             Command::DeleteTextStyle { style } => {
                 doc.delete_text_style(*style)?;
+                Vec::new()
+            }
+            Command::MakeSymbol { ids, name } => vec![doc.make_symbol(ids, name)?],
+            Command::PlaceSymbol { symbol, offset } => {
+                let offset = if offset.is_finite() { *offset } else { 0.0 };
+                doc.place_symbol(*symbol, offset)?
+            }
+            Command::UpdateSymbol { layer } => {
+                doc.update_symbol(*layer)?;
+                Vec::new()
+            }
+            Command::SwapSymbol { layer, symbol } => doc.swap_symbol(*layer, *symbol)?,
+            Command::DetachSymbol { ids } => {
+                doc.detach_symbol(ids);
+                Vec::new()
+            }
+            Command::RenameSymbol { symbol, name } => {
+                doc.rename_symbol(*symbol, name)?;
+                Vec::new()
+            }
+            Command::DeleteSymbol { symbol } => {
+                doc.delete_symbol(*symbol)?;
                 Vec::new()
             }
             Command::ReplaceFont { from, to } => {

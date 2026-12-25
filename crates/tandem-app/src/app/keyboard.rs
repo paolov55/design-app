@@ -20,6 +20,7 @@ impl TandemApp {
             || self.chart.open
             || self.templates.is_some()
             || self.shortcuts_open
+            || self.change_keys.is_some()
             || self.grid_open
             || self.export_window.is_some();
         self.canvas.space_held = !typing && !dialog && ctx.input(|i| i.key_down(Key::Space));
@@ -29,7 +30,11 @@ impl TandemApp {
         if closes_a_menu(ctx) {
             return;
         }
-        ctx.input_mut(|i| number_row(&mut i.events));
+        let keymap = &self.keymap;
+        ctx.input_mut(|i| {
+            number_row(&mut i.events);
+            keymap.translate(&mut i.events, &mut i.modifiers, typing);
+        });
         let mut actions = Vec::new();
         let command = Modifiers::COMMAND;
         let shift = Modifiers::SHIFT;
@@ -572,7 +577,7 @@ fn closes_a_menu(ctx: &egui::Context) -> bool {
 /// Makes a plain press on the number row count as its number. Unshifted,
 /// French keyboards type punctuation there, and two of those characters have
 /// shortcuts of their own, which only count with Ctrl.
-fn number_row(events: &mut [Event]) {
+pub(super) fn number_row(events: &mut [Event]) {
     for event in events {
         if let Event::Key {
             key,
