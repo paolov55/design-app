@@ -7,6 +7,7 @@
 //! value keeps that.
 
 use serde::{Deserialize, Serialize};
+use tandem_i18n::{tr, trf};
 
 use crate::model::{Document, FormatId, LayerId, LayerKind, Scope, keep_runs};
 use crate::props::{FillStyle, Prop, Props, Rgba, Value};
@@ -20,6 +21,10 @@ pub struct TextStyle {
     /// Design units, so each format sizes it as it sizes other text.
     pub font_size: f32,
     pub bold: bool,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub weight: u16,
+    #[serde(default = "unstretched", skip_serializing_if = "is_unstretched")]
+    pub stretch: f32,
     pub italic: bool,
     pub underline: bool,
     pub strikethrough: bool,
@@ -28,11 +33,25 @@ pub struct TextStyle {
     pub color: Rgba,
 }
 
+fn is_zero(weight: &u16) -> bool {
+    *weight == 0
+}
+
+fn unstretched() -> f32 {
+    1.0
+}
+
+fn is_unstretched(stretch: &f32) -> bool {
+    *stretch == 1.0
+}
+
 /// The properties a text style holds.
-pub const STYLE_PROPS: [Prop; 9] = [
+pub const STYLE_PROPS: [Prop; 11] = [
     Prop::FontFamily,
     Prop::FontSize,
     Prop::Bold,
+    Prop::Weight,
+    Prop::Stretch,
     Prop::Italic,
     Prop::Underline,
     Prop::Strikethrough,
@@ -49,6 +68,8 @@ impl TextStyle {
             font_family: props.font_family.clone(),
             font_size: props.font_size,
             bold: props.bold,
+            weight: props.weight,
+            stretch: props.stretch,
             italic: props.italic,
             underline: props.underline,
             strikethrough: props.strikethrough,
@@ -59,11 +80,13 @@ impl TextStyle {
     }
 
     /// The values a layer takes from the style.
-    pub fn values(&self) -> [Value; 9] {
+    pub fn values(&self) -> [Value; 11] {
         [
             Value::FontFamily(self.font_family.clone()),
             Value::FontSize(self.font_size),
             Value::Bold(self.bold),
+            Value::Weight(self.weight),
+            Value::Stretch(self.stretch),
             Value::Italic(self.italic),
             Value::Underline(self.underline),
             Value::Strikethrough(self.strikethrough),
@@ -84,6 +107,8 @@ impl TextStyle {
             Value::FontFamily(v) if !v.trim().is_empty() => self.font_family = v.clone(),
             Value::FontSize(v) if v.is_finite() && *v > 0.0 => self.font_size = v.min(10_000.0),
             Value::Bold(v) => self.bold = *v,
+            Value::Weight(v) => self.weight = (*v).min(1000),
+            Value::Stretch(v) if v.is_finite() => self.stretch = v.clamp(0.5, 2.0),
             Value::Italic(v) => self.italic = *v,
             Value::Underline(v) => self.underline = *v,
             Value::Strikethrough(v) => self.strikethrough = *v,
@@ -91,9 +116,9 @@ impl TextStyle {
             Value::Tracking(v) if v.is_finite() => self.tracking = v.clamp(-1000.0, 10_000.0),
             Value::Fill(v) => self.color = *v,
             other => {
-                return Err(format!(
-                    "A text style cannot hold that value of {:?}.",
-                    other.prop()
+                return Err(trf!(
+                    "A text style cannot hold that value of {property}.",
+                    property = format!("{:?}", other.prop())
                 ));
             }
         }
@@ -107,7 +132,7 @@ impl TextStyle {
 }
 
 fn missing_style(id: u64) -> String {
-    format!("There is no text style {id}.")
+    trf!("There is no text style {id}.", id)
 }
 
 impl Document {
@@ -116,9 +141,9 @@ impl Document {
     }
 
     fn text_layer(&self, id: LayerId, format: FormatId) -> Result<Props, String> {
-        let layer = self.layer(id).ok_or(format!("There is no layer {id}."))?;
+        let layer = self.layer(id).ok_or(trf!("There is no layer {id}.", id))?;
         if layer.kind != LayerKind::Text {
-            return Err("Only text takes a text style.".into());
+            return Err(tr("Only text takes a text style.").into());
         }
         Ok(layer.props(format))
     }
@@ -127,7 +152,7 @@ impl Document {
     fn free_style_name(&self, name: &str, but: u64) -> String {
         let name = cleaned(name);
         let base = if name.is_empty() {
-            "Text style".to_string()
+            tr("Text style").to_string()
         } else {
             name
         };

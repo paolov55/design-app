@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
+use tandem_i18n::{tr, trf};
 
 use crate::adapt::unit;
 use crate::geom::Rect;
@@ -83,19 +84,24 @@ impl Table {
     fn check(&self) -> Result<(), String> {
         let columns = self.columns();
         if self.rows.is_empty() || columns == 0 {
-            return Err("A table needs at least one row and one column.".into());
+            return Err(tr("A table needs at least one row and one column.").into());
         }
         if self.rows.len() > MAX_ROWS || columns > MAX_COLUMNS {
-            return Err(format!(
-                "A table can have at most {MAX_ROWS} rows and {MAX_COLUMNS} columns."
+            return Err(trf!(
+                "A table can have at most {rows} rows and {columns} columns.",
+                rows = MAX_ROWS,
+                columns = MAX_COLUMNS
             ));
         }
         let cells = self.rows.iter().flatten();
         if cells.clone().any(|c| c.chars().count() > MAX_CELL) {
-            return Err(format!("A cell can have at most {MAX_CELL} letters."));
+            return Err(trf!(
+                "A cell can have at most {count} letters.",
+                count = MAX_CELL
+            ));
         }
         if cells.clone().all(|c| c.trim().is_empty()) {
-            return Err("The table has no words.".into());
+            return Err(tr("The table has no words.").into());
         }
         Ok(())
     }
@@ -296,10 +302,12 @@ impl Key {
     /// What the layer of a part is called.
     fn name(self) -> String {
         match self {
-            Key::Frame => "Table background".to_string(),
-            Key::Band(r) => format!("Table row {}", r + 1),
-            Key::RowRule(_) | Key::ColumnRule(_) => "Table line".to_string(),
-            Key::Cell(r, c) => format!("Table cell {}, {}", r + 1, c + 1),
+            Key::Frame => tr("Table background").to_string(),
+            Key::Band(r) => trf!("Table row {number}", number = r + 1),
+            Key::RowRule(_) | Key::ColumnRule(_) => tr("Table line").to_string(),
+            Key::Cell(r, c) => {
+                trf!("Table cell {row}, {column}", row = r + 1, column = c + 1)
+            }
         }
     }
 
@@ -853,9 +861,12 @@ impl Document {
             .iter()
             .all(|v| v.is_finite());
         if !finite || area.w < 40.0 || area.h < 40.0 {
-            return Err("The table needs a box of at least 40 by 40.".into());
+            return Err(tr("The table needs a box of at least 40 by 40.").into());
         }
-        let home_size = self.format(format).ok_or("The format disappeared")?.size();
+        let home_size = self
+            .format(format)
+            .ok_or_else(|| tr("The format disappeared").to_string())?
+            .size();
         let mut table = table.clone();
         let columns = table.columns();
         for row in &mut table.rows {
@@ -889,12 +900,12 @@ impl Document {
         let taken = self
             .groups
             .iter()
-            .filter(|g| g.name.starts_with("Table"))
+            .filter(|g| g.name.starts_with(tr("Table")))
             .count();
         if let Some(group) = self.groups.iter_mut().find(|g| g.id == group) {
             group.name = match taken {
-                0 => "Table".into(),
-                n => format!("Table {}", n + 1),
+                0 => tr("Table").into(),
+                n => trf!("Table {number}", number = n + 1),
             };
             let boxes = areas
                 .iter()
@@ -945,8 +956,52 @@ impl Document {
             .or_else(|| self.formats.first().map(|f| f.id))
     }
 
-    /// Lays every table out again in `format`, after the format was made or
-    /// arranged anew: each gets the same share of it that it has of its own.
+    /// The room for a table that the layout put at `now`: the share of the
+    /// canvas it has of its own, as far as that can be reached without running
+    /// into anything else.
+    fn room_for(&self, format: FormatId, parts: &Parts, now: Rect, share: Rect) -> Rect {
+        let Some((w, h)) = self.format(format).map(|f| f.size()) else {
+            return share;
+        };
+        let gap = 0.02 * w.min(h);
+        let others: Vec<Rect> = self
+            .layers
+            .iter()
+            .filter(|l| !parts.values().any(|&id| id == l.id) && l.props(format).visible)
+            .filter_map(|l| Some(l.placements.get(&format)?.rect))
+            // What the table already stands on is not in its way.
+            .filter(|r| {
+                r.right().min(now.right()) <= r.x.max(now.x)
+                    || r.bottom().min(now.bottom()) <= r.y.max(now.y)
+            })
+            .collect();
+        let meets = |a: f32, b: f32, c: f32, d: f32| a.min(c) > b.max(d);
+
+        let (mut left, mut right) = (share.x.min(now.x), share.right().max(now.right()));
+        for r in &others {
+            if meets(r.bottom(), r.y, now.bottom(), now.y) {
+                if r.x >= now.right() {
+                    right = right.min((r.x - gap).max(now.right()));
+                } else {
+                    left = left.max((r.right() + gap).min(now.x));
+                }
+            }
+        }
+        let (mut top, mut bottom) = (share.y.min(now.y), share.bottom().max(now.bottom()));
+        for r in &others {
+            if meets(r.right(), r.x, right, left) {
+                if r.y >= now.bottom() {
+                    bottom = bottom.min((r.y - gap).max(now.bottom()));
+                } else if r.bottom() <= now.y {
+                    top = top.max((r.bottom() + gap).min(now.y));
+                }
+            }
+        }
+        Rect::new(left, top, right - left, bottom - top)
+    }
+
+    /// Lays every table out again in `format`, after the format was made,
+    /// resized or arranged anew.
     pub(crate) fn lay_tables_in(&mut self, format: FormatId, text: &mut TextEngine) {
         let groups: Vec<GroupId> = self
             .groups
@@ -980,7 +1035,15 @@ impl Document {
             let Some(&at_home) = self.table_areas(&data, &parts).get(&home) else {
                 continue;
             };
-            let area = scaled_to(at_home, from, to);
+            let share = scaled_to(at_home, from, to);
+            let now = parts
+                .values()
+                .filter_map(|&id| Some(self.layer(id)?.placements.get(&format)?.rect))
+                .reduce(|a, b| a.union(&b));
+            let area = match now {
+                Some(now) => self.room_for(format, &parts, now, share),
+                None => share,
+            };
             let laid = self.lay_table(&table, &parts, data.base, format, area, text);
             for (&key, &id) in &parts {
                 self.place_part(id, key, format, &laid, data.base);
@@ -1010,23 +1073,25 @@ impl Document {
         let data = self
             .group(group)
             .and_then(|g| g.table.clone())
-            .ok_or("That is not a table.")?;
-        let was = self.table(group).ok_or("That is not a table.")?;
+            .ok_or_else(|| tr("That is not a table.").to_string())?;
+        let was = self
+            .table(group)
+            .ok_or_else(|| tr("That is not a table.").to_string())?;
         let members = self.group_members(group);
         let parts = self.table_parts(group);
         for layer in parts.values().filter_map(|&id| self.layer(id)) {
             if layer.locked {
-                return Err(format!("{} is locked.", layer.name));
+                return Err(trf!("{name} is locked.", name = layer.name));
             }
             if layer.link.is_some() {
-                return Err("Detach the table from its symbol first.".into());
+                return Err(tr("Detach the table from its symbol first.").into());
             }
         }
         let home = self
             .home_of_table(&parts)
-            .ok_or("There is no format to draw in.")?;
+            .ok_or_else(|| tr("There is no format to draw in.").to_string())?;
         if parts.is_empty() {
-            return Err("The table has lost its parts.".into());
+            return Err(tr("The table has lost its parts.").into());
         }
         let mut table = table.clone();
         let columns = table.columns();
@@ -1179,7 +1244,7 @@ impl Document {
             .layers
             .iter()
             .rposition(|l| members.contains(&l.id))
-            .ok_or("The table has lost its parts.")?;
+            .ok_or_else(|| tr("The table has lost its parts.").to_string())?;
         self.layers.splice(
             top + 1..top + 1,
             new_layers.into_iter().map(|mut l| {
@@ -1259,6 +1324,9 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Target;
+    use crate::adapt::LayoutOption;
+    use crate::command::Command;
 
     fn table(typed: &str) -> Table {
         Table {
@@ -1454,5 +1522,55 @@ mod tests {
         let frame = rect(&doc, group, Key::Frame, wide);
         assert!((frame.w - 1600.0).abs() < 1.0, "{frame:?}");
         assert!(frame.y + frame.h <= 1080.0);
+    }
+
+    /// The table stays clear of what is above and below it, however the
+    /// format came to be.
+    #[test]
+    fn a_table_does_not_cover_the_words_around_it() {
+        let mut doc = Document::default();
+        let feed = doc.add_format("Feed", 1080, 1350);
+        let mut text = TextEngine::bundled_only();
+        let mut words = |words: &str, y: f32, size: f32| {
+            let props = Props {
+                text: words.into(),
+                font_size: size,
+                ..Props::default()
+            };
+            let rect = Rect::new(80.0, y, 920.0, size * 1.2);
+            doc.add_layer(LayerKind::Text, feed, rect, props)
+        };
+        words("OPEN DAY", 90.0, 150.0);
+        let above = words("Ticket prices this season", 300.0, 44.0);
+        let below = words("Open every day from nine", 1220.0, 34.0);
+        let room = Rect::new(80.0, 420.0, 920.0, 640.0);
+        let made = doc
+            .add_table(&table(PRICES), room, feed, Scope::All, &mut text)
+            .unwrap();
+        let group = doc.table_of(made[0]).unwrap();
+        let clear = |doc: &Document, format| {
+            let rect_of = |id| doc.layer(id).unwrap().placements[&format].rect;
+            let frame = rect(doc, group, Key::Frame, format);
+            assert!(rect_of(above).bottom() <= frame.y + 1.0, "{frame:?}");
+            assert!(frame.bottom() <= rect_of(below).y + 1.0, "{frame:?}");
+        };
+
+        let all = Target {
+            format: feed,
+            scope: Scope::All,
+        };
+        let add = |name: &str, width, height| Command::AddFormat {
+            name: name.into(),
+            width,
+            height,
+        };
+        let square = add("Square", 1080, 1080).apply(&mut doc, all).unwrap()[0];
+        let link = add("Link", 1200, 627).apply(&mut doc, all).unwrap()[0];
+        clear(&doc, square);
+        clear(&doc, link);
+        doc.arrange_format(square, LayoutOption::Airy);
+        clear(&doc, square);
+        doc.resize_format(link, 1920, 1080);
+        clear(&doc, link);
     }
 }

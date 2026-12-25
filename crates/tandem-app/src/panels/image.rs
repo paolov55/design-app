@@ -614,7 +614,11 @@ fn selection_section(
             }
             ui.color_edit_button_srgb(&mut editor.brush.color)
                 .on_hover_text(tr("The brush's colour"));
-            if ui.button(tr("Fill")).on_hover_text("Alt+Delete").clicked() {
+            if ui
+                .button(tr("Fill##do"))
+                .on_hover_text("Alt+Delete")
+                .clicked()
+            {
                 editor.fill_selection();
             }
             if ui
@@ -876,6 +880,7 @@ fn hue_at_rest() -> Op {
         saturation: 0.0,
         lightness: 0.0,
         colorize: false,
+        ranges: Default::default(),
     })
 }
 

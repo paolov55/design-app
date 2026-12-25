@@ -10,12 +10,14 @@ use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::{LetterCase, ListStyle, PathOp, TextAlign};
 
+use crate::app::workspace::Part;
 use crate::canvas::Canvas;
 use crate::editor::{Editor, Same};
 use crate::image_edits::ImageOp;
 use crate::looks::Looks;
 
 use super::image::{ADJUSTMENT_LAYERS, MORE_ADJUSTMENTS};
+use super::layers::{LABELS, label_tick};
 use super::*;
 
 pub(super) fn item(ui: &mut egui::Ui, label: &str, keys: &str, enabled: bool) -> bool {
@@ -327,6 +329,14 @@ pub fn menu_bar(
                 let (locked, hidden) = (editor.any_locked(), editor.any_hidden());
                 act(ui, "Unlock all", "Ctrl+Alt+2", locked, Action::UnlockAll);
                 act(ui, "Show all", "Ctrl+Alt+3", hidden, Action::ShowAll);
+                submenu(ui, "Layer colour", |ui| {
+                    let tick = label_tick(editor, None);
+                    act(ui, "No colour", tick, selected, Action::LabelColor(None));
+                    for (label, name, _) in LABELS {
+                        let tick = label_tick(editor, Some(label));
+                        act(ui, name, tick, selected, Action::LabelColor(Some(label)));
+                    }
+                });
                 separator(ui);
                 act(ui, "Group", "Ctrl+G", selected, Action::Group);
                 let grouped = !editor.doc.whole_groups(&editor.selection).is_empty();
@@ -425,6 +435,9 @@ pub fn menu_bar(
                 act(ui, "Table…", "", true, Action::Table);
                 let table = editor.selected_table().is_some();
                 act(ui, "Edit table…", "", table, Action::EditTable);
+                act(ui, "QR code…", "", true, Action::Qr);
+                let code = editor.selected_qr().is_some();
+                act(ui, "Edit QR code…", "", code, Action::EditQr);
                 let keys = "Ctrl+Alt+Shift+D";
                 act(ui, "Transform each…", keys, selected, Action::TransformEach);
                 submenu(ui, "Path", |ui| {
@@ -763,6 +776,47 @@ pub fn menu_bar(
                     true,
                     Action::TogglePanels,
                 );
+                let shown = crate::app::workspace::shown(ui.ctx());
+                for (part, on, hide, show) in [
+                    (
+                        Part::Tools,
+                        shown.tools,
+                        noop("Hide tools"),
+                        noop("Show tools"),
+                    ),
+                    (
+                        Part::Layers,
+                        shown.layers,
+                        noop("Hide layers panel"),
+                        noop("Show layers panel"),
+                    ),
+                    (
+                        Part::Properties,
+                        shown.properties,
+                        noop("Hide properties panel"),
+                        noop("Show properties panel"),
+                    ),
+                ] {
+                    act(ui, pick(on, hide, show), "", true, Action::TogglePart(part));
+                }
+                submenu(ui, "Workspace", |ui| {
+                    let mark = |on: bool| if on { "✔" } else { "" };
+                    let usual = mark(shown.usual);
+                    act(ui, "Default", usual, true, Action::Workspace(None));
+                    for (at, name) in shown.saved.iter().enumerate() {
+                        let chosen = mark(shown.chosen == Some(at));
+                        act(ui, name, chosen, true, Action::Workspace(Some(at)));
+                    }
+                    separator(ui);
+                    act(ui, "Save workspace…", "", true, Action::SaveWorkspace);
+                    ui.add_enabled_ui(!shown.saved.is_empty(), |ui| {
+                        submenu(ui, "Delete workspace", |ui| {
+                            for (at, name) in shown.saved.iter().enumerate() {
+                                act(ui, name, "", true, Action::DeleteWorkspace(at));
+                            }
+                        });
+                    });
+                });
                 act(ui, "AI assistant", "", true, Action::Assistant);
                 separator(ui);
                 submenu(ui, "Language", |ui| {
@@ -778,6 +832,15 @@ pub fn menu_bar(
                 act(ui, "Search commands…", "Ctrl+K", true, search);
                 act(ui, "Keyboard shortcuts", "", true, Action::Shortcuts);
                 act(ui, "Getting started", "", true, Action::Guide);
+                separator(ui);
+                let mark = if crate::updates::enabled() { "✔" } else { "" };
+                act(
+                    ui,
+                    "Check for new versions when the app starts",
+                    mark,
+                    true,
+                    Action::ToggleUpdateCheck,
+                );
             });
             end = ui.cursor().left();
         });

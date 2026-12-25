@@ -1,25 +1,26 @@
 use layout_adapt::{Insets, presets};
+use tandem_i18n::noop;
 
 /// Common sizes offered when adding a format: (name, width, height).
 pub const PRESETS: &[(&str, u32, u32)] = &[
-    ("Feed", 1080, 1350),
-    ("Story", 1080, 1920),
-    ("Square", 1080, 1080),
-    ("Tall post", 1080, 1440),
-    ("Widescreen", 1920, 1080),
-    ("Link preview", 1200, 628),
-    ("Video thumbnail", 1280, 720),
-    ("Story ad", 1080, 1920),
-    ("TikTok", 1080, 1920),
-    ("WhatsApp status", 1080, 1920),
-    ("Facebook post", 1200, 630),
-    ("Facebook cover", 851, 315),
-    ("LinkedIn post", 1200, 627),
-    ("LinkedIn cover", 1584, 396),
-    ("X post", 1200, 675),
-    ("X header", 1500, 500),
-    ("Pinterest pin", 1000, 1500),
-    ("YouTube banner", 2560, 1440),
+    (noop("Feed"), 1080, 1350),
+    (noop("Story"), 1080, 1920),
+    (noop("Square"), 1080, 1080),
+    (noop("Tall post"), 1080, 1440),
+    (noop("Widescreen"), 1920, 1080),
+    (noop("Link preview"), 1200, 628),
+    (noop("Video thumbnail"), 1280, 720),
+    (noop("Story ad"), 1080, 1920),
+    (noop("TikTok"), 1080, 1920),
+    (noop("WhatsApp status"), 1080, 1920),
+    (noop("Facebook post"), 1200, 630),
+    (noop("Facebook cover"), 851, 315),
+    (noop("LinkedIn post"), 1200, 627),
+    (noop("LinkedIn cover"), 1584, 396),
+    (noop("X post"), 1200, 675),
+    (noop("X header"), 1500, 500),
+    (noop("Pinterest pin"), 1000, 1500),
+    (noop("YouTube banner"), 2560, 1440),
 ];
 
 /// The parts of a format that automatic layout keeps text and logos out of.

@@ -6,7 +6,9 @@
 //! the numbers can be changed later without losing how the parts were styled
 //! or nudged.
 
+use crate::model::numbered;
 use std::collections::BTreeMap;
+use tandem_i18n::{noop, tr, trf};
 
 use serde::{Deserialize, Serialize};
 use vector_tools::Shape;
@@ -91,7 +93,7 @@ pub fn parse(input: &str) -> Result<Vec<Datum>, String> {
     let mut data = Vec::new();
     for line in input.lines().map(str::trim).filter(|l| !l.is_empty()) {
         let (label, shown) = divide(line);
-        let value = number(shown).ok_or_else(|| format!("There is no number in \"{line}\"."))?;
+        let value = number(shown).ok_or_else(|| trf!("There is no number in \"{line}\".", line))?;
         let label = label
             .trim_end_matches([' ', '\t', ',', ';', ':', '='])
             .to_string();
@@ -203,19 +205,22 @@ impl Chart {
 
     fn check(&self) -> Result<(), String> {
         if self.data.is_empty() {
-            return Err("Type at least one number.".into());
+            return Err(tr("Type at least one number.").into());
         }
         if self.data.len() > MAX_ITEMS {
-            return Err(format!("A chart shows at most {MAX_ITEMS} numbers."));
+            return Err(trf!(
+                "A chart shows at most {max} numbers.",
+                max = MAX_ITEMS
+            ));
         }
         if self.data.iter().any(|d| !(0.0..=1e15).contains(&d.value)) {
-            return Err("Chart numbers cannot be negative.".into());
+            return Err(tr("Chart numbers cannot be negative.").into());
         }
         if self.data.iter().all(|d| d.value == 0.0) {
-            return Err("At least one number must be above zero.".into());
+            return Err(tr("At least one number must be above zero.").into());
         }
         if self.kind == ChartKind::Line && self.data.len() < 2 {
-            return Err("A line needs at least two numbers.".into());
+            return Err(tr("A line needs at least two numbers.").into());
         }
         Ok(())
     }
@@ -438,7 +443,7 @@ impl Layout<'_> {
         let rule = (base_size * 0.08).max(1.0);
         self.push(
             Key::AXIS,
-            "Chart axis".into(),
+            tr("Chart axis").into(),
             Rect::new(0.0, foot, w, rule),
             What::Box,
             rule,
@@ -456,7 +461,7 @@ impl Layout<'_> {
             let path =
                 vector_tools::Path::new(vec![vector_tools::Subpath::polyline(points, false)]);
             let width = (base_size * 0.22).max(1.0);
-            let line = "Chart line".into();
+            let line = tr("Chart line").into();
             self.outline(Key::LINE, line, &path, width, Paint::Data(0), true);
         }
         for (i, d) in chart.data.iter().enumerate() {
@@ -468,7 +473,7 @@ impl Layout<'_> {
                 let rect = Rect::new(x + (slot - dot) / 2.0, y - dot / 2.0, dot, dot);
                 self.push(
                     Key::of(Role::Mark, i),
-                    format!("{name} point"),
+                    trf!("{name} point", name),
                     rect,
                     What::Dot,
                     dot,
@@ -479,7 +484,7 @@ impl Layout<'_> {
                 let rect = Rect::new(x + (slot - bar) / 2.0, y, bar, (foot - y).max(1.0));
                 self.push(
                     Key::of(Role::Mark, i),
-                    format!("{name} column"),
+                    trf!("{name} column", name),
                     rect,
                     What::Box,
                     bar,
@@ -489,7 +494,7 @@ impl Layout<'_> {
             if chart.show_values {
                 let above = y - value_size * 1.6;
                 self.words(
-                    (Key::of(Role::Value, i), format!("{name} value")),
+                    (Key::of(Role::Value, i), trf!("{name} value", name)),
                     &values[i],
                     (x, above),
                     slot,
@@ -498,7 +503,7 @@ impl Layout<'_> {
                 );
             }
             self.words(
-                (Key::of(Role::Name, i), format!("{name} name")),
+                (Key::of(Role::Name, i), trf!("{name} name", name)),
                 &d.label,
                 (x, foot + label_size * 0.5),
                 slot,
@@ -539,14 +544,14 @@ impl Layout<'_> {
             let rect = Rect::new(left, middle - thick / 2.0, length, thick);
             self.push(
                 Key::of(Role::Mark, i),
-                format!("{name} bar"),
+                trf!("{name} bar", name),
                 rect,
                 What::Box,
                 thick,
                 Paint::Data(0),
             );
             self.words(
-                (Key::of(Role::Name, i), format!("{name} name")),
+                (Key::of(Role::Name, i), trf!("{name} name", name)),
                 &d.label,
                 (0.0, middle - label_size * 0.6),
                 named + 2.0,
@@ -555,7 +560,7 @@ impl Layout<'_> {
             );
             if chart.show_values {
                 self.words(
-                    (Key::of(Role::Value, i), format!("{name} value")),
+                    (Key::of(Role::Value, i), trf!("{name} value", name)),
                     &values[i],
                     (left + length + gap, middle - value_size * 0.6),
                     written,
@@ -627,7 +632,7 @@ impl Layout<'_> {
                 let path = sector(square, from, sweep, hole);
                 self.outline(
                     Key::of(Role::Mark, i),
-                    format!("{name} slice"),
+                    trf!("{name} slice", name),
                     &path,
                     across,
                     Paint::Data(i),
@@ -639,7 +644,7 @@ impl Layout<'_> {
                 let y = key_y + i as f32 * size * 1.8;
                 let chip = size * 0.9;
                 let rect = Rect::new(key_x, y + (size * 1.8 - chip) / 2.0, chip, chip);
-                let key = format!("{name} key");
+                let key = trf!("{name} key", name);
                 self.push(
                     Key::of(Role::Chip, i),
                     key,
@@ -649,7 +654,7 @@ impl Layout<'_> {
                     Paint::Data(i),
                 );
                 self.words(
-                    (Key::of(Role::Name, i), format!("{name} name")),
+                    (Key::of(Role::Name, i), trf!("{name} name", name)),
                     &entries[i],
                     (key_x + size * 1.4, y + size * 0.9 - words * 0.6),
                     room.max(1.0),
@@ -663,7 +668,7 @@ impl Layout<'_> {
 
 fn item_name(d: &Datum, i: usize) -> String {
     if d.label.is_empty() {
-        format!("Chart {}", i + 1)
+        numbered(noop("Chart {number}"), i + 1)
     } else {
         d.label.chars().take(40).collect()
     }
@@ -947,9 +952,12 @@ impl Document {
             .iter()
             .all(|v| v.is_finite());
         if !finite || rect.w < 20.0 || rect.h < 20.0 {
-            return Err("The chart needs a box of at least 20 by 20.".into());
+            return Err(tr("The chart needs a box of at least 20 by 20.").into());
         }
-        let home_size = self.format(format).ok_or("The format disappeared")?.size();
+        let home_size = self
+            .format(format)
+            .ok_or(tr("The format disappeared"))?
+            .size();
         let boxes = self
             .formats
             .iter()
@@ -981,12 +989,12 @@ impl Document {
         let taken = self
             .groups
             .iter()
-            .filter(|g| g.name.starts_with("Chart"))
+            .filter(|g| g.name.starts_with(tr("Chart")))
             .count();
         if let Some(group) = self.groups.iter_mut().find(|g| g.id == group) {
             group.name = match taken {
-                0 => "Chart".into(),
-                n => format!("Chart {}", n + 1),
+                0 => tr("Chart").into(),
+                n => numbered(noop("Chart {number}"), n + 1),
             };
             group.chart = Some(Box::new(ChartData {
                 chart: chart.clone(),
@@ -1058,7 +1066,7 @@ impl Document {
         let data = self
             .group(group)
             .and_then(|g| g.chart.clone())
-            .ok_or("That is not a chart.")?;
+            .ok_or(tr("That is not a chart."))?;
         let members = self.group_members(group);
         let mut parts: Vec<(LayerId, Key)> = Vec::new();
         for &id in &members {
@@ -1069,10 +1077,10 @@ impl Document {
                 continue;
             };
             if layer.locked {
-                return Err(format!("{} is locked.", layer.name));
+                return Err(trf!("{name} is locked.", name = layer.name));
             }
             if layer.link.is_some() {
-                return Err("Detach the chart from its symbol first.".into());
+                return Err(tr("Detach the chart from its symbol first.").into());
             }
             parts.push((id, key));
         }
@@ -1082,9 +1090,9 @@ impl Document {
             .map(|l| l.home)
             .filter(|&f| self.format(f).is_some())
             .or_else(|| self.formats.first().map(|f| f.id))
-            .ok_or("There is no format to draw in.")?;
+            .ok_or(tr("There is no format to draw in."))?;
         if parts.is_empty() {
-            return Err("The chart has lost its parts.".into());
+            return Err(tr("The chart has lost its parts.").into());
         }
 
         // Where the chart is now in each format.
@@ -1182,7 +1190,7 @@ impl Document {
             .layers
             .iter()
             .rposition(|l| members.contains(&l.id))
-            .ok_or("The chart has lost its parts.")?;
+            .ok_or(tr("The chart has lost its parts."))?;
         self.layers.splice(
             top + 1..top + 1,
             new_layers.into_iter().map(|mut l| {

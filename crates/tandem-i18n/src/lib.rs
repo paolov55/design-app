@@ -147,11 +147,14 @@ impl Lang {
         })
     }
 
-    /// `text` in this language, or as it is if there is no translation.
+    /// `text` in this language, or as it is if there is no translation. What
+    /// follows `##` only tells apart two uses of one English text, such as
+    /// `Group` (the command) and `Group##layer` (the name), and is not shown.
     pub fn translate(self, text: &str) -> &str {
+        let english = || text.split_once("##").map_or(text, |(shown, _)| shown);
         match self {
-            Lang::English => text,
-            _ => self.texts().get(text).map_or(text, String::as_str),
+            Lang::English => english(),
+            _ => self.texts().get(text).map_or_else(english, String::as_str),
         }
     }
 }
@@ -181,6 +184,17 @@ pub fn set(lang: Lang) {
 /// `text` in the language in use.
 pub fn tr(text: &str) -> &str {
     current().translate(text)
+}
+
+/// `items` written one after the other, with the comma of the language in use.
+pub fn join<S: AsRef<str>>(items: &[S]) -> String {
+    let comma = match current() {
+        Lang::Arabic | Lang::Urdu => "، ",
+        Lang::Chinese => "、",
+        _ => ", ",
+    };
+    let items: Vec<&str> = items.iter().map(AsRef::as_ref).collect();
+    items.join(comma)
 }
 
 /// Marks a text that is translated later, where it is shown.

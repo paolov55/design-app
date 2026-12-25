@@ -504,13 +504,13 @@ pub(crate) fn export_for_ai(
             "{layer}{message} ({join})",
             layer,
             message = note.message,
-            join = paths.join(", ")
+            join = tandem_i18n::join(&paths)
         ));
     }
     if !finished.changed.is_empty() {
         exported.notes.push(trf!(
             "Text saved as shapes in PDF or SVG: {join}.",
-            join = finished.changed.join(", ")
+            join = tandem_i18n::join(&finished.changed)
         ));
     }
     Ok(exported)
@@ -604,7 +604,11 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
     section(ui, "FORMATS");
     for format in &doc.formats {
         let mut on = !skipped.contains(&format.id);
-        let label = format!("{}  {} × {}", format.name, format.width, format.height);
+        // The mark keeps width before height after a right-to-left name.
+        let label = format!(
+            "{}  \u{200E}{} × {}",
+            format.name, format.width, format.height
+        );
         if ui.checkbox(&mut on, label).changed() {
             if on {
                 skipped.retain(|id| *id != format.id);
@@ -939,7 +943,7 @@ fn carousel(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &
             ),
         );
     } else {
-        dim(ui, cuts.join(", "));
+        dim(ui, tandem_i18n::join(&cuts));
     }
     if o.pdf {
         dim(ui, "In PDF, each slide is a page.".to_string());

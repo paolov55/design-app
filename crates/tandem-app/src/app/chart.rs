@@ -40,8 +40,8 @@ impl Default for ChartForm {
 
 const KINDS: [(&str, ChartKind); 5] = [
     (noop("Column"), ChartKind::Column),
-    (noop("Bar"), ChartKind::Bar),
-    (noop("Line"), ChartKind::Line),
+    (noop("Bar##chart"), ChartKind::Bar),
+    (noop("Line##chart"), ChartKind::Line),
     (noop("Pie"), ChartKind::Pie),
     (noop("Donut"), ChartKind::Donut),
 ];

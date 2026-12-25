@@ -1,7 +1,9 @@
 //! The knife and the blend tool: operations that make new shape layers out of
 //! existing ones, format by format.
 
+use crate::model::numbered;
 use std::collections::HashMap;
+use tandem_i18n::{noop, tr, trf};
 
 use vector_tools::{Affine, Path, Point, boolean, effects};
 
@@ -21,12 +23,12 @@ pub const MAX_BLEND_STEPS: u32 = 50;
 
 impl Document {
     fn shape_layer(&self, id: LayerId) -> Result<(), String> {
-        let layer = self.layer(id).ok_or("The layer disappeared")?;
+        let layer = self.layer(id).ok_or(tr("The layer disappeared"))?;
         if layer.locked {
-            return Err(format!("{} is locked.", layer.name));
+            return Err(trf!("{name} is locked.", name = layer.name));
         }
         if matches!(layer.kind, LayerKind::Text | LayerKind::Image) {
-            return Err("This works on shapes and paths.".into());
+            return Err(tr("This works on shapes and paths.").into());
         }
         Ok(())
     }
@@ -57,10 +59,14 @@ impl Document {
             };
             crossed = true;
             self.convert_to_path(id)?;
-            let name = self.layer(id).ok_or("The layer disappeared")?.name.clone();
+            let name = self
+                .layer(id)
+                .ok_or(tr("The layer disappeared"))?
+                .name
+                .clone();
             let mut targets = vec![id];
             for k in 1..pieces.len() {
-                let index = self.layer_index(id).ok_or("The layer disappeared")?;
+                let index = self.layer_index(id).ok_or(tr("The layer disappeared"))?;
                 let piece = format!("{name} {}", k + 1);
                 let copy = self.copy_layer(id, piece, index + k, format, scope)?;
                 targets.push(copy);
@@ -71,7 +77,7 @@ impl Document {
             }
         }
         if !crossed {
-            return Err("Drag the knife all the way across a shape.".into());
+            return Err(tr("Drag the knife all the way across a shape.").into());
         }
         Ok(added)
     }
@@ -85,7 +91,7 @@ impl Document {
         format: FormatId,
         scope: Scope,
     ) -> Result<Option<Vec<Shapes>>, String> {
-        let layer = self.layer(id).ok_or("The layer disappeared")?;
+        let layer = self.layer(id).ok_or(tr("The layer disappeared"))?;
         let Some((here, angle)) = layer.placements.get(&format).map(|p| (p.rect, p.rotation))
         else {
             return Ok(None);
@@ -111,7 +117,7 @@ impl Document {
                 return Ok(Vec::new());
             }
             let pieces = boolean::knife(&path, &place(&unit_blade, p.rect))
-                .map_err(|e| format!("That shape could not be cut: {e}"))?;
+                .map_err(|e| trf!("That shape could not be cut: {error}", error = e))?;
             Ok(pieces
                 .iter()
                 .filter_map(|piece| {
@@ -174,10 +180,10 @@ impl Document {
         scope: Scope,
     ) -> Result<Vec<LayerId>, String> {
         if from == to {
-            return Err("Blend needs two different shapes.".into());
+            return Err(tr("Blend needs two different shapes.").into());
         }
         if !(1..=MAX_BLEND_STEPS).contains(&steps) {
-            return Err(format!("Use 1 to {MAX_BLEND_STEPS} steps."));
+            return Err(trf!("Use 1 to {max} steps.", max = MAX_BLEND_STEPS));
         }
         self.shape_layer(from)?;
         self.shape_layer(to)?;
@@ -200,7 +206,7 @@ impl Document {
             let (turned, turn) = (angle(from), wrap_degrees(angle(to) - angle(from)));
             let between = effects::blend(&a, &b, steps);
             if between.len() != steps as usize {
-                return Err("Those two shapes cannot be blended.".into());
+                return Err(tr("Those two shapes cannot be blended.").into());
             }
             for (k, path) in between.iter().enumerate() {
                 let t = (k + 1) as f64 / f64::from(steps + 1);
@@ -225,7 +231,7 @@ impl Document {
             }
         }
         if looks.iter().any(HashMap::is_empty) {
-            return Err("Those two shapes are not in this format.".into());
+            return Err(tr("Those two shapes are not in this format.").into());
         }
 
         self.convert_to_path(from)?;
@@ -233,20 +239,20 @@ impl Document {
             .into_iter()
             .filter_map(|id| self.layer_index(id))
             .min()
-            .ok_or("The layer disappeared")?;
+            .ok_or(tr("The layer disappeared"))?;
         let mut added = Vec::new();
         for (k, ((results, looks), angles)) in shapes.into_iter().zip(looks).zip(angles).enumerate()
         {
-            let name = format!("Blend {}", k + 1);
+            let name = numbered(noop("Blend {number}"), k + 1);
             let id = self.copy_layer(from, name, below + 1 + k, format, scope)?;
             // The boxes are already where they belong, so stand the copy up
             // while storing them and turn it afterwards.
-            let layer = self.layer_mut(id).ok_or("The layer disappeared")?;
+            let layer = self.layer_mut(id).ok_or(tr("The layer disappeared"))?;
             for p in layer.placements.values_mut() {
                 p.rotation = 0.0;
             }
             self.apply_shapes(id, format, scope, results)?;
-            let layer = self.layer_mut(id).ok_or("The layer disappeared")?;
+            let layer = self.layer_mut(id).ok_or(tr("The layer disappeared"))?;
             for (f, p) in layer.placements.iter_mut() {
                 p.rotation = angles.get(f).copied().unwrap_or(0.0);
             }

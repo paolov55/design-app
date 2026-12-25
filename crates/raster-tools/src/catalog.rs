@@ -137,6 +137,7 @@ pub fn catalog() -> Vec<Tool> {
                 pct("saturation", "Saturation"),
                 pct("lightness", "Lightness"),
                 toggle("colorize", "Colorize", false),
+                data("ranges", "Colour ranges"),
             ],
         ),
         adjust(

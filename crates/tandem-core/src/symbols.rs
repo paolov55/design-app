@@ -6,7 +6,9 @@
 //! instance rewrites what the others show, while each keeps where it is, how
 //! large it is in every format, its turn and its opacity.
 
+use crate::model::numbered;
 use serde::{Deserialize, Serialize};
+use tandem_i18n::{noop, tr, trf};
 
 use crate::geom::Rect;
 use crate::groups::Group;
@@ -56,7 +58,7 @@ fn carried(rect: Rect, from: Rect, to: Rect, k: f32) -> Rect {
 }
 
 fn missing(id: u64) -> String {
-    format!("There is no symbol {id}.")
+    trf!("There is no symbol {id}.", id)
 }
 
 impl Document {
@@ -105,10 +107,10 @@ impl Document {
             .map(|l| l.id)
             .collect();
         if ids.is_empty() {
-            return Err("Select the layers to make a symbol of.".into());
+            return Err(tr("Select the layers to make a symbol of.").into());
         }
         if ids.iter().any(|&id| !self.instance_of(id).is_empty()) {
-            return Err("Break the link of a symbol before making another of it.".into());
+            return Err(tr("Break the link of a symbol before making another of it.").into());
         }
         if ids.len() > 1 {
             let whole = self.whole_groups(&ids);
@@ -119,7 +121,7 @@ impl Document {
         }
         let name = cleaned(name);
         let name = if name.is_empty() {
-            format!("Symbol {}", self.symbols.len() + 1)
+            numbered(noop("Symbol {number}"), self.symbols.len() + 1)
         } else {
             name
         };
@@ -166,7 +168,7 @@ impl Document {
     /// `layer` shows.
     pub fn update_symbol(&mut self, layer: LayerId) -> Result<(), String> {
         let link = (self.layer(layer).and_then(|l| l.link))
-            .ok_or("That layer is not part of a symbol.")?;
+            .ok_or(tr("That layer is not part of a symbol."))?;
         let source_ids = self.instance_of(layer);
         let source = self.parts(&source_ids);
         let mut others: Vec<u64> = (self.layers.iter())
@@ -208,6 +210,7 @@ impl Document {
                 layer.link = s.link.map(|k| Link { instance, ..k });
                 layer.group = of.group;
                 layer.locked = of.locked;
+                layer.label = of.label;
                 layer.home = of.home;
                 if let Some(t) = kept {
                     layer.shared.opacity = t.shared.opacity;
@@ -253,7 +256,7 @@ impl Document {
     pub fn swap_symbol(&mut self, layer: LayerId, id: u64) -> Result<Vec<LayerId>, String> {
         let old = self.instance_of(layer);
         let Some(&lowest) = old.first() else {
-            return Err("That layer is not part of a symbol.".into());
+            return Err(tr("That layer is not part of a symbol.").into());
         };
         if self.symbol(id).is_none() {
             return Err(missing(id));
@@ -367,6 +370,7 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::LayerColor;
     use crate::command::{Command, Target};
     use crate::model::{LayerKind, Scope};
     use crate::props::{Props, Value};
@@ -436,6 +440,12 @@ mod tests {
             doc.set_rect(l, feed, Scope::Format, r);
         }
         doc.set_prop(copy[0], feed, Scope::All, Value::Opacity(0.5));
+        // Each instance keeps its own colour in the list, as it keeps its lock.
+        let mark = Command::SetLabel {
+            ids: vec![copy[0]],
+            label: Some(LayerColor::Red),
+        };
+        run(&mut doc, feed, mark);
 
         // Change the colour and the words of the first and push the label down.
         doc.set_prop(ids[0], feed, Scope::All, Value::Fill(BLUE));
@@ -451,6 +461,7 @@ mod tests {
 
         let square = doc.layer(copy[0]).unwrap().props(feed);
         assert_eq!((square.fill, square.opacity), (BLUE, 0.5));
+        assert_eq!(doc.layer(copy[0]).unwrap().label, Some(LayerColor::Red));
         assert_eq!(doc.layer(copy[1]).unwrap().props(story).text, "Now");
         assert_eq!(
             rect(&doc, copy[0], feed),

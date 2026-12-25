@@ -7,6 +7,7 @@ use super::reader::Reader;
 use crate::color::Profile;
 use crate::report::{At, Report};
 use crate::types::*;
+use tandem_i18n::tr;
 
 const MAX_CHARS: usize = 100_000;
 const MAX_RUNS: usize = 2_000;
@@ -36,13 +37,13 @@ fn warp(w: &Descriptor, report: &mut Report, at: At<'_>) -> Option<Warp> {
         report.approximated(
             "psd.text-warp",
             Some(at),
-            "Warped text was imported without the warp.",
+            tr("Warped text was imported without the warp."),
         );
     } else if tilted {
         report.approximated(
             "psd.text-warp",
             Some(at),
-            "The distortion added to a warp was not imported.",
+            tr("The distortion added to a warp was not imported."),
         );
     }
     Some(Warp {
@@ -88,7 +89,7 @@ pub(super) fn read(
         report.approximated(
             "psd.text-vertical",
             Some(at),
-            "Vertical text was imported as horizontal.",
+            tr("Vertical text was imported as horizontal."),
         );
     }
     let engine = text.data("EngineData").and_then(engine::parse);
@@ -215,7 +216,7 @@ fn build(
         report.approximated(
             "psd.text-style",
             Some(at),
-            "The text styling could not be read; default styling was used.",
+            tr("The text styling could not be read; default styling was used."),
         );
         spans.push((units.len(), TextStyle::default(), false));
     }
@@ -256,7 +257,7 @@ fn build(
         report.approximated(
             "psd.text-caps",
             Some(at),
-            "The \"all caps\" setting was applied to the letters.",
+            tr("The \"all caps\" setting was applied to the letters."),
         );
     }
 
@@ -272,7 +273,7 @@ fn build(
         report.approximated(
             "psd.text-mixed-alignment",
             Some(at),
-            "Paragraphs with different alignment were given the first one's.",
+            tr("Paragraphs with different alignment were given the first one's."),
         );
     }
     let align = match first {
@@ -302,7 +303,7 @@ fn build(
                 report.approximated(
                     "psd.text-on-path",
                     Some(at),
-                    "Text that follows a path or shape was imported as a rectangular text box.",
+                    tr("Text that follows a path or shape was imported as a rectangular text box."),
                 );
             }
             frame = TextFrame::Area {
@@ -377,7 +378,7 @@ fn style(sheet: &Sheet<'_>, fonts: &[&str], report: &mut Report, at: At<'_>) -> 
         report.approximated(
             "psd.text-stretch",
             Some(at),
-            "Stretched characters were imported at normal proportions.",
+            tr("Stretched characters were imported at normal proportions."),
         );
     }
     let faux_bold = sheet.flag("FauxBold");
@@ -385,7 +386,7 @@ fn style(sheet: &Sheet<'_>, fonts: &[&str], report: &mut Report, at: At<'_>) -> 
         report.approximated(
             "psd.text-faux-bold",
             Some(at),
-            "Faux bold became a bold font weight.",
+            tr("Faux bold became a bold font weight."),
         );
     }
     let caps = sheet.number("FontCaps").unwrap_or(0.0) as i64;

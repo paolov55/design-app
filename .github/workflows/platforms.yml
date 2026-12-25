@@ -62,7 +62,8 @@ jobs:
     needs: changed
     if: needs.changed.outputs.run == 'true'
     runs-on: windows-2025
-    timeout-minutes: 60
+    # Tests and a release build from an empty cache took 56 minutes.
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v7
         with:
@@ -110,7 +111,9 @@ jobs:
     needs: changed
     if: needs.changed.outputs.run == 'true'
     runs-on: macos-15
-    timeout-minutes: 45
+    # Tests (21 minutes) and both halves of the universal build, from an empty
+    # cache, run past 45 minutes, and a cancelled run saves no cache.
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v7
         with:

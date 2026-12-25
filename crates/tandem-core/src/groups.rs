@@ -5,7 +5,9 @@
 //! other in the stack. Grouping is shared by every format; hiding or locking a
 //! group acts on its layers, so the editing scope applies as usual.
 
+use crate::model::numbered;
 use std::collections::{BTreeMap, BTreeSet};
+use tandem_i18n::{noop, tr};
 
 use serde::{Deserialize, Serialize};
 
@@ -147,7 +149,7 @@ impl Document {
             .map(|l| l.id)
             .collect();
         let Some(&top) = ids.last() else {
-            return Err("Select the layers to group first.".into());
+            return Err(tr("Select the layers to group first.").into());
         };
         let whole = self.whole_groups(&ids);
         // What each picked unit is in now; the new group goes where all are.
@@ -168,7 +170,7 @@ impl Document {
         let parent = paths[0][..shared].last().copied();
 
         let id = self.take_id();
-        let name = format!("Group {}", self.groups.len() + 1);
+        let name = numbered(noop("Group {number}"), self.groups.len() + 1);
         for group in &mut self.groups {
             if whole.contains(&group.id) {
                 group.parent = Some(id);
@@ -213,7 +215,7 @@ impl Document {
     pub fn ungroup_layers(&mut self, ids: &[LayerId]) -> Result<(), String> {
         let whole = self.whole_groups(ids);
         if whole.is_empty() {
-            return Err("Select a whole group to ungroup it.".into());
+            return Err(tr("Select a whole group to ungroup it.").into());
         }
         for id in whole {
             let parent = self.group(id).and_then(|g| g.parent);
