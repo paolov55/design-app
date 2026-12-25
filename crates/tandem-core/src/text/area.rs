@@ -108,6 +108,8 @@ struct Task<'a> {
     inset: f32,
     /// The height of a line of the largest letters.
     line: f32,
+    /// The longest line that fits anywhere in the shape.
+    widest: f32,
 }
 
 impl TextEngine {
@@ -121,15 +123,22 @@ impl TextEngine {
             .filter_map(|r| r.scale)
             .fold(1.0, f32::max)
             .clamp(0.05, 20.0);
-        let task = Task {
+        let mut task = Task {
             props,
             shape: Shape::new(&props.area, width, height),
             size,
             height,
             inset: (props.area.inset * size / props.font_size.max(1.0)).max(0.0),
             line: (size * largest * props.line_height.clamp(0.5, 4.0)).max(1.0),
+            widest: 0.0,
         };
-        let mut flow = self.pour_whole_words(&task, task.inset);
+        let steps = ((height / task.line * 4.0) as usize).clamp(1, 2000);
+        task.widest = (0..=steps)
+            .map(|i| (height - task.line).max(0.0) * i as f32 / steps as f32)
+            .filter_map(|y| task.shape.room(y, task.line, task.inset))
+            .map(|(a, b)| b - a)
+            .fold(0.0, f32::max);
+        let mut flow = self.pour_words(&task, task.inset);
         if props.area.top {
             return flow;
         }
@@ -144,7 +153,7 @@ impl TextEngine {
             if (start - first.line_top).abs() < 1.0 {
                 break;
             }
-            let moved = self.pour_whole_words(&task, start);
+            let moved = self.pour_words(&task, start);
             if moved.shown < flow.shown {
                 break;
             }
@@ -153,18 +162,27 @@ impl TextEngine {
         flow
     }
 
-    /// Words stay whole unless some word fits nowhere.
-    fn pour_whole_words(&mut self, task: &Task, start: f32) -> Flow {
+    /// Words stay whole, unless one is longer than any line of the shape or
+    /// nothing else would show at all.
+    fn pour_words(&mut self, task: &Task, start: f32) -> Flow {
         let whole = self.pour(task, start, true);
-        if !whole.overflows(&task.props.text) {
-            return whole;
-        }
-        let broken = self.pour(task, start, false);
-        if broken.shown > whole.shown {
-            broken
-        } else {
+        if whole.shown > 0 || task.props.text.is_empty() {
             whole
+        } else {
+            self.pour(task, start, false)
         }
+    }
+
+    /// The width of the first word of `part`, which no line may cut unless it
+    /// is longer than every line.
+    fn first_word(&mut self, part: &Props, size: f32) -> f32 {
+        let text = part.text.trim_start();
+        let lead = part.text.len() - text.len();
+        let end = linebreaks(text).next().map_or(text.len(), |(i, _)| i);
+        let mut word = part.clone();
+        word.text = part.text[..lead + end].trim_end().to_string();
+        let buffer = self.layout(&word, size, 1_000_000.0);
+        buffer.layout_runs().next().map_or(0.0, |line| line.line_w)
     }
 
     /// Fills the shape with lines from `start` down.
@@ -228,7 +246,8 @@ impl TextEngine {
                 .or((cut < rest.len()).then_some(cut));
             let cuts_word = next.is_some_and(|n| !linebreaks(head).any(|(i, _)| i == n));
             let too_wide = first.line_w > right - left + 0.5;
-            if whole && (cuts_word || too_wide) {
+            if whole && (cuts_word || too_wide) && self.first_word(&part, task.size) <= task.widest
+            {
                 y += task.line * 0.25;
                 continue;
             }

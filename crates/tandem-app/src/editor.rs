@@ -1039,6 +1039,18 @@ impl Editor {
         Some(outline::place(&unit, rect))
     }
 
+    /// The shape a text flows in, where it shows in one format.
+    pub fn area_outline(&self, id: LayerId, format: FormatId) -> Option<vector_tools::Path> {
+        let layer = self.doc.layer(id)?;
+        let props = layer.props(format);
+        if !props.is_in_area() {
+            return None;
+        }
+        let rect = layer.placements.get(&format)?.rect;
+        let path = outline::place(&props.area.path, rect);
+        Some(self.turned_path(id, format, path, 1.0))
+    }
+
     /// `placed_path`, turned the way the layer shows.
     pub fn shown_path(&self, id: LayerId, format: FormatId) -> Option<vector_tools::Path> {
         let path = self.placed_path(id, format)?;

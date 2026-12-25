@@ -197,6 +197,42 @@ mod tests {
     }
 
     #[test]
+    fn exports_place_each_line_where_it_is_drawn() {
+        let (doc, words) = setup(LayerKind::Ellipse, WORDS);
+        let feed = doc.formats[0].id;
+        let props = doc.layer(words).unwrap().props(feed);
+        let mut engine = TextEngine::bundled_only();
+        let pieces = engine.pieces(&props, 40.0, 600.0);
+        let lines = engine.caret_lines(&props, 40.0, 600.0);
+        assert_eq!(pieces.len(), lines.len());
+        for (piece, line) in pieces.iter().zip(&lines) {
+            assert!((piece.x - line.stops[0].1).abs() < 0.5);
+            assert!(WORDS.contains(piece.text.trim()));
+        }
+        let shown: Vec<&str> = pieces.iter().map(|p| p.text.trim()).collect();
+        assert_eq!(shown.join(" "), WORDS);
+    }
+
+    #[test]
+    fn words_stay_whole_where_the_shape_is_narrow() {
+        let (mut doc, words) = setup(LayerKind::Ellipse, &WORDS.repeat(8));
+        let feed = doc.formats[0].id;
+        let layer = doc.layer_mut(words).unwrap();
+        layer.shared.align = crate::TextAlign::Center;
+        let text = layer.shared.text.clone();
+        let props = layer.props(feed);
+        let mut engine = TextEngine::bundled_only();
+        assert!(engine.overflows(&props, 40.0, 600.0));
+        for line in engine.caret_lines(&props, 40.0, 600.0) {
+            let before = &text[..line.start()];
+            assert!(
+                before.is_empty() || before.ends_with([' ', '.']),
+                "{before:?}"
+            );
+        }
+    }
+
+    #[test]
     fn line_breaks_and_words_with_their_own_style_are_kept() {
         let (mut doc, words) = setup(LayerKind::Rect, "One\ntwo\n\nfour\n");
         let feed = doc.formats[0].id;

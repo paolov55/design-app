@@ -804,6 +804,25 @@ fn layer_inspector(
         }
     }
 
+    if props.is_in_area() {
+        ui.separator();
+        heading(ui, tr("In shape"));
+        let mut inset = props.area.inset;
+        let mut top = props.area.top;
+        let mut changed = field(ui, tr("Padding"), &mut inset, 0.0..=1000.0, false, "");
+        changed |= ui.checkbox(&mut top, tr("Start at the top")).changed();
+        if changed {
+            editor.run(Command::TextShapeOptions { id, inset, top });
+        }
+        if editor.text_overflows(id, format) {
+            let note = noop("Some words do not fit. Enlarge the shape or shrink the text.");
+            ui.colored_label(theme::LOCAL, tr(note));
+        }
+        if ui.button(tr("Release from shape")).clicked() {
+            actions.push(Action::ReleaseTextShape);
+        }
+    }
+
     ui.separator();
     heading(ui, "Appearance");
     let mut opacity = props.opacity * 100.0;
@@ -1019,25 +1038,6 @@ fn layer_inspector(
         if ui.button(tr("Apply warp")).clicked() {
             let bend = percent / 100.0;
             actions.push(Action::Reshape(PathOp::Warp { shape, bend }));
-        }
-    }
-
-    if props.is_in_area() {
-        ui.separator();
-        heading(ui, tr("In shape"));
-        let mut inset = props.area.inset;
-        let mut top = props.area.top;
-        let mut changed = field(ui, tr("Padding"), &mut inset, 0.0..=1000.0, false, "");
-        changed |= ui.checkbox(&mut top, tr("Start at the top")).changed();
-        if changed {
-            editor.run(Command::TextShapeOptions { id, inset, top });
-        }
-        if editor.text_overflows(id, format) {
-            let note = noop("Some words do not fit. Enlarge the shape or shrink the text.");
-            ui.colored_label(theme::LOCAL, tr(note));
-        }
-        if ui.button(tr("Release from shape")).clicked() {
-            actions.push(Action::ReleaseTextShape);
         }
     }
 

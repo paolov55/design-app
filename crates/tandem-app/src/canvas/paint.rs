@@ -250,6 +250,13 @@ impl Canvas {
                     continue;
                 };
                 let r = self.screen_rect(board, r);
+                // The shape that text flows in shows inside its box.
+                if let Some(shape) = editor.area_outline(id, format) {
+                    let line = Stroke::new(1.0, accent);
+                    for segment in shape.to_bez().segments() {
+                        self.paint_segment(painter, board, segment, line);
+                    }
+                }
                 if editor.text_overflows(id, format) {
                     mark_overflow(painter, Self::quad(r, editor.rotation(id, format))[2]);
                 }
