@@ -38,6 +38,7 @@ pub mod textpath;
 mod textshape;
 pub mod trace;
 
+pub use adapt::LayoutOption;
 pub use align::{AlignTo, AlignX, AlignY, Alignment, Spread};
 pub use asset::Asset;
 pub use case::LetterCase;

@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 use unicode_linebreak::linebreaks;
 
 use layout_adapt as engine;
+pub use layout_adapt::Variant as LayoutOption;
 
 use crate::geom::Rect;
 use crate::model::{Document, Format, FormatId, LayerId, LayerKind};
@@ -278,9 +279,46 @@ pub(crate) fn layout(
     target: &Format,
     without: &[LayerId],
 ) -> BTreeMap<LayerId, Laid> {
-    let Some(from) = doc.format(source) else {
+    let Some((ids, turns, design)) = design_of(doc, source, without) else {
         return BTreeMap::new();
     };
+    let options = engine::Options {
+        measurer: &Shaper,
+        variant: target.arrangement,
+        ..engine::Options::default()
+    };
+    let adapted = engine::adapt_with(&design, &engine_format(target), options);
+    placed(ids, turns, adapted)
+}
+
+/// The arrangements of `source`'s layers in `target` that differ enough to be
+/// worth showing.
+pub(crate) fn layout_options(
+    doc: &Document,
+    source: FormatId,
+    target: &Format,
+) -> Vec<LayoutOption> {
+    let Some((_, _, design)) = design_of(doc, source, &[]) else {
+        return Vec::new();
+    };
+    let options = engine::Options {
+        measurer: &Shaper,
+        ..engine::Options::default()
+    };
+    engine::alternatives(&design, &engine_format(target), options)
+        .into_iter()
+        .map(|(option, _)| option)
+        .collect()
+}
+
+/// The layers shown in format `source` as the engine sees them, with each
+/// one's id and its scale and rotation there.
+fn design_of(
+    doc: &Document,
+    source: FormatId,
+    without: &[LayerId],
+) -> Option<(Vec<LayerId>, Vec<(f32, f32)>, engine::Design)> {
+    let from = doc.format(source)?;
     let mut ids = Vec::new();
     // Scale and rotation of each element in the source.
     let mut turns = Vec::new();
@@ -373,11 +411,14 @@ pub(crate) fn layout(
         format: engine_format(from),
         elements,
     };
-    let options = engine::Options {
-        measurer: &Shaper,
-        overrides: None,
-    };
-    let adapted = engine::adapt_with(&design, &engine_format(target), options);
+    Some((ids, turns, design))
+}
+
+fn placed(
+    ids: Vec<LayerId>,
+    turns: Vec<(f32, f32)>,
+    adapted: engine::Adaptation,
+) -> BTreeMap<LayerId, Laid> {
     ids.into_iter()
         .zip(turns)
         .zip(adapted.placements)
