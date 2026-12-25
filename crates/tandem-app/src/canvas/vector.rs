@@ -689,10 +689,6 @@ impl Canvas {
             }
         }
 
-        if editor.tool == Tool::Gradient {
-            self.paint_freeform(painter, editor, accent);
-        }
-
         let Some(pos) = pointer else { return };
         match &self.vector.gesture {
             Gesture::Line { format, start } => {
