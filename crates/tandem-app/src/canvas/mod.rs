@@ -466,7 +466,7 @@ impl Canvas {
         self.navigate(ui, &response, &editor.doc);
         editor.reach = HANDLE_REACH / self.zoom;
         self.settle_vector(editor);
-        self.settle_pins(ui, editor);
+        self.settle_pins(editor);
         self.pointer(ui, &response, editor);
         self.set_cursor(ui, &response, editor);
         self.text_cursor(ui, editor);
