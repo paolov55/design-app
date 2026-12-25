@@ -125,6 +125,9 @@ pub fn to_json(doc: &Document) -> Result<String, String> {
     .map_err(|e| e.to_string())
 }
 
+/// The longest side a format can be resized to.
+const MAX_SIDE: u32 = 16_000;
+
 pub fn from_json(json: &str) -> Result<Document, String> {
     // The version first, without building the rest: a design with photos is
     // large, and a second copy of it in memory is worth avoiding.
@@ -139,6 +142,12 @@ pub fn from_json(json: &str) -> Result<Document, String> {
     if doc.formats.is_empty() {
         return Err(tr("The file has no formats.").into());
     }
+    // A damaged file must not ask for more memory than there is, which would
+    // end the app and everything open in it.
+    for format in &mut doc.formats {
+        format.width = format.width.clamp(1, MAX_SIDE);
+        format.height = format.height.clamp(1, MAX_SIDE);
+    }
     crate::textwrap::refresh(&mut doc);
     Ok(doc)
 }
@@ -146,8 +155,13 @@ pub fn from_json(json: &str) -> Result<Document, String> {
 /// Writes next to the target first, so a failed save keeps the old file.
 pub fn save(doc: &Document, path: &Path) -> Result<(), String> {
     let temp = path.with_extension("kinwell.tmp");
-    fs::write(&temp, to_json(doc)?).map_err(|e| e.to_string())?;
-    fs::rename(&temp, path).map_err(|e| e.to_string())
+    let json = to_json(doc)?;
+    let written = fs::write(&temp, json).and_then(|()| fs::rename(&temp, path));
+    written.map_err(|e| {
+        // A half-written copy is of no use to anyone, and takes up room.
+        let _ = fs::remove_file(&temp);
+        e.to_string()
+    })
 }
 
 pub fn open(path: &Path) -> Result<Document, String> {
@@ -204,6 +218,30 @@ mod tests {
     use crate::geom::Rect;
     use crate::model::LayerKind;
     use crate::props::Widths;
+
+    #[test]
+    fn a_save_that_fails_leaves_no_copy_behind() {
+        let folder = std::env::temp_dir().join(format!("tandem-save-{}", std::process::id()));
+        // A folder where the file should go makes the last step fail.
+        let target = folder.join("design.kinwell");
+        fs::create_dir_all(target.join("in the way")).unwrap();
+        assert!(save(&Document::new_social(), &target).is_err());
+        let left: Vec<_> = fs::read_dir(&folder)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(left, ["design.kinwell"]);
+    }
+
+    #[test]
+    fn impossible_format_sizes_are_brought_within_reach() {
+        let mut doc = Document::new_social();
+        (doc.formats[0].width, doc.formats[0].height) = (4_000_000, 0);
+        let opened = from_json(&to_json(&doc).unwrap()).unwrap();
+        assert_eq!(opened.formats[0].size(), (MAX_SIDE as f32, 1.0));
+        assert_eq!(opened.formats[1].size(), doc.formats[1].size());
+    }
 
     #[test]
     fn only_designs_with_hand_set_widths_need_the_newer_version() {
