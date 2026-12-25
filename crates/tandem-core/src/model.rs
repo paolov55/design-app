@@ -393,6 +393,32 @@ impl Document {
         options
     }
 
+    /// Whether something that can move was placed by hand in `format`.
+    pub fn moved_by_hand(&self, format: FormatId) -> bool {
+        self.layers
+            .iter()
+            .any(|l| !l.locked && l.placements.get(&format).is_some_and(|p| p.custom))
+    }
+
+    /// The other formats that are not arranged the way `format` is, leaving
+    /// out the one the design was made in.
+    pub fn unlike_layout(&self, format: FormatId) -> Vec<FormatId> {
+        let Some(option) = self.format(format).map(|f| f.arrangement) else {
+            return Vec::new();
+        };
+        self.formats
+            .iter()
+            .filter(|f| f.id != format && f.arrangement != option && !self.is_home(f.id))
+            .map(|f| f.id)
+            .collect()
+    }
+
+    /// Whether `format` can be given `option` without losing work: it offers
+    /// it and nothing in it was moved by hand.
+    pub fn takes_layout(&self, format: FormatId, option: LayoutOption) -> bool {
+        !self.moved_by_hand(format) && self.layout_options(format).contains(&option)
+    }
+
     /// Arranges `format` again in the way given. Layers go where that way puts
     /// them, hand-placed ones too; locked ones stay. What was typed or styled
     /// for this format is kept. Later changes to the design follow the choice.
