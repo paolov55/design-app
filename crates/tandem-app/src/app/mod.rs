@@ -657,20 +657,17 @@ fn start_buttons(ctx: &egui::Context, canvas: egui::Rect, actions: &mut Vec<pane
         .fixed_pos(egui::pos2(canvas.center().x, canvas.bottom() - 54.0))
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                for (label, action) in [
-                    (
-                        tr("Start from a template…"),
-                        panels::Action::NewFromTemplate,
-                    ),
-                    (tr("Open a file…"), panels::Action::Open),
-                ] {
-                    let button = egui::Button::new(label)
-                        .fill(theme::PANEL)
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                        .min_size(egui::vec2(170.0, 26.0));
-                    if ui.add(button).clicked() {
-                        actions.push(action);
-                    }
+                let size = egui::vec2(170.0, 32.0);
+                let template = dialog::primary(tr("Start from a template…")).min_size(size);
+                if ui.add(template).clicked() {
+                    actions.push(panels::Action::NewFromTemplate);
+                }
+                // Filled, so the canvas does not show through it.
+                let open = dialog::secondary(tr("Open a file…"))
+                    .fill(theme::PANEL)
+                    .min_size(size);
+                if ui.add(open).clicked() {
+                    actions.push(panels::Action::Open);
                 }
             });
         });

@@ -395,6 +395,11 @@ mod network {
         })
     }
 
+    /// Nothing below `low`, everything above `high`, and a ramp between.
+    fn firm(value: f32, low: f32, high: f32) -> u8 {
+        (((value - low) / (high - low)).clamp(0.0, 1.0) * 255.0) as u8
+    }
+
     /// `None` when the network cannot run or sees no subject.
     pub fn subject(image: &Image) -> Option<Mask> {
         let (found, low, high) = found(image)?;
@@ -412,10 +417,14 @@ mod network {
             let top = at(ix, iy) * (1.0 - tx) + at(ix + 1, iy) * tx;
             let bottom = at(ix, iy + 1) * (1.0 - tx) + at(ix + 1, iy + 1) * tx;
             let seen = (top * (1.0 - ty) + bottom * ty - low) / (high - low);
-            // The network fades where it doubts; a cut-out wants it in or out.
-            *v = (((seen - 0.15) / 0.6).clamp(0.0, 1.0) * 255.0) as u8;
+            // The network fades where it doubts, and a faded patch shows as a
+            // ghost of the backdrop; a cut-out wants it in or out.
+            *v = firm(seen, 0.35, 0.65);
         });
         let long = image.width.max(image.height) as f32;
-        Some(select::refine(&mask, image, long / 125.0))
+        let mut mask = select::refine(&mask, image, long / 125.0);
+        // The same for the glow left around the edge; hair keeps its softness.
+        mask.for_each(|_, _, v| *v = firm(f32::from(*v) / 255.0, 0.2, 0.9));
+        Some(mask)
     }
 }
