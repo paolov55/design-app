@@ -2383,5 +2383,16 @@
   "Kinwell Design is answering. If your assistant still does not see it, quit the assistant completely and open it again.": "Kinwell Design সাড়া দিচ্ছে। আপনার সহকারী তবুও না পেলে সহকারীটি পুরোপুরি বন্ধ করে আবার খুলুন।",
   "{name} connected.": "{name} সংযুক্ত হয়েছে।",
   "Already use an assistant such as Claude Desktop? It can edit your designs without a key.": "আগে থেকেই Claude Desktop-এর মতো কোনো সহকারী ব্যবহার করেন? সেটি কোনো কী ছাড়াই আপনার ডিজাইন সম্পাদনা করতে পারে।",
-  "Set up an assistant": "সহকারী সেট করুন"
+  "Set up an assistant": "সহকারী সেট করুন",
+  "A carousel holds at most {most} slides.": "একটি ক্যারোসেলে সর্বাধিক {most}টি স্লাইড থাকে।",
+  "A carousel is 1080 wide per slide and no taller than a story.": "ক্যারোসেল প্রতি স্লাইডে 1080 চওড়া এবং স্টোরির চেয়ে লম্বা নয়।",
+  "A format keeps at least one slide.": "একটি ফরম্যাটে অন্তত একটি স্লাইড থাকে।",
+  "Add slide": "স্লাইড যোগ করুন",
+  "Carousel": "ক্যারোসেল",
+  "Delete slide": "স্লাইড মুছুন",
+  "Duplicate slide": "স্লাইডের অনুলিপি করুন",
+  "Move slide left": "স্লাইড বাঁয়ে সরান",
+  "Move slide right": "স্লাইড ডানে সরান",
+  "Slide {number} of {slides}": "স্লাইড {number} / {slides}",
+  "There is no slide {slide}.": "{slide} নম্বর স্লাইড নেই।"
 }

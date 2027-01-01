@@ -67,6 +67,9 @@ impl Canvas {
                 self.finish_text_editing(editor);
                 editor.commit();
             }
+            if !middle && let Some((_, x, _)) = self.format_at(&editor.doc, pos) {
+                editor.clicked_slide(x);
+            }
             if middle || !self.begin_guide(editor, pos) {
                 self.begin(editor, pos, middle, modifiers);
             }
@@ -111,6 +114,7 @@ impl Canvas {
             return;
         };
         editor.active = format;
+        editor.clicked_slide(x);
         self.under_menu = editor.layers_under(format, x, y);
         match editor.hit(format, x, y) {
             Some(id) if editor.selection.contains(&id) => {}

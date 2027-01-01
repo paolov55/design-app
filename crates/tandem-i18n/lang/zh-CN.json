@@ -2383,5 +2383,16 @@
   "Kinwell Design is answering. If your assistant still does not see it, quit the assistant completely and open it again.": "Kinwell Design 有响应。如果助手仍然看不到它，请完全退出助手后重新打开。",
   "{name} connected.": "{name} 已连接。",
   "Already use an assistant such as Claude Desktop? It can edit your designs without a key.": "已经在用 Claude Desktop 之类的助手？它无需密钥就能编辑你的设计。",
-  "Set up an assistant": "设置助手"
+  "Set up an assistant": "设置助手",
+  "A carousel holds at most {most} slides.": "轮播最多 {most} 张。",
+  "A carousel is 1080 wide per slide and no taller than a story.": "轮播图每张宽 1080，高度不超过快拍。",
+  "A format keeps at least one slide.": "版式至少保留一张轮播图。",
+  "Add slide": "添加轮播图",
+  "Carousel": "轮播",
+  "Delete slide": "删除轮播图",
+  "Duplicate slide": "复制轮播图",
+  "Move slide left": "左移轮播图",
+  "Move slide right": "右移轮播图",
+  "Slide {number} of {slides}": "第 {number} 张，共 {slides} 张",
+  "There is no slide {slide}.": "没有第 {slide} 张轮播图。"
 }

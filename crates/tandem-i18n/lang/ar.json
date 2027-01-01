@@ -2383,5 +2383,16 @@
   "Kinwell Design is answering. If your assistant still does not see it, quit the assistant completely and open it again.": "Kinwell Design يستجيب. إذا ظل مساعدك لا يراه، فأنهِ المساعد تمامًا ثم افتحه من جديد.",
   "{name} connected.": "اتصل {name}.",
   "Already use an assistant such as Claude Desktop? It can edit your designs without a key.": "هل تستخدم مساعدًا مثل Claude Desktop؟ يمكنه تعديل تصاميمك دون مفتاح.",
-  "Set up an assistant": "إعداد مساعد"
+  "Set up an assistant": "إعداد مساعد",
+  "A carousel holds at most {most} slides.": "يتسع العرض الدوار لـ {most} شريحة على الأكثر.",
+  "A carousel is 1080 wide per slide and no taller than a story.": "عرض العرض الدوار 1080 لكل شريحة ولا يزيد ارتفاعه على ارتفاع القصة.",
+  "A format keeps at least one slide.": "يحتفظ التنسيق بشريحة واحدة على الأقل.",
+  "Add slide": "إضافة شريحة",
+  "Carousel": "العرض الدوار",
+  "Delete slide": "حذف الشريحة",
+  "Duplicate slide": "تكرار الشريحة",
+  "Move slide left": "نقل الشريحة إلى اليسار",
+  "Move slide right": "نقل الشريحة إلى اليمين",
+  "Slide {number} of {slides}": "الشريحة {number} من {slides}",
+  "There is no slide {slide}.": "لا توجد شريحة {slide}."
 }

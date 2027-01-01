@@ -105,6 +105,13 @@ pub(crate) fn seats(doc: &Document, format: FormatId) -> BTreeMap<LayerId, (Opti
         .collect()
 }
 
+impl Document {
+    /// The slide of `format` that holds layer `id`, unless it runs across slides.
+    pub fn slide_holding(&self, format: FormatId, id: LayerId) -> Option<u32> {
+        seats(self, format).get(&id)?.0
+    }
+}
+
 /// What happens to the slides: each old slide's new place, or `None` for the
 /// one that goes. `edge` is where layers running across slides start to shift.
 struct Change {
@@ -515,6 +522,28 @@ mod tests {
         let layer = doc.layer(second).unwrap();
         assert!(!layer.props(feed).visible);
         assert!(layer.props(story).visible);
+    }
+
+    #[test]
+    fn a_group_that_fits_a_slide_moves_as_one() {
+        let (mut doc, feed, _) = doc();
+        Command::AddSlide { at: None }
+            .apply(&mut doc, all(feed))
+            .unwrap();
+        let left = shape(&mut doc, feed, 200.0, 300.0);
+        // By itself it runs across the two slides and would stay put.
+        let over = shape(&mut doc, feed, 930.0, 250.0);
+        Command::Group {
+            ids: vec![left, over],
+        }
+        .apply(&mut doc, all(feed))
+        .unwrap();
+        let before = (x(&doc, left, feed), x(&doc, over, feed));
+        Command::MoveSlide { from: 0, to: 1 }
+            .apply(&mut doc, all(feed))
+            .unwrap();
+        assert_eq!(x(&doc, left, feed), before.0 + 1080.0);
+        assert_eq!(x(&doc, over, feed), before.1 + 1080.0);
     }
 
     #[test]

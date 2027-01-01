@@ -191,6 +191,8 @@ pub enum Action {
     /// Stacks the selection so that it follows its contents.
     AutoLayout,
     RemoveAutoLayout,
+    /// A change to the slides of the active format.
+    Slide(crate::slides::SlideStep),
     /// Opens the QR code window.
     Qr,
     /// Opens the QR code window on the selected code.

@@ -2383,5 +2383,16 @@
   "Kinwell Design is answering. If your assistant still does not see it, quit the assistant completely and open it again.": "Kinwell Design menjawab. Jika asisten Anda masih tidak melihatnya, keluar sepenuhnya dari asisten lalu buka lagi.",
   "{name} connected.": "{name} terhubung.",
   "Already use an assistant such as Claude Desktop? It can edit your designs without a key.": "Sudah memakai asisten seperti Claude Desktop? Ia bisa mengedit desain Anda tanpa kunci.",
-  "Set up an assistant": "Siapkan asisten"
+  "Set up an assistant": "Siapkan asisten",
+  "A carousel holds at most {most} slides.": "Carousel memuat paling banyak {most} slide.",
+  "A carousel is 1080 wide per slide and no taller than a story.": "Lebar carousel 1080 per slide dan tidak lebih tinggi dari story.",
+  "A format keeps at least one slide.": "Sebuah format menyimpan setidaknya satu slide.",
+  "Add slide": "Tambah slide",
+  "Carousel": "Carousel",
+  "Delete slide": "Hapus slide",
+  "Duplicate slide": "Duplikat slide",
+  "Move slide left": "Pindahkan slide ke kiri",
+  "Move slide right": "Pindahkan slide ke kanan",
+  "Slide {number} of {slides}": "Slide {number} dari {slides}",
+  "There is no slide {slide}.": "Tidak ada slide {slide}."
 }

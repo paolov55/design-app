@@ -2383,5 +2383,16 @@
   "Kinwell Design is answering. If your assistant still does not see it, quit the assistant completely and open it again.": "O Kinwell Design está respondendo. Se o assistente ainda não o encontrar, encerre o assistente completamente e abra-o novamente.",
   "{name} connected.": "{name} se conectou.",
   "Already use an assistant such as Claude Desktop? It can edit your designs without a key.": "Já usa um assistente como o Claude Desktop? Ele pode editar seus designs sem chave.",
-  "Set up an assistant": "Configurar um assistente"
+  "Set up an assistant": "Configurar um assistente",
+  "A carousel holds at most {most} slides.": "Um carrossel tem no máximo {most} slides.",
+  "A carousel is 1080 wide per slide and no taller than a story.": "Um carrossel tem 1080 de largura por slide e não passa da altura de um story.",
+  "A format keeps at least one slide.": "Um formato mantém pelo menos um slide.",
+  "Add slide": "Adicionar slide",
+  "Carousel": "Carrossel",
+  "Delete slide": "Excluir slide",
+  "Duplicate slide": "Duplicar slide",
+  "Move slide left": "Mover slide para a esquerda",
+  "Move slide right": "Mover slide para a direita",
+  "Slide {number} of {slides}": "Slide {number} de {slides}",
+  "There is no slide {slide}.": "Não há nenhum slide {slide}."
 }

@@ -2383,5 +2383,16 @@
   "Kinwell Design is answering. If your assistant still does not see it, quit the assistant completely and open it again.": "Kinwell Design جواب دے رہا ہے۔ اگر آپ کا اسسٹنٹ پھر بھی اسے نہ دیکھے تو اسسٹنٹ کو مکمل طور پر بند کر کے دوبارہ کھولیں۔",
   "{name} connected.": "{name} جڑ گیا۔",
   "Already use an assistant such as Claude Desktop? It can edit your designs without a key.": "کیا آپ پہلے سے Claude Desktop جیسا کوئی اسسٹنٹ استعمال کرتے ہیں؟ وہ کسی کلید کے بغیر آپ کے ڈیزائن میں ترمیم کر سکتا ہے۔",
-  "Set up an assistant": "اسسٹنٹ سیٹ کریں"
+  "Set up an assistant": "اسسٹنٹ سیٹ کریں",
+  "A carousel holds at most {most} slides.": "کیروسل میں زیادہ سے زیادہ {most} سلائیڈز ہوتی ہیں۔",
+  "A carousel is 1080 wide per slide and no taller than a story.": "کیروسل ہر سلائیڈ کے لیے 1080 چوڑا ہوتا ہے اور اسٹوری سے اونچا نہیں ہوتا۔",
+  "A format keeps at least one slide.": "فارمیٹ میں کم از کم ایک سلائیڈ رہتی ہے۔",
+  "Add slide": "سلائیڈ شامل کریں",
+  "Carousel": "کیروسل",
+  "Delete slide": "سلائیڈ حذف کریں",
+  "Duplicate slide": "سلائیڈ کی نقل بنائیں",
+  "Move slide left": "سلائیڈ بائیں منتقل کریں",
+  "Move slide right": "سلائیڈ دائیں منتقل کریں",
+  "Slide {number} of {slides}": "سلائیڈ {number} از {slides}",
+  "There is no slide {slide}.": "سلائیڈ {slide} موجود نہیں ہے۔"
 }

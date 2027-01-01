@@ -220,6 +220,11 @@ impl Canvas {
             let mut end = screen.left() + title.size().x;
             let at = pos2(screen.left(), bottom - title.size().y);
             painter.galley(at, title, color);
+            // In a carousel the size gives way to the first slide's number.
+            let slides = tandem_core::carousel::slides_in(*w, *h);
+            let first = screen.width() / slides as f32;
+            let sized =
+                sized && (slides == 1 || end - screen.left() + size.size().x + 32.0 < first);
             if sized {
                 let at = pos2(end + 8.0, bottom - 1.0 - size.size().y);
                 end += 8.0 + size.size().x;
@@ -231,6 +236,23 @@ impl Canvas {
                 painter.rect_filled(bar, 2.0, theme::LOCAL);
                 let y = middle - number.size().y / 2.0;
                 painter.galley(pos2(x, y), number, theme::LOCAL);
+            }
+            if slides > 1 {
+                for i in 0..slides {
+                    let current = active && i == editor.current_slide();
+                    let color = if current { accent } else { theme::DIM };
+                    let number = (i + 1).to_string();
+                    let number = painter.layout_no_wrap(number, FontId::monospace(11.0), color);
+                    let along = (i as f32 + 0.5) / slides as f32;
+                    let middle = screen.left() + screen.width() * along - number.size().x / 2.0;
+                    // The format's name and size come first: the number moves
+                    // aside for them while its slide has the room.
+                    let x = middle.max(end + 12.0);
+                    let right = screen.left() + screen.width() * (i + 1) as f32 / slides as f32;
+                    if x + number.size().x < right - 4.0 {
+                        painter.galley(pos2(x, bottom - number.size().y), number, color);
+                    }
+                }
             }
             if self.show_safe_zones
                 && let Some((top, bottom)) = story_safe_area(*w, *h)
@@ -459,8 +481,6 @@ impl Canvas {
         }
     }
 }
-
-/// Width of one slide of a carousel, the usual one for social posts.
 
 /// Where a format that holds several carousel slides side by side would be cut
 /// apart, as fractions of its width. Taller ones than a story are left alone,

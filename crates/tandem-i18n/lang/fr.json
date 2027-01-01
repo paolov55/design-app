@@ -2383,5 +2383,16 @@
   "Kinwell Design is answering. If your assistant still does not see it, quit the assistant completely and open it again.": "Kinwell Design répond. Si votre assistant ne le voit toujours pas, quittez-le complètement et rouvrez-le.",
   "{name} connected.": "{name} s’est connecté.",
   "Already use an assistant such as Claude Desktop? It can edit your designs without a key.": "Vous utilisez déjà un assistant comme Claude Desktop ? Il peut modifier vos designs sans clé.",
-  "Set up an assistant": "Configurer un assistant"
+  "Set up an assistant": "Configurer un assistant",
+  "A carousel holds at most {most} slides.": "Un carrousel contient au maximum {most} diapositives.",
+  "A carousel is 1080 wide per slide and no taller than a story.": "Un carrousel fait 1080 de large par diapositive et n’est pas plus haut qu’une story.",
+  "A format keeps at least one slide.": "Un format garde au moins une diapositive.",
+  "Add slide": "Ajouter une diapositive",
+  "Carousel": "Carrousel",
+  "Delete slide": "Supprimer la diapositive",
+  "Duplicate slide": "Dupliquer la diapositive",
+  "Move slide left": "Déplacer la diapositive vers la gauche",
+  "Move slide right": "Déplacer la diapositive vers la droite",
+  "Slide {number} of {slides}": "Diapositive {number} sur {slides}",
+  "There is no slide {slide}.": "Il n’y a pas de diapositive {slide}."
 }

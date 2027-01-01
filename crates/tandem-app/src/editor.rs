@@ -345,6 +345,8 @@ pub struct Editor {
     pub entered: Option<GroupId>,
     /// The format that was last clicked or edited.
     pub active: FormatId,
+    /// The slide of a carousel last clicked, counted from 0.
+    pub slide: u32,
     pub scope: Scope,
     pub tool: Tool,
     /// Characters selected while typing on the canvas. Bold, italic, the lines,
@@ -419,6 +421,7 @@ impl Editor {
     pub fn new(doc: Document, text: TextEngine) -> Self {
         let active = doc.formats[0].id;
         Editor {
+            slide: 0,
             doc,
             text,
             selection: Vec::new(),

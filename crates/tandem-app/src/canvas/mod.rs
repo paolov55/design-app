@@ -32,6 +32,7 @@ mod pivot_tools;
 mod pointer;
 mod rulers;
 mod scissors;
+mod slides;
 mod smart;
 mod text_edit;
 mod typing;
@@ -181,6 +182,7 @@ pub(super) struct Guide {
 pub(super) struct Pin(Option<FormatId>, Vec2);
 
 pub struct Canvas {
+    icons: crate::icons::Icons,
     /// Screen points per document pixel.
     pub zoom: f32,
     /// The board position shown in the middle of the canvas.
@@ -231,6 +233,7 @@ pub struct Canvas {
 impl Default for Canvas {
     fn default() -> Self {
         Canvas {
+            icons: Default::default(),
             zoom: 0.3,
             center: Vec2::ZERO,
             fit_requested: true,
@@ -504,6 +507,7 @@ impl Canvas {
         self.text_box(ui.ctx(), editor);
         self.paint_comments(&painter, editor);
         self.comment_card(ui.ctx(), editor);
+        self.slide_row(ui.ctx(), editor);
         response
     }
 

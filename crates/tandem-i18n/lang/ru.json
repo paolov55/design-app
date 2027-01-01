@@ -2383,5 +2383,16 @@
   "Kinwell Design is answering. If your assistant still does not see it, quit the assistant completely and open it again.": "Kinwell Design отвечает. Если ассистент всё равно его не видит, полностью закройте ассистента и откройте снова.",
   "{name} connected.": "{name}: подключено.",
   "Already use an assistant such as Claude Desktop? It can edit your designs without a key.": "Уже пользуетесь ассистентом, например Claude Desktop? Он может редактировать ваши макеты без ключа.",
-  "Set up an assistant": "Настроить ассистента"
+  "Set up an assistant": "Настроить ассистента",
+  "A carousel holds at most {most} slides.": "В карусели не больше {most} слайдов.",
+  "A carousel is 1080 wide per slide and no taller than a story.": "Ширина карусели — 1080 на слайд, а высота не больше, чем у сторис.",
+  "A format keeps at least one slide.": "В формате остаётся хотя бы один слайд.",
+  "Add slide": "Добавить слайд",
+  "Carousel": "Карусель",
+  "Delete slide": "Удалить слайд",
+  "Duplicate slide": "Дублировать слайд",
+  "Move slide left": "Сдвинуть слайд влево",
+  "Move slide right": "Сдвинуть слайд вправо",
+  "Slide {number} of {slides}": "Слайд {number} из {slides}",
+  "There is no slide {slide}.": "Слайда {slide} нет."
 }
