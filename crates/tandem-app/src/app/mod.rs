@@ -53,6 +53,7 @@ mod guide;
 mod import;
 mod keyboard;
 pub(crate) mod library;
+mod linked;
 mod look_dialog;
 #[cfg(target_os = "macos")]
 mod mac_menu;
@@ -161,6 +162,8 @@ pub struct TandemApp {
     autosave: recovery::Autosave,
     importing: Option<import::Importing>,
     import_notes: Option<import::ImportNotes>,
+    /// Pictures that came from files, to update when the files change.
+    links: linked::Links,
     /// A brand file being saved or added.
     sharing: Option<brand_file::Sharing>,
     /// A spreadsheet the design is being filled from.
@@ -268,6 +271,7 @@ impl TandemApp {
             autosave,
             importing: None,
             import_notes: None,
+            links: linked::Links::load(linked::Links::default_path()),
             sharing: None,
             data_merge: None,
             missing_fonts: None,
@@ -443,6 +447,7 @@ impl eframe::App for TandemApp {
             self.leaving = Some(Leaving::Quit);
         }
         self.poll_import();
+        self.links.watch(&ctx, &self.editor.doc);
         let drag_at = files::file_drag_position(&ctx, frame);
         self.dropped_files(&ctx, drag_at);
         self.system_opened_files(&ctx);
@@ -457,7 +462,11 @@ impl eframe::App for TandemApp {
             return;
         }
         // Nothing can be edited while a file is being read or reported on.
-        if self.importing.is_none() && self.import_notes.is_none() && self.missing_fonts.is_none() {
+        if self.importing.is_none()
+            && self.import_notes.is_none()
+            && self.missing_fonts.is_none()
+            && !self.links.asking(&self.editor.doc)
+        {
             self.keyboard(&ctx);
         }
 
