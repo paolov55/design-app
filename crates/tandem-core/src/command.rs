@@ -912,7 +912,12 @@ impl Command {
             }
             Command::SetOutline { id, path } => {
                 need(doc, *id)?;
-                if doc.layer(*id).is_some_and(|l| l.kind != LayerKind::Path) {
+                let shaped = doc.layer(*id).is_none_or(|l| {
+                    l.kind == LayerKind::Path
+                        || l.kind == LayerKind::Text
+                            && !l.props(format).on_path.path.subpaths.is_empty()
+                });
+                if !shaped {
                     return Err(tr("Only paths have a shape to edit.").into());
                 }
                 if !path.is_finite() || path.bounds().is_none() {
