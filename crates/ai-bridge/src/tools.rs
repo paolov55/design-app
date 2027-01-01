@@ -201,7 +201,10 @@ pub fn catalogue() -> Vec<ToolSpec> {
             name: "get_design",
             title: "Read the design",
             description: "The open design as JSON: formats, layers from bottom to top with their \
-                          placement in each format, what the person has selected, and undo state.",
+                          placement in each format, what the person has selected, and undo state. \
+                          A setting that is left out has its usual value: no stroke, opacity 1, \
+                          normal blending, not bold or italic, no rotation, aligned left, line \
+                          height 1.2.",
             input_schema: schema::<NoInput>(),
             read_only: true,
         },

@@ -36,6 +36,7 @@ use super::shares::{Shares, new_folder};
 
 /// Paths with more points than this are summarised instead of listed.
 const MAX_PROBLEM_NOTES: usize = 12;
+const MAX_PROBLEMS_LISTED: usize = 4;
 const MAX_LISTED_POINTS: usize = 2000;
 
 /// Names of the steps the AI made that are still on top of the undo history.
@@ -818,6 +819,17 @@ fn only_words(commands: &[(Target, Command)]) -> bool {
     words
 }
 
+/// A text on top of a crowd overlaps each of them, which would make a large
+/// design many times larger to read.
+fn listed(mut problems: Vec<String>) -> Vec<String> {
+    let more = problems.len().saturating_sub(MAX_PROBLEMS_LISTED);
+    if more > 1 {
+        problems.truncate(MAX_PROBLEMS_LISTED);
+        problems.push(format!("and {more} more problems like these"));
+    }
+    problems
+}
+
 fn note_new_problems(report: &mut ApplyReport, doc: &Document, before: &Problems, after: Problems) {
     let mut new = Vec::new();
     for ((layer, format), problems) in after {
@@ -1097,7 +1109,7 @@ impl DesignHost for EditorHost<'_> {
                             line_height: o.line_height,
                         },
                         text_override: o.text.clone(),
-                        problems: problems.remove(&(layer.id, f.id)).unwrap_or_default(),
+                        problems: listed(problems.remove(&(layer.id, f.id)).unwrap_or_default()),
                     })
                 })
                 .collect();
@@ -1288,9 +1300,11 @@ impl DesignHost for EditorHost<'_> {
         .map_err(HostError::Rejected)?;
         let before = checks::text_problems(&self.editor.doc, &mut self.editor.text);
         let was = only_words(&batch.commands).then(|| self.editor.doc.clone());
-        self.editor
-            .apply_batch(&batch.commands)
-            .map_err(HostError::Rejected)?;
+        // The copy already holds the result. Running the commands again on the
+        // design would double the wait on a large one.
+        if !batch.commands.is_empty() {
+            self.editor.replace_in_one_step(batch.doc);
+        }
         // Rewriting, a translation say, leaves the arranging to the app.
         if let Some(was) = was {
             self.editor.amend(|doc, text| {
@@ -1582,6 +1596,60 @@ mod tests {
                 fit: &mut self.fit,
             }
         }
+    }
+
+    #[test]
+    fn zz_measure() {
+        let mut editor = editor();
+        let (mut history, mut rest) = Default::default();
+        let mut host = EditorHost { ..Rest::host(&mut rest, &mut editor, &mut history) };
+        let format = host.snapshot().formats[0].id;
+        host.apply(&[EditCommand::AddFormat{name:"Square".into(),width:1080,height:1080,background:None}], "AI: x").unwrap();
+        for i in 0..6 {
+            let many: Vec<_> = (0..100).map(|n| { let mut c = headline(format); if let EditCommand::AddLayer{y, name, ..} = &mut c { *y = (n*10+i) as f32; *name=Some(format!("Text {i} {n}")); } c }).collect();
+            let t = std::time::Instant::now();
+            host.apply(&many, "AI: many").unwrap();
+            println!("apply 100 -> {:?} in {:?}", (i+1)*100, t.elapsed());
+            let t = std::time::Instant::now();
+            let snap = host.snapshot();
+            let json = serde_json::to_string(&snap).unwrap();
+            println!("snapshot {} bytes, {:?}", json.len(), t.elapsed());
+            let one = serde_json::to_string(&snap.layers[0]).unwrap();
+            println!("one layer {one}");
+        }
+        let t = std::time::Instant::now();
+        host.apply(&[headline(format)], "AI: one").unwrap();
+        println!("apply one {:?}", t.elapsed());
+        let t = std::time::Instant::now();
+        host.render(format, 1024).unwrap();
+        println!("render {:?}", t.elapsed());
+    }
+
+    #[test]
+    fn a_large_crowded_design_stays_readable() {
+        let mut editor = editor();
+        let (mut history, mut rest) = Default::default();
+        let mut host = Rest::host(&mut rest, &mut editor, &mut history);
+        let format = host.snapshot().formats[0].id;
+        let many: Vec<_> = (0..20).map(|_| headline(format)).collect();
+        host.apply(&many, "AI: many").unwrap();
+
+        // One step, even though it is one change of the design.
+        assert_eq!(host.editor.doc.layers.len(), 20);
+        let snapshot = host.snapshot();
+        let problems = &snapshot.layers[0].placements[0].problems;
+        assert_eq!(problems.len(), MAX_PROBLEMS_LISTED + 1, "{problems:?}");
+        assert!(problems.last().unwrap().contains("more problems"));
+
+        let json = serde_json::to_value(&snapshot.layers[0]).unwrap();
+        assert_eq!(json["style"]["font_size"], 100.0);
+        assert!(json["style"].get("stroke_width").is_none(), "{json}");
+        assert!(json["placements"][0].get("custom_geometry").is_none());
+        let read: LayerInfo = serde_json::from_value(json).unwrap();
+        assert_eq!(read.style, snapshot.layers[0].style);
+
+        host.undo().unwrap();
+        assert!(host.editor.doc.layers.is_empty());
     }
 
     fn headline(format: FormatId) -> EditCommand {
