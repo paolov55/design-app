@@ -2391,5 +2391,14 @@
   "Copied. Paste it to your connected assistant, and it will work through the comments.": "Скопировано. Вставьте это подключённому ассистенту, и он разберёт комментарии.",
   "Handle the comments": "Разобрать комментарии",
   "Let the AI handle them": "Поручить их ИИ",
-  "Work through the open comments pinned on this design: make each change, then mark that comment done. If one is unclear, leave it open and tell me why.": "Разбери открытые комментарии на этом макете: внеси каждое изменение и отметь комментарий выполненным. Если какой-то непонятен, оставь его открытым и объясни почему."
+  "Work through the open comments pinned on this design: make each change, then mark that comment done. If one is unclear, leave it open and tell me why.": "Разбери открытые комментарии на этом макете: внеси каждое изменение и отметь комментарий выполненным. Если какой-то непонятен, оставь его открытым и объясни почему.",
+  "This API key may not use this model. Choose another model in Settings.": "Этому ключу API недоступна эта модель. Выберите другую модель в настройках.",
+  "This model is not available. Choose another model in Settings.": "Эта модель недоступна. Выберите другую модель в настройках.",
+  "The account of this API key is out of credit. Add credit in the Claude Console.": "На счёте этого ключа API закончились средства. Пополните его в Claude Console.",
+  "Too many requests for this API key just now. Wait a minute, then send it again.": "Слишком много запросов с этим ключом API. Подождите минуту и отправьте снова.",
+  "The AI service is busy or has a fault. Wait a moment, then send it again.": "Сервис ИИ перегружен или неисправен. Подождите немного и отправьте снова.",
+  "Could not connect to the AI service. Check the internet connection, then send it again.": "Не удалось подключиться к сервису ИИ. Проверьте интернет и отправьте снова.",
+  "The AI service took too long to answer. Send it again.": "Сервис ИИ слишком долго не отвечал. Отправьте снова.",
+  "This conversation is too long for the model. Start a new conversation.": "Разговор стал слишком длинным для модели. Начните новый разговор.",
+  "Enter another key": "Ввести другой ключ"
 }

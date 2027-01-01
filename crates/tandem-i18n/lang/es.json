@@ -2391,5 +2391,14 @@
   "Copied. Paste it to your connected assistant, and it will work through the comments.": "Copiado. Pégalo en tu asistente conectado y se ocupará de los comentarios.",
   "Handle the comments": "Atender los comentarios",
   "Let the AI handle them": "Que la IA los atienda",
-  "Work through the open comments pinned on this design: make each change, then mark that comment done. If one is unclear, leave it open and tell me why.": "Atiende los comentarios abiertos fijados en este diseño: haz cada cambio y marca el comentario como resuelto. Si alguno no está claro, déjalo abierto y dime por qué."
+  "Work through the open comments pinned on this design: make each change, then mark that comment done. If one is unclear, leave it open and tell me why.": "Atiende los comentarios abiertos fijados en este diseño: haz cada cambio y marca el comentario como resuelto. Si alguno no está claro, déjalo abierto y dime por qué.",
+  "This API key may not use this model. Choose another model in Settings.": "Esta clave de API no puede usar este modelo. Elige otro modelo en Ajustes.",
+  "This model is not available. Choose another model in Settings.": "Este modelo no está disponible. Elige otro modelo en Ajustes.",
+  "The account of this API key is out of credit. Add credit in the Claude Console.": "La cuenta de esta clave de API se ha quedado sin saldo. Añade saldo en la Claude Console.",
+  "Too many requests for this API key just now. Wait a minute, then send it again.": "Demasiadas solicitudes con esta clave de API en este momento. Espera un minuto y vuelve a enviarlo.",
+  "The AI service is busy or has a fault. Wait a moment, then send it again.": "El servicio de IA está ocupado o tiene un fallo. Espera un momento y vuelve a enviarlo.",
+  "Could not connect to the AI service. Check the internet connection, then send it again.": "No se pudo conectar con el servicio de IA. Revisa la conexión a Internet y vuelve a enviarlo.",
+  "The AI service took too long to answer. Send it again.": "El servicio de IA tardó demasiado en responder. Vuelve a enviarlo.",
+  "This conversation is too long for the model. Start a new conversation.": "Esta conversación es demasiado larga para el modelo. Empieza una conversación nueva.",
+  "Enter another key": "Introducir otra clave"
 }

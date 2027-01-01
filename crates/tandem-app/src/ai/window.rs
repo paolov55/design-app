@@ -346,6 +346,11 @@ impl Ai {
             self.undo_review = true;
             ui.ctx().request_repaint();
         }
+        // The key can be right for the account and still be typed wrong here.
+        if self.key_refused && !busy && ui.button(tr("Enter another key")).clicked() {
+            self.set_key("");
+            ui.ctx().request_repaint();
+        }
         // Enter sends; Shift+Enter starts a new line.
         let id = egui::Id::unique(PROMPT);
         if std::mem::take(&mut self.focus_prompt) {

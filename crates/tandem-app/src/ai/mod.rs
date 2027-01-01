@@ -88,6 +88,10 @@ pub struct Ai {
     before_connected: Option<Baseline>,
     /// `review` shows those changes, not a prompt's.
     review_connected: bool,
+    /// The request being worked on, to put back in the box if nothing comes of it.
+    sent: Option<String>,
+    /// The saved key was not accepted, so another one is offered.
+    key_refused: bool,
 }
 
 impl Ai {
@@ -164,6 +168,8 @@ impl Ai {
             undo_review: false,
             before_connected: None,
             review_connected: false,
+            sent: None,
+            key_refused: false,
         }
     }
 
@@ -190,6 +196,7 @@ impl Ai {
             service.new_conversation();
             service.poll();
             self.lines.clear();
+            self.sent = None;
             self.baseline = None;
             self.review = None;
             self.undo_review = false;
@@ -255,7 +262,9 @@ impl Ai {
                 ServiceEvent::Progress(PromptEvent::Said(text)) => {
                     self.lines.push(Line::Assistant(text));
                 }
+                ServiceEvent::KeyRefused => self.key_refused = true,
                 ServiceEvent::Finished(result) => {
+                    let failed = result.is_err();
                     if let Err(problem) = result {
                         self.lines.push(Line::Problem(problem));
                     }
@@ -265,6 +274,14 @@ impl Ai {
                         .and_then(|from| Review::new(editor, &mut self.history, &from));
                     self.review_connected = false;
                     self.before_connected = None;
+                    // With nothing changed, it can simply be sent again.
+                    if let Some(sent) = self.sent.take()
+                        && failed
+                        && self.review.is_none()
+                        && self.prompt.is_empty()
+                    {
+                        self.prompt = sent;
+                    }
                 }
             }
         }
@@ -295,6 +312,8 @@ impl Ai {
         }
         match service.send_prompt(&prompt, &self.settings) {
             Ok(()) => {
+                self.sent = Some(prompt.clone());
+                self.key_refused = false;
                 self.lines.push(Line::Person(prompt));
                 self.prompt.clear();
                 self.baseline = None;
@@ -358,6 +377,7 @@ impl Ai {
         match saved {
             Ok(key) => {
                 self.has_key = Some(!key.is_empty());
+                self.key_refused = false;
                 self.key_problem = None;
                 self.key_field.clear();
             }

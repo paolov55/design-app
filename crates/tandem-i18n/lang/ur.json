@@ -2391,5 +2391,14 @@
   "Copied. Paste it to your connected assistant, and it will work through the comments.": "کاپی ہو گیا۔ اسے اپنے جڑے ہوئے اسسٹنٹ میں پیسٹ کریں، وہ تبصروں پر کام کرے گا۔",
   "Handle the comments": "تبصرے نمٹائیں",
   "Let the AI handle them": "AI کو یہ نمٹانے دیں",
-  "Work through the open comments pinned on this design: make each change, then mark that comment done. If one is unclear, leave it open and tell me why.": "اس ڈیزائن پر لگے کھلے تبصروں پر کام کرو: ہر تبدیلی کرو، پھر اس تبصرے کو مکمل نشان زد کرو۔ اگر کوئی واضح نہ ہو تو اسے کھلا چھوڑو اور مجھے بتاؤ کیوں۔"
+  "Work through the open comments pinned on this design: make each change, then mark that comment done. If one is unclear, leave it open and tell me why.": "اس ڈیزائن پر لگے کھلے تبصروں پر کام کرو: ہر تبدیلی کرو، پھر اس تبصرے کو مکمل نشان زد کرو۔ اگر کوئی واضح نہ ہو تو اسے کھلا چھوڑو اور مجھے بتاؤ کیوں۔",
+  "This API key may not use this model. Choose another model in Settings.": "‏اس API کلید سے یہ ماڈل استعمال نہیں ہو سکتا۔ سیٹنگز میں کوئی اور ماڈل چنیں۔",
+  "This model is not available. Choose another model in Settings.": "‏یہ ماڈل دستیاب نہیں۔ سیٹنگز میں کوئی اور ماڈل چنیں۔",
+  "The account of this API key is out of credit. Add credit in the Claude Console.": "‏اس API کلید کے اکاؤنٹ میں کریڈٹ ختم ہو گیا ہے۔ Claude Console میں کریڈٹ شامل کریں۔",
+  "Too many requests for this API key just now. Wait a minute, then send it again.": "‏اس وقت اس API کلید سے بہت زیادہ درخواستیں جا رہی ہیں۔ ایک منٹ رکیں، پھر دوبارہ بھیجیں۔",
+  "The AI service is busy or has a fault. Wait a moment, then send it again.": "‏AI سروس مصروف ہے یا اس میں خرابی ہے۔ تھوڑا رکیں، پھر دوبارہ بھیجیں۔",
+  "Could not connect to the AI service. Check the internet connection, then send it again.": "‏AI سروس سے رابطہ نہیں ہو سکا۔ انٹرنیٹ کنکشن چیک کریں، پھر دوبارہ بھیجیں۔",
+  "The AI service took too long to answer. Send it again.": "‏AI سروس نے جواب دینے میں بہت دیر کر دی۔ دوبارہ بھیجیں۔",
+  "This conversation is too long for the model. Start a new conversation.": "‏یہ گفتگو ماڈل کے لیے بہت لمبی ہو گئی ہے۔ نئی گفتگو شروع کریں۔",
+  "Enter another key": "دوسری کلید درج کریں"
 }

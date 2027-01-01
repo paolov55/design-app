@@ -2391,5 +2391,14 @@
   "Copied. Paste it to your connected assistant, and it will work through the comments.": "Disalin. Tempelkan ke asisten yang terhubung, dan ia akan mengerjakan komentarnya.",
   "Handle the comments": "Kerjakan komentar",
   "Let the AI handle them": "Biarkan AI mengerjakannya",
-  "Work through the open comments pinned on this design: make each change, then mark that comment done. If one is unclear, leave it open and tell me why.": "Kerjakan komentar terbuka yang disematkan pada desain ini: lakukan setiap perubahan, lalu tandai komentar itu selesai. Jika ada yang tidak jelas, biarkan terbuka dan beri tahu saya alasannya."
+  "Work through the open comments pinned on this design: make each change, then mark that comment done. If one is unclear, leave it open and tell me why.": "Kerjakan komentar terbuka yang disematkan pada desain ini: lakukan setiap perubahan, lalu tandai komentar itu selesai. Jika ada yang tidak jelas, biarkan terbuka dan beri tahu saya alasannya.",
+  "This API key may not use this model. Choose another model in Settings.": "Kunci API ini tidak boleh memakai model ini. Pilih model lain di Pengaturan.",
+  "This model is not available. Choose another model in Settings.": "Model ini tidak tersedia. Pilih model lain di Pengaturan.",
+  "The account of this API key is out of credit. Add credit in the Claude Console.": "Saldo akun untuk kunci API ini habis. Tambahkan saldo di Claude Console.",
+  "Too many requests for this API key just now. Wait a minute, then send it again.": "Terlalu banyak permintaan dengan kunci API ini. Tunggu satu menit, lalu kirim lagi.",
+  "The AI service is busy or has a fault. Wait a moment, then send it again.": "Layanan AI sedang sibuk atau bermasalah. Tunggu sebentar, lalu kirim lagi.",
+  "Could not connect to the AI service. Check the internet connection, then send it again.": "Tidak dapat terhubung ke layanan AI. Periksa koneksi internet, lalu kirim lagi.",
+  "The AI service took too long to answer. Send it again.": "Layanan AI terlalu lama menjawab. Kirim lagi.",
+  "This conversation is too long for the model. Start a new conversation.": "Percakapan ini terlalu panjang untuk model. Mulai percakapan baru.",
+  "Enter another key": "Masukkan kunci lain"
 }

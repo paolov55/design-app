@@ -2391,5 +2391,14 @@
   "Copied. Paste it to your connected assistant, and it will work through the comments.": "कॉपी हो गया। इसे अपने जुड़े हुए असिस्टेंट में पेस्ट करें, वह टिप्पणियों पर काम करेगा।",
   "Handle the comments": "टिप्पणियों पर काम करें",
   "Let the AI handle them": "AI को इन पर काम करने दें",
-  "Work through the open comments pinned on this design: make each change, then mark that comment done. If one is unclear, leave it open and tell me why.": "इस डिज़ाइन पर लगी खुली टिप्पणियों पर काम करो: हर बदलाव करो, फिर उस टिप्पणी को पूरा चिह्नित करो। अगर कोई साफ़ न हो तो उसे खुला छोड़ो और मुझे बताओ क्यों।"
+  "Work through the open comments pinned on this design: make each change, then mark that comment done. If one is unclear, leave it open and tell me why.": "इस डिज़ाइन पर लगी खुली टिप्पणियों पर काम करो: हर बदलाव करो, फिर उस टिप्पणी को पूरा चिह्नित करो। अगर कोई साफ़ न हो तो उसे खुला छोड़ो और मुझे बताओ क्यों।",
+  "This API key may not use this model. Choose another model in Settings.": "इस API कुंजी से यह मॉडल इस्तेमाल नहीं हो सकता। सेटिंग्स में कोई दूसरा मॉडल चुनें।",
+  "This model is not available. Choose another model in Settings.": "यह मॉडल उपलब्ध नहीं है। सेटिंग्स में कोई दूसरा मॉडल चुनें।",
+  "The account of this API key is out of credit. Add credit in the Claude Console.": "इस API कुंजी के खाते में क्रेडिट खत्म हो गया है। Claude Console में क्रेडिट जोड़ें।",
+  "Too many requests for this API key just now. Wait a minute, then send it again.": "अभी इस API कुंजी से बहुत ज़्यादा अनुरोध हो रहे हैं। एक मिनट रुकें, फिर दोबारा भेजें।",
+  "The AI service is busy or has a fault. Wait a moment, then send it again.": "AI सेवा व्यस्त है या उसमें कोई खराबी है। थोड़ा रुकें, फिर दोबारा भेजें।",
+  "Could not connect to the AI service. Check the internet connection, then send it again.": "AI सेवा से कनेक्ट नहीं हो सका। इंटरनेट कनेक्शन जाँचें, फिर दोबारा भेजें।",
+  "The AI service took too long to answer. Send it again.": "AI सेवा ने जवाब देने में बहुत देर कर दी। दोबारा भेजें।",
+  "This conversation is too long for the model. Start a new conversation.": "यह बातचीत मॉडल के लिए बहुत लंबी हो गई है। नई बातचीत शुरू करें।",
+  "Enter another key": "दूसरी कुंजी डालें"
 }
