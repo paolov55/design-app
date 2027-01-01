@@ -2,10 +2,13 @@
 
 mod support;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
+use ai_bridge::Probe;
 use ai_bridge::secrets::{MemoryStore, access_token};
 use ai_bridge::server::{McpServer, StartError};
+use ai_bridge::stdio::probe;
+use ai_bridge::tools::{ToolOutput, ToolRunner};
 use rmcp::ServiceExt as _;
 use rmcp::model::CallToolRequestParams;
 use rmcp::transport::StreamableHttpClientTransport;
@@ -205,4 +208,55 @@ async fn an_assistant_that_uses_stdio_reaches_the_open_app() {
             .text
             .contains("Kinwell Design is not reachable")
     );
+}
+
+/// Notes who the server says has connected and how often someone was turned away.
+struct Listening {
+    app: ai_bridge::HostHandle,
+    heard: Arc<Mutex<Vec<String>>>,
+}
+
+impl ToolRunner for Listening {
+    async fn run(&self, name: &str, arguments: serde_json::Value) -> ToolOutput {
+        self.app.run(name, arguments).await
+    }
+
+    async fn connected(&self, client: String) {
+        self.heard.lock().unwrap().push(client);
+    }
+
+    fn refused(&self) {
+        self.heard.lock().unwrap().push("refused".into());
+    }
+}
+
+#[tokio::test]
+async fn the_app_hears_who_connects_and_the_check_gets_through() {
+    let token = access_token(&MemoryStore::default()).unwrap();
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let runner = Listening {
+        app: support::app(),
+        heard: heard.clone(),
+    };
+    let server = McpServer::start(0, &token, Arc::new(runner)).await.unwrap();
+    let port = server.address().port();
+    let taken = || std::mem::take(&mut *heard.lock().unwrap());
+
+    let config =
+        StreamableHttpClientTransportConfig::with_uri(server.url()).auth_header(token.clone());
+    let client = ().serve(StreamableHttpClientTransport::from_config(config)).await.unwrap();
+    let said = taken();
+    assert!(
+        !said.is_empty() && !said.contains(&"refused".to_string()),
+        "{said:?}"
+    );
+    client.cancel().await.unwrap();
+    taken();
+
+    assert_eq!(probe(port, token.clone()).await, Probe::Works);
+    assert_eq!(taken(), ["kinwell-check"]);
+    assert_eq!(probe(port, "0".repeat(64)).await, Probe::Refused);
+    assert_eq!(taken(), ["refused"]);
+    server.stop().await;
+    assert_eq!(probe(port, token).await, Probe::Unreachable);
 }
