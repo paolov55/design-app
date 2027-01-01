@@ -7,7 +7,7 @@ use tandem_i18n::{tr, trf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::asset::AssetRef;
+use crate::asset::{AssetRef, Reading, watched};
 use crate::model::Document;
 use crate::props::{Brush, FillStyle, LineProfile, LineStyle, ListStyle, TypeFeatures};
 use crate::render::render_format;
@@ -288,6 +288,12 @@ pub fn save(doc: &Document, path: &Path) -> Result<(), String> {
 
 pub fn open(path: &Path) -> Result<Document, String> {
     from_json(&fs::read_to_string(path).map_err(|e| e.to_string())?)
+}
+
+/// `open`, counting the pictures as they are read, so that a long wait can be
+/// shown and given up.
+pub fn open_watched(path: &Path, reading: &Arc<Reading>) -> Result<Document, String> {
+    watched(reading, || open(path))
 }
 
 /// Makes a format name usable as part of a file name on Windows and macOS.
