@@ -380,6 +380,7 @@ mod tests {
     use super::*;
     use crate::command::{Command, Target};
     use crate::model::Scope;
+    use crate::outline;
 
     fn setup() -> (Document, LayerId, LayerId) {
         let mut doc = Document::new_social();
@@ -424,6 +425,40 @@ mod tests {
             }
         }
         found
+    }
+
+    #[test]
+    fn the_path_under_words_can_be_reshaped_and_they_stay_on_it() {
+        let (mut doc, words, circle) = setup();
+        let (feed, story) = (doc.formats[0].id, doc.formats[1].id);
+        doc.text_on_path(words, circle).unwrap();
+        let rect = |doc: &Document, f| doc.layer(words).unwrap().placements[&f].rect;
+        let before = (rect(&doc, feed), rect(&doc, story));
+        let path = outline::place(
+            &doc.layer(words).unwrap().props(feed).on_path.path,
+            before.0,
+        );
+        let mut wider = path.transformed(vector_tools::kurbo::Affine::translate((50.0, 0.0)));
+        wider.subpaths[0].anchors.pop();
+        let target = Target {
+            format: feed,
+            scope: Scope::All,
+        };
+        Command::SetOutline {
+            id: words,
+            path: Box::new(wider.clone()),
+        }
+        .apply(&mut doc, target)
+        .unwrap();
+        let layer = doc.layer(words).unwrap();
+        assert_eq!(layer.kind, LayerKind::Text);
+        let stored = outline::place(&layer.props(feed).on_path.path, rect(&doc, feed));
+        assert_eq!(
+            stored.subpaths[0].anchors.len(),
+            wider.subpaths[0].anchors.len()
+        );
+        assert_ne!(rect(&doc, feed), before.0);
+        assert_ne!(rect(&doc, story), before.1);
     }
 
     #[test]

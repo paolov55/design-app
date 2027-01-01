@@ -540,7 +540,7 @@ fn tracking(style: &di::TextStyle) -> f32 {
 
 /// The installed family with this name, so that spelling differences such as
 /// case or spaces do not make the app fall back to another font.
-fn family(engine: &TextEngine, wanted: &str) -> String {
+pub(crate) fn family(engine: &TextEngine, wanted: &str) -> String {
     let plain = |s: &str| {
         s.chars()
             .filter(|c| c.is_alphanumeric())

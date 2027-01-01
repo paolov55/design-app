@@ -525,6 +525,37 @@ mod tests {
     }
 
     #[test]
+    fn a_carousel_opens_again_as_it_was_saved_and_undo_takes_a_step_back() {
+        let (mut doc, feed, _) = doc();
+        shape(&mut doc, feed, 100.0, 300.0);
+        let mut history = crate::history::History::default();
+        let mut states = vec![doc.clone()];
+        for command in [
+            Command::AddSlide { at: None },
+            Command::DuplicateSlide { index: 0 },
+            Command::MoveSlide { from: 0, to: 2 },
+            Command::RemoveSlide { index: 1 },
+        ] {
+            let before = doc.clone();
+            command.apply(&mut doc, all(feed)).unwrap();
+            history.push(before);
+            states.push(doc.clone());
+        }
+        let path = std::env::temp_dir().join(format!("slides-{}.kinwell", std::process::id()));
+        crate::io::save(&doc, &path).unwrap();
+        let opened = crate::io::open(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(opened.formats, doc.formats);
+        assert_eq!(opened.layers, doc.layers);
+
+        states.pop();
+        while let Some(state) = states.pop() {
+            assert!(history.undo(&mut doc));
+            assert_eq!((&doc.formats, &doc.layers), (&state.formats, &state.layers));
+        }
+    }
+
+    #[test]
     fn a_group_that_fits_a_slide_moves_as_one() {
         let (mut doc, feed, _) = doc();
         Command::AddSlide { at: None }

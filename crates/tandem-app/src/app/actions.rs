@@ -85,6 +85,8 @@ impl TandemApp {
             // as pasted text or a picture.
             Action::PasteClipboard => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
             Action::PasteInPlace => self.editor.paste(true),
+            Action::CopyStyle => self.editor.copy_style(),
+            Action::PasteStyle => self.editor.paste_style(),
             Action::PasteFront => self.editor.paste_beside(true),
             Action::PasteBack => self.editor.paste_beside(false),
             Action::Duplicate => self.editor.duplicate(),
@@ -232,6 +234,7 @@ impl TandemApp {
             Action::ToggleComments => {
                 self.canvas.show_comments = !self.canvas.show_comments;
             }
+            Action::KeepNewLayersHere => self.editor.keep_new_layers_here(),
             Action::ToggleSafeZones => {
                 self.canvas.show_safe_zones = !self.canvas.show_safe_zones;
             }

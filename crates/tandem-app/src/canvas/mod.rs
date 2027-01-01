@@ -19,6 +19,7 @@ mod curvature;
 mod free_distort;
 mod freeform;
 mod geometry;
+mod gradient;
 mod line_shapes;
 mod many;
 mod measure;

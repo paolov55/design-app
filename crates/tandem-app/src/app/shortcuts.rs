@@ -72,6 +72,10 @@ const SECTIONS: &[Section] = &[
             ("Ctrl+Z, Ctrl+Shift+Z", noop("Undo, redo")),
             ("Ctrl+C, X, V", noop("Copy, cut, paste")),
             ("Ctrl+Shift+V", noop("Paste in place")),
+            ("Ctrl+Alt+C, Ctrl+Alt+V", noop("Copy, paste style")),
+            ("Alt+A, D, W, S", noop("Align left, right, top, bottom")),
+            ("Alt+H, Alt+V", noop("Align to the centre line")),
+            ("Shift+H, Shift+V", noop("Flip")),
             (
                 "Ctrl+F, Ctrl+B",
                 noop("Paste in front of, behind the selection"),

@@ -54,6 +54,25 @@ pub trait DesignHost {
 
     // The rest is optional: a host offers what its app can do.
 
+    /// The assistant is being given the whole design: the ids it has are now this one's.
+    fn design_read(&mut self) {}
+
+    /// Fails when another design was opened after the assistant last read one, as
+    /// the ids it holds could mean other things in this one.
+    fn same_design(&mut self) -> Result<(), HostError> {
+        Ok(())
+    }
+
+    /// Draws one slide of a carousel, counted from 0, as PNG.
+    fn render_slide(
+        &mut self,
+        _format: FormatId,
+        _slide: u32,
+        _max_side: u32,
+    ) -> Result<Rendered, HostError> {
+        Err(unavailable())
+    }
+
     /// The JSON schema of the commands accepted by `EditCommand::App`.
     fn app_commands(&mut self) -> Option<serde_json::Value> {
         None

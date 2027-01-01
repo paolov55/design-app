@@ -74,6 +74,19 @@ mod tests {
         }
     }
 
+    /// A sign no bundled font has is drawn from the computer's fonts, which on
+    /// Windows can mean a coloured emoji.
+    #[test]
+    fn every_sign_the_interface_writes_is_in_a_bundled_font() {
+        let ctx = context();
+        let font = FontId::proportional(12.0);
+        let missing: String = "\u{2022}\u{2026}\u{203A}\u{2190}\u{2192}\u{2212}\u{25CF}\u{2714}\u{2716}\u{27F2}\u{27F3}"
+            .chars()
+            .filter(|c| ctx.fonts_mut(|f| !f.has_glyph(&font, *c)))
+            .collect();
+        assert_eq!(missing, "");
+    }
+
     #[test]
     fn arabic_reads_from_the_right_and_keeps_latin_words_whole() {
         let ctx = context();

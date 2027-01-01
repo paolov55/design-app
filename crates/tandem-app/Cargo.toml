@@ -22,6 +22,7 @@ design-export = { path = "../design-export" }
 tandem-templates = { path = "../tandem-templates" }
 ai-bridge = { path = "../ai-bridge" }
 eframe.workspace = true
+egui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 crc32fast = "1"

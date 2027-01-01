@@ -136,6 +136,8 @@ pub enum Action {
     /// Whatever is on the system clipboard, asked for from a menu.
     PasteClipboard,
     PasteInPlace,
+    CopyStyle,
+    PasteStyle,
     PasteFront,
     PasteBack,
     Duplicate,
@@ -224,6 +226,8 @@ pub enum Action {
     ResetToShared,
     ApplyToAll,
     ToggleScope,
+    /// Hides what was just made everywhere but here.
+    KeepNewLayersHere,
     ZoomIn,
     ZoomOut,
     Zoom100,
