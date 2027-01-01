@@ -562,7 +562,7 @@ pub fn inspector(
         .auto_shrink(false)
         .show(ui, |ui| {
             if editor.tool == crate::editor::Tool::Comment {
-                comments_list(ui, editor, canvas);
+                comments_list(ui, editor, canvas, actions);
             } else if editor.selection.is_empty() {
                 format_inspector(ui, editor, canvas, &mut state.layouts);
                 saved::section(ui, editor, state);
@@ -577,7 +577,12 @@ pub fn inspector(
 }
 
 /// Every comment of the design, while the Comment tool is in hand.
-fn comments_list(ui: &mut egui::Ui, editor: &mut Editor, canvas: &mut Canvas) {
+fn comments_list(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    canvas: &mut Canvas,
+    actions: &mut Vec<Action>,
+) {
     let open = editor.doc.comments.iter().filter(|c| !c.done).count();
     title(ui, tr("Comments"), &trf!("{number} open", number = open));
     ui.separator();
@@ -625,6 +630,11 @@ fn comments_list(ui: &mut egui::Ui, editor: &mut Editor, canvas: &mut Canvas) {
             picked = Some(comment.id);
         }
         ui.add_space(8.0);
+    }
+    if open > 0 && ui.button(tr("Let the AI handle them")).clicked() {
+        // What is still being typed in a comment's card goes with it.
+        canvas.settle_comment(editor);
+        actions.push(Action::HandleComments);
     }
     if let Some(id) = picked {
         canvas.open_comment(editor, id);
