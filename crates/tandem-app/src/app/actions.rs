@@ -40,11 +40,17 @@ impl TandemApp {
             Action::RemoveObject => self.editor.removal_asked = true,
             Action::MaskToSelection => self.editor.mask_to_area(),
             Action::PatternPicture => {
-                if let Some((name, data)) = self.pick_image()
-                    && let Err(error) =
-                        data.and_then(|data| self.editor.pattern_from_file(&name, data))
-                {
-                    self.editor.say(error);
+                if let Some((path, data)) = self.pick_image() {
+                    let picture = data.as_deref().ok().map(linked::key);
+                    let name = files::file_name(&path);
+                    match data.and_then(|data| self.editor.pattern_from_file(&name, data)) {
+                        Ok(_) => {
+                            if let Some(picture) = picture {
+                                self.links.add(picture, &path);
+                            }
+                        }
+                        Err(error) => self.editor.say(error),
+                    }
                 }
             }
             Action::Image(op) => self.editor.image_op(op),
