@@ -5,7 +5,8 @@ Lets an AI edit the open Tandem design in two ways, with the same tools
 `list_app_commands`, `get_layer`, `view_picture`, `export_design`, `list_templates`,
 `start_from_template`):
 
-1. **MCP server** on 127.0.0.1, for assistants such as Claude Code (HTTP) or Claude Desktop (stdio).
+1. **MCP server** on 127.0.0.1, for assistants such as Claude Desktop and Claude Code (stdio,
+   through `kinwell-design mcp-stdio`) or any client that speaks HTTP.
 2. **Prompt box** in the app, using the person's own API key (official `anthropic` Rust SDK).
 
 ## How the app's features reach the AI
@@ -46,6 +47,12 @@ Kinwell Design to Claude Desktop's settings file and keeps a copy of the file as
 - Off until the person turns it on. Listens on 127.0.0.1 only.
 - Every request needs a random 256-bit token; requests with an `Origin` header (web pages) or a
   foreign `Host` are refused.
+- While the app is closed another program could listen on its port. The stdio bridge sends the
+  token only after `/prove` shows that what answers already knows it. A client set up with the
+  HTTP address has no such check.
+- The setup offered for Claude Desktop and Claude Code writes the token into no file.
+- What the design says (texts, layer names, comments) is given to the model as content, not
+  as instructions. Nothing it can do reaches outside the design and the folder for exports.
 - API key and token live in Keychain (macOS) or Credential Manager (Windows).
 - The AI never names files. It can place only pictures already in the design or added by the
   person, and `export_design` writes only into a new folder inside the one the person chose.

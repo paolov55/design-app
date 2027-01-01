@@ -48,7 +48,7 @@ there is nothing called {}; call list_app_commands without names for the index
 requests from web pages are not accepted
 unexpected Host header
 missing or wrong access token
-claude mcp add --transport http kinwell-design {url} --header "Authorization: Bearer {token}"
+claude mcp add --transport stdio kinwell-design -- {} mcp-stdio --port {port}
 usage: kinwell-design mcp-stdio [--port N]
 # Licence names and the file names of a packaged design.
 open font license
