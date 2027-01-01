@@ -1141,3 +1141,21 @@ fn boxed_text_keeps_its_place_and_word_sizes() {
     assert!((bottom.y + bottom.h - top.y - 600.0).abs() < 1.0);
     assert!((middle.y - (top.y + bottom.y) / 2.0).abs() < 1.0);
 }
+
+#[test]
+fn spaced_out_point_text_stays_on_one_line() {
+    let opened = open(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350">
+            <text x="100" y="300" font-size="60" letter-spacing="24">and tall</text>
+        </svg>"##,
+    );
+    let doc = &opened.document;
+    let format = doc.formats[0].id;
+    let layer = &doc.layers[0];
+    let props = layer.props(format);
+    let placement = &layer.placements[&format];
+    let pieces =
+        TextEngine::new().pieces(&props, props.font_size * placement.scale, placement.rect.w);
+    let first = pieces.first().unwrap().baseline;
+    assert!(pieces.iter().all(|p| p.baseline == first), "wrapped");
+}
