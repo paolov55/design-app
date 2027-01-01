@@ -50,7 +50,11 @@ impl TandemApp {
             dialog::title(ui, tr("Versions"));
             let label = ui.label(tr("Name of this version"));
             ui.horizontal(|ui| {
-                let field = egui::TextEdit::singleline(&mut form.name).desired_width(240.0);
+                // As tall as the button beside it.
+                let field = egui::TextEdit::singleline(&mut form.name)
+                    .desired_width(240.0)
+                    .min_size(egui::vec2(240.0, 32.0))
+                    .align(egui::Align2::LEFT_CENTER);
                 let field = ui.add(field).labelled_by(label.id);
                 if opened {
                     field.request_focus();

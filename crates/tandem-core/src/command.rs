@@ -66,6 +66,13 @@ pub enum Command {
         id: LayerId,
         asset: Arc<Asset>,
     },
+    /// Puts a newer version of a picture wherever the old one is used, in every
+    /// format.
+    #[serde(skip)]
+    UpdatePicture {
+        old: u64,
+        asset: Arc<Asset>,
+    },
     /// Replaces words in every text layer: in all formats, or only in the
     /// target format when the scope is one format. Words keep their style.
     /// Locked layers and chart labels are left as they are.
@@ -452,6 +459,28 @@ pub enum Command {
         width: u32,
         height: u32,
     },
+    /// Makes the target format a carousel one slide longer: an empty slide
+    /// before slide `at` (counted from 0), or after the last one. A carousel is
+    /// 1080 wide per slide. In scope "all" every format with as many slides
+    /// gets one too.
+    AddSlide {
+        #[serde(default)]
+        at: Option<u32>,
+    },
+    /// Copies slide `index` (counted from 0) of the target format, with what is
+    /// on it, to right after it.
+    DuplicateSlide {
+        index: u32,
+    },
+    /// Moves a slide of the target format to another place in the order.
+    MoveSlide {
+        from: u32,
+        to: u32,
+    },
+    /// Takes a slide of the target format out, with what is on it.
+    RemoveSlide {
+        index: u32,
+    },
     /// Arranges a format again in one of the ways `Document::layout_options`
     /// offers. Not for the format the design was made in.
     ArrangeFormat {
@@ -782,6 +811,13 @@ impl Command {
                 let asset = doc.add_asset(Asset::clone(asset));
                 doc.reset_framing(*id, format, scope);
                 doc.set_prop(*id, format, scope, Value::Asset(Some(asset)));
+                Vec::new()
+            }
+            Command::UpdatePicture { old, asset } => {
+                if doc.asset(*old).is_some() {
+                    let new = doc.add_asset(Asset::clone(asset));
+                    doc.update_picture(*old, new);
+                }
                 Vec::new()
             }
             Command::Delete { ids } => {
@@ -1183,6 +1219,19 @@ impl Command {
             Command::ResizeFormat { id, width, height } => {
                 need_format(doc, *id)?;
                 doc.resize_format(*id, *width, *height);
+                Vec::new()
+            }
+            Command::AddSlide { at } => {
+                doc.add_slide(format, scope, *at)?;
+                Vec::new()
+            }
+            Command::DuplicateSlide { index } => doc.duplicate_slide(format, scope, *index)?,
+            Command::MoveSlide { from, to } => {
+                doc.move_slide(format, scope, *from, *to)?;
+                Vec::new()
+            }
+            Command::RemoveSlide { index } => {
+                doc.remove_slide(format, scope, *index)?;
                 Vec::new()
             }
             Command::ArrangeFormat { id, option } => {

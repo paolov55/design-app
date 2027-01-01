@@ -191,6 +191,8 @@ pub enum Action {
     /// Stacks the selection so that it follows its contents.
     AutoLayout,
     RemoveAutoLayout,
+    /// A change to the slides of the active format.
+    Slide(crate::slides::SlideStep),
     /// Opens the QR code window.
     Qr,
     /// Opens the QR code window on the selected code.
@@ -229,6 +231,8 @@ pub enum Action {
     FitSelection,
     ToggleSafeZones,
     ToggleComments,
+    /// Ask the assistant to work through the open comments.
+    HandleComments,
     Versions,
     Preview,
     ToggleSnapping,
@@ -252,6 +256,8 @@ pub enum Action {
     ApplyLook(usize),
     SaveLook,
     DeleteLook(usize),
+    CopyAdjustments,
+    PasteAdjustments,
     TogglePanels,
     /// Marks the selected layers with a colour, or takes the mark off.
     LabelColor(Option<LayerColor>),

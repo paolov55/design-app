@@ -546,6 +546,14 @@ fn windowed(
     for (picture, before, after) in grown {
         place_markers(ctx, picture, before, after, slots);
     }
+    // Ornaments belong to the corners of the canvas, not of the window.
+    let classes = classify::classify(ctx.design, visible);
+    for (i, c) in classes.iter().enumerate() {
+        if matches!(c, Class::Decoration) && slots[i].is_some() {
+            slots[i] = Some(decoration(ctx, i));
+        }
+    }
+    clear_ornaments(ctx, &classes, slots);
     arrangement
 }
 
@@ -790,6 +798,10 @@ fn layout(
         for cluster in classify::cluster(ctx.design, &items) {
             place_on_seam(ctx, panel, &cluster, &classes, slots);
         }
+    }
+    // A windowed layout does this against the whole canvas.
+    if !ctx.windowed {
+        clear_ornaments(ctx, &classes, slots);
     }
     arrangement
 }
@@ -1432,6 +1444,135 @@ fn decoration(ctx: &Ctx<'_>, i: usize) -> Slot {
         t.height - (source.height - r.bottom()) * k - h
     };
     ctx.uniform_slot(i, x + w / 2.0, y + h / 2.0, k)
+}
+
+/// An ornament must not end up under words it was clear of. It backs away
+/// towards its corner, or gets smaller there; ornaments that overlap one
+/// another stay together.
+fn clear_ornaments(ctx: &Ctx<'_>, classes: &[Class], slots: &mut [Option<Slot>]) {
+    let ornaments: Vec<usize> = (0..classes.len())
+        .filter(|&i| matches!(classes[i], Class::Decoration) && slots[i].is_some())
+        .collect();
+    let words: Vec<usize> = (0..classes.len())
+        .filter(|&i| slots[i].is_some() && !matches!(classes[i], Class::Decoration))
+        .filter(|&i| {
+            let kind = &ctx.el(i).kind;
+            kind.is_words() || matches!(kind, ElementKind::Logo)
+        })
+        .collect();
+    let canvas = ctx.target.canvas();
+    let source = &ctx.design.format;
+    for cluster in classify::cluster(ctx.design, &ornaments) {
+        // The words each part was clear of in the source.
+        let clear_of: Vec<Vec<Rect>> = cluster
+            .iter()
+            .map(|&i| {
+                let own = ctx.bounds(i);
+                words
+                    .iter()
+                    .filter(|&&w| {
+                        let text = ctx.bounds(w);
+                        own.intersection_area(&text) < 0.05 * text.area()
+                    })
+                    .filter_map(|&w| slots[w].map(|s| s.rect))
+                    .collect()
+            })
+            .collect();
+        let parts: Vec<Rect> = cluster
+            .iter()
+            .filter_map(|&i| slots[i].map(|s| s.rect))
+            .collect();
+        let hit = |parts: &[Rect]| {
+            parts.iter().zip(&clear_of).any(|(r, texts)| {
+                // A box is often wider than its words, so a corner of it
+                // does not count.
+                texts
+                    .iter()
+                    .any(|t| r.intersection_area(t) >= 0.05 * t.area())
+            })
+        };
+        if !hit(&parts) {
+            continue;
+        }
+        let union = cluster
+            .iter()
+            .map(|&i| ctx.bounds(i))
+            .reduce(|a, b| a.union(&b));
+        let Some(union) = union else { continue };
+        let left = union.cx() < source.width / 2.0;
+        let top = union.cy() < source.height / 2.0;
+        let seen =
+            |parts: &[Rect]| -> f32 { parts.iter().map(|r| r.intersection_area(&canvas)).sum() };
+        let enough = 0.35 * seen(&parts);
+
+        // How far out each way frees the words.
+        let mut out = (0.0f32, 0.0f32);
+        for (r, texts) in parts.iter().zip(&clear_of) {
+            for t in texts {
+                if r.intersection_area(t) < 0.05 * t.area() {
+                    continue;
+                }
+                let dx = if left {
+                    t.x - r.right()
+                } else {
+                    t.right() - r.x
+                };
+                let dy = if top {
+                    t.y - r.bottom()
+                } else {
+                    t.bottom() - r.y
+                };
+                if dx.abs() > out.0.abs() {
+                    out.0 = dx;
+                }
+                if dy.abs() > out.1.abs() {
+                    out.1 = dy;
+                }
+            }
+        }
+        let moved = |dx: f32, dy: f32| -> Vec<Rect> {
+            parts
+                .iter()
+                .map(|r| Rect::new(r.x + dx, r.y + dy, r.w, r.h))
+                .collect()
+        };
+        let mut ways = [(out.0, 0.0), (0.0, out.1)];
+        ways.sort_by(|a, b| (a.0.abs() + a.1.abs()).total_cmp(&(b.0.abs() + b.1.abs())));
+        let mut free = ways
+            .iter()
+            .map(|&(dx, dy)| moved(dx, dy))
+            .find(|m| !hit(m) && seen(m) >= enough);
+        // Or smaller, from the corner it hangs on.
+        let (ax, ay) = (
+            if left { 0.0 } else { canvas.w },
+            if top { 0.0 } else { canvas.h },
+        );
+        let mut shrink = 0.9f32;
+        while free.is_none() && shrink >= 0.5 {
+            let small: Vec<Rect> = parts
+                .iter()
+                .map(|r| {
+                    Rect::new(
+                        ax + (r.x - ax) * shrink,
+                        ay + (r.y - ay) * shrink,
+                        r.w * shrink,
+                        r.h * shrink,
+                    )
+                })
+                .collect();
+            if !hit(&small) {
+                free = Some(small);
+            }
+            shrink -= 0.1;
+        }
+        let Some(free) = free else { continue };
+        for (&i, new) in cluster.iter().zip(free) {
+            if let Some(slot) = slots[i].as_mut() {
+                slot.scale *= new.w / slot.rect.w.max(1.0);
+                slot.rect = new;
+            }
+        }
+    }
 }
 
 fn check(ctx: &Ctx<'_>, placements: &[Placement], warnings: &mut Vec<Warning>) {
