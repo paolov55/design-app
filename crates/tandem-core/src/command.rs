@@ -66,6 +66,13 @@ pub enum Command {
         id: LayerId,
         asset: Arc<Asset>,
     },
+    /// Puts a newer version of a picture wherever the old one is used, in every
+    /// format.
+    #[serde(skip)]
+    UpdatePicture {
+        old: u64,
+        asset: Arc<Asset>,
+    },
     /// Replaces words in every text layer: in all formats, or only in the
     /// target format when the scope is one format. Words keep their style.
     /// Locked layers and chart labels are left as they are.
@@ -782,6 +789,13 @@ impl Command {
                 let asset = doc.add_asset(Asset::clone(asset));
                 doc.reset_framing(*id, format, scope);
                 doc.set_prop(*id, format, scope, Value::Asset(Some(asset)));
+                Vec::new()
+            }
+            Command::UpdatePicture { old, asset } => {
+                if doc.asset(*old).is_some() {
+                    let new = doc.add_asset(Asset::clone(asset));
+                    doc.update_picture(*old, new);
+                }
                 Vec::new()
             }
             Command::Delete { ids } => {

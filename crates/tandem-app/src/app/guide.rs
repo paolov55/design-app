@@ -1,6 +1,7 @@
 //! A short guide shown with the first design: editing every format at once, or
 //! one alone. Help > Getting started shows it again.
 
+use super::dialog;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -103,14 +104,10 @@ impl Guide {
                             ui.label(RichText::new(at).color(theme::DIM));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 let label = if last { tr("Done") } else { tr("Next") };
-                                let label = RichText::new(label).color(theme::ON_ACCENT);
-                                let next = egui::Button::new(label)
-                                    .fill(theme::SHARED)
-                                    .corner_radius(99.0);
-                                if ui.add(next).clicked() {
+                                if ui.add(dialog::primary(label)).clicked() {
                                     self.next();
                                 }
-                                if !last && ui.button(tr("Skip")).clicked() {
+                                if !last && ui.add(dialog::secondary(tr("Skip"))).clicked() {
                                     self.close();
                                 }
                             });
