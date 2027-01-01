@@ -1384,4 +1384,25 @@ mod tests {
         editor.reselect_area();
         assert!(editor.area.is_none());
     }
+
+    /// A faded patch in a cut-out shows as a ghost of the backdrop, so nearly
+    /// every pixel is in or out. This photo, with a soft backdrop close to the
+    /// animal's colours, is one the network doubts in places.
+    #[test]
+    fn a_cut_out_has_few_half_seen_pixels() {
+        let photo = include_bytes!("../../tandem-templates/assets/photos/sloth.jpg");
+        let asset = Arc::new(Asset::decode("sloth.jpg", photo.to_vec()).unwrap());
+        let spec = MaskSpec {
+            parts: vec![MaskPart {
+                combine: Combine::Replace,
+                shape: MaskShape::Subject,
+            }],
+            ..MaskSpec::default()
+        };
+        let mask = spec.render(&photo::source(&asset), 1.0);
+        let seen = mask.data.iter().filter(|&&v| v > 127).count();
+        let half = mask.data.iter().filter(|v| (32..224).contains(*v)).count();
+        assert!(seen * 10 > mask.data.len(), "the animal is kept");
+        assert!(half * 100 < seen * 12, "{half} half seen against {seen}");
+    }
 }
