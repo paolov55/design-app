@@ -54,7 +54,9 @@ impl Ai {
         } else {
             ctx.copy_text(request.to_string());
             self.request_copied = true;
-            self.show_connections = true;
+            // Someone whose assistant has already got in needs no setup steps.
+            let service = self.service.as_ref();
+            self.show_connections = service.is_some_and(|s| s.activity().connected.is_none());
         }
     }
 
@@ -71,13 +73,19 @@ impl Ai {
             ));
             ui.separator();
         }
+        // Without a key, what a connected assistant did is the news: above the
+        // steps for getting one, not under them.
         if has_key {
             self.conversation(ui, format);
-        } else {
-            self.key_entry(ui);
         }
         if self.review_connected {
             self.connected_changes(ui);
+        }
+        if !has_key {
+            if self.review_connected && self.review.is_some() {
+                ui.separator();
+            }
+            self.key_entry(ui);
         }
         ui.separator();
         let title = match &self.design_brand {

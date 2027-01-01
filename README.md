@@ -130,6 +130,10 @@ it may export to. It cannot open or write any other file.
 An assistant can also make one version of the design per row it is given (names, prices,
 pictures from the allowed list) into that folder, at most 25 rows at a time.
 
+Comments pinned with the **Comment** tool can be handed to the assistant with **Let the AI
+handle them**. It marks each one done, and the window shows what changed in every format,
+with one button to undo all of it.
+
 Each change made by the AI is one undo step.
 
 ## Layout

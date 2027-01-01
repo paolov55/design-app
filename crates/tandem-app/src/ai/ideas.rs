@@ -76,3 +76,17 @@ pub fn buttons(ui: &mut egui::Ui, format: &str, comments: bool) -> Option<String
     }
     picked
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_comments_are_offered_only_when_some_are_open() {
+        let without = ideas("Feed", false);
+        let with = ideas("Feed", true);
+        assert_eq!(with.len(), without.len() + 1);
+        assert_eq!(with[0].prompt, comments_request());
+        assert!(without.iter().all(|i| i.prompt != comments_request()));
+    }
+}

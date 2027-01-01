@@ -276,6 +276,8 @@ impl Ai {
         {
             self.review = Review::new(editor, &mut self.history, from);
             self.review_connected = self.review.is_some();
+            // The request has been pasted and acted on.
+            self.request_copied &= !self.review_connected;
         }
     }
 
