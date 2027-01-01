@@ -800,8 +800,18 @@ impl Converter<'_> {
     ) -> bool {
         if let Some(pieces) = split_styles(self.text, text) {
             let start = out.len();
+            // The layer without its whole text, which each piece would
+            // otherwise copy.
+            let Some((first, ..)) = pieces.first() else {
+                return false;
+            };
+            let bare = di::Layer {
+                kind: di::LayerKind::Text(first.clone()),
+                ..layer.clone()
+            };
             for (piece, x, y) in &pieces {
-                let mut own = layer.clone();
+                let mut own = bare.clone();
+                own.kind = di::LayerKind::Text(piece.clone());
                 own.transform = own.transform.then_inner(&di::Transform::translate(*x, *y));
                 own.name = piece.content.lines().next().unwrap_or_default().into();
                 if !self.editable_text(&own, piece, area, inherited, out) {

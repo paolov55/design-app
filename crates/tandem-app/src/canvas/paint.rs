@@ -336,14 +336,15 @@ impl Canvas {
 
         self.paint_corners(painter, editor, accent);
         self.paint_many(painter, editor, accent);
-        self.paint_vector(painter, editor, accent);
+        let (next_point, hover_guides) = self.pen_hover(editor, painter).unzip();
+        self.paint_vector(painter, editor, next_point, accent);
         if editor.tool == Tool::Gradient {
             self.paint_freeform(painter, editor, accent);
         }
         self.paint_tape(painter, editor, accent);
         self.paint_pivot(painter, editor, accent);
 
-        for guide in &self.guides {
+        for guide in self.guides.iter().chain(hover_guides.iter().flatten()) {
             let Some(board) = self.board(&editor.doc, guide.format) else {
                 continue;
             };

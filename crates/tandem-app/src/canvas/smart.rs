@@ -5,6 +5,7 @@
 //! the others follow the move proportionally, as for any drag.
 
 use eframe::egui::{self, Align2, FontId, Pos2, Stroke, pos2, vec2};
+use tandem_core::vector_tools::{Point, kurbo::Vec2};
 use tandem_core::{FormatId, LayerId, Rect as DocRect};
 
 use crate::editor::{Editor, Tool};
@@ -218,6 +219,42 @@ impl Canvas {
             .filter_map(|id| editor.bounds(id, format))
             .filter(|r| r.w < w * 0.95 || r.h < h * 0.95)
             .collect()
+    }
+
+    /// The nudge that lines any of the `moving` points of a path up with the
+    /// `fixed` ones, the format, its layers, guides or grid, and the lines to
+    /// draw for it. All in pixels of the format.
+    pub(super) fn line_up(
+        &self,
+        editor: &mut Editor,
+        format: FormatId,
+        moving: &[Point],
+        fixed: &[Point],
+        skip: &[LayerId],
+    ) -> (Vec2, Vec<Guide>) {
+        let reach = SNAP_REACH / self.zoom;
+        let (mut xs, mut ys) = self.snap_lines(editor, format, skip);
+        xs.extend(fixed.iter().map(|p| p.x as f32));
+        ys.extend(fixed.iter().map(|p| p.y as f32));
+        let own_x: Vec<f32> = moving.iter().map(|p| p.x as f32).collect();
+        let own_y: Vec<f32> = moving.iter().map(|p| p.y as f32).collect();
+        let mut nudge = Vec2::ZERO;
+        let mut guides = Vec::new();
+        for (vertical, own, lines) in [(true, own_x, xs), (false, own_y, ys)] {
+            if let Some((adjust, at)) = best_snap(&own, &lines, reach) {
+                if vertical {
+                    nudge.x = f64::from(adjust);
+                } else {
+                    nudge.y = f64::from(adjust);
+                }
+                guides.push(Guide {
+                    format,
+                    vertical,
+                    at,
+                });
+            }
+        }
+        (nudge, guides)
     }
 
     /// A screen position pulled onto the nearest alignment lines of a format.

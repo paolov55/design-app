@@ -209,7 +209,86 @@ pub(super) fn symbol_row(ui: &mut egui::Ui, editor: &mut Editor, layer: LayerId)
     });
     if let Some(symbol) = swap {
         editor.selection = editor.run_step([Command::SwapSymbol { layer, symbol }]);
+        return;
     }
+    variants(ui, editor, layer, id);
+}
+
+/// The variant this copy shows, another to choose, or its look to save as one.
+/// Like any change, choosing one follows the "All formats" switch.
+fn variants(ui: &mut egui::Ui, editor: &mut Editor, layer: LayerId, symbol: u64) {
+    let Some(found) = editor.doc.symbol(symbol) else {
+        return;
+    };
+    let names: Vec<String> = found.variants.iter().map(|v| v.name.clone()).collect();
+    if !names.is_empty() {
+        let current = editor.doc.shown_variant(layer, editor.active);
+        let shown = match &current {
+            Some(Some(name)) => name.clone(),
+            Some(None) => tr("Default").to_string(),
+            None => tr("Changed").to_string(),
+        };
+        let mut chosen = None;
+        let mut forget = None;
+        ui.horizontal(|ui| {
+            ui.label(tr("Variant"));
+            egui::ComboBox::from_id_salt("variant")
+                .selected_text(shown)
+                .show_ui(ui, |ui| {
+                    let default = current == Some(None);
+                    if ui.selectable_label(default, tr("Default")).clicked() {
+                        chosen = Some(None);
+                    }
+                    for name in &names {
+                        let this = matches!(&current, Some(Some(n)) if n == name);
+                        if ui.selectable_label(this, name).clicked() {
+                            chosen = Some(Some(name.clone()));
+                        }
+                    }
+                });
+            if let Some(Some(name)) = &current {
+                let what = tr("Forget this variant");
+                if called(ui.small_button("✖"), what)
+                    .on_hover_text(what)
+                    .clicked()
+                {
+                    forget = Some(name.clone());
+                }
+            }
+        });
+        if let Some(name) = chosen {
+            editor.run_step([Command::ShowVariant { layer, name }]);
+        }
+        if let Some(name) = forget {
+            editor.run_step([Command::DeleteVariant { symbol, name }]);
+        }
+    }
+    let kept = ui.scope_id().with((symbol, "new-variant"));
+    let mut name = ui.data(|d| d.get_temp::<String>(kept)).unwrap_or_default();
+    ui.horizontal(|ui| {
+        let field = egui::TextEdit::singleline(&mut name)
+            .hint_text(tr("Variant name"))
+            .desired_width(120.0);
+        let typed = ui.add(field);
+        let entered = typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let ready = !name.trim().is_empty();
+        let save = ui
+            .add_enabled(ready, egui::Button::new(tr("Save variant")))
+            .on_hover_text(tr(
+                "Keep how this copy looks now as a variant of the symbol",
+            ));
+        if ready && (entered || save.clicked()) {
+            editor.run_step([Command::SaveVariant {
+                layer,
+                name: name.clone(),
+            }]);
+            let saved = editor.doc.symbol(symbol);
+            if saved.is_some_and(|s| s.variants.iter().any(|v| v.name == name.trim())) {
+                name.clear();
+            }
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(kept, name));
 }
 
 /// The style the selected text follows: choose another, save its look as a new

@@ -205,13 +205,19 @@ fn body(path: &Path, style: &StrokeStyle) -> BezPath {
         }
         return out;
     }
-    kurbo::stroke(
-        path.to_bez(),
-        &style.to_kurbo(),
-        &Default::default(),
-        TOLERANCE,
-    )
+    let line = path.to_bez();
+    let mut settings = style.to_kurbo();
+    // Tiny dashes along a long line would be millions of pieces, more than
+    // there is memory for. They read as a solid line anyway.
+    let repeat: f64 = settings.dash_pattern.iter().sum();
+    if repeat > 0.0 && line.perimeter(0.5) > repeat * MAX_DASHES {
+        settings.dash_pattern.clear();
+    }
+    kurbo::stroke(line, &settings, &Default::default(), TOLERANCE)
 }
+
+/// The most times a dash pattern is repeated along one path.
+const MAX_DASHES: f64 = 50_000.0;
 
 /// Removes `length` of arc from the start of an open subpath.
 pub(crate) fn trim_start(s: &mut Subpath, mut length: f64) {

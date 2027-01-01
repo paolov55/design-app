@@ -239,3 +239,28 @@ fn a_photo_painted_as_a_pattern_is_a_picture() {
     assert!(matches!(doc.layers[0].kind, LayerKind::Image(_)));
     assert!(doc.layers[0].clip.is_some());
 }
+
+#[test]
+fn a_picture_too_large_to_hold_is_refused() {
+    let picture = |side: u32, more: &str| {
+        format!(
+            "<< /Type /XObject /Subtype /Image /Width {side} /Height {side} \
+             /ColorSpace /DeviceGray /BitsPerComponent 8 {more} /Length 4 >>\n\
+             stream\nabcd\nendstream"
+        )
+    };
+    // A two-pixel picture whose transparency claims to be ten billion.
+    let small = picture(2, "/SMask 6 0 R");
+    let huge = picture(100_000, "");
+    let data = document(
+        &["q 50 0 0 50 0 0 cm /I Do Q"],
+        "/XObject << /I 5 0 R >>",
+        "",
+        &[&small, &huge],
+    );
+    let opened = import_bytes(&data, Some("test"), &ImportOptions::default());
+    assert!(
+        matches!(opened, Err(ImportError::TooLarge(_))),
+        "{opened:?}"
+    );
+}

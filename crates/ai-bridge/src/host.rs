@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 
@@ -79,6 +80,11 @@ pub trait DesignHost {
         Err(unavailable())
     }
 
+    /// Writes one version of the design for each row, changing nothing in the design.
+    fn make_versions(&mut self, _versions: &Versions) -> Result<Exported, HostError> {
+        Err(unavailable())
+    }
+
     fn templates(&mut self) -> Result<Vec<TemplateInfo>, HostError> {
         Err(unavailable())
     }
@@ -91,6 +97,27 @@ pub trait DesignHost {
 
 fn unavailable() -> HostError {
     HostError::Rejected("this app cannot do that".into())
+}
+
+/// The rows that `make_versions` fills the design with.
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Versions {
+    /// The names of the columns: each fills every {{name}} written in a text, and
+    /// every layer of that name.
+    pub columns: Vec<String>,
+    /// One version each, its cells in the order of `columns`.
+    pub rows: Vec<Vec<String>>,
+    /// Format ids. Leave out to make every format.
+    #[serde(default)]
+    pub formats: Vec<u64>,
+    /// File types, sizes and quality, as for export_design.
+    #[serde(default)]
+    pub settings: Option<serde_json::Value>,
+    /// Make a text smaller where its words outgrow the room they had. On unless
+    /// set to false.
+    #[serde(default)]
+    pub shrink: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

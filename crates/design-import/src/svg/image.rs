@@ -55,7 +55,7 @@ impl<'a> Importer<'a> {
                 );
                 return Ok(None);
             }
-            Some(SourceFormat::Psd) | None => {
+            Some(SourceFormat::Psd | SourceFormat::Pptx) | None => {
                 self.report.dropped(
                     "svg.image-format",
                     Some(at),

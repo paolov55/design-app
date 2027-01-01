@@ -305,15 +305,17 @@ impl Document {
     }
 
     pub fn layer(&self, id: LayerId) -> Option<&Layer> {
-        self.layers.iter().find(|l| l.id == id)
+        // From the top: ids are unique, and the layers just added (the ones
+        // worked on most, above all while a big file is opened) are there.
+        self.layers.iter().rfind(|l| l.id == id)
     }
 
     pub fn layer_mut(&mut self, id: LayerId) -> Option<&mut Layer> {
-        self.layers.iter_mut().find(|l| l.id == id)
+        self.layers.iter_mut().rfind(|l| l.id == id)
     }
 
     pub fn layer_index(&self, id: LayerId) -> Option<usize> {
-        self.layers.iter().position(|l| l.id == id)
+        self.layers.iter().rposition(|l| l.id == id)
     }
 
     pub fn asset(&self, id: u64) -> Option<&Arc<Asset>> {
@@ -1204,9 +1206,19 @@ impl Document {
     }
 
     pub(crate) fn replace_font(&mut self, from: &str, to: &str) {
+        // Symbols too, or a variant would bring the old font back.
+        let kept = self.symbols.iter_mut().flat_map(|s| {
+            for value in (s.variants.iter_mut()).flat_map(|v| v.parts.values_mut().flatten()) {
+                if matches!(value, Value::FontFamily(f) if f == from) {
+                    *value = Value::FontFamily(to.to_string());
+                }
+            }
+            &mut s.layers
+        });
         // Only text shows a font, as `font_families` counts. Other layers are left
         // alone, so that a locked one does not stop an assistant's replacement.
-        for layer in (self.layers.iter_mut()).filter(|l| l.kind == LayerKind::Text) {
+        let layers = self.layers.iter_mut().chain(kept);
+        for layer in layers.filter(|l| l.kind == LayerKind::Text) {
             if layer.shared.font_family == from {
                 layer.shared.font_family = to.to_string();
             }

@@ -543,6 +543,24 @@ pub enum Command {
     UpdateSymbol {
         layer: LayerId,
     },
+    /// Saves what the instance holding `layer` shows in the target format as a
+    /// variant of its symbol, such as "Pressed" or "No price". Change the
+    /// instance first; one of the same name is replaced.
+    SaveVariant {
+        layer: LayerId,
+        name: String,
+    },
+    /// Shows a variant in the instance holding `layer`, or with no `name` the
+    /// default look, in the formats of the target scope.
+    ShowVariant {
+        layer: LayerId,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    DeleteVariant {
+        symbol: u64,
+        name: String,
+    },
     /// Gives the instance holding `layer` another symbol, fitted into its room.
     SwapSymbol {
         layer: LayerId,
@@ -654,6 +672,15 @@ fn add_layer(
 impl Command {
     /// Runs one command and returns the ids of what it created.
     pub fn apply(&self, doc: &mut Document, target: Target) -> Result<Vec<u64>, String> {
+        let created = self.apply_unwrapped(doc, target)?;
+        crate::textwrap::refresh(doc);
+        Ok(created)
+    }
+
+    /// [`Command::apply`] without working out text wrap again, which looks at
+    /// every layer. For building a document from very many commands: call
+    /// [`textwrap::refresh`](crate::textwrap::refresh) once when they are done.
+    pub fn apply_unwrapped(&self, doc: &mut Document, target: Target) -> Result<Vec<u64>, String> {
         let Target { format, scope } = target;
         if doc.format(format).is_none() {
             return Err(trf!("There is no format {format}.", format));
@@ -1218,6 +1245,18 @@ impl Command {
                 doc.update_symbol(*layer)?;
                 Vec::new()
             }
+            Command::SaveVariant { layer, name } => {
+                doc.save_variant(*layer, target.format, name)?;
+                Vec::new()
+            }
+            Command::ShowVariant { layer, name } => {
+                doc.show_variant(*layer, target.format, target.scope, name.as_deref())?;
+                Vec::new()
+            }
+            Command::DeleteVariant { symbol, name } => {
+                doc.delete_variant(*symbol, name)?;
+                Vec::new()
+            }
             Command::SwapSymbol { layer, symbol } => doc.swap_symbol(*layer, *symbol)?,
             Command::DetachSymbol { ids } => {
                 doc.detach_symbol(ids);
@@ -1352,7 +1391,6 @@ impl Command {
         // Whatever changed the stack, groups stay whole.
         doc.tidy_groups();
         crate::autolayout::refresh(doc, &stacks);
-        crate::textwrap::refresh(doc);
         Ok(created)
     }
 }
