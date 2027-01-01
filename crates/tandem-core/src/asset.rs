@@ -1,10 +1,13 @@
 //! Images used by a document, kept inside the file so it opens on any computer.
 
-use std::sync::Arc;
+use std::ops::Deref;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::{Duration, Instant};
 use tandem_i18n::tr;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use raster_tools::Image;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use tiny_skia::{IntSize, Pixmap};
 
@@ -14,11 +17,84 @@ pub struct Asset {
     pub name: String,
     /// The original encoded file.
     pub data: Vec<u8>,
-    /// Premultiplied pixels, then successively halved copies for zoomed out drawing.
-    pub mips: Vec<Pixmap>,
+    width: u32,
+    height: u32,
+    /// Successively halved copies of the picture, for drawing it smaller.
+    halves: Vec<Pixmap>,
+    full: Arc<Mutex<Full>>,
     /// No pixel lets anything show through, so the premultiplied pixels are
     /// the straight ones too and tools can read them where they are.
     pub opaque: bool,
+    blank: bool,
+}
+
+/// The pixels of a picture at full size. A large picture takes a lot of memory
+/// this way and is mostly shown smaller, so they are let go when nothing has
+/// used them for a while (`trim`) and read from the file again when something
+/// does.
+#[derive(Default)]
+struct Full {
+    /// Premultiplied.
+    pixels: Option<Arc<Pixmap>>,
+    /// The same with straight alpha, for tools that have asked.
+    straight: Option<Arc<Image>>,
+    used: Option<Instant>,
+}
+
+/// A picture this small in bytes is kept as it is.
+const SMALL: usize = 8 * 1024 * 1024;
+
+/// The large pictures whose full size is in memory.
+static HELD: Mutex<Vec<Weak<Mutex<Full>>>> = Mutex::new(Vec::new());
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Each holds a list or pixels that are whole after every change.
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Lets go of the full size of large pictures that nothing has used for
+/// `after`. Returns how long until the next one is due.
+pub fn trim(after: Duration) -> Option<Duration> {
+    let mut next: Option<Duration> = None;
+    let mut due = |wait| next = Some(next.map_or(wait, |n| n.min(wait)));
+    lock(&HELD).retain(|slot| {
+        let Some(slot) = slot.upgrade() else {
+            return false;
+        };
+        // One being read right now is in use.
+        let Ok(mut full) = slot.try_lock() else {
+            due(after);
+            return true;
+        };
+        let Some(used) = full.used else {
+            return false;
+        };
+        let idle = used.elapsed();
+        if idle < after {
+            due(after - idle);
+            return true;
+        }
+        *full = Full::default();
+        false
+    });
+    next
+}
+
+/// One size of a picture: the full one, or a halved copy of it.
+pub enum Level<'a> {
+    Full(Arc<Pixmap>),
+    Smaller(&'a Pixmap),
+}
+
+impl Deref for Level<'_> {
+    type Target = Pixmap;
+
+    fn deref(&self) -> &Pixmap {
+        match self {
+            Level::Full(pixels) => pixels,
+            Level::Smaller(pixels) => pixels,
+        }
+    }
 }
 
 impl std::fmt::Debug for Asset {
@@ -32,52 +108,124 @@ const MAX_SIDE: u32 = 12_000;
 
 impl Asset {
     pub fn decode(name: &str, data: Vec<u8>) -> Result<Asset, String> {
-        let mut reader = image::ImageReader::new(std::io::Cursor::new(&data))
-            .with_guessed_format()
-            .map_err(|e| e.to_string())?;
-        let mut limits = image::Limits::default();
-        limits.max_image_width = Some(MAX_SIDE);
-        limits.max_image_height = Some(MAX_SIDE);
-        reader.limits(limits);
-        let mut decoder = reader.into_decoder().map_err(|e| format!("{name}: {e}"))?;
-        // Phone photos carry their rotation in EXIF.
-        let orientation = image::ImageDecoder::orientation(&mut decoder).ok();
-        let mut img =
-            image::DynamicImage::from_decoder(decoder).map_err(|e| format!("{name}: {e}"))?;
-        if let Some(orientation) = orientation {
-            img.apply_orientation(orientation);
-        }
-
-        // `into` frees the decoded picture as soon as its copy is made.
-        let mut mips = vec![premultiplied(img.into_rgba8())?];
-        let opaque = mips[0].data().chunks_exact(4).all(|p| p[3] == 255);
-        while mips.len() < 6 {
-            let last = mips.last().expect("not empty");
+        let pixels = read(name, &data)?;
+        let opaque = pixels.data().chunks_exact(4).all(|p| p[3] == 255);
+        let blank = !opaque && pixels.pixels().iter().all(|p| p.alpha() == 0);
+        let (width, height) = (pixels.width(), pixels.height());
+        let mut halves: Vec<Pixmap> = Vec::new();
+        while halves.len() < 5 {
+            let last = halves.last().unwrap_or(&pixels);
             if last.width() < 128 || last.height() < 128 {
                 break;
             }
-            mips.push(halved(last).ok_or(tr("image too large"))?);
+            halves.push(halved(last).ok_or(tr("image too large"))?);
+        }
+        let large = pixels.data().len() > SMALL;
+        // Kept for now, as a picture just opened may be drawn or edited at
+        // once; `trim` lets it go if nothing does.
+        let full = Arc::new(Mutex::new(Full {
+            pixels: Some(Arc::new(pixels)),
+            straight: None,
+            used: Some(Instant::now()),
+        }));
+        if large {
+            lock(&HELD).push(Arc::downgrade(&full));
         }
         Ok(Asset {
             id: 0,
             name: name.to_string(),
             data,
-            mips,
+            width,
+            height,
+            halves,
+            full,
             opaque,
+            blank,
         })
     }
 
     pub fn width(&self) -> u32 {
-        self.mips[0].width()
+        self.width
     }
 
     pub fn height(&self) -> u32 {
-        self.mips[0].height()
+        self.height
     }
 
     /// True for a picture with nothing in it, such as a new paint layer.
     pub fn is_blank(&self) -> bool {
-        self.mips[0].pixels().iter().all(|p| p.alpha() == 0)
+        self.blank
+    }
+
+    /// How many sizes there are: the full one and its halves.
+    pub fn levels(&self) -> usize {
+        1 + self.halves.len()
+    }
+
+    /// Size `level`, from 0 for the full one; each is half the one before.
+    pub fn level(&self, level: usize) -> Level<'_> {
+        match level.checked_sub(1) {
+            None => Level::Full(self.full()),
+            Some(half) => Level::Smaller(&self.halves[half.min(self.halves.len() - 1)]),
+        }
+    }
+
+    /// The largest size no wider or taller than `side`, or else the smallest.
+    pub fn within(&self, side: u32) -> Level<'_> {
+        let longest = self.width.max(self.height);
+        let level = (0..self.levels()).find(|&i| longest >> i <= side);
+        self.level(level.unwrap_or(self.levels() - 1))
+    }
+
+    /// The premultiplied pixels at full size, read from the file again if they
+    /// have been let go.
+    pub fn full(&self) -> Arc<Pixmap> {
+        let (pixels, read_now) = {
+            let mut full = lock(&self.full);
+            full.used = Some(Instant::now());
+            match &full.pixels {
+                Some(pixels) => (pixels.clone(), false),
+                None => {
+                    let pixels = read(&self.name, &self.data)
+                        .expect("a picture that was read once can be read again");
+                    let pixels = Arc::new(pixels);
+                    full.pixels = Some(pixels.clone());
+                    (pixels, true)
+                }
+            }
+        };
+        if read_now && pixels.data().len() > SMALL {
+            lock(&HELD).push(Arc::downgrade(&self.full));
+        }
+        pixels
+    }
+
+    /// The pixels at full size with straight alpha, for tools that look at or
+    /// change the picture. Where nothing shows through they are the same bytes;
+    /// otherwise a copy is made once.
+    pub fn straight(&self) -> Arc<Image> {
+        let pixels = self.full();
+        let (width, height) = (self.width, self.height);
+        let holds = "a pixmap holds width x height pixels";
+        if self.opaque {
+            let shared = Arc::new(Shared(pixels));
+            return Arc::new(Image::shared(width, height, shared).expect(holds));
+        }
+        let mut full = lock(&self.full);
+        full.straight
+            .get_or_insert_with(|| {
+                let copy = Image::from_premultiplied(width, height, pixels.data().into());
+                Arc::new(copy.expect(holds))
+            })
+            .clone()
+    }
+
+    /// Lets go of the full size of a large picture now, as when its design is
+    /// put out of sight.
+    pub fn release(&self) {
+        if self.width as usize * self.height as usize * 4 > SMALL {
+            *lock(&self.full) = Full::default();
+        }
     }
 
     /// True when the original file, placed as it is, looks like the decoded
@@ -105,6 +253,35 @@ impl Asset {
                 color,
                 image::ExtendedColorType::Cmyk8 | image::ExtendedColorType::Cmyk16
             )
+    }
+}
+
+/// The pixels of an image file, upright and premultiplied.
+fn read(name: &str, data: &[u8]) -> Result<Pixmap, String> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(data))
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder().map_err(|e| format!("{name}: {e}"))?;
+    // Phone photos carry their rotation in EXIF.
+    let orientation = image::ImageDecoder::orientation(&mut decoder).ok();
+    let mut img = image::DynamicImage::from_decoder(decoder).map_err(|e| format!("{name}: {e}"))?;
+    if let Some(orientation) = orientation {
+        img.apply_orientation(orientation);
+    }
+    // `into` frees the decoded picture as soon as its copy is made.
+    premultiplied(img.into_rgba8())
+}
+
+/// Lends full-size pixels to a photo tool's picture.
+struct Shared(Arc<Pixmap>);
+
+impl AsRef<[u8]> for Shared {
+    fn as_ref(&self) -> &[u8] {
+        self.0.data()
     }
 }
 
@@ -232,6 +409,41 @@ mod tests {
 
     #[derive(Deserialize)]
     struct Images(#[serde(deserialize_with = "decode_all")] Vec<AssetRef>);
+
+    #[test]
+    fn a_large_picture_is_read_again_as_it_was_once_let_go() {
+        let file = |width, height| {
+            let picture = image::RgbaImage::from_fn(width, height, |x, y| {
+                image::Rgba([x as u8, y as u8, 90, (x / 7) as u8])
+            });
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            picture
+                .write_to(&mut bytes, image::ImageFormat::Png)
+                .unwrap();
+            Asset::decode("p.png", bytes.into_inner()).unwrap()
+        };
+        let large = file(1600, 1400);
+        let first = large.full();
+        assert_eq!(large.straight().data.len(), first.data().len());
+        large.release();
+        let again = large.full();
+        assert!(!Arc::ptr_eq(&first, &again));
+        assert_eq!(first.data(), again.data());
+        assert_eq!((large.levels(), large.within(800).width()), (5, 800));
+
+        // Nothing is let go before its time.
+        trim(Duration::from_secs(3600));
+        assert!(Arc::ptr_eq(&again, &large.full()));
+        trim(Duration::ZERO);
+        assert!(!Arc::ptr_eq(&again, &large.full()));
+
+        // A small one is not worth reading twice.
+        let small = file(64, 64);
+        let kept = small.full();
+        small.release();
+        trim(Duration::ZERO);
+        assert!(Arc::ptr_eq(&kept, &small.full()));
+    }
 
     fn png(side: u32) -> String {
         let mut bytes = std::io::Cursor::new(Vec::new());

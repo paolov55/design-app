@@ -8,7 +8,7 @@ use tandem_i18n::{noop, tr, trf};
 use eframe::egui::{self, Align2, Key, Modifiers, RichText, vec2};
 
 use crate::canvas::Canvas;
-use crate::editor::{Align, Editor, Tool};
+use crate::editor::{Editor, Tool};
 use crate::keymap::{Chord, Target, id_of};
 use crate::theme;
 
@@ -38,6 +38,14 @@ pub enum Outcome {
 
 /// Other names for commands and tools, mostly Adobe's. Keyed by ours.
 const ALSO: &[(&str, &str)] = &[
+    (noop("Make symbol"), noop("create component")),
+    (
+        noop("Reset own changes"),
+        noop("reset to shared link again revert override"),
+    ),
+    (noop("Content-aware fill"), noop("delete object patch heal")),
+    (noop("Replace image…"), noop("relink swap picture")),
+    (noop("Leave outline view"), noop("preview")),
     (noop("Move"), noop("selection tool")),
     (noop("Edit points"), noop("direct selection tool anchor")),
     (noop("Subject"), noop("select subject object")),
@@ -198,15 +206,6 @@ fn also(name: &str) -> &'static str {
     ALSO.iter().find(|a| a.0 == name).map_or("", |a| a.1)
 }
 
-const ALIGN: [(&str, Align); 6] = [
-    (noop("Align left"), Align::Left),
-    (noop("Align horizontal centres"), Align::HCenter),
-    (noop("Align right"), Align::Right),
-    (noop("Align top"), Align::Top),
-    (noop("Align vertical centres"), Align::VCenter),
-    (noop("Align bottom"), Align::Bottom),
-];
-
 struct Line {
     place: String,
     name: String,
@@ -215,9 +214,8 @@ struct Line {
     found: Found,
 }
 
-/// Everything that can be searched: the menus as they are now, the tools and
-/// the align buttons.
-fn everything(commands: Vec<Command>, selected: bool) -> Vec<Line> {
+/// Everything that can be searched: the menus as they are now and the tools.
+fn everything(commands: Vec<Command>) -> Vec<Line> {
     // A command in two menus, such as Create outlines, is listed once.
     let mut seen: Vec<(String, Action)> = Vec::new();
     let mut lines: Vec<Line> = commands
@@ -241,13 +239,6 @@ fn everything(commands: Vec<Command>, selected: bool) -> Vec<Line> {
         keys: keys.into(),
         enabled: true,
         found: Found::Tool(tool),
-    }));
-    lines.extend(ALIGN.map(|(name, how)| Line {
-        place: noop("Align").into(),
-        name: name.into(),
-        keys: String::new(),
-        enabled: selected,
-        found: Found::Run(Action::Align(how)),
     }));
     lines
 }
@@ -307,9 +298,8 @@ pub fn command_search(
         .area(area)
         .show(ctx, |ui| {
             ui.set_width(460.0);
-            let selected = !editor.selection.is_empty();
             let listed = commands(ui, editor, canvas, presets, recent);
-            let lines = matching(everything(listed, selected), &search.query);
+            let lines = matching(everything(listed), &search.query);
             // Before the text field, which would move its caret with these.
             let (down, up, enter) = ui.input_mut(|i| {
                 let mut pressed = |k| i.consume_key(Modifiers::NONE, k);
@@ -416,11 +406,6 @@ const UNLISTED: &[(&str, &str)] = &[
     ("X", noop("Swap fill and line colours")),
     ("U", noop("Rectangle")),
     ("Shift+O", noop("Format")),
-    (
-        "Ctrl+J",
-        noop("Duplicate, or copy a selection to a new layer"),
-    ),
-    ("Ctrl+Shift+J", noop("Cut a selection to a new layer")),
     ("Ctrl+Y", noop("Redo")),
     ("Ctrl+Shift+A", noop("Deselect")),
     ("Ctrl+Shift+P", noop("Place image")),
@@ -548,7 +533,7 @@ mod tests {
             listed = commands(ui, &editor, &canvas, &[], &[]);
         });
         output.textures_delta.clear();
-        everything(listed, false)
+        everything(listed)
     }
 
     fn first(query: &str) -> (String, String) {
@@ -588,7 +573,7 @@ mod tests {
     fn every_other_name_belongs_to_something() {
         let lines = lines();
         // These need something selected to show under this name.
-        let conditional = ["Create outlines", "PNG…"];
+        let conditional = ["Create outlines", "PNG…", "Leave outline view"];
         for (name, _) in ALSO {
             let there = lines.iter().any(|l| l.name == *name);
             assert!(there || conditional.contains(name), "{name}");

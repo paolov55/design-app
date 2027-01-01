@@ -1,7 +1,7 @@
 //! Changing one colour wherever a design uses it, such as to try another
 //! brand colour.
 
-use crate::model::{Document, FormatId, Scope};
+use crate::model::{Document, FormatId, Layer, Scope};
 use crate::props::{Color, FillStyle, Props, Rgba, Value};
 
 /// `color` as `to`, keeping its opacity, if it is `from` and can be seen.
@@ -86,24 +86,47 @@ impl Document {
             }
         }
         for layer in self.layers.iter_mut().filter(|l| !l.locked) {
-            let shared: Vec<_> = changes(&layer.shared, from, to).collect();
-            changed += shared.len();
-            // What a format changed for itself is replaced there too.
-            for placement in layer.placements.values_mut() {
-                let own = layer.shared.with(&placement.overrides);
-                for value in changes(&own, from, to) {
-                    if placement.overrides.has(value.prop()) {
-                        placement.overrides.set(value);
-                        changed += 1;
+            changed += recolour(layer, from, to);
+        }
+        // Symbols too, or a variant would bring the old colour back.
+        for symbol in &mut self.symbols {
+            for layer in &mut symbol.layers {
+                recolour(layer, from, to);
+            }
+            for variant in &mut symbol.variants {
+                for value in variant.parts.values_mut().flatten() {
+                    let mut only = Props::default();
+                    only.set(value.clone());
+                    if let Some(new) =
+                        changes(&only, from, to).find(|new| new.prop() == value.prop())
+                    {
+                        *value = new;
                     }
                 }
-            }
-            for value in shared {
-                layer.shared.set(value);
             }
         }
         changed
     }
+}
+
+/// Replaces the colour in all a layer shows, and says in how many places.
+fn recolour(layer: &mut Layer, from: Rgba, to: Rgba) -> usize {
+    let shared: Vec<_> = changes(&layer.shared, from, to).collect();
+    let mut changed = shared.len();
+    // What a format changed for itself is replaced there too.
+    for placement in layer.placements.values_mut() {
+        let own = layer.shared.with(&placement.overrides);
+        for value in changes(&own, from, to) {
+            if placement.overrides.has(value.prop()) {
+                placement.overrides.set(value);
+                changed += 1;
+            }
+        }
+    }
+    for value in shared {
+        layer.shared.set(value);
+    }
+    changed
 }
 
 #[cfg(test)]

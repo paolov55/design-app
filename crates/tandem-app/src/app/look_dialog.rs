@@ -1,9 +1,8 @@
 //! Image > Looks > Save as look: asks what to call it.
 
+use super::dialog;
 use eframe::egui;
 use tandem_i18n::tr;
-
-use crate::theme;
 
 use super::*;
 
@@ -15,9 +14,9 @@ impl TandemApp {
         let mut save = false;
         let mut cancel = false;
         let enter = super::default_button::entered(ctx, "look");
-        let modal = egui::Modal::new(egui::Id::unique("look")).show(ctx, |ui| {
+        let modal = dialog::modal("look").show(ctx, |ui| {
             ui.set_width(280.0);
-            ui.label(egui::RichText::new(tr("Save as look")).font(theme::semibold(14.0)));
+            dialog::title(ui, tr("Save as look"));
             ui.label(tr(
                 "Keeps this picture's colour and light to give to other pictures.",
             ));
@@ -31,10 +30,8 @@ impl TandemApp {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let named = !name.trim().is_empty();
-                save = ui
-                    .add_enabled(named, egui::Button::new(tr("Save")))
-                    .clicked();
-                cancel = ui.button(tr("Cancel")).clicked();
+                save = ui.add_enabled(named, dialog::primary(tr("Save"))).clicked();
+                cancel = ui.add(dialog::secondary(tr("Cancel"))).clicked();
             });
         });
         if save || (enter && !name.trim().is_empty()) {

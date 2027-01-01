@@ -1,15 +1,14 @@
 //! Which panels show and how wide they are: kept between runs, and saved under
 //! a name to come back to.
 
+use super::dialog;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use eframe::egui::{self, RichText};
+use eframe::egui;
 use serde::{Deserialize, Serialize};
 use tandem_i18n::tr;
-
-use crate::theme;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -258,10 +257,9 @@ impl Workspaces {
         let id = egui::Id::unique("save-workspace");
         let opened = !crate::panels::was_shown(ctx, id);
         let (mut save, mut close) = (false, false);
-        let modal = egui::Modal::new(id).show(ctx, |ui| {
+        let modal = egui::Modal::new(id).frame(dialog::frame()).show(ctx, |ui| {
             ui.set_width(300.0);
-            ui.label(RichText::new(tr("Save workspace")).font(theme::semibold(14.0)));
-            ui.add_space(8.0);
+            dialog::title(ui, tr("Save workspace"));
             ui.label(tr("Keeps which panels show and how wide they are."));
             let field = ui.add(
                 egui::TextEdit::singleline(name)
@@ -274,9 +272,9 @@ impl Workspaces {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let named = !name.trim().is_empty();
-                let button = egui::Button::new(tr("Save"));
+                let button = dialog::primary(tr("Save"));
                 save = ui.add_enabled(named, button).clicked() || named && enter;
-                close = ui.button(tr("Cancel")).clicked();
+                close = ui.add(dialog::secondary(tr("Cancel"))).clicked();
             });
         });
         if save {

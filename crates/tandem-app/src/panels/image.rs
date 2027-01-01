@@ -1,17 +1,17 @@
 //! The inspector's controls for pictures: crop and transform, then adjustments.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use tandem_i18n::{noop, tr};
 
 use eframe::egui::{self, RichText};
 use serde_json::json;
 use tandem_core::adjustment::MASK_SIDE;
 use tandem_core::raster_tools::{
-    Adjustment, Combine, Filter, Framing, Histogram, Image, Kind, MaskPart, MaskShape, MaskSpec,
-    Op, Point, Retouch, Step, create_step, histogram,
+    self, Adjustment, Combine, EditStack, Filter, Framing, Histogram, Image, Kind, MaskPart,
+    MaskShape, MaskSpec, Op, Point, Retouch, Step, create_step, histogram,
 };
 use tandem_core::render::render_format;
-use tandem_core::{Command, FormatId, LayerId, Prop, Props};
+use tandem_core::{Asset, Command, FormatId, LayerId, Prop, Props, Scope};
 
 use crate::editor::{Editor, Tool};
 use crate::image_edits::{
@@ -22,6 +22,7 @@ use crate::looks::Looks;
 use crate::theme;
 
 use super::inspector::dot;
+use super::tone;
 use super::tone::{adjustment_editor, has_editor};
 use super::*;
 
@@ -192,7 +193,7 @@ pub(super) fn image_section(
     actions: &mut Vec<Action>,
 ) {
     let images = editor.selected_images();
-    let Some((id, _, asset)) = images.into_iter().next() else {
+    let Some((id, _, _)) = images.into_iter().next() else {
         return;
     };
 
@@ -235,16 +236,29 @@ pub(super) fn image_section(
     });
 
     let framing = props.framing;
+    let shared = editor.doc.layer(id).map(|l| l.shared.clone());
+    let every = editor.scope == Scope::All;
+    let accent = |own: bool| match (own, every) {
+        (false, true) => theme::SHARED,
+        (false, false) => theme::SOFT,
+        (true, _) => theme::LOCAL,
+    };
     let mut straighten = straighten_of(framing.angle);
-    if ui
-        .add(
-            egui::Slider::new(&mut straighten, -45.0..=45.0)
-                .text(tr("Straighten"))
-                .suffix("°")
-                .max_decimals(1),
-        )
-        .changed()
-    {
+    let own = overridden(Prop::Framing)
+        && shared
+            .as_ref()
+            .is_some_and(|s| straighten_of(s.framing.angle) != straighten);
+    let slider = TrackSlider {
+        label: tr("Straighten"),
+        range: -45.0..=45.0,
+        zero: 0.0,
+        decimals: 1,
+        suffix: "°",
+        accent: accent(own),
+        own,
+        others: String::new(),
+    };
+    if slider.show(ui, &mut straighten) {
         let quarter = framing.angle - straighten_of(framing.angle);
         editor.set_framing(
             id,
@@ -256,15 +270,22 @@ pub(super) fn image_section(
     }
     let mut focus = [props.focus[0] * 100.0, props.focus[1] * 100.0];
     let mut moved = false;
-    for (value, label) in focus.iter_mut().zip([tr("Position X"), tr("Position Y")]) {
-        moved |= ui
-            .add(
-                egui::Slider::new(value, 0.0..=100.0)
-                    .text(label)
-                    .suffix("%")
-                    .max_decimals(0),
-            )
-            .changed();
+    for (axis, label) in [tr("Position X"), tr("Position Y")].into_iter().enumerate() {
+        let own = overridden(Prop::Focus)
+            && shared
+                .as_ref()
+                .is_some_and(|s| s.focus[axis] != props.focus[axis]);
+        let slider = TrackSlider {
+            label,
+            range: 0.0..=100.0,
+            zero: 50.0,
+            decimals: 0,
+            suffix: "%",
+            accent: accent(own),
+            own,
+            others: String::new(),
+        };
+        moved |= slider.show(ui, &mut focus[axis]);
     }
     if moved {
         editor.set_focus(id, [focus[0] / 100.0, focus[1] / 100.0]);
@@ -285,9 +306,26 @@ pub(super) fn image_section(
     {
         actions.push(Action::Image(ImageOp::RemoveBackground));
     }
+}
 
+/// What a picture's inspector opens with: its tones, then its adjustments.
+pub(super) fn adjust_section(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    props: &Props,
+    overridden: impl Fn(Prop) -> bool,
+    actions: &mut Vec<Action>,
+) {
+    let Some((id, _, asset)) = editor.selected_images().into_iter().next() else {
+        return;
+    };
     ui.separator();
     subheading(ui, "Adjust", overridden(Prop::Edits));
+    tone_box(ui, &tones(ui, id, &asset, &props.edits));
+    if editor.area_of(id).is_some() {
+        ui.label(RichText::new(tr("Adjustments and filters apply inside the selection.")).small());
+    }
+    sliders(ui, editor, id, props);
     ui.horizontal(|ui| {
         if ui.button(tr("Auto tone")).clicked() {
             actions.push(Action::Image(ImageOp::AutoTone));
@@ -338,7 +376,6 @@ pub(super) fn image_section(
             }
         });
     });
-    sliders(ui, editor, id, props);
     ui.horizontal(|ui| {
         for (label, tool, op) in [
             (
@@ -369,6 +406,73 @@ pub(super) fn image_section(
     }
 }
 
+/// The tones of a picture as its edits leave it, counted on a small copy.
+fn tones(ui: &egui::Ui, id: LayerId, asset: &Arc<Asset>, edits: &EditStack) -> Arc<Histogram> {
+    type Cached = (Weak<Asset>, EditStack, Arc<Histogram>);
+    if edits.is_empty() {
+        return tone::histogram_of(ui, asset);
+    }
+    let key = egui::Id::unique(("edited tones", id));
+    if let Some((owner, of, counts)) = ui.data(|d| d.get_temp::<Cached>(key))
+        && owner.ptr_eq(&Arc::downgrade(asset))
+        && of == *edits
+    {
+        return counts;
+    }
+    let source = tandem_core::photo::source(asset);
+    let every = source.width.max(source.height).div_ceil(480).max(1);
+    let mut small = Image::new(source.width.div_ceil(every), source.height.div_ceil(every));
+    let wide = small.width;
+    for (i, to) in small.data.chunks_exact_mut(4).enumerate() {
+        let (x, y) = (i as u32 % wide * every, i as u32 / wide * every);
+        let from = (y * source.width + x) as usize * 4;
+        to.copy_from_slice(&source.data[from..from + 4]);
+    }
+    let scale = small.width as f32 / source.width.max(1) as f32;
+    let counts = Arc::new(histogram(&raster_tools::render(&small, edits, scale)));
+    let cached = (Arc::downgrade(asset), edits.clone(), counts.clone());
+    ui.data_mut(|d| d.insert_temp::<Cached>(key, cached));
+    counts
+}
+
+/// The tones as a filled curve, dark to light.
+fn tone_box(ui: &mut egui::Ui, counts: &Histogram) {
+    egui::Frame::new()
+        .fill(theme::FIELD)
+        .corner_radius(12.0)
+        .inner_margin(egui::Margin {
+            left: 12,
+            right: 12,
+            top: 12,
+            bottom: 0,
+        })
+        .show(ui, |ui| {
+            let size = egui::vec2(ui.available_width(), 56.0);
+            let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Image, true, tr("Histogram of the picture"))
+            });
+            // A square root keeps small counts visible next to a large flat area.
+            let bins = &counts.luma;
+            let peak = (bins.iter().copied().max().unwrap_or(0) as f32)
+                .sqrt()
+                .max(1.0);
+            let step = rect.width() / bins.len().max(1) as f32;
+            for (i, &count) in bins.iter().enumerate() {
+                let height = (count as f32).sqrt() / peak * rect.height();
+                let x = rect.left() + i as f32 * step;
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(x, rect.bottom() - height),
+                        egui::pos2(x + step, rect.bottom()),
+                    ),
+                    0.0,
+                    theme::DIM,
+                );
+            }
+        });
+}
+
 /// The edits of a layer, each with a switch, a way to remove it and its settings.
 /// `histogram` is of what they work on.
 pub(super) fn edit_list(
@@ -386,7 +490,7 @@ pub(super) fn edit_list(
         .chunk_by(|a, b| is_stroke(&a.op) && edit_name(&a.op) == edit_name(&b.op));
     for row in rows {
         let step = &row[0];
-        ui.horizontal(|ui| {
+        let named = ui.horizontal(|ui| {
             let mut enabled = row.iter().any(|s| s.enabled);
             let part = if row.iter().all(|s| s.mask.is_some()) {
                 " (part)"
@@ -443,7 +547,10 @@ pub(super) fn edit_list(
                 });
             // Followed until the section has opened, when the panel knows its full height.
             if ui.data(|d| d.get_temp(scrolling)) == Some(true) {
-                section.header_response.scroll_to_me(Some(egui::Align::Min));
+                ui.scroll_to_rect(
+                    named.response.rect.union(section.header_response.rect),
+                    Some(egui::Align::Min),
+                );
                 if section.openness >= 1.0 {
                     ui.data_mut(|d| d.remove::<bool>(scrolling));
                 }
@@ -752,145 +859,209 @@ fn subheading(ui: &mut egui::Ui, title: &str, overridden: bool) {
 }
 
 /// One slider. Returns true when the value changed.
-fn slider(ui: &mut egui::Ui, label: &str, value: &mut f32, min: f32, max: f32) -> bool {
-    let response = ui.add(
-        egui::Slider::new(value, min..=max)
-            .text(tr(label))
-            .max_decimals(if max <= 5.0 { 2 } else { 0 }),
-    );
-    if response.double_clicked() {
-        *value = 0.0;
-        return true;
-    }
-    response.changed()
+/// One slider of the Adjust panel: the edit it belongs to and its number in it.
+struct Knob {
+    label: &'static str,
+    min: f32,
+    max: f32,
+    /// The edit with every number at rest.
+    rest: fn() -> Op,
+    number: fn(&mut Op) -> Option<&mut f32>,
 }
 
-fn sliders(ui: &mut egui::Ui, editor: &mut Editor, id: LayerId, props: &Props) {
-    let area = editor.area_of(id).cloned();
-    let current = |op: &Op| panel_step(&props.edits, op, area.as_ref()).map(|s| s.op.clone());
-    let set = |editor: &mut Editor, op: Op, neutral: bool| {
-        editor.set_adjustment(&op, (!neutral).then(|| op.clone()));
-    };
-
-    let tool = Op::Adjust(Adjustment::Exposure {
+fn exposure_at_rest() -> Op {
+    Op::Adjust(Adjustment::Exposure {
         exposure: 0.0,
         offset: 0.0,
         gamma: 1.0,
-    });
-    let (mut exposure, offset, gamma) = match current(&tool) {
-        Some(Op::Adjust(Adjustment::Exposure {
-            exposure,
-            offset,
-            gamma,
-        })) => (exposure, offset, gamma),
-        _ => (0.0, 0.0, 1.0),
-    };
-    if slider(ui, "Exposure", &mut exposure, -3.0, 3.0) {
-        let neutral = exposure == 0.0 && offset == 0.0 && gamma == 1.0;
-        let op = Op::Adjust(Adjustment::Exposure {
-            exposure,
-            offset,
-            gamma,
-        });
-        set(editor, op, neutral);
-    }
+    })
+}
 
-    let tool = Op::Adjust(Adjustment::BrightnessContrast {
+fn tone_at_rest() -> Op {
+    Op::Adjust(Adjustment::BrightnessContrast {
         brightness: 0.0,
         contrast: 0.0,
-    });
-    let (mut brightness, mut contrast) = match current(&tool) {
-        Some(Op::Adjust(Adjustment::BrightnessContrast {
-            brightness,
-            contrast,
-        })) => (brightness, contrast),
-        _ => (0.0, 0.0),
-    };
-    let mut changed = slider(ui, "Brightness", &mut brightness, -100.0, 100.0);
-    changed |= slider(ui, "Contrast", &mut contrast, -100.0, 100.0);
-    if changed {
-        let neutral = brightness == 0.0 && contrast == 0.0;
-        let op = Op::Adjust(Adjustment::BrightnessContrast {
-            brightness,
-            contrast,
-        });
-        set(editor, op, neutral);
-    }
+    })
+}
 
-    let tool = Op::Adjust(Adjustment::Vibrance {
+fn vibrance_at_rest() -> Op {
+    Op::Adjust(Adjustment::Vibrance {
         vibrance: 0.0,
         saturation: 0.0,
-    });
-    let (mut vibrance, mut saturation) = match current(&tool) {
-        Some(Op::Adjust(Adjustment::Vibrance {
-            vibrance,
-            saturation,
-        })) => (vibrance, saturation),
-        _ => (0.0, 0.0),
-    };
-    let mut changed = slider(ui, "Saturation", &mut saturation, -100.0, 100.0);
-    changed |= slider(ui, "Vibrance", &mut vibrance, -100.0, 100.0);
-    if changed {
-        let neutral = vibrance == 0.0 && saturation == 0.0;
-        let op = Op::Adjust(Adjustment::Vibrance {
-            vibrance,
-            saturation,
-        });
-        set(editor, op, neutral);
-    }
+    })
+}
 
-    let tool = Op::Adjust(Adjustment::Temperature {
+fn temperature_at_rest() -> Op {
+    Op::Adjust(Adjustment::Temperature {
         temperature: 0.0,
         tint: 0.0,
-    });
-    let (mut temperature, mut tint) = match current(&tool) {
-        Some(Op::Adjust(Adjustment::Temperature { temperature, tint })) => (temperature, tint),
-        _ => (0.0, 0.0),
-    };
-    let mut changed = slider(ui, "Temperature", &mut temperature, -100.0, 100.0);
-    changed |= slider(ui, "Tint", &mut tint, -100.0, 100.0);
-    if changed {
-        let neutral = temperature == 0.0 && tint == 0.0;
-        let op = Op::Adjust(Adjustment::Temperature { temperature, tint });
-        set(editor, op, neutral);
-    }
+    })
+}
 
-    let tool = Op::Adjust(Adjustment::HueSaturation {
+fn hue_at_rest() -> Op {
+    Op::Adjust(Adjustment::HueSaturation {
         hue: 0.0,
         saturation: 0.0,
         lightness: 0.0,
         colorize: false,
         ranges: Default::default(),
-    });
-    let (mut hue, saturation, lightness, colorize, ranges) = match current(&tool) {
-        Some(Op::Adjust(Adjustment::HueSaturation {
-            hue,
-            saturation,
-            lightness,
-            colorize,
-            ranges,
-        })) => (hue, saturation, lightness, colorize, ranges),
-        _ => (0.0, 0.0, 0.0, false, Default::default()),
-    };
-    if slider(ui, "Hue", &mut hue, -180.0, 180.0) {
-        let plain = hue == 0.0 && saturation == 0.0 && lightness == 0.0 && !colorize;
-        let neutral = plain && ranges == [[0.0; 3]; 6];
-        let op = Op::Adjust(Adjustment::HueSaturation {
-            hue,
-            saturation,
-            lightness,
-            colorize,
-            ranges,
-        });
-        set(editor, op, neutral);
-    }
+    })
+}
 
-    let mut amount = match current(&sharpen(0.0)) {
-        Some(Op::Filter(Filter::Sharpen { amount })) => amount,
-        _ => 0.0,
+const KNOBS: [Knob; 9] = [
+    Knob {
+        label: noop("Exposure"),
+        min: -3.0,
+        max: 3.0,
+        rest: exposure_at_rest,
+        number: |op| match op {
+            Op::Adjust(Adjustment::Exposure { exposure, .. }) => Some(exposure),
+            _ => None,
+        },
+    },
+    Knob {
+        label: noop("Contrast"),
+        min: -100.0,
+        max: 100.0,
+        rest: tone_at_rest,
+        number: |op| match op {
+            Op::Adjust(Adjustment::BrightnessContrast { contrast, .. }) => Some(contrast),
+            _ => None,
+        },
+    },
+    Knob {
+        label: noop("Saturation"),
+        min: -100.0,
+        max: 100.0,
+        rest: vibrance_at_rest,
+        number: |op| match op {
+            Op::Adjust(Adjustment::Vibrance { saturation, .. }) => Some(saturation),
+            _ => None,
+        },
+    },
+    Knob {
+        label: noop("Temperature"),
+        min: -100.0,
+        max: 100.0,
+        rest: temperature_at_rest,
+        number: |op| match op {
+            Op::Adjust(Adjustment::Temperature { temperature, .. }) => Some(temperature),
+            _ => None,
+        },
+    },
+    Knob {
+        label: noop("Brightness"),
+        min: -100.0,
+        max: 100.0,
+        rest: tone_at_rest,
+        number: |op| match op {
+            Op::Adjust(Adjustment::BrightnessContrast { brightness, .. }) => Some(brightness),
+            _ => None,
+        },
+    },
+    Knob {
+        label: noop("Vibrance"),
+        min: -100.0,
+        max: 100.0,
+        rest: vibrance_at_rest,
+        number: |op| match op {
+            Op::Adjust(Adjustment::Vibrance { vibrance, .. }) => Some(vibrance),
+            _ => None,
+        },
+    },
+    Knob {
+        label: noop("Tint"),
+        min: -100.0,
+        max: 100.0,
+        rest: temperature_at_rest,
+        number: |op| match op {
+            Op::Adjust(Adjustment::Temperature { tint, .. }) => Some(tint),
+            _ => None,
+        },
+    },
+    Knob {
+        label: noop("Hue"),
+        min: -180.0,
+        max: 180.0,
+        rest: hue_at_rest,
+        number: |op| match op {
+            Op::Adjust(Adjustment::HueSaturation { hue, .. }) => Some(hue),
+            _ => None,
+        },
+    },
+    Knob {
+        label: noop("Sharpen"),
+        min: 0.0,
+        max: 100.0,
+        rest: || sharpen(0.0),
+        number: |op| match op {
+            Op::Filter(Filter::Sharpen { amount }) => Some(amount),
+            _ => None,
+        },
+    },
+];
+
+fn sliders(ui: &mut egui::Ui, editor: &mut Editor, id: LayerId, props: &Props) {
+    let Some(layer) = editor.doc.layer(id) else {
+        return;
     };
-    if slider(ui, "Sharpen", &mut amount, 0.0, 100.0) {
-        set(editor, sharpen(amount), amount == 0.0);
+    let area = editor.area_of(id).cloned();
+    let step_of = |edits: &EditStack, knob: &Knob| {
+        panel_step(edits, &(knob.rest)(), area.as_ref()).map(|s| s.op.clone())
+    };
+    let value_of = |edits: &EditStack, knob: &Knob| {
+        let mut op = step_of(edits, knob)?;
+        (knob.number)(&mut op).map(|v| *v)
+    };
+    let shared = layer.shared.edits.clone();
+    let others: Vec<_> = (editor.doc.formats.iter())
+        .filter(|f| f.id != editor.active)
+        .map(|f| (f.name.clone(), layer.props(f.id).edits))
+        .collect();
+    let every = editor.scope == Scope::All;
+
+    let mut changed = None;
+    for knob in &KNOBS {
+        let at_shared = value_of(&shared, knob).unwrap_or(0.0);
+        let mut value = value_of(&props.edits, knob).unwrap_or(0.0);
+        let decimals = if knob.max <= 5.0 { 2 } else { 0 };
+        let own = value != at_shared;
+        let elsewhere: Vec<String> = others
+            .iter()
+            .filter_map(|(name, edits)| {
+                let there = value_of(edits, knob).unwrap_or(0.0);
+                let shown = signed_number(there.into(), decimals, knob.min < 0.0);
+                (there != at_shared).then(|| [name.as_str(), &shown].join(" "))
+            })
+            .collect();
+        let slider = TrackSlider {
+            label: tr(knob.label),
+            range: knob.min..=knob.max,
+            zero: 0.0,
+            decimals,
+            suffix: "",
+            accent: match (own, every) {
+                (true, _) => theme::LOCAL,
+                (false, true) => theme::SHARED,
+                (false, false) => theme::SOFT,
+            },
+            own,
+            others: if every {
+                elsewhere.join(", ")
+            } else {
+                String::new()
+            },
+        };
+        if slider.show(ui, &mut value) {
+            changed = Some((knob, value));
+        }
+    }
+    if let Some((knob, value)) = changed {
+        let mut op = step_of(&props.edits, knob).unwrap_or_else(|| (knob.rest)());
+        if let Some(number) = (knob.number)(&mut op) {
+            *number = value;
+        }
+        editor.set_adjustment(&(knob.rest)(), (op != (knob.rest)()).then_some(op));
     }
 }
 
@@ -931,7 +1102,7 @@ mod tests {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
-                    egui::vec2(280.0, 2000.0),
+                    egui::vec2(280.0, 3200.0),
                 )),
                 ..Default::default()
             };
@@ -959,6 +1130,73 @@ mod tests {
         }
         assert!(actions.is_empty());
         assert_eq!(*editor.doc.layer(id).unwrap(), before);
+    }
+
+    /// A click on a slider's track adjusts the picture.
+    #[test]
+    fn a_click_on_a_track_adjusts_the_picture() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let mut png = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png, 8, 4);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(&[128u8; 8 * 4 * 4])
+                .unwrap();
+        }
+        let id = editor.add_image("photo.png", png, None).unwrap();
+
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let (mut canvas, mut icons) = (Canvas::default(), Icons::default());
+        let (mut state, mut actions) = (PanelState::default(), Vec::new());
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(280.0, 1200.0));
+        let mut frame = |editor: &mut Editor, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let mut label = None;
+            let mut output = ctx.run_ui(input, |ui| {
+                inspector(
+                    ui,
+                    editor,
+                    &mut canvas,
+                    &mut icons,
+                    &mut state,
+                    &mut actions,
+                );
+            });
+            for clipped in &output.shapes {
+                if let egui::Shape::Text(text) = &clipped.shape
+                    && text.galley.text() == "Contrast"
+                {
+                    label = Some(text.visual_bounding_rect());
+                }
+            }
+            output.textures_delta.clear();
+            label
+        };
+        frame(&mut editor, Vec::new());
+        let label = frame(&mut editor, Vec::new()).unwrap();
+        let at = egui::pos2(230.0, label.bottom() + 12.0);
+        frame(&mut editor, vec![egui::Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            let press = egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            frame(&mut editor, vec![press]);
+        }
+        // Left focused, the slider would hold back the undo step and the shortcuts.
+        assert!(!ctx.egui_wants_keyboard_input());
+        assert!(!editor.doc.layer(id).unwrap().shared.edits.is_empty());
     }
 
     /// Opening an adjustment's settings must not push the side panel wider.

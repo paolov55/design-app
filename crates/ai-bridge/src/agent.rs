@@ -212,7 +212,7 @@ fn describe(call: &BetaToolUseBlock) -> String {
         "list_app_commands" => tr("Checking what the app can do").into(),
         "get_layer" => tr("Reading a layer").into(),
         "view_picture" => tr("Looking at a picture").into(),
-        "export_design" => tr("Exporting").into(),
+        "export_design" | "make_versions" => tr("Exporting").into(),
         "list_templates" => tr("Looking at the templates").into(),
         "start_from_template" => tr("Starting from a template").into(),
         _ => call

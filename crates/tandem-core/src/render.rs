@@ -9,6 +9,7 @@ use tiny_skia::{
 
 use crate::adjustment;
 use crate::appearance;
+use crate::asset::Level;
 use crate::effects::draw_styled;
 use crate::geom::Rect;
 use crate::model::{Document, FormatId, Layer, LayerKind, Placement};
@@ -202,15 +203,17 @@ pub fn freeform_picture(fill: &Freeform, area: Rect, factor: f32) -> Option<Pixm
 /// The paint that tiles a picture of the design, starting at the top left
 /// corner of `area`. `scale` is the pixels in a design unit and `view` the
 /// transform the paint is drawn through.
-fn pattern_paint<'a>(
-    doc: &'a Document,
+#[allow(clippy::too_many_arguments)]
+fn pattern_paint<'p, 'd: 'p>(
+    doc: &'d Document,
     tile: &PatternFill,
     area: Rect,
     scale: f32,
     view: Transform,
     opacity: f32,
     blend: BlendMode,
-) -> Option<Paint<'a>> {
+    held: &'p mut Option<Level<'d>>,
+) -> Option<Paint<'p>> {
     let asset = doc.asset(tile.asset)?;
     let size = tile.scale * scale;
     if !(size > 0.0 && size.is_finite() && tile.angle.is_finite()) {
@@ -219,10 +222,10 @@ fn pattern_paint<'a>(
     // Tiles drawn small are taken from a smaller copy, so they don't shimmer.
     let on_target = size * (view.sx * view.sx + view.ky * view.ky).sqrt();
     let mut level = 0;
-    while level + 1 < asset.mips.len() && on_target * (1 << (level + 1)) as f32 <= 1.0 {
+    while level + 1 < asset.levels() && on_target * (1 << (level + 1)) as f32 <= 1.0 {
         level += 1;
     }
-    let mip = &asset.mips[level];
+    let mip = held.insert(asset.level(level));
     let stretch = size * asset.width() as f32 / mip.width() as f32;
     let place = Transform::from_translate(area.x, area.y)
         .pre_concat(Transform::from_rotate(tile.angle))
@@ -253,7 +256,9 @@ pub fn pattern_tiles(
     let side = |length: f32| (length * factor).round().max(1.0) as u32;
     let mut pixels = Pixmap::new(side(area.w), side(area.h))?;
     let view = Transform::from_scale(factor, factor).pre_translate(-area.x, -area.y);
-    let paint = pattern_paint(doc, tile, area, scale, view, 1.0, BlendMode::SourceOver)?;
+    let mut held = None;
+    let over = BlendMode::SourceOver;
+    let paint = pattern_paint(doc, tile, area, scale, view, 1.0, over, &mut held)?;
     let all = SkRect::from_xywh(area.x, area.y, area.w, area.h)?;
     pixels.as_mut().fill_rect(all, &paint, view, None);
     Some(pixels)
@@ -707,6 +712,7 @@ fn draw_own(
         rect
     };
     let colours;
+    let mut tiles = None;
     let styled = match &props.fill_style {
         FillStyle::Freeform(fill) => {
             colours = freeform_colours(fill, area);
@@ -714,7 +720,8 @@ fn draw_own(
         }
         FillStyle::Gradient(g) => gradient_paint(g, area, props.opacity, mode),
         FillStyle::Pattern(tile) => {
-            pattern_paint(doc, tile, area, scale, view, props.opacity, mode)
+            let opacity = props.opacity;
+            pattern_paint(doc, tile, area, scale, view, opacity, mode, &mut tiles)
         }
         FillStyle::Solid => None,
     };
@@ -854,10 +861,10 @@ fn draw_own(
             let cover = (rect.w / iw).max(rect.h / ih);
             let on_target = cover * to_target;
             let mut level = 0;
-            while level + 1 < asset.mips.len() && on_target * (1 << (level + 1)) as f32 <= 1.0 {
+            while level + 1 < asset.levels() && on_target * (1 << (level + 1)) as f32 <= 1.0 {
                 level += 1;
             }
-            let mip: &Pixmap = &asset.mips[level];
+            let mip = asset.level(level);
             let sx = iw * cover / mip.width() as f32;
             let sy = ih * cover / mip.height() as f32;
             let place = Transform::from_row(
@@ -868,7 +875,7 @@ fn draw_own(
                 rect.x + (rect.w - iw * cover) / 2.0,
                 rect.y + (rect.h - ih * cover) / 2.0,
             );
-            let paint = image_paint(mip, place, props.opacity, mode);
+            let paint = image_paint(&mip, place, props.opacity, mode);
             target.fill_path(&path, &paint, FillRule::Winding, view, None);
         }
     } else if filled {

@@ -20,9 +20,10 @@ mod actions;
 mod auto_layout;
 mod brand_file;
 mod data_merge;
-pub(crate) use data_merge::export_from_file;
+pub(crate) use data_merge::{export_from_file, versions_for_ai};
 mod chart;
 mod default_button;
+pub(crate) mod dialog;
 mod dialogs;
 mod distort;
 mod export_again;
@@ -43,7 +44,7 @@ pub(crate) use package::package;
 mod transform_each;
 
 pub(crate) use export_cli::export_with_preset;
-pub(crate) use export_window::{ExportOptions, export_for_ai};
+pub(crate) use export_window::{ExportOptions, check_ai_settings, export_for_ai};
 mod change_keys;
 mod files;
 mod fonts;
@@ -55,6 +56,7 @@ pub(crate) mod library;
 mod look_dialog;
 #[cfg(target_os = "macos")]
 mod mac_menu;
+mod preview;
 mod recent;
 mod recovery;
 #[cfg(feature = "ai-remove")]
@@ -128,6 +130,7 @@ pub struct TandemApp {
     /// Commands whose own keys were just pressed.
     keyed: Vec<String>,
     search: Option<panels::Search>,
+    help: Option<panels::Help>,
     grid_open: bool,
     guide: guide::Guide,
     /// The menus, in the Mac's own menu bar.
@@ -142,6 +145,7 @@ pub struct TandemApp {
     find_replace: find_replace::FindReplace,
     rename: rename::Rename,
     versions: versions::Versions,
+    preview: preview::Preview,
     export_window: Option<export_window::ExportWindow>,
     export_options: export_window::ExportOptions,
     /// What "Export again" repeats.
@@ -183,12 +187,13 @@ impl TandemApp {
         let mut foreign = None;
         let mut several = Vec::new();
         // A brand file or a spreadsheet goes with the design, not in place of it.
-        let mut take = |ending: &str| {
-            let at = open.iter().position(|p| import::extension(p) == ending);
+        let mut take = |endings: &[&str]| {
+            let found = |p: &PathBuf| endings.contains(&import::extension(p).as_str());
+            let at = open.iter().position(found);
             at.map(|at| open.remove(at))
         };
-        let brand = take(brand_file::EXTENSION);
-        let spreadsheet = take("csv");
+        let brand = take(&[brand_file::EXTENSION]);
+        let spreadsheet = take(&data_merge::SPREADSHEETS);
         if open.len() > 1 {
             several = open;
         } else if let Some(path) = open.pop() {
@@ -237,6 +242,7 @@ impl TandemApp {
             change_keys: None,
             keyed: Vec::new(),
             search: None,
+            help: None,
             grid_open: false,
             guide: guide::Guide::start(),
             #[cfg(target_os = "macos")]
@@ -248,6 +254,7 @@ impl TandemApp {
             find_replace: Default::default(),
             rename: Default::default(),
             versions: Default::default(),
+            preview: Default::default(),
             export_window: None,
             export_options,
             last_export,
@@ -384,6 +391,9 @@ impl TandemApp {
     }
 }
 
+/// How long the full size of a large photo stays in memory after its last use.
+const PHOTOS_KEPT: std::time::Duration = std::time::Duration::from_secs(30);
+
 impl eframe::App for TandemApp {
     // Also runs while the window is hidden, so assistants are served then too.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -396,6 +406,10 @@ impl eframe::App for TandemApp {
         // Nothing is saved while an effect is only being previewed.
         let unfinished = dragging || previewing;
         self.autosave.update(ctx, &mut self.editor, unfinished);
+        // Large photos nothing has needed for a while give their memory back.
+        if let Some(wait) = tandem_core::asset::trim(PHOTOS_KEPT) {
+            ctx.request_repaint_after(wait);
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -576,6 +590,7 @@ impl TandemApp {
         self.find_replace_dialog(ctx);
         self.rename_dialog(ctx);
         self.versions_dialog(ctx);
+        self.preview_dialog(ctx);
         self.distort_dialog(ctx);
         self.transform_each_dialog(ctx);
         self.chart_dialog(ctx);
@@ -584,6 +599,9 @@ impl TandemApp {
         self.workspaces.dialog(ctx);
         self.export_dialog(ctx);
         self.data_merge_dialog(ctx);
+        if self.help.as_mut().is_some_and(|help| !help.show(ctx)) {
+            self.help = None;
+        }
         // Recovering waits for an import, which would replace what came back.
         if self.importing.is_none() && self.import_notes.is_none() && self.missing_fonts.is_none() {
             self.recovery_dialog(ctx);

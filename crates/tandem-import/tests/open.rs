@@ -1082,3 +1082,62 @@ fn an_underline_does_not_raise_point_text() {
     };
     assert_eq!(top(r#"text-decoration="underline""#), top(""));
 }
+
+#[test]
+fn boxed_text_keeps_its_place_and_word_sizes() {
+    use design_import::{LayerKind as Kind, TextAnchor, TextFrame, TextRun};
+    let mut source = import(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">
+            <text x="100" y="200" font-size="50">x</text>
+        </svg>"##,
+    );
+    let Kind::Text(text) = &mut source.layers[0].kind else {
+        panic!("not text");
+    };
+    text.content = "Big small".into();
+    let mut big = text.runs[0].style.clone();
+    big.size = 100.0;
+    let small = text.runs[0].style.clone();
+    text.runs = vec![
+        TextRun {
+            start: 0,
+            end: 4,
+            style: small,
+        },
+        TextRun {
+            start: 4,
+            end: 9,
+            style: big,
+        },
+    ];
+    text.frame = TextFrame::Area {
+        width: 800.0,
+        height: 600.0,
+    };
+    let mut engine = TextEngine::bundled_only();
+    let mut placed = |anchor| {
+        let mut source = source.clone();
+        let Kind::Text(text) = &mut source.layers[0].kind else {
+            panic!("not text");
+        };
+        text.anchor = anchor;
+        let doc = convert_document(&source, "x", &mut engine)
+            .unwrap()
+            .document;
+        assert_eq!(doc.layers.len(), 1);
+        let format = doc.formats[0].id;
+        let props = doc.layers[0].props(format);
+        // Five of the nine letters are the big ones, so they set the size.
+        // Layers keep sizes in design units; the placement scales them.
+        let scale = doc.layers[0].placements[&format].scale;
+        assert_eq!((props.font_size * scale).round(), 100.0);
+        assert_eq!(props.runs.len(), 1);
+        assert_eq!(props.runs[0].scale, Some(0.5));
+        doc.layers[0].placements[&format].rect
+    };
+    let top = placed(TextAnchor::Top);
+    let middle = placed(TextAnchor::Middle);
+    let bottom = placed(TextAnchor::Bottom);
+    assert!((bottom.y + bottom.h - top.y - 600.0).abs() < 1.0);
+    assert!((middle.y - (top.y + bottom.y) / 2.0).abs() < 1.0);
+}

@@ -47,13 +47,16 @@ To start from designs made elsewhere, open a Photoshop, Illustrator, PDF or SVG 
 Pick or drop several at once, such as a feed and a story version of one card, and they become
 one design with a format for each, sharing the layers they have in common.
 
+**Help > How to use Kinwell** walks through the common jobs and says where things are
+for someone coming from other design software. It is written in `panels/help.rs`.
+
 ## Pictures
 
 Select an image to crop it (**C**), rotate, flip, straighten and adjust its colours, from the
 panel on the right or the Image menu. The picture itself is never changed. Every format crops
 the same picture to its own shape; **Position** chooses which part stays in view.
 
-The **Filter** menu blurs, sharpens, adds noise and more. Each filter stays in the panel's
+The **Filter** menu blurs, sharpens, adds noise, reduces the grain of photos taken in poor light (**Reduce Noise**) and more. Each filter stays in the panel's
 list, where its settings and strength can be changed or switched off later. Layers have all
 of Photoshop's blend modes.
 
@@ -115,10 +118,17 @@ gradient overlays, and bevel. Their sizes follow each format's scale.
 
 * Prompts typed there use your own Anthropic API key, kept in the system's password store.
 * **Allow AI connections** lets an assistant on the same computer, such as Claude, edit
-  the open design over MCP. It is off each time the app starts.
+  the open design over MCP. It is off each time the app starts, unless the person ticks
+  **Keep this on when Kinwell Design starts**.
+* Under **Connect an assistant (MCP)** are the steps for Claude Desktop, Claude Code or
+  another assistant, a line saying who has connected, and **Check the connection**, which
+  tries the link the way an assistant does and says what to fix. No API key is needed.
 
 Under **Pictures and export** the person adds pictures the AI may place and chooses a folder
 it may export to. It cannot open or write any other file.
+
+An assistant can also make one version of the design per row it is given (names, prices,
+pictures from the allowed list) into that folder, at most 25 rows at a time.
 
 Each change made by the AI is one undo step.
 

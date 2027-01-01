@@ -36,6 +36,9 @@ impl TandemApp {
             Action::Package => self.pick_package_folder(),
             Action::OpenBrand => self.pick_brand_file(),
             Action::ReplaceImage => self.replace_image(),
+            Action::ContentAwareFill => self.editor.content_aware_fill(),
+            Action::RemoveObject => self.editor.removal_asked = true,
+            Action::MaskToSelection => self.editor.mask_to_area(),
             Action::PatternPicture => {
                 if let Some((name, data)) = self.pick_image()
                     && let Err(error) =
@@ -266,6 +269,10 @@ impl TandemApp {
             Action::TogglePanels => self.show_panels = !self.show_panels,
             Action::InterfaceSize(percent) => crate::interface_size::choose(ctx, percent),
             Action::RenameLayers => self.rename.open = !self.editor.selection.is_empty(),
+            Action::Preview => {
+                self.editor.commit();
+                self.preview.open = true;
+            }
             Action::Versions => {
                 self.editor.commit();
                 self.versions.open = true;
@@ -288,6 +295,7 @@ impl TandemApp {
             Action::SaveWorkspace => self.workspaces.start_naming(),
             Action::DeleteWorkspace(at) => self.workspaces.delete(at),
             Action::Guide => self.guide.show_again(),
+            Action::HowTo => self.help = Some(Default::default()),
             Action::Shortcuts => self.shortcuts_open = true,
             Action::ChangeShortcuts => self.change_keys = Some(Default::default()),
             Action::SearchCommands => self.search = Some(panels::Search::default()),

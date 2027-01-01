@@ -34,6 +34,7 @@ pub mod filter;
 pub mod geom;
 pub mod image;
 pub mod mask;
+mod noise;
 pub mod paint;
 pub mod retouch;
 pub mod select;

@@ -1,6 +1,7 @@
 //! Named versions of a design, kept in its file, to go back to long after undo
 //! has forgotten: File > Versions.
 
+use super::dialog;
 use std::time::{Duration, SystemTime};
 
 use eframe::egui::{self, RichText};
@@ -44,10 +45,9 @@ impl TandemApp {
         let enter = entered(ctx, "versions");
         let full = saved.len() >= tandem_core::review::MAX_VERSIONS;
         let mut ask = Ask::Nothing;
-        let modal = egui::Modal::new(id).show(ctx, |ui| {
+        let modal = egui::Modal::new(id).frame(dialog::frame()).show(ctx, |ui| {
             ui.set_width(380.0);
-            ui.label(RichText::new(tr("Versions")).font(theme::semibold(14.0)));
-            ui.add_space(8.0);
+            dialog::title(ui, tr("Versions"));
             let label = ui.label(tr("Name of this version"));
             ui.horizontal(|ui| {
                 let field = egui::TextEdit::singleline(&mut form.name).desired_width(240.0);
@@ -56,7 +56,7 @@ impl TandemApp {
                     field.request_focus();
                 }
                 let ready = !full && !form.name.trim().is_empty();
-                let button = egui::Button::new(tr("Save version"));
+                let button = dialog::primary(tr("Save version"));
                 if ui.add_enabled(ready, button).clicked() || ready && enter {
                     ask = Ask::Save;
                 }
@@ -99,7 +99,7 @@ impl TandemApp {
                     }
                 });
             ui.add_space(8.0);
-            if ui.button(tr("Close")).clicked() {
+            if dialog::alone(ui, dialog::secondary(tr("Close"))).clicked() {
                 ask = Ask::Close;
             }
         });

@@ -231,6 +231,23 @@ impl Canvas {
             }
             Grab::Anchors(held) => {
                 let mut delta: Vec2 = at - held;
+                if self.snapping && !modifiers.command && !modifiers.shift {
+                    let (mut moving, mut fixed) = (Vec::new(), Vec::new());
+                    for (subpath, part) in path.subpaths.iter().enumerate() {
+                        for (anchor, a) in part.anchors.iter().enumerate() {
+                            let r = AnchorRef { subpath, anchor };
+                            if self.vector.anchors.contains(&r) {
+                                moving.push(a.pos + delta);
+                            } else {
+                                fixed.push(a.pos);
+                            }
+                        }
+                    }
+                    let skip = [drag.layer];
+                    let (nudge, guides) = self.line_up(editor, drag.format, &moving, &fixed, &skip);
+                    delta += nudge;
+                    self.guides.extend(guides);
+                }
                 if modifiers.shift {
                     if delta.x.abs() > delta.y.abs() {
                         delta.y = 0.0;

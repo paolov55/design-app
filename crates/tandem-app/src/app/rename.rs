@@ -1,5 +1,6 @@
 //! Renaming several layers at once.
 
+use super::dialog;
 use eframe::egui::{self, RichText};
 use tandem_core::{Command, LayerId, find};
 use tandem_i18n::{tr, trf};
@@ -84,11 +85,9 @@ impl TandemApp {
         let opened = !panels::was_shown(ctx, id.with("field"));
         let enter = entered(ctx, "rename-layers");
         let (mut go, mut close) = (false, false);
-        let modal = egui::Modal::new(id).show(ctx, |ui| {
+        let modal = egui::Modal::new(id).frame(dialog::frame()).show(ctx, |ui| {
             ui.set_width(360.0);
-            let title = RichText::new(tr("Rename layers")).font(theme::semibold(14.0));
-            ui.label(title);
-            ui.add_space(8.0);
+            dialog::title(ui, tr("Rename layers"));
             let label = ui.label(tr("New name"));
             let field = ui
                 .add(egui::TextEdit::singleline(&mut form.to).desired_width(f32::INFINITY))
@@ -123,9 +122,9 @@ impl TandemApp {
             ui.add_space(8.0);
             let changes = new != names;
             ui.horizontal(|ui| {
-                let button = egui::Button::new(tr("Rename"));
+                let button = dialog::primary(tr("Rename"));
                 go = ui.add_enabled(changes, button).clicked() || changes && enter;
-                close = ui.button(tr("Cancel")).clicked();
+                close = ui.add(dialog::secondary(tr("Cancel"))).clicked();
             });
         });
         if go {

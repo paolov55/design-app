@@ -561,6 +561,14 @@ impl Editor {
         Ok(created)
     }
 
+    /// Changes the document as part of the last step, so that one undo takes
+    /// back both.
+    pub fn amend(&mut self, change: impl FnOnce(&mut Document, &mut TextEngine)) {
+        change(&mut self.doc, &mut self.text);
+        self.touched();
+        self.validate();
+    }
+
     /// Swaps in another document's content as one step that can be undone.
     pub fn replace_in_one_step(&mut self, doc: Document) {
         self.commit();

@@ -187,11 +187,11 @@ impl Cache {
     }
 
     fn picture(&mut self, asset: &Arc<Asset>, want: &Want) -> Option<Arc<Pixmap>> {
-        let (source_id, source) = source_of(asset);
-        let key = Key::new(source_id, want);
+        let key = Key::new(source_id(asset), want);
         if let Some(ready) = self.lookup(&key) {
             return Some(ready);
         }
+        let (source_id, source) = source_of(asset);
         let (w, h) = (want.width, want.height);
         let (shared, local) = split(&want.edits);
         let mut image = self.renderer.render_format(
@@ -274,63 +274,28 @@ impl Cache {
 
 /// The straight-alpha pixels of an asset, for tools that look at the picture.
 pub fn source(asset: &Arc<Asset>) -> Arc<Image> {
-    source_of(asset).1
+    asset.straight()
 }
 
-/// The full-size pixels of an asset that lets something show through, which have
-/// to be copied to be read with straight alpha.
-type Sources = Vec<(Weak<Asset>, u64, Option<Arc<Image>>)>;
-
-static SOURCES: Mutex<Sources> = Mutex::new(Vec::new());
-
-/// The full-size pixels of an asset, held by whoever reads them.
-struct Full(Arc<Asset>);
-
-impl AsRef<[u8]> for Full {
-    fn as_ref(&self) -> &[u8] {
-        self.0.mips[0].data()
-    }
-}
-
-/// The number that stands for an asset's pixels in the caches.
-fn id_of(sources: &mut Sources, asset: &Arc<Asset>) -> usize {
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    sources.retain(|s| s.0.strong_count() > 0);
-    let weak = Arc::downgrade(asset);
-    if let Some(i) = sources.iter().position(|s| s.0.ptr_eq(&weak)) {
-        return i;
-    }
-    sources.push((weak, NEXT.fetch_add(1, Ordering::Relaxed), None));
-    sources.len() - 1
-}
+/// The number that stands for each asset's pixels in the caches, shared by
+/// every thread that draws.
+static SOURCES: Mutex<Vec<(Weak<Asset>, u64)>> = Mutex::new(Vec::new());
 
 fn source_id(asset: &Arc<Asset>) -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
     let mut sources = SOURCES.lock().unwrap_or_else(PoisonError::into_inner);
-    let i = id_of(&mut sources, asset);
-    sources[i].1
+    sources.retain(|s| s.0.strong_count() > 0);
+    let weak = Arc::downgrade(asset);
+    if let Some(&(_, id)) = sources.iter().find(|s| s.0.ptr_eq(&weak)) {
+        return id;
+    }
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    sources.push((weak, id));
+    id
 }
 
-/// An asset's pixels and the number that stands for them, shared by every thread
-/// that draws. An opaque picture, as photos are, is read where it is; others are
-/// copied once.
 fn source_of(asset: &Arc<Asset>) -> (u64, Arc<Image>) {
-    let mut sources = SOURCES.lock().unwrap_or_else(PoisonError::into_inner);
-    let i = id_of(&mut sources, asset);
-    let (_, id, copy) = &mut sources[i];
-    let pixels = &asset.mips[0];
-    let (width, height) = (pixels.width(), pixels.height());
-    let holds = "a pixmap holds width x height pixels";
-    let image = if asset.opaque {
-        let full = Arc::new(Full(asset.clone()));
-        Arc::new(Image::shared(width, height, full).expect(holds))
-    } else {
-        copy.get_or_insert_with(|| {
-            let copied = Image::from_premultiplied(width, height, pixels.data().into());
-            Arc::new(copied.expect(holds))
-        })
-        .clone()
-    };
-    (*id, image)
+    (source_id(asset), asset.straight())
 }
 
 /// The crop a `width` x `height` box shows and the pixels it is worth rendering at:
@@ -422,7 +387,7 @@ mod tests {
         let solid = asset(255);
         assert!(std::ptr::eq(
             source(&solid).data.as_ptr(),
-            solid.mips[0].data().as_ptr()
+            solid.full().data().as_ptr()
         ));
         let faint = asset(128);
         let straight = source(&faint);
