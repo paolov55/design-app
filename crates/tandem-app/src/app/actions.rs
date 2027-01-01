@@ -234,6 +234,7 @@ impl TandemApp {
             Action::ToggleComments => {
                 self.canvas.show_comments = !self.canvas.show_comments;
             }
+            Action::KeepNewLayersHere => self.editor.keep_new_layers_here(),
             Action::ToggleSafeZones => {
                 self.canvas.show_safe_zones = !self.canvas.show_safe_zones;
             }

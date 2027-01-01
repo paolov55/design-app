@@ -44,8 +44,10 @@ fn export(
     folder: &Path,
 ) -> Result<Vec<PathBuf>, String> {
     let name = find(presets, typed)?;
+    let mut current = ExportOptions::default();
+    current.cut_carousels(&doc);
     let options = presets
-        .options(name, &ExportOptions::default())
+        .options(name, &current)
         .ok_or("That preset has gone.")?;
     let request = options.request(stem);
     if request.outputs.is_empty() {

@@ -15,13 +15,15 @@ mod text;
 mod tiles;
 
 use std::path::{Path, PathBuf};
-use tandem_i18n::tr;
+use tandem_i18n::{tr, trf};
 
 use design_import::{ImportOptions, ImportedDocument, import_bytes, import_path};
 use tandem_core::{Document, TextEngine};
 
 /// File extensions that can be opened or placed.
-pub use design_import::{EXTENSIONS, PALETTE_EXTENSIONS, PaletteColor, read_palette};
+pub use design_import::{
+    EXTENSIONS, PALETTE_EXTENSIONS, PaletteColor, is_cut_off_jpeg, read_palette,
+};
 
 /// Something that did not come across exactly, and the layers it affects.
 #[derive(Clone, Debug, PartialEq)]
@@ -190,6 +192,30 @@ pub fn flatten(path: &Path, text: &mut TextEngine) -> Result<Flattened, String> 
     flatten_document(&doc, name, text)
 }
 
+/// Says which fonts a painted picture could not be set in.
+fn missing_fonts(layers: &[design_import::Layer], engine: &TextEngine, notes: &mut Notes) {
+    for layer in layers.iter().filter(|l| l.visible) {
+        match &layer.kind {
+            design_import::LayerKind::Group(group) => {
+                missing_fonts(&group.children, engine, notes);
+            }
+            design_import::LayerKind::Text(words) => {
+                for run in &words.runs {
+                    let font = text::family(engine, &run.style.font_family);
+                    if !text::has_family(engine, &font) {
+                        let message = trf!(
+                            "The font \"{font}\" is not installed, so another one is used",
+                            font
+                        );
+                        notes.add(&message, &layer.name).missing_font = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Turns an already imported file into one picture.
 pub fn flatten_document(
     doc: &ImportedDocument,
@@ -231,10 +257,12 @@ pub fn flatten_document(
     paint::Painter { text }.layers(&doc.layers, &mut pixmap, view);
     let (png, area) =
         convert::trim(&pixmap, (0.0, 0.0)).ok_or(tr("There is nothing to see in it."))?;
+    let mut notes = Notes::from_import(doc);
+    missing_fonts(&doc.layers, text, &mut notes);
     Ok(Flattened {
         name,
         png,
         size: ((area.width / scale) as f32, (area.height / scale) as f32),
-        notes: Notes::from_import(doc).0,
+        notes: notes.0,
     })
 }

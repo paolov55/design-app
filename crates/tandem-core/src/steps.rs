@@ -72,6 +72,24 @@ pub fn describe(before: &Document, after: &Document) -> String {
         _ => return tr("Change layout of several formats").into(),
     }
 
+    // Putting words on a path or in a shape uses the shape up: the step is
+    // about the words.
+    for now in &after.layers {
+        let Some(was) = before.layer(now.id) else {
+            continue;
+        };
+        let prop = if was.shared.on_path.path.subpaths.is_empty()
+            && !now.shared.on_path.path.subpaths.is_empty()
+        {
+            Prop::OnPath
+        } else if !was.shared.is_in_area() && now.shared.is_in_area() {
+            Prop::AreaText
+        } else {
+            continue;
+        };
+        return fill(tr(changing(prop)), &[("what", now.name.clone())]);
+    }
+
     let added: Vec<_> = after
         .layers
         .iter()

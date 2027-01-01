@@ -220,6 +220,33 @@ fn dpi(data: &[u8], format: SourceFormat) -> Option<f64> {
     (dpi > 0.0).then(|| (dpi * 100.0).round() / 100.0)
 }
 
+/// Whether a JPEG stops before its picture does. Decoders fill in the rest with
+/// grey and say nothing about it.
+pub fn is_cut_off_jpeg(data: &[u8]) -> bool {
+    if !data.starts_with(&[0xFF, 0xD8]) {
+        return false;
+    }
+    // Step over the parts before the picture: a thumbnail among them has an end
+    // of its own.
+    let mut at = 2;
+    loop {
+        match data.get(at..at + 4) {
+            Some([0xFF, 0xFF, ..]) => at += 1,
+            Some(&[0xFF, marker, high, low]) => {
+                at += 2 + usize::from(u16::from_be_bytes([high, low]));
+                if marker == 0xDA {
+                    break;
+                }
+            }
+            // Not laid out as expected: the decoder judges it.
+            Some(_) => return false,
+            None => return true,
+        }
+    }
+    let picture = data.get(at..).unwrap_or_default();
+    !picture.windows(2).any(|w| w == [0xFF, 0xD9])
+}
+
 pub(crate) fn import(
     data: &[u8],
     format: SourceFormat,
@@ -231,6 +258,13 @@ pub(crate) fn import(
     let at = crate::report::At { id: 1, path: &name };
     let max = options.max_pixels.min(options.max_total_pixels);
     let raster = decode(data, format, max, &mut report, Some(at))?;
+    if format == SourceFormat::Jpeg && is_cut_off_jpeg(data) {
+        report.dropped(
+            "image.cut",
+            Some(at),
+            tr("The file is cut off: part of the picture is missing."),
+        );
+    }
     let (width, height) = (f64::from(raster.width), f64::from(raster.height));
     let layer = Layer {
         id: 1,
@@ -260,4 +294,24 @@ pub(crate) fn import(
         guides: Vec::new(),
         warnings: report.finish(),
     })
+}
+
+#[cfg(test)]
+mod cut_tests {
+    use super::*;
+
+    #[test]
+    fn a_jpeg_that_stops_early_is_told_apart() {
+        let mut data = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_fn(64, 64, |x, y| image::Rgb([x as u8, y as u8, 7]))
+            .write_to(&mut data, ImageFormat::Jpeg)
+            .unwrap();
+        let whole = data.into_inner();
+        assert!(!is_cut_off_jpeg(&whole));
+        // Phones add things after the end; that is still a whole picture.
+        assert!(!is_cut_off_jpeg(&[&whole[..], b"extra"].concat()));
+        for length in [3, 40, whole.len() / 2, whole.len() - 2] {
+            assert!(is_cut_off_jpeg(&whole[..length]), "{length}");
+        }
+    }
 }

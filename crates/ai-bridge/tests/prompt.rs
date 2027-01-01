@@ -87,6 +87,52 @@ async fn a_prompt_edits_the_design_and_shows_the_model_the_result() {
 }
 
 #[tokio::test]
+async fn service_errors_are_told_in_words_the_person_can_act_on() {
+    let app = support::app();
+    let cases = [
+        (403, "permission_error", "no", "may not use this model"),
+        (404, "not_found_error", "model: x", "not available"),
+        (402, "billing_error", "pay", "out of credit"),
+        (
+            400,
+            "invalid_request_error",
+            "Your credit balance is too low",
+            "out of credit",
+        ),
+        (
+            400,
+            "invalid_request_error",
+            "prompt is too long: 9 tokens",
+            "new conversation",
+        ),
+        (413, "request_too_large", "too big", "new conversation"),
+        (429, "rate_limit_error", "slow down", "Wait a minute"),
+        (529, "overloaded_error", "busy", "Wait a moment"),
+        (500, "api_error", "fault", "Wait a moment"),
+        (
+            400,
+            "invalid_request_error",
+            "something else",
+            "something else",
+        ),
+    ];
+    for (status, kind, message, told) in cases {
+        let api = MockHttpClient::new();
+        let body = json!({ "type": "error", "error": { "type": kind, "message": message } });
+        // More than once, as the client tries again by itself.
+        for _ in 0..4 {
+            api.push_json(status, body.to_string());
+        }
+        let mut session = PromptSession::with_client(api.client(), &PromptSettings::default());
+        let error = session.send("hi", &app, |_| {}).await.unwrap_err();
+        assert!(
+            error.to_string().contains(told),
+            "{status} {message}: {error}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_rejected_key_is_reported_and_the_conversation_is_unchanged() {
     let api = MockHttpClient::new();
     api.push_json(

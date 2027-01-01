@@ -199,6 +199,28 @@ impl TandemApp {
         }
     }
 
+    /// Says what is not as the file had it in a picture just placed.
+    pub(super) fn tell_changed(&mut self, file: String, cut: bool, smaller: bool) {
+        let note = |message: String| Note {
+            message,
+            layers: Vec::new(),
+            missing_font: false,
+        };
+        let mut notes = Vec::new();
+        if cut {
+            let message = tr("The file is cut off: part of the picture is missing.");
+            notes.push(note(message.into()));
+        }
+        if smaller {
+            let pixels = tandem_core::asset::MAX_SIDE;
+            notes.push(note(trf!(
+                "The picture was over {pixels} pixels wide or tall, so it was made smaller.",
+                pixels
+            )));
+        }
+        self.import_notes = Some(ImportNotes { file, notes });
+    }
+
     pub(super) fn import_dialogs(&mut self, ctx: &egui::Context) {
         if self.importing.is_none() && self.import_notes.is_none() {
             self.links.dialog(ctx, &mut self.editor);

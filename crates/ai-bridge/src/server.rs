@@ -1,7 +1,9 @@
 //! The local server. It only exists while the person has turned it on.
 //!
 //! Protection: bound to 127.0.0.1; every request needs the secret token; requests from web
-//! pages (which carry an `Origin` header) and with a foreign `Host` are refused.
+//! pages (which carry an `Origin` header) and with a foreign `Host` are refused. While the
+//! app is closed another program could listen on its port, so the app's own bridge sends the
+//! token only after `/prove` has shown that what answers already knows it.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -13,10 +15,12 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
+use hmac::{Hmac, KeyInit as _, Mac as _};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::Sha256;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -51,7 +55,27 @@ pub(crate) struct ToolCall {
     pub arguments: Value,
 }
 
+/// Body of `/prove`: the one request without the token. It asks the app to show that it
+/// knows it.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Challenge {
+    pub nonce: String,
+}
+
+const MAX_NONCE: usize = 128;
+
+/// What only someone who knows `token` can answer to `nonce`. The port is part of it, so
+/// that the answer of an app on another port cannot be passed on.
+pub(crate) fn proof(token: &str, port: u16, nonce: &str) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(token.as_bytes()).expect("any length of key");
+    mac.update(format!("kinwell-design {port} {nonce}").as_bytes());
+    let bytes = mac.finalize().into_bytes();
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 struct Guard {
+    token: String,
+    port: u16,
     bearer: String,
     hosts: [String; 2],
     /// Told of requests with a wrong or missing token.
@@ -107,6 +131,8 @@ impl McpServer {
         let for_guard = runner.clone();
         let guard = Arc::new(Guard {
             refused: Box::new(move || for_guard.refused()),
+            token: token.to_owned(),
+            port: address.port(),
             bearer: format!("Bearer {token}"),
             hosts: [
                 format!("127.0.0.1:{}", address.port()),
@@ -118,6 +144,11 @@ impl McpServer {
             .route("/hello", post(hello::<R>))
             .with_state(runner)
             .nest_service("/mcp", mcp)
+            .merge(
+                Router::new()
+                    .route("/prove", post(prove))
+                    .with_state(guard.clone()),
+            )
             .layer(DefaultBodyLimit::max(MAX_BODY))
             .layer(middleware::from_fn_with_state(guard, protect));
 
@@ -177,11 +208,20 @@ async fn protect(State(guard): State<Arc<Guard>>, request: Request, next: Next) 
         return (StatusCode::FORBIDDEN, "unexpected Host header").into_response();
     }
     let authorization = headers.get(header::AUTHORIZATION).map(|v| v.as_bytes());
-    if !authorization.is_some_and(|a| same_secret(a, guard.bearer.as_bytes())) {
+    if request.uri().path() != "/prove"
+        && !authorization.is_some_and(|a| same_secret(a, guard.bearer.as_bytes()))
+    {
         (guard.refused)();
         return (StatusCode::UNAUTHORIZED, "missing or wrong access token").into_response();
     }
     next.run(request).await
+}
+
+async fn prove(State(guard): State<Arc<Guard>>, Json(challenge): Json<Challenge>) -> Response {
+    if challenge.nonce.len() > MAX_NONCE {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    proof(&guard.token, guard.port, &challenge.nonce).into_response()
 }
 
 async fn tool<R: ToolRunner>(

@@ -226,6 +226,8 @@ pub enum Action {
     ResetToShared,
     ApplyToAll,
     ToggleScope,
+    /// Hides what was just made everywhere but here.
+    KeepNewLayersHere,
     ZoomIn,
     ZoomOut,
     Zoom100,

@@ -126,7 +126,13 @@ fn connections_are_off_until_allowed_and_the_token_is_kept() {
     let mut service = AiService::with_store(|| {}, store.clone()).unwrap();
     assert!(!service.connections_allowed());
     let first = service.allow_connections(0).unwrap();
-    assert!(first.claude_code.contains(&first.url) && first.claude_code.contains(&first.token));
+    // Neither way of setting an assistant up writes the token anywhere.
+    assert!(
+        first.claude_code.contains("mcp-stdio --port "),
+        "{}",
+        first.claude_code
+    );
+    assert!(!first.claude_code.contains(&first.token));
     assert!(!first.claude_desktop.contains(&first.token));
     service.stop_connections();
     assert!(!service.connections_allowed());

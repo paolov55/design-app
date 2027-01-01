@@ -19,6 +19,9 @@ unicode-segmentation = "1.12"
 unicode-linebreak = "0.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 eframe = "0.38.1"
+# For the signs in the interface (✔ ✖ ⟲ ⟳), which Windows would otherwise draw
+# as coloured emoji from its own fonts.
+egui = { version = "0.38.1", features = ["monochrome_emoji_fonts"] }
 rfd = "0.18"
 
 # Rendering runs on the CPU, so optimize dependencies even in debug builds.
