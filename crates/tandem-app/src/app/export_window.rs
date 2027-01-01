@@ -14,6 +14,7 @@ use design_export::{
     Severity, SvgSettings, TextMode, export, human_size, naming, plan, slide_count,
 };
 use eframe::egui::{self, Color32, RichText, vec2};
+use tandem_core::carousel::SLIDE_WIDTH;
 use tandem_core::render::render_format;
 use tandem_core::{Blend, Document, FormatId, TextEngine};
 
@@ -265,6 +266,20 @@ impl ExportOptions {
         request.date = today();
         request.slide_width = self.cut_width();
         request
+    }
+
+    /// Ticks the cutting for a design with a carousel, so that its slides come
+    /// out one by one without being asked for. Not when some tall format, such
+    /// as one to print, would be cut along with it.
+    pub(super) fn cut_carousels(&mut self, doc: &Document) {
+        let carousel = doc.formats.iter().any(|f| f.slides() > 1);
+        let caught = doc
+            .formats
+            .iter()
+            .any(|f| !f.can_hold_slides() && slide_count(f.width, SLIDE_WIDTH) > 1);
+        if carousel && !caught {
+            (self.slides, self.slide_width) = (true, SLIDE_WIDTH);
+        }
     }
 
     /// The width pictures are cut at, if they are.
@@ -1166,6 +1181,8 @@ impl TandemApp {
         let Some(name) = self.export_presets.offered().nth(at).map(String::from) else {
             return;
         };
+        // The ready-made presets cut as this says; saved ones keep their own.
+        self.export_options.cut_carousels(&self.editor.doc);
         let Some(mut options) = self.export_presets.options(&name, &self.export_options) else {
             return;
         };
@@ -1248,6 +1265,7 @@ impl TandemApp {
                 .map(Path::to_path_buf)
                 .or_else(|| self.export_folder_before.clone());
         }
+        self.export_options.cut_carousels(&self.editor.doc);
         self.export_window = Some(ExportWindow::new(&self.editor.doc, only));
     }
 
@@ -1528,6 +1546,54 @@ fn start_export(
 mod tests {
     use super::*;
     use crate::sample;
+
+    #[test]
+    fn the_slides_of_a_carousel_are_written_in_order() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        doc.add_slide(feed, tandem_core::Scope::All, None).unwrap();
+        doc.add_slide(feed, tandem_core::Scope::All, None).unwrap();
+        let mut options = ExportOptions::default();
+        options.cut_carousels(&doc);
+        assert!(options.slides);
+        let folder = std::env::temp_dir().join(format!("tandem-slides-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let finished = run_export(
+            doc.clone(),
+            options.request("Post"),
+            folder.clone(),
+            Control::default(),
+        )
+        .unwrap();
+        let names: Vec<String> = (finished.report.files.iter())
+            .map(|f| f.file.path.clone())
+            .collect();
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(names.len(), 6, "{names:?}");
+        let mut sorted = names.clone();
+        sorted.sort();
+        assert_eq!(
+            names.iter().filter(|n| n.contains("Feed")).count(),
+            3,
+            "{names:?}"
+        );
+        // Listing the folder by name gives the slides in their order.
+        for format in ["Feed", "Story"] {
+            let of = |list: &[String]| -> Vec<String> {
+                list.iter()
+                    .filter(|n| n.contains(format))
+                    .cloned()
+                    .collect()
+            };
+            assert_eq!(of(&names), of(&sorted));
+        }
+
+        // A tall format to print would be cut too, so nothing is ticked.
+        doc.add_format("Poster", 2160, 3000);
+        let mut options = ExportOptions::default();
+        options.cut_carousels(&doc);
+        assert!(!options.slides);
+    }
 
     #[test]
     fn every_file_type_of_the_sample_is_written() {
