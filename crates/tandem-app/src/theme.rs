@@ -22,6 +22,8 @@ pub const ON_ACCENT: Color32 = Color32::from_rgb(0x15, 0x17, 0x19);
 pub const SELECTED_ALL: Color32 = Color32::from_rgb(0x17, 0x3A, 0x3D);
 pub const SELECTED_THIS: Color32 = Color32::from_rgb(0x40, 0x30, 0x24);
 pub const GUIDE: Color32 = Color32::from_rgb(0xFF, 0x4F, 0xA3);
+/// What went wrong, in a red that stays readable on the panels.
+pub const ERROR: Color32 = Color32::from_rgb(0xFF, 0x7B, 0x72);
 
 /// Urbanist for the interface and JetBrains Mono for figures. Inter stays
 /// behind both for the letters they lack, such as Cyrillic and Greek.
@@ -82,6 +84,9 @@ pub fn apply(ctx: &egui::Context) {
         v.text_edit_bg_color = Some(FIELD);
         v.selection.bg_fill = SHARED.linear_multiply(0.35);
         v.selection.stroke = Stroke::new(1.0, TEXT);
+        v.hyperlink_color = SHARED;
+        v.error_fg_color = ERROR;
+        v.warn_fg_color = LOCAL;
         v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
         v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
         for w in [
@@ -108,12 +113,15 @@ pub fn apply(ctx: &egui::Context) {
             (egui::TextStyle::Button, 13.0),
             (egui::TextStyle::Small, 11.5),
             (egui::TextStyle::Monospace, 12.0),
-            (egui::TextStyle::Heading, 16.0),
         ] {
             if let Some(font) = style.text_styles.get_mut(&text_style) {
                 font.size = size;
             }
         }
+        // Headings, window titles among them, are bold as in the dialogs.
+        style
+            .text_styles
+            .insert(egui::TextStyle::Heading, semibold(16.0));
         style.interaction.selectable_labels = false;
     });
     // Ctrl +/- zooms the canvas, not the interface.
