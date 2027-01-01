@@ -1335,6 +1335,7 @@ dependencies = [
  "tiff",
  "unicode-bidi",
  "unicode-script",
+ "zip",
  "zune-jpeg",
 ]
 
@@ -1354,6 +1355,7 @@ dependencies = [
  "svgtypes",
  "tandem-i18n",
  "thiserror 2.0.24",
+ "zip",
  "zune-core",
  "zune-jpeg",
 ]

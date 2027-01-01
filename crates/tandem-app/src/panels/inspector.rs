@@ -947,7 +947,7 @@ fn own_changes(
                     .stroke(egui::Stroke::new(1.0, theme::OUTLINE))
                     .corner_radius(99.0);
                 let tip = trf!(
-                    "Reset to shared: {name} follows the other formats again",
+                    "Reset own changes: {name} follows the other formats again",
                     name
                 );
                 if ui.add(button).on_hover_text(tip).clicked() {
@@ -1307,7 +1307,10 @@ fn layer_inspector(
                 .as_ref()
                 .is_some_and(|p| p.subpaths.iter().any(|s| !s.closed));
             let mut line = props.line;
-            line_section(ui, &mut line, scale, open, over(Prop::Line));
+            let used = line != LineStyle::default();
+            fold(ui, "Stroke options", used, |ui| {
+                line_section(ui, &mut line, scale, open, over(Prop::Line));
+            });
             if line != props.line {
                 editor.set_selected(Value::Line(line));
             }
@@ -1316,41 +1319,42 @@ fn layer_inspector(
 
     if !matches!(layer.kind, LayerKind::Text | LayerKind::Image) {
         ui.separator();
-        heading(ui, "Path");
-        ui.horizontal(|ui| {
-            ui.add(
-                crate::sums::drag(&mut editor.offset)
-                    .range(1.0..=500.0)
-                    .prefix(tr("Offset  ")),
-            );
-            let outward = PathOp::Offset {
-                distance: editor.offset,
-            };
-            if ui.button(tr("Offset")).clicked() {
-                actions.push(Action::Reshape(outward));
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            for (label, op) in [
-                (tr("Outline stroke"), PathOp::OutlineStroke),
-                (tr("Simplify"), PathOp::Simplify { tolerance: 2.0 }),
-                (tr("Smooth"), PathOp::Smooth),
-            ] {
-                if ui.button(label).clicked() {
-                    actions.push(Action::Reshape(op));
+        fold(ui, "Path", false, |ui| {
+            ui.horizontal(|ui| {
+                ui.add(
+                    crate::sums::drag(&mut editor.offset)
+                        .range(1.0..=500.0)
+                        .prefix(tr("Offset  ")),
+                );
+                let outward = PathOp::Offset {
+                    distance: editor.offset,
+                };
+                if ui.button(tr("Offset")).clicked() {
+                    actions.push(Action::Reshape(outward));
                 }
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.add(
-                crate::sums::drag(&mut editor.round)
-                    .range(1.0..=500.0)
-                    .prefix(tr("Radius  ")),
-            );
-            if ui.button(tr("Round corners")).clicked() {
-                let radius = editor.round;
-                actions.push(Action::Reshape(PathOp::RoundCorners { radius }));
-            }
+            });
+            ui.horizontal_wrapped(|ui| {
+                for (label, op) in [
+                    (tr("Outline stroke"), PathOp::OutlineStroke),
+                    (tr("Simplify"), PathOp::Simplify { tolerance: 2.0 }),
+                    (tr("Smooth"), PathOp::Smooth),
+                ] {
+                    if ui.button(label).clicked() {
+                        actions.push(Action::Reshape(op));
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.add(
+                    crate::sums::drag(&mut editor.round)
+                        .range(1.0..=500.0)
+                        .prefix(tr("Radius  ")),
+                );
+                if ui.button(tr("Round corners")).clicked() {
+                    let radius = editor.round;
+                    actions.push(Action::Reshape(PathOp::RoundCorners { radius }));
+                }
+            });
         });
     }
 
@@ -1374,38 +1378,39 @@ fn layer_inspector(
     };
     if bends {
         ui.separator();
-        heading(ui, "Warp");
-        let mut warp = props.warp;
-        let mut percent = warp.bend * 100.0;
-        let mut changed = false;
-        ui.horizontal(|ui| {
-            choice(ui, "warp", &mut warp.shape, &WARPS);
+        fold(ui, "Warp", props.is_warped(), |ui| {
+            let mut warp = props.warp;
+            let mut percent = warp.bend * 100.0;
+            let mut changed = false;
+            ui.horizontal(|ui| {
+                choice(ui, "warp", &mut warp.shape, &WARPS);
+            });
+            // Picking a shape while straight bends it, so that it shows.
+            if warp.shape != props.warp.shape && warp.bend == 0.0 {
+                warp.bend = editor.warp.1;
+                changed = true;
+            } else if warp.shape != props.warp.shape {
+                changed = true;
+            }
+            if field(
+                ui,
+                "Bend",
+                &mut percent,
+                -100.0..=100.0,
+                over(Prop::Warp),
+                "%",
+            ) {
+                warp.bend = percent / 100.0;
+                changed = true;
+            }
+            if props.is_warped() && ui.button(tr("Remove warp")).clicked() {
+                warp.bend = 0.0;
+                changed = true;
+            }
+            if changed {
+                editor.set_selected(Value::Warp(warp));
+            }
         });
-        // Picking a shape while straight bends it, so that it shows.
-        if warp.shape != props.warp.shape && warp.bend == 0.0 {
-            warp.bend = editor.warp.1;
-            changed = true;
-        } else if warp.shape != props.warp.shape {
-            changed = true;
-        }
-        if field(
-            ui,
-            "Bend",
-            &mut percent,
-            -100.0..=100.0,
-            over(Prop::Warp),
-            "%",
-        ) {
-            warp.bend = percent / 100.0;
-            changed = true;
-        }
-        if props.is_warped() && ui.button(tr("Remove warp")).clicked() {
-            warp.bend = 0.0;
-            changed = true;
-        }
-        if changed {
-            editor.set_selected(Value::Warp(warp));
-        }
     }
 
     if props.is_on_path() {
@@ -1460,22 +1465,24 @@ fn layer_inspector(
         if button.clicked() {
             actions.push(Action::ReplaceImage);
         }
-        ui.horizontal(|ui| {
-            ui.add(
-                crate::sums::drag(&mut editor.trace_colors)
-                    .range(2..=tandem_core::trace::MAX_COLORS)
-                    .speed(0.1)
-                    .prefix(tr("Colours  ")),
-            );
-            if ui.button(tr("Image trace")).clicked() {
-                let count = editor.trace_colors;
-                actions.push(Action::Trace(Trace::Colors { count }));
+        fold(ui, "Image trace", false, |ui| {
+            ui.horizontal(|ui| {
+                ui.add(
+                    crate::sums::drag(&mut editor.trace_colors)
+                        .range(2..=tandem_core::trace::MAX_COLORS)
+                        .speed(0.1)
+                        .prefix(tr("Colours  ")),
+                );
+                if ui.button(tr("Image trace")).clicked() {
+                    let count = editor.trace_colors;
+                    actions.push(Action::Trace(Trace::Colors { count }));
+                }
+            });
+            if ui.button(tr("Trace black and white")).clicked() {
+                let trace = Trace::BlackAndWhite { threshold: 128 };
+                actions.push(Action::Trace(trace));
             }
         });
-        if ui.button(tr("Trace black and white")).clicked() {
-            let trace = Trace::BlackAndWhite { threshold: 128 };
-            actions.push(Action::Trace(trace));
-        }
         image::image_section(ui, editor, &props, over, actions);
     }
     repeat_section(ui, editor, actions);
@@ -1484,52 +1491,53 @@ fn layer_inspector(
 /// Copies of the selection in a grid or around a circle.
 fn repeat_section(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec<Action>) {
     ui.separator();
-    heading(ui, "Repeat");
-    let number = |value, prefix| {
-        crate::sums::drag(value)
-            .range(1..=20)
-            .speed(0.1)
-            .prefix(prefix)
-    };
-    let (columns, rows, gap) = &mut editor.repeat_grid;
-    ui.horizontal(|ui| {
-        ui.add(number(columns, tr("Columns  ")));
-        ui.add(number(rows, tr("Rows  ")));
-    });
-    ui.horizontal(|ui| {
-        ui.add(
-            crate::sums::drag(gap)
-                .range(-200.0..=1000.0)
-                .prefix(tr("Gap  ")),
-        );
-        if ui.button(tr("Grid")).clicked() {
-            actions.push(Action::Repeat(Pattern::Grid {
-                columns: *columns,
-                rows: *rows,
-                gap: *gap,
+    fold(ui, "Repeat", false, |ui| {
+        let number = |value, prefix| {
+            crate::sums::drag(value)
+                .range(1..=20)
+                .speed(0.1)
+                .prefix(prefix)
+        };
+        let (columns, rows, gap) = &mut editor.repeat_grid;
+        ui.horizontal(|ui| {
+            ui.add(number(columns, tr("Columns  ")));
+            ui.add(number(rows, tr("Rows  ")));
+        });
+        ui.horizontal(|ui| {
+            ui.add(
+                crate::sums::drag(gap)
+                    .range(-200.0..=1000.0)
+                    .prefix(tr("Gap  ")),
+            );
+            if ui.button(tr("Grid")).clicked() {
+                actions.push(Action::Repeat(Pattern::Grid {
+                    columns: *columns,
+                    rows: *rows,
+                    gap: *gap,
+                }));
+            }
+        });
+        let (count, radius) = &mut editor.repeat_radial;
+        ui.horizontal(|ui| {
+            ui.add(
+                crate::sums::drag(count)
+                    .range(2..=72)
+                    .speed(0.1)
+                    .prefix(tr("Copies  ")),
+            );
+            ui.add(
+                crate::sums::drag(radius)
+                    .range(1.0..=4000.0)
+                    .prefix(tr("Radius  ")),
+            );
+        });
+        if ui.button(tr("Radial")).clicked() {
+            actions.push(Action::Repeat(Pattern::Radial {
+                count: *count,
+                radius: *radius,
             }));
         }
     });
-    let (count, radius) = &mut editor.repeat_radial;
-    ui.horizontal(|ui| {
-        ui.add(
-            crate::sums::drag(count)
-                .range(2..=72)
-                .speed(0.1)
-                .prefix(tr("Copies  ")),
-        );
-        ui.add(
-            crate::sums::drag(radius)
-                .range(1.0..=4000.0)
-                .prefix(tr("Radius  ")),
-        );
-    });
-    if ui.button(tr("Radial")).clicked() {
-        actions.push(Action::Repeat(Pattern::Radial {
-            count: *count,
-            radius: *radius,
-        }));
-    }
 }
 
 fn text_section(
@@ -1706,52 +1714,54 @@ fn text_section(
 /// Depth and a turn in space, as Extrude and Rotate.
 fn three_d_section(ui: &mut egui::Ui, editor: &mut Editor, props: &Props, overridden: bool) {
     ui.separator();
-    heading(ui, "3D");
-    let mut three = props.three_d;
-    let mut on = three.is_on();
-    let toggle = ui.checkbox(&mut on, tr("Extrude and turn"));
-    dot(ui, &toggle, overridden);
-    if toggle.changed() {
-        three = if on { ThreeD::START } else { ThreeD::default() };
-    } else if on {
-        let most = tandem_core::threed::MOST_TURN;
-        field(
-            ui,
-            "Depth",
-            &mut three.depth,
-            0.0..=ThreeD::DEEPEST,
-            false,
-            "",
-        );
-        pair(ui, |a, b| {
-            field(a, "Turn", &mut three.turn, -most..=most, false, "°");
-            field(b, "Tilt", &mut three.tilt, -most..=most, false, "°");
-        });
-        let [r, g, b, _] = props.fill;
-        let shown = tandem_core::threed::side_color(three, [r, g, b, 255]);
-        if let Some(c) = color_row(ui, "Sides", shown, false) {
-            // No colour of its own: the face's, in shadow.
-            three.side = (c[3] > 0).then_some(Color(c));
+    fold(ui, "3D", props.three_d.is_on(), |ui| {
+        let mut three = props.three_d;
+        let mut on = three.is_on();
+        let toggle = ui.checkbox(&mut on, tr("Extrude and turn"));
+        dot(ui, &toggle, overridden);
+        if toggle.changed() {
+            three = if on { ThreeD::START } else { ThreeD::default() };
+        } else if on {
+            let most = tandem_core::threed::MOST_TURN;
+            field(
+                ui,
+                "Depth",
+                &mut three.depth,
+                0.0..=ThreeD::DEEPEST,
+                false,
+                "",
+            );
+            pair(ui, |a, b| {
+                field(a, "Turn", &mut three.turn, -most..=most, false, "°");
+                field(b, "Tilt", &mut three.tilt, -most..=most, false, "°");
+            });
+            let [r, g, b, _] = props.fill;
+            let shown = tandem_core::threed::side_color(three, [r, g, b, 255]);
+            if let Some(c) = color_row(ui, "Sides", shown, false) {
+                // No colour of its own: the face's, in shadow.
+                three.side = (c[3] > 0).then_some(Color(c));
+            }
         }
-    }
-    if three != props.three_d {
-        editor.set_selected(Value::ThreeD(three));
-    }
+        if three != props.three_d {
+            editor.set_selected(Value::ThreeD(three));
+        }
+    });
 }
 
 /// Whether the words of texts keep clear of this object.
 fn wrap_section(ui: &mut egui::Ui, editor: &mut Editor, mut wrap: TextWrap, overridden: bool) {
     ui.separator();
-    heading(ui, "Text wrap");
-    let before = wrap;
-    let toggle = ui.checkbox(&mut wrap.on, tr("Wrap text around it"));
-    dot(ui, &toggle, overridden);
-    if wrap.on {
-        field(ui, "Gap", &mut wrap.gap, 0.0..=500.0, false, "");
-    }
-    if wrap != before {
-        editor.set_selected(Value::Wrap(wrap));
-    }
+    fold(ui, "Text wrap", wrap.on, |ui| {
+        let before = wrap;
+        let toggle = ui.checkbox(&mut wrap.on, tr("Wrap text around it"));
+        dot(ui, &toggle, overridden);
+        if wrap.on {
+            field(ui, "Gap", &mut wrap.gap, 0.0..=500.0, false, "");
+        }
+        if wrap != before {
+            editor.set_selected(Value::Wrap(wrap));
+        }
+    });
 }
 
 fn effects_section(ui: &mut egui::Ui, editor: &mut Editor, props: &Props, overridden: bool) {

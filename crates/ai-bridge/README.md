@@ -35,7 +35,11 @@ hold for commands added later.
 ## Setup
 
 The assistant window has an "Add to Claude Desktop" button (`src/setup.rs`), which adds
-Tandem to Claude Desktop's settings file and keeps a copy of the file as it was.
+Kinwell Design to Claude Desktop's settings file and keeps a copy of the file as it was.
+`claude_desktop_state` says whether that entry is there and still points at this program.
+
+`AiService::activity` says which assistant last connected and whether one was turned away, and
+`AiService::check_connection` runs `kinwell-design mcp-stdio --check` to try the whole link.
 
 ## Security
 

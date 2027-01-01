@@ -5,6 +5,7 @@
 //! for every design. Opening it adds them to this computer under the same brand,
 //! so one client's brand never reaches another's designs.
 
+use super::dialog;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tandem_i18n::{tr, trf};
@@ -391,10 +392,10 @@ impl TandemApp {
         let busy = self.ai.is_busy();
         let design_brand = self.editor.doc.brand.clone();
         let mut choice = None;
-        let modal = egui::Modal::new(egui::Id::unique("brand-file")).show(ctx, |ui| {
+        let modal = dialog::modal("brand-file").show(ctx, |ui| {
             ui.set_width(380.0);
             let heading = |ui: &mut egui::Ui, text: String| {
-                ui.label(RichText::new(text).font(theme::semibold(14.0)));
+                dialog::title(ui, text);
                 ui.add_space(6.0);
             };
             let lines = |ui: &mut egui::Ui, file: &BrandFile| {
@@ -457,10 +458,10 @@ impl TandemApp {
             };
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button(go).clicked() {
+                if ui.add(dialog::primary(go)).clicked() {
                     choice = Some(true);
                 }
-                if ui.button(tr("Cancel")).clicked() {
+                if ui.add(dialog::secondary(tr("Cancel"))).clicked() {
                     choice = Some(false);
                 }
             });

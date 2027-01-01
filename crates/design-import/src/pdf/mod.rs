@@ -10,7 +10,7 @@ mod paint;
 mod probe;
 mod text;
 
-use hayro_interpret::hayro_syntax::object::Dict;
+use hayro_interpret::hayro_syntax::object::{Dict, Name, Object};
 use hayro_interpret::hayro_syntax::page::Page;
 use hayro_interpret::hayro_syntax::{LoadPdfError, Pdf};
 use hayro_interpret::kurbo::{Affine, Rect as KRect};
@@ -60,6 +60,27 @@ fn load(data: Vec<u8>) -> Result<Pdf> {
     })
 }
 
+/// The size of a picture far larger than any that is imported, if the file
+/// claims to hold one.
+fn oversized_picture(pdf: &Pdf, max_pixels: u64) -> Option<(u64, u64)> {
+    let most = max_pixels.saturating_mul(4);
+    pdf.objects().into_iter().find_map(|object| {
+        let Object::Stream(stream) = object else {
+            return None;
+        };
+        let dict = stream.dict();
+        if dict.get::<Name<'_>>(&b"Subtype"[..])?.as_ref() != b"Image" {
+            return None;
+        }
+        let side = |long: &[u8], short: &[u8]| {
+            let side = dict.get::<f64>(long).or_else(|| dict.get::<f64>(short))?;
+            Some(side.abs() as u64)
+        };
+        let (width, height) = (side(b"Width", b"W")?, side(b"Height", b"H")?);
+        (width.saturating_mul(height) > most).then_some((width, height))
+    })
+}
+
 fn read(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument> {
     let mut pdf = load(data.to_vec())?;
     let mut report = Report::default();
@@ -79,6 +100,16 @@ fn read(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument> {
                 ),
             ),
         }
+    }
+
+    // The reader makes room for a picture and its mask by the size they say
+    // they are, before anything can look at them.
+    if let Some((width, height)) = oversized_picture(&pdf, options.max_pixels) {
+        return Err(ImportError::TooLarge(trf!(
+            "{width} × {height} pixels",
+            width,
+            height
+        )));
     }
 
     let pages: Vec<&Page<'_>> = pdf.pages().iter().take(MAX_PAGES).collect();

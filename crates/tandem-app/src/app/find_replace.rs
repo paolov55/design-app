@@ -1,5 +1,6 @@
 //! Find and replace text, in every format or in the one being edited.
 
+use super::dialog;
 use eframe::egui::{self, Align2, Color32, RichText, vec2};
 use tandem_core::{Command, Scope, find};
 
@@ -48,8 +49,7 @@ impl TandemApp {
             .backdrop_color(Color32::TRANSPARENT)
             .show(ctx, |ui| {
                 ui.set_width(260.0);
-                let title = RichText::new(tr("Find and replace text")).font(theme::semibold(14.0));
-                ui.label(title);
+                dialog::title(ui, tr("Find and replace text"));
                 ui.add_space(8.0);
                 let before = (dialog.find.clone(), dialog.match_case, dialog.whole_words);
                 let find = ui.add(
@@ -94,9 +94,9 @@ impl TandemApp {
                 ui.label(RichText::new(status).color(theme::DIM));
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    let button = egui::Button::new(tr("Replace all"));
+                    let button = dialog::primary(tr("Replace all"));
                     go = ui.add_enabled(matches > 0, button).clicked() || (enter && matches > 0);
-                    close = ui.button(tr("Close")).clicked();
+                    close = ui.add(dialog::secondary(tr("Close"))).clicked();
                 });
                 if go {
                     dialog.done = Some(matches);

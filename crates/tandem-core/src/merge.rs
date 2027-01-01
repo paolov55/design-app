@@ -12,15 +12,12 @@ use tandem_i18n::tr;
 use crate::asset::Asset;
 use crate::model::{Document, FormatId, Layer, LayerId, LayerKind, Scope};
 use crate::props::{Prop, Rgba, Value};
-use crate::runs;
 use crate::text::TextEngine;
 use crate::xlsx;
 
 /// More rows than this is more files than anyone wants at once.
 pub const MAX_ROWS: usize = 1000;
 const MAX_COLUMNS: usize = 100;
-/// A shrunk text stops at this part of its size, so that it can still be read.
-const SMALLEST: f32 = 0.6;
 
 /// The cells of a spreadsheet. The first line names the columns.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -457,73 +454,29 @@ pub fn fill(
     (filled, problems)
 }
 
-/// Makes texts that grew past the room they had in `before` smaller, format by
-/// format, and says which still take more room.
+/// Makes room in every format for the texts a row made longer, and says which
+/// still do not fit.
 pub fn shrink(before: &Document, filled: &mut Document, engine: &mut TextEngine) -> Vec<Problem> {
-    let mut problems = Vec::new();
-    let formats: Vec<(FormatId, String)> = (filled.formats.iter())
-        .map(|f| (f.id, f.name.clone()))
-        .collect();
-    for old in &before.layers {
-        // An auto layout makes room instead.
-        let stacked = (before.group_path(old.id).iter())
-            .any(|&g| before.group(g).is_some_and(|g| g.auto.is_some()));
-        if old.kind != LayerKind::Text || stacked {
-            continue;
-        }
-        let mut crowded = Vec::new();
-        for (format, name) in &formats {
-            let (Some(new), Some(placement)) = (filled.layer(old.id), old.placements.get(format))
-            else {
-                continue;
-            };
-            let (was, mut props) = (old.props(*format), new.props(*format));
-            if was.text == props.text || props.is_on_path() || !props.visible {
-                continue;
-            }
-            let (scale, width) = (placement.scale, placement.rect.w);
-            let room = engine.height(&was, was.font_size * scale, width) + 1.0;
-            let full = props.font_size;
-            let mut fits = |props: &crate::props::Props| {
-                let size = props.font_size * scale;
-                let broken = props.text.split_whitespace().any(|word| {
-                    let from = word.as_ptr() as usize - props.text.as_ptr() as usize;
-                    let from = props.text[..from].chars().count();
-                    let mut alone = props.clone();
-                    alone.text = word.to_string();
-                    alone.runs = runs::slice(&props.runs, from, word.chars().count());
-                    let wide: f32 = engine.glyphs(&alone, size).iter().map(|g| g.0).sum();
-                    wide > width + 1.0
-                });
-                !broken && engine.height(props, size, width) <= room
-            };
-            let mut part = 1.0_f32;
-            while !fits(&props) && part > SMALLEST {
-                part = (part - 0.05).max(SMALLEST);
-                props.font_size = full * part;
-            }
-            if !fits(&props) {
-                crowded.push(name.as_str());
-            }
-            if props.font_size != full {
-                let size = Value::FontSize(props.font_size);
-                filled.set_prop(old.id, *format, Scope::Format, size);
-            }
-        }
-        if !crowded.is_empty() {
-            problems.push(Problem::Crowded {
-                layer: old.name.clone(),
-                formats: crowded.join(", "),
-            });
-        }
-    }
-    problems
+    crate::makeroom::make_room(before, filled, engine)
+        .into_iter()
+        .filter_map(|(layer, formats)| {
+            let names: Vec<&str> = formats
+                .iter()
+                .filter_map(|&f| filled.format(f).map(|f| f.name.as_str()))
+                .collect();
+            Some(Problem::Crowded {
+                layer: filled.layer(layer)?.name.clone(),
+                formats: names.join(", "),
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::geom::Rect;
+    use crate::makeroom::SMALLEST;
     use crate::props::Props;
     use crate::runs::StyleRun;
 

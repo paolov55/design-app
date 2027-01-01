@@ -1,11 +1,10 @@
 //! The layout grid dialog.
 
+use super::dialog;
 use eframe::egui::{self};
 use tandem_core::guides::GRID_LIMIT;
 use tandem_core::{Command, Grid};
 use tandem_i18n::tr;
-
-use crate::theme;
 
 use super::*;
 
@@ -40,9 +39,9 @@ impl TandemApp {
         let mut remove = false;
         let mut done = false;
         let enter = super::default_button::entered(ctx, "grid");
-        let modal = egui::Modal::new(egui::Id::unique("grid")).show(ctx, |ui| {
+        let modal = dialog::modal("grid").show(ctx, |ui| {
             ui.set_width(260.0);
-            ui.label(egui::RichText::new(tr("Layout grid")).font(theme::semibold(14.0)));
+            dialog::title(ui, tr("Layout grid"));
             ui.label(tr("One grid for all formats, scaled to each."));
             ui.add_space(8.0);
             egui::Grid::new("grid-fields")
@@ -67,8 +66,8 @@ impl TandemApp {
                 });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                done = ui.button(tr("Done")).clicked();
-                remove = ui.button(tr("Remove grid")).clicked();
+                done = ui.add(dialog::primary(tr("Done"))).clicked();
+                remove = ui.add(dialog::secondary(tr("Remove grid"))).clicked();
             });
         });
         if remove {

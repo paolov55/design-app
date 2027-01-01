@@ -5,6 +5,7 @@
 //! whose lock is free was left behind by an app that did not close properly.
 //! The user's own file is never written here.
 
+use super::dialog;
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -16,7 +17,6 @@ use eframe::egui;
 use tandem_core::{Document, io};
 
 use crate::editor::Editor;
-use crate::theme;
 
 use super::TandemApp;
 
@@ -460,9 +460,9 @@ impl TandemApp {
         let mut recover = None;
         let mut delete = None;
         let mut later = false;
-        let modal = egui::Modal::new(egui::Id::unique("recovery")).show(ctx, |ui| {
+        let modal = dialog::modal("recovery").show(ctx, |ui| {
             ui.set_width(380.0);
-            ui.label(egui::RichText::new(tr("Recover unsaved work")).font(theme::semibold(14.0)));
+            dialog::title(ui, tr("Recover unsaved work"));
             ui.label(tr("Kinwell Design closed before these changes were saved."));
             ui.add_space(8.0);
             egui::ScrollArea::vertical()
@@ -486,7 +486,7 @@ impl TandemApp {
                     }
                 });
             ui.add_space(8.0);
-            later = ui.button(tr("Ask me next time")).clicked();
+            later = dialog::alone(ui, dialog::secondary(tr("Ask me next time"))).clicked();
         });
         if let Some(i) = delete {
             self.autosave.orphans.remove(i).delete();

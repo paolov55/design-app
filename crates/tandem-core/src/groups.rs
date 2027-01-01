@@ -6,7 +6,8 @@
 //! group acts on its layers, so the editing scope applies as usual.
 
 use crate::model::numbered;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Range;
 use tandem_i18n::{noop, tr};
 
 use serde::{Deserialize, Serialize};
@@ -212,6 +213,49 @@ impl Document {
         self.layers = rest;
         self.tidy_groups();
         Ok(id)
+    }
+
+    /// Makes groups of layers that are already next to each other, such as
+    /// those read from another program's file: each a name and positions in the
+    /// stack, inner groups before the ones around them. A command for each
+    /// would take minutes on a file with thousands.
+    pub fn group_runs(&mut self, runs: Vec<(String, Range<usize>)>) {
+        // Where each new group is in the list, to find what is around it.
+        let mut made: HashMap<GroupId, usize> = HashMap::new();
+        for (name, run) in runs {
+            if run.end > self.layers.len() || run.is_empty() {
+                continue;
+            }
+            let id = self.take_id();
+            made.insert(id, self.groups.len());
+            self.groups.push(Group {
+                id,
+                name,
+                parent: None,
+                chart: None,
+                table: None,
+                auto: None,
+            });
+            for i in run {
+                let Some(mut inner) = self.layers[i].group else {
+                    self.layers[i].group = Some(id);
+                    continue;
+                };
+                // The layer keeps its group, and the outermost around it goes
+                // into this one.
+                while let Some(&at) = made.get(&inner) {
+                    match self.groups[at].parent {
+                        Some(parent) if parent != id => inner = parent,
+                        Some(_) => break,
+                        None if inner != id => {
+                            self.groups[at].parent = Some(id);
+                            break;
+                        }
+                        None => break,
+                    }
+                }
+            }
+        }
     }
 
     /// Takes apart the groups that `ids` cover completely. Their layers and
@@ -532,5 +576,24 @@ mod tests {
         assert_eq!(doc.clip_base(1), Some(0));
         doc.group_layers(&[l[1]]).unwrap();
         assert_eq!(doc.clip_base(1), None);
+    }
+
+    #[test]
+    fn groups_read_from_a_file_are_nested_in_one_go() {
+        let (mut doc, ids) = doc(5);
+        doc.group_runs(vec![
+            ("inner".into(), 1..3),
+            ("other".into(), 3..5),
+            ("outer".into(), 0..5),
+        ]);
+        let [inner, other, outer] = [0, 1, 2].map(|i| doc.groups[i].id);
+        assert_eq!(doc.groups[0].parent, Some(outer));
+        assert_eq!(doc.groups[1].parent, Some(outer));
+        assert_eq!(doc.groups[2].parent, None);
+        let of = |i: usize| doc.layer(ids[i]).and_then(|l| l.group);
+        assert_eq!(
+            [of(0), of(1), of(2), of(3), of(4)],
+            [outer, inner, inner, other, other].map(Some)
+        );
     }
 }

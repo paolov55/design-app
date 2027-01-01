@@ -12,7 +12,7 @@ use tandem_core::{LetterCase, ListStyle, PathOp, TextAlign};
 
 use crate::app::workspace::Part;
 use crate::canvas::Canvas;
-use crate::editor::{Editor, Same};
+use crate::editor::{Align as AlignTo, Editor, Same};
 use crate::image_edits::ImageOp;
 use crate::looks::Looks;
 
@@ -249,19 +249,6 @@ pub fn menu_bar(
                     Action::ExportAll,
                 );
                 act(ui, "Export again", "Ctrl+Alt+E", true, Action::ExportAgain);
-                submenu(ui, "Export with preset", |ui| {
-                    for (at, name) in presets.iter().enumerate() {
-                        act(ui, name, "", true, Action::ExportPreset(at));
-                    }
-                });
-                act(
-                    ui,
-                    "Export from spreadsheet…",
-                    "",
-                    true,
-                    Action::ExportSpreadsheet,
-                );
-                act(ui, "Package…", "", true, Action::Package);
                 ui.add_enabled_ui(!editor.selection.is_empty(), |ui| {
                     submenu(ui, "Export selection", |ui| {
                         for (label, file) in [
@@ -273,9 +260,26 @@ pub fn menu_bar(
                         }
                     });
                 });
+                submenu(ui, "More ways to export", |ui| {
+                    submenu(ui, "Export with preset", |ui| {
+                        for (at, name) in presets.iter().enumerate() {
+                            act(ui, name, "", true, Action::ExportPreset(at));
+                        }
+                    });
+                    act(
+                        ui,
+                        "Export from spreadsheet…",
+                        "",
+                        true,
+                        Action::ExportSpreadsheet,
+                    );
+                    act(ui, "Package…", "", true, Action::Package);
+                });
                 separator(ui);
-                act(ui, "Save brand…", "", true, Action::SaveBrand);
-                act(ui, "Open brand…", "", true, Action::OpenBrand);
+                submenu(ui, "Brand", |ui| {
+                    act(ui, "Save brand…", "", true, Action::SaveBrand);
+                    act(ui, "Open brand…", "", true, Action::OpenBrand);
+                });
                 separator(ui);
                 act(ui, "Close tab", "Ctrl+W", true, Action::CloseTab);
                 act(ui, "Quit", "", true, Action::Quit);
@@ -305,11 +309,29 @@ pub fn menu_bar(
                 act(ui, "Paste in back", "Ctrl+B", true, Action::PasteBack);
                 act(ui, "Duplicate", "Ctrl+D", selected, Action::Duplicate);
                 act(ui, "Delete", noop("Del"), selected, Action::Delete);
+                let area = editor.area.is_some();
+                act(ui, "Fill selection", "Alt+Del", area, Action::FillSelection);
                 separator(ui);
                 let find = Action::FindReplace;
                 act(ui, "Find and replace text…", "", true, find);
                 let change = Action::ChangeShortcuts;
                 act(ui, "Change shortcuts…", "", true, change);
+                submenu(ui, "Preferences", |ui| {
+                    submenu(ui, "Interface size", |ui| {
+                        let chosen = crate::interface_size::chosen(ui.ctx());
+                        for (percent, name) in crate::interface_size::SIZES {
+                            let mark = if percent == chosen { "✔" } else { "" };
+                            act(ui, name, mark, true, Action::InterfaceSize(percent));
+                        }
+                    });
+                    submenu(ui, "Language", |ui| {
+                        let chosen = crate::language::chosen();
+                        for (choice, name) in crate::language::choices() {
+                            let mark = if choice == chosen { "✔" } else { "" };
+                            act(ui, name, mark, true, Action::Language(choice));
+                        }
+                    });
+                });
             });
             menu(ui, "Object", |ui| {
                 act(
@@ -319,71 +341,79 @@ pub fn menu_bar(
                     true,
                     Action::NewPaintLayer,
                 );
-                separator(ui);
-                act(ui, "Bring forward", "Ctrl+]", selected, Action::Forward);
-                act(ui, "Send backward", "Ctrl+[", selected, Action::Backward);
-                act(ui, "Bring to front", "]", selected, Action::Front);
-                act(ui, "Send to back", "[", selected, Action::Back);
-                separator(ui);
-                act(ui, "Hide or show", "Ctrl+Shift+H", selected, Action::Hide);
-                act(ui, "Lock or unlock", "Ctrl+Shift+L", selected, Action::Lock);
-                let (locked, hidden) = (editor.any_locked(), editor.any_hidden());
-                act(ui, "Unlock all", "Ctrl+Alt+2", locked, Action::UnlockAll);
-                act(ui, "Show all", "Ctrl+Alt+3", hidden, Action::ShowAll);
-                let rename = Action::RenameLayers;
-                act(ui, "Rename layers…", "", selected, rename);
-                submenu(ui, "Layer colour", |ui| {
-                    let tick = label_tick(editor, None);
-                    act(ui, "No colour", tick, selected, Action::LabelColor(None));
-                    for (label, name, _) in LABELS {
-                        let tick = label_tick(editor, Some(label));
-                        act(ui, name, tick, selected, Action::LabelColor(Some(label)));
-                    }
+                submenu(ui, "Insert", |ui| {
+                    act(ui, "Chart…", "", true, Action::Chart);
+                    act(ui, "Table…", "", true, Action::Table);
+                    act(ui, "QR code…", "", true, Action::Qr);
+                    separator(ui);
+                    let chart = editor.selected_chart().is_some();
+                    act(ui, "Edit chart…", "", chart, Action::EditChart);
+                    let table = editor.selected_table().is_some();
+                    act(ui, "Edit table…", "", table, Action::EditTable);
+                    let code = editor.selected_qr().is_some();
+                    act(ui, "Edit QR code…", "", code, Action::EditQr);
                 });
                 separator(ui);
                 act(ui, "Group", "Ctrl+G", selected, Action::Group);
                 let grouped = !editor.doc.whole_groups(&editor.selection).is_empty();
                 act(ui, "Ungroup", "Ctrl+Shift+G", grouped, Action::Ungroup);
-                act(ui, "Make symbol", "", selected, Action::MakeSymbol);
-                act(ui, "Save to library", "", selected, Action::SaveToLibrary);
+                submenu(ui, "Arrange", |ui| {
+                    act(ui, "Bring to front", "]", selected, Action::Front);
+                    act(ui, "Bring forward", "Ctrl+]", selected, Action::Forward);
+                    act(ui, "Send backward", "Ctrl+[", selected, Action::Backward);
+                    act(ui, "Send to back", "[", selected, Action::Back);
+                });
+                submenu(ui, "Align", |ui| {
+                    for (label, how) in [
+                        (noop("Align left"), AlignTo::Left),
+                        (noop("Align horizontal centres"), AlignTo::HCenter),
+                        (noop("Align right"), AlignTo::Right),
+                        (noop("Align top"), AlignTo::Top),
+                        (noop("Align vertical centres"), AlignTo::VCenter),
+                        (noop("Align bottom"), AlignTo::Bottom),
+                    ] {
+                        act(ui, label, "", selected, Action::Align(how));
+                    }
+                    separator(ui);
+                    let several = editor.selection.len() > 2;
+                    for (label, axis) in [
+                        (noop("Distribute horizontally"), Axis::Horizontal),
+                        (noop("Distribute vertically"), Axis::Vertical),
+                    ] {
+                        act(ui, label, "", several, Action::Distribute(axis));
+                    }
+                });
+                submenu(ui, "Transform", |ui| {
+                    for (label, horizontal) in [
+                        (noop("Flip horizontal"), true),
+                        (noop("Flip vertical"), false),
+                    ] {
+                        act(ui, label, "", selected, Action::Flip { horizontal });
+                    }
+                    let keys = "Ctrl+Alt+Shift+D";
+                    act(ui, "Transform each…", keys, selected, Action::TransformEach);
+                });
+                submenu(ui, "Lock and hide", |ui| {
+                    act(ui, "Lock or unlock", "Ctrl+Shift+L", selected, Action::Lock);
+                    let (locked, hidden) = (editor.any_locked(), editor.any_hidden());
+                    act(ui, "Unlock all", "Ctrl+Alt+2", locked, Action::UnlockAll);
+                    separator(ui);
+                    act(ui, "Hide or show", "Ctrl+Shift+H", selected, Action::Hide);
+                    act(ui, "Show all", "Ctrl+Alt+3", hidden, Action::ShowAll);
+                });
+                submenu(ui, "Layers", |ui| {
+                    let rename = Action::RenameLayers;
+                    act(ui, "Rename layers…", "", selected, rename);
+                    submenu(ui, "Layer colour", |ui| {
+                        let tick = label_tick(editor, None);
+                        act(ui, "No colour", tick, selected, Action::LabelColor(None));
+                        for (label, name, _) in LABELS {
+                            let tick = label_tick(editor, Some(label));
+                            act(ui, name, tick, selected, Action::LabelColor(Some(label)));
+                        }
+                    });
+                });
                 separator(ui);
-                act(
-                    ui,
-                    "Make clipping mask",
-                    "Ctrl+7",
-                    selected,
-                    Action::ClipMask,
-                );
-                act(
-                    ui,
-                    "Release clipping mask",
-                    "Ctrl+Alt+7",
-                    selected,
-                    Action::ReleaseMask,
-                );
-                let several = editor.selection.len() > 1;
-                act(
-                    ui,
-                    "Make compound path",
-                    "Ctrl+8",
-                    several,
-                    Action::CompoundPath,
-                );
-                act(
-                    ui,
-                    "Release compound path",
-                    "Ctrl+Alt+8",
-                    !editor.compound().is_empty(),
-                    Action::ReleaseCompoundPath,
-                );
-                // Designers know the text version of this by its own name.
-                let label = if editor.has_text_selected() {
-                    noop("Create outlines")
-                } else {
-                    noop("Convert to path")
-                };
-                act(ui, label, "Ctrl+Shift+O", selected, Action::ConvertToPath);
-                let combine = editor.can_combine();
                 submenu(ui, "Layer style", |ui| {
                     for (which, name) in EFFECTS.into_iter().enumerate() {
                         let off = trf!(
@@ -395,67 +425,53 @@ pub fn menu_bar(
                         act(ui, label, "", selected, Action::Effect(which));
                     }
                 });
-                submenu(ui, "Pathfinder", |ui| {
-                    for (label, op) in [
-                        (noop("Unite"), BooleanOp::Unite),
-                        (noop("Subtract front"), BooleanOp::Subtract),
-                        (noop("Intersect"), BooleanOp::Intersect),
-                        (noop("Exclude overlap"), BooleanOp::Exclude),
-                    ] {
-                        act(ui, label, "", combine, Action::Combine(op));
-                    }
+                submenu(ui, "Clipping mask", |ui| {
+                    act(
+                        ui,
+                        "Make clipping mask",
+                        "Ctrl+7",
+                        selected,
+                        Action::ClipMask,
+                    );
+                    act(
+                        ui,
+                        "Release clipping mask",
+                        "Ctrl+Alt+7",
+                        selected,
+                        Action::ReleaseMask,
+                    );
                 });
-                let blend = editor.blend_ends().is_some();
-                act(ui, "Blend", "", blend, Action::Blend);
-                submenu(ui, "3D", |ui| {
-                    act(ui, "Make 3D", "", selected, Action::ThreeD(true));
-                    act(ui, "Flatten 3D", "", selected, Action::ThreeD(false));
-                });
-                submenu(ui, "Text wrap", |ui| {
-                    act(ui, "Make text wrap", "", selected, Action::TextWrap(true));
-                    let release = Action::TextWrap(false);
-                    act(ui, "Release text wrap", "", selected, release);
-                });
-                submenu(ui, "Image trace", |ui| {
-                    let on = !editor.selected_images().is_empty();
-                    let count = editor.trace_colors;
-                    let colors = Action::Trace(Trace::Colors { count });
-                    act(ui, "Colours", "", on, colors);
-                    let trace = Trace::BlackAndWhite { threshold: 128 };
-                    act(ui, "Black and white", "", on, Action::Trace(trace));
-                });
-                submenu(ui, "Repeat", |ui| {
-                    let (columns, rows, gap) = editor.repeat_grid;
-                    let grid = Pattern::Grid { columns, rows, gap };
-                    act(ui, "Grid", "", selected, Action::Repeat(grid));
-                    let (count, radius) = editor.repeat_radial;
-                    let ring = Pattern::Radial { count, radius };
-                    act(ui, "Radial", "", selected, Action::Repeat(ring));
-                });
-                act(ui, "Chart…", "", true, Action::Chart);
-                let chart = editor.selected_chart().is_some();
-                act(ui, "Edit chart…", "", chart, Action::EditChart);
-                act(ui, "Table…", "", true, Action::Table);
-                let table = editor.selected_table().is_some();
-                act(ui, "Edit table…", "", table, Action::EditTable);
-                let can = editor.can_auto_layout();
-                act(ui, "Auto layout", "Shift+A", can, Action::AutoLayout);
-                let stacked = editor.selected_stack();
-                let stacked = stacked.and_then(|g| editor.doc.group(g));
-                let stacked = stacked.is_some_and(|g| g.auto.is_some());
-                act(
-                    ui,
-                    "Remove auto layout",
-                    "",
-                    stacked,
-                    Action::RemoveAutoLayout,
-                );
-                act(ui, "QR code…", "", true, Action::Qr);
-                let code = editor.selected_qr().is_some();
-                act(ui, "Edit QR code…", "", code, Action::EditQr);
-                let keys = "Ctrl+Alt+Shift+D";
-                act(ui, "Transform each…", keys, selected, Action::TransformEach);
                 submenu(ui, "Path", |ui| {
+                    // Designers know the text version of this by its own name.
+                    let label = if editor.has_text_selected() {
+                        noop("Create outlines")
+                    } else {
+                        noop("Convert to path")
+                    };
+                    act(ui, label, "Ctrl+Shift+O", selected, Action::ConvertToPath);
+                    let several = editor.selection.len() > 1;
+                    act(
+                        ui,
+                        "Make compound path",
+                        "Ctrl+8",
+                        several,
+                        Action::CompoundPath,
+                    );
+                    act(
+                        ui,
+                        "Release compound path",
+                        "Ctrl+Alt+8",
+                        !editor.compound().is_empty(),
+                        Action::ReleaseCompoundPath,
+                    );
+                    // Designers know the text version of this by its own name.
+                    let label = if editor.has_text_selected() {
+                        noop("Create outlines")
+                    } else {
+                        noop("Convert to path")
+                    };
+                    act(ui, label, "Ctrl+Shift+O", selected, Action::ConvertToPath);
+                    separator(ui);
                     act(ui, "Join ends", "", selected, Action::Join);
                     let points = editor.tool == crate::editor::Tool::Node;
                     act(ui, "Cut at selected points", "", points, Action::CutPoints);
@@ -478,69 +494,111 @@ pub fn menu_bar(
                         act(ui, label, "", selected, Action::Reshape(op));
                     }
                 });
-                submenu(ui, "Distort", |ui| {
-                    let zig = |smooth| PathOp::ZigZag {
-                        size: 12.0,
-                        ridges: 4,
-                        smooth,
-                    };
-                    let rough = PathOp::Roughen {
-                        size: 6.0,
-                        detail: 8.0,
-                        seed: 1,
-                    };
+                let combine = editor.can_combine();
+                submenu(ui, "Pathfinder", |ui| {
                     for (label, op) in [
-                        (noop("Zig-zag…"), zig(false)),
-                        (noop("Wave…"), zig(true)),
-                        (noop("Roughen…"), rough),
-                        (noop("Pucker…"), PathOp::PuckerBloat { amount: -0.3 }),
-                        (noop("Bloat…"), PathOp::PuckerBloat { amount: 0.3 }),
-                        (noop("Twirl…"), PathOp::Twirl { degrees: 45.0 }),
-                        (
-                            noop("Skew…"),
-                            PathOp::Skew {
-                                horizontal: 15.0,
-                                vertical: 0.0,
-                            },
-                        ),
-                        (
-                            noop("Perspective…"),
-                            PathOp::Perspective {
-                                horizontal: 0.0,
-                                vertical: 0.3,
-                            },
-                        ),
+                        (noop("Unite"), BooleanOp::Unite),
+                        (noop("Subtract front"), BooleanOp::Subtract),
+                        (noop("Intersect"), BooleanOp::Intersect),
+                        (noop("Exclude overlap"), BooleanOp::Exclude),
                     ] {
-                        act(ui, label, "", selected, Action::Distort(op));
+                        act(ui, label, "", combine, Action::Combine(op));
                     }
-                    separator(ui);
-                    let pair = editor.selection.len() > 1;
-                    act(ui, "Fit into top shape", "", pair, Action::FitIntoShape);
                 });
-                submenu(ui, "Warp", |ui| {
-                    let can = !editor.bendable().is_empty();
-                    for (shape, label) in WARPS {
-                        act(ui, label, "", can, Action::Warp(Some(shape)));
-                    }
-                    ui.separator();
-                    let bent = editor.is_bent();
-                    act(ui, "Remove warp", "", bent, Action::Warp(None));
+                submenu(ui, "Shape effects", |ui| {
+                    submenu(ui, "Warp", |ui| {
+                        let can = !editor.bendable().is_empty();
+                        for (shape, label) in WARPS {
+                            act(ui, label, "", can, Action::Warp(Some(shape)));
+                        }
+                        separator(ui);
+                        let bent = editor.is_bent();
+                        act(ui, "Remove warp", "", bent, Action::Warp(None));
+                    });
+                    submenu(ui, "Distort", |ui| {
+                        let zig = |smooth| PathOp::ZigZag {
+                            size: 12.0,
+                            ridges: 4,
+                            smooth,
+                        };
+                        let rough = PathOp::Roughen {
+                            size: 6.0,
+                            detail: 8.0,
+                            seed: 1,
+                        };
+                        for (label, op) in [
+                            (noop("Zig-zag…"), zig(false)),
+                            (noop("Wave…"), zig(true)),
+                            (noop("Roughen…"), rough),
+                            (noop("Pucker…"), PathOp::PuckerBloat { amount: -0.3 }),
+                            (noop("Bloat…"), PathOp::PuckerBloat { amount: 0.3 }),
+                            (noop("Twirl…"), PathOp::Twirl { degrees: 45.0 }),
+                            (
+                                noop("Skew…"),
+                                PathOp::Skew {
+                                    horizontal: 15.0,
+                                    vertical: 0.0,
+                                },
+                            ),
+                            (
+                                noop("Perspective…"),
+                                PathOp::Perspective {
+                                    horizontal: 0.0,
+                                    vertical: 0.3,
+                                },
+                            ),
+                        ] {
+                            act(ui, label, "", selected, Action::Distort(op));
+                        }
+                        separator(ui);
+                        let pair = editor.selection.len() > 1;
+                        act(ui, "Fit into top shape", "", pair, Action::FitIntoShape);
+                    });
+                    submenu(ui, "3D", |ui| {
+                        act(ui, "Make 3D", "", selected, Action::ThreeD(true));
+                        act(ui, "Flatten 3D", "", selected, Action::ThreeD(false));
+                    });
+                    submenu(ui, "Repeat", |ui| {
+                        let (columns, rows, gap) = editor.repeat_grid;
+                        let grid = Pattern::Grid { columns, rows, gap };
+                        act(ui, "Grid", "", selected, Action::Repeat(grid));
+                        let (count, radius) = editor.repeat_radial;
+                        let ring = Pattern::Radial { count, radius };
+                        act(ui, "Radial", "", selected, Action::Repeat(ring));
+                    });
+                    let blend = editor.blend_ends().is_some();
+                    act(ui, "Blend", "", blend, Action::Blend);
                 });
-                for (label, horizontal) in [
-                    (noop("Flip horizontal"), true),
-                    (noop("Flip vertical"), false),
-                ] {
-                    act(ui, label, "", selected, Action::Flip { horizontal });
-                }
-                let several = editor.selection.len() > 2;
-                for (label, axis) in [
-                    (noop("Distribute horizontally"), Axis::Horizontal),
-                    (noop("Distribute vertically"), Axis::Vertical),
-                ] {
-                    act(ui, label, "", several, Action::Distribute(axis));
-                }
+                submenu(ui, "Image trace", |ui| {
+                    let on = !editor.selected_images().is_empty();
+                    let count = editor.trace_colors;
+                    let colors = Action::Trace(Trace::Colors { count });
+                    act(ui, "Colours", "", on, colors);
+                    let trace = Trace::BlackAndWhite { threshold: 128 };
+                    act(ui, "Black and white", "", on, Action::Trace(trace));
+                });
+                submenu(ui, "Text wrap", |ui| {
+                    act(ui, "Make text wrap", "", selected, Action::TextWrap(true));
+                    let release = Action::TextWrap(false);
+                    act(ui, "Release text wrap", "", selected, release);
+                });
                 separator(ui);
-                act(ui, "Reset to shared", "", selected, Action::ResetToShared);
+                let can = editor.can_auto_layout();
+                act(ui, "Auto layout", "Shift+A", can, Action::AutoLayout);
+                let stacked = editor.selected_stack();
+                let stacked = stacked.and_then(|g| editor.doc.group(g));
+                let stacked = stacked.is_some_and(|g| g.auto.is_some());
+                act(
+                    ui,
+                    "Remove auto layout",
+                    "",
+                    stacked,
+                    Action::RemoveAutoLayout,
+                );
+                act(ui, "Make symbol", "", selected, Action::MakeSymbol);
+                act(ui, "Save to library", "", selected, Action::SaveToLibrary);
+                separator(ui);
+                act(ui, "Reset own changes", "", selected, Action::ResetToShared);
                 act(ui, "Apply to all formats", "", selected, Action::ApplyToAll);
             });
             menu(ui, "Type", |ui| {
@@ -586,23 +644,27 @@ pub fn menu_bar(
                 act(ui, "Increase size", "Ctrl+Shift+>", text, bigger);
                 let smaller = Action::TextSize(-2.0);
                 act(ui, "Decrease size", "Ctrl+Shift+<", text, smaller);
-                for (label, align) in [
-                    (noop("Align text left"), TextAlign::Left),
-                    (noop("Centre text"), TextAlign::Center),
-                    (noop("Align text right"), TextAlign::Right),
-                ] {
-                    act(ui, label, "", text, Action::TextAlign(align));
-                }
+                submenu(ui, "Align text", |ui| {
+                    for (label, align) in [
+                        (noop("Align text left"), TextAlign::Left),
+                        (noop("Centre text"), TextAlign::Center),
+                        (noop("Align text right"), TextAlign::Right),
+                    ] {
+                        act(ui, label, "", text, Action::TextAlign(align));
+                    }
+                });
                 separator(ui);
-                let pair = editor.text_and_path().is_some();
-                act(ui, "Put text on path", "", pair, Action::TextOnPath);
-                let release = Action::ReleaseTextPath;
-                let on = !editor.on_a_path().is_empty();
-                act(ui, "Release text from path", "", on, release);
-                act(ui, "Flow text inside shape", "", pair, Action::TextInShape);
-                let release = Action::ReleaseTextShape;
-                let inside = !editor.in_a_shape().is_empty();
-                act(ui, "Release text from shape", "", inside, release);
+                submenu(ui, "Text on paths and in shapes", |ui| {
+                    let pair = editor.text_and_path().is_some();
+                    act(ui, "Put text on path", "", pair, Action::TextOnPath);
+                    let release = Action::ReleaseTextPath;
+                    let on = !editor.on_a_path().is_empty();
+                    act(ui, "Release text from path", "", on, release);
+                    act(ui, "Flow text inside shape", "", pair, Action::TextInShape);
+                    let release = Action::ReleaseTextShape;
+                    let inside = !editor.in_a_shape().is_empty();
+                    act(ui, "Release text from shape", "", inside, release);
+                });
                 let outlines = Action::ConvertToPath;
                 act(ui, "Create outlines", "Ctrl+Shift+O", text, outlines);
             });
@@ -634,42 +696,17 @@ pub fn menu_bar(
                         act(ui, label, "", selected, Action::SelectSame(what));
                     }
                 });
+                separator(ui);
+                let area = editor.area.is_some();
+                let copy = Action::LayerViaCopy;
+                act(ui, "Copy to new layer", "Ctrl+J", area, copy);
+                let cut = Action::LayerViaCut;
+                act(ui, "Cut to new layer", "Ctrl+Shift+J", area, cut);
             });
             menu(ui, "Image", |ui| {
                 let on = !editor.selected_images().is_empty();
-                for (label, op) in [
-                    (noop("Rotate 90° left"), ImageOp::RotateLeft),
-                    (noop("Rotate 90° right"), ImageOp::RotateRight),
-                    (noop("Flip horizontally"), ImageOp::FlipHorizontal),
-                    (noop("Flip vertically"), ImageOp::FlipVertical),
-                    (noop("Reset crop"), ImageOp::ResetCrop),
-                ] {
-                    act(ui, label, "", on, Action::Image(op));
-                }
                 let part = editor.area.as_ref();
                 let part = part.is_some_and(|a| editor.selection.contains(&a.layer));
-                act(ui, "Crop to selection", "", part, Action::CropToSelection);
-                act(ui, "Distort corners", "", on, Action::DistortPicture);
-                separator(ui);
-                for (label, keys, op) in [
-                    (noop("Auto tone"), "", ImageOp::AutoTone),
-                    (noop("Auto contrast"), "", ImageOp::AutoContrast),
-                    (
-                        noop("Black & White"),
-                        "Ctrl+Shift+U",
-                        ImageOp::BlackAndWhite,
-                    ),
-                    (noop("Invert"), "Ctrl+I", ImageOp::Invert),
-                    (
-                        noop("Remove all adjustments"),
-                        "",
-                        ImageOp::ResetAdjustments,
-                    ),
-                    (noop("Remove background"), "", ImageOp::RemoveBackground),
-                ] {
-                    act(ui, label, keys, on, Action::Image(op));
-                }
-                separator(ui);
                 submenu(ui, "Adjustments", |ui| {
                     act(ui, "Levels", "Ctrl+L", on, Action::Filter("levels"));
                     act(ui, "Curves", "Ctrl+M", on, Action::Filter("curves"));
@@ -687,13 +724,13 @@ pub fn menu_bar(
                     }
                     let saved = &editor.looks.saved;
                     if !saved.is_empty() {
-                        ui.separator();
+                        separator(ui);
                     }
                     for (at, look) in saved.iter().enumerate() {
                         let apply = Action::ApplyLook(Looks::READY + at);
                         act(ui, &look.name, "", on, apply);
                     }
-                    ui.separator();
+                    separator(ui);
                     let can_save = editor.look_source().is_some();
                     act(ui, "Save as look…", "", can_save, Action::SaveLook);
                     ui.add_enabled_ui(!saved.is_empty(), |ui| {
@@ -710,6 +747,48 @@ pub fn menu_bar(
                         act(ui, label, "", true, Action::NewAdjustmentLayer(tool));
                     }
                 });
+                separator(ui);
+                for (label, keys, op) in [
+                    (noop("Auto tone"), "", ImageOp::AutoTone),
+                    (noop("Auto contrast"), "", ImageOp::AutoContrast),
+                    (
+                        noop("Black & White"),
+                        "Ctrl+Shift+U",
+                        ImageOp::BlackAndWhite,
+                    ),
+                    (noop("Invert"), "Ctrl+I", ImageOp::Invert),
+                    (
+                        noop("Remove all adjustments"),
+                        "",
+                        ImageOp::ResetAdjustments,
+                    ),
+                ] {
+                    act(ui, label, keys, on, Action::Image(op));
+                }
+                separator(ui);
+                let background = Action::Image(ImageOp::RemoveBackground);
+                act(ui, "Remove background", "", on, background);
+                #[cfg(feature = "ai-remove")]
+                act(ui, "Remove object (AI)", "", part, Action::RemoveObject);
+                let fill = Action::ContentAwareFill;
+                act(ui, "Content-aware fill", "", part, fill);
+                act(ui, "Mask to selection", "", part, Action::MaskToSelection);
+                separator(ui);
+                submenu(ui, "Rotate and flip", |ui| {
+                    for (label, op) in [
+                        (noop("Rotate 90° left"), ImageOp::RotateLeft),
+                        (noop("Rotate 90° right"), ImageOp::RotateRight),
+                        (noop("Flip horizontally"), ImageOp::FlipHorizontal),
+                        (noop("Flip vertically"), ImageOp::FlipVertical),
+                    ] {
+                        act(ui, label, "", on, Action::Image(op));
+                    }
+                });
+                act(ui, "Crop to selection", "", part, Action::CropToSelection);
+                let reset = Action::Image(ImageOp::ResetCrop);
+                act(ui, "Reset crop", "", on, reset);
+                act(ui, "Distort corners", "", on, Action::DistortPicture);
+                act(ui, "Replace image…", "", on, Action::ReplaceImage);
             });
             menu(ui, "Filter", |ui| {
                 let on = !editor.selected_images().is_empty();
@@ -741,6 +820,7 @@ pub fn menu_bar(
                     Action::FitSelection,
                 );
                 separator(ui);
+                act(ui, "Preview in feed and story…", "", true, Action::Preview);
                 let safe = if canvas.show_safe_zones {
                     noop("Hide safe zones")
                 } else {
@@ -753,32 +833,18 @@ pub fn menu_bar(
                     noop("Show comments")
                 };
                 act(ui, comments, "", true, Action::ToggleComments);
-                act(ui, "Preview in feed and story…", "", true, Action::Preview);
                 let snap = if canvas.snapping {
                     noop("Turn snapping off")
                 } else {
                     noop("Turn snapping on")
                 };
                 act(ui, snap, "", true, Action::ToggleSnapping);
-                separator(ui);
                 let pick = |on: bool, hide, show| if on { hide } else { show };
-                let rulers = pick(canvas.show_rulers, noop("Hide rulers"), noop("Show rulers"));
-                act(ui, rulers, "Ctrl+R", true, Action::ToggleRulers);
-                let guides = pick(canvas.show_guides, noop("Hide guides"), noop("Show guides"));
-                act(ui, guides, "Ctrl+;", true, Action::ToggleGuides);
-                let lock = pick(
-                    canvas.lock_guides,
-                    noop("Unlock guides"),
-                    noop("Lock guides"),
+                let outlines = pick(
+                    canvas.outline_view,
+                    noop("Leave outline view"),
+                    noop("Outline view"),
                 );
-                act(ui, lock, "", true, Action::LockGuides);
-                let any = !editor.doc.guides.is_empty();
-                act(ui, "Clear guides", "", any, Action::ClearGuides);
-                let gridded = canvas.show_grid && editor.doc.grid.is_some();
-                let grid = pick(gridded, noop("Hide grid"), noop("Show grid"));
-                act(ui, grid, "Ctrl+'", true, Action::ToggleGrid);
-                act(ui, "Layout grid...", "", true, Action::GridSettings);
-                let outlines = pick(canvas.outline_view, noop("Preview"), noop("Outline view"));
                 act(
                     ui,
                     outlines,
@@ -787,74 +853,82 @@ pub fn menu_bar(
                     Action::ToggleOutlineView,
                 );
                 separator(ui);
-                act(ui, "History", "", true, Action::ToggleHistory);
-                act(ui, "Next design", "Ctrl+Tab", true, Action::NextTab);
-                let back = Action::PreviousTab;
-                act(ui, "Previous design", "Ctrl+Shift+Tab", true, back);
-                act(
-                    ui,
-                    "Show or hide panels",
-                    noop("Tab"),
-                    true,
-                    Action::TogglePanels,
-                );
-                let shown = crate::app::workspace::shown(ui.ctx());
-                for (part, on, hide, show) in [
-                    (
-                        Part::Tools,
-                        shown.tools,
-                        noop("Hide tools"),
-                        noop("Show tools"),
-                    ),
-                    (
-                        Part::Layers,
-                        shown.layers,
-                        noop("Hide layers panel"),
-                        noop("Show layers panel"),
-                    ),
-                    (
-                        Part::Properties,
-                        shown.properties,
-                        noop("Hide properties panel"),
-                        noop("Show properties panel"),
-                    ),
-                ] {
-                    act(ui, pick(on, hide, show), "", true, Action::TogglePart(part));
-                }
-                submenu(ui, "Workspace", |ui| {
-                    let mark = |on: bool| if on { "✔" } else { "" };
-                    let usual = mark(shown.usual);
-                    act(ui, "Default", usual, true, Action::Workspace(None));
-                    for (at, name) in shown.saved.iter().enumerate() {
-                        let chosen = mark(shown.chosen == Some(at));
-                        act(ui, name, chosen, true, Action::Workspace(Some(at)));
-                    }
+                submenu(ui, "Guides and grid", |ui| {
+                    let rulers = pick(canvas.show_rulers, noop("Hide rulers"), noop("Show rulers"));
+                    act(ui, rulers, "Ctrl+R", true, Action::ToggleRulers);
+                    let guides = pick(canvas.show_guides, noop("Hide guides"), noop("Show guides"));
+                    act(ui, guides, "Ctrl+;", true, Action::ToggleGuides);
+                    let lock = pick(
+                        canvas.lock_guides,
+                        noop("Unlock guides"),
+                        noop("Lock guides"),
+                    );
+                    act(ui, lock, "", true, Action::LockGuides);
+                    let any = !editor.doc.guides.is_empty();
+                    act(ui, "Clear guides", "", any, Action::ClearGuides);
                     separator(ui);
-                    act(ui, "Save workspace…", "", true, Action::SaveWorkspace);
-                    ui.add_enabled_ui(!shown.saved.is_empty(), |ui| {
-                        submenu(ui, "Delete workspace", |ui| {
-                            for (at, name) in shown.saved.iter().enumerate() {
-                                act(ui, name, "", true, Action::DeleteWorkspace(at));
-                            }
+                    let gridded = canvas.show_grid && editor.doc.grid.is_some();
+                    let grid = pick(gridded, noop("Hide grid"), noop("Show grid"));
+                    act(ui, grid, "Ctrl+'", true, Action::ToggleGrid);
+                    act(ui, "Layout grid…", "", true, Action::GridSettings);
+                });
+                submenu(ui, "Panels", |ui| {
+                    act(
+                        ui,
+                        "Show or hide panels",
+                        noop("Tab"),
+                        true,
+                        Action::TogglePanels,
+                    );
+                    let shown = crate::app::workspace::shown(ui.ctx());
+                    for (part, on, hide, show) in [
+                        (
+                            Part::Tools,
+                            shown.tools,
+                            noop("Hide tools"),
+                            noop("Show tools"),
+                        ),
+                        (
+                            Part::Layers,
+                            shown.layers,
+                            noop("Hide layers panel"),
+                            noop("Show layers panel"),
+                        ),
+                        (
+                            Part::Properties,
+                            shown.properties,
+                            noop("Hide properties panel"),
+                            noop("Show properties panel"),
+                        ),
+                    ] {
+                        act(ui, pick(on, hide, show), "", true, Action::TogglePart(part));
+                    }
+                    act(ui, "History", "", true, Action::ToggleHistory);
+                    separator(ui);
+                    submenu(ui, "Workspace", |ui| {
+                        let mark = |on: bool| if on { "✔" } else { "" };
+                        let usual = mark(shown.usual);
+                        act(ui, "Default", usual, true, Action::Workspace(None));
+                        for (at, name) in shown.saved.iter().enumerate() {
+                            let chosen = mark(shown.chosen == Some(at));
+                            act(ui, name, chosen, true, Action::Workspace(Some(at)));
+                        }
+                        separator(ui);
+                        act(ui, "Save workspace…", "", true, Action::SaveWorkspace);
+                        ui.add_enabled_ui(!shown.saved.is_empty(), |ui| {
+                            submenu(ui, "Delete workspace", |ui| {
+                                for (at, name) in shown.saved.iter().enumerate() {
+                                    act(ui, name, "", true, Action::DeleteWorkspace(at));
+                                }
+                            });
                         });
                     });
                 });
                 act(ui, "AI assistant", "", true, Action::Assistant);
                 separator(ui);
-                submenu(ui, "Interface size", |ui| {
-                    let chosen = crate::interface_size::chosen(ui.ctx());
-                    for (percent, name) in crate::interface_size::SIZES {
-                        let mark = if percent == chosen { "✔" } else { "" };
-                        act(ui, name, mark, true, Action::InterfaceSize(percent));
-                    }
-                });
-                submenu(ui, "Language", |ui| {
-                    let chosen = crate::language::chosen();
-                    for (choice, name) in crate::language::choices() {
-                        let mark = if choice == chosen { "✔" } else { "" };
-                        act(ui, name, mark, true, Action::Language(choice));
-                    }
-                });
+                act(ui, "Next design", "Ctrl+Tab", true, Action::NextTab);
+                let back = Action::PreviousTab;
+                act(ui, "Previous design", "Ctrl+Shift+Tab", true, back);
             });
             menu(ui, "Help", |ui| {
                 let search = Action::SearchCommands;

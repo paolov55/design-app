@@ -33,7 +33,7 @@ macro_rules! data {
 
 data! {
     #[derive(Copy, Eq)]
-    pub enum SourceFormat { Svg, Psd, Pdf, Ai, Png, Jpeg, Gif, WebP, Tiff, Bmp }
+    pub enum SourceFormat { Svg, Psd, Pdf, Ai, Pptx, Png, Jpeg, Gif, WebP, Tiff, Bmp }
 }
 
 data! {
@@ -641,6 +641,8 @@ data! {
         pub runs: Vec<TextRun>,
         pub align: TextAlign,
         pub frame: TextFrame,
+        /// Where the lines stand in an `Area` frame.
+        pub anchor: TextAnchor,
         /// Distance between baselines in local units. `None` means automatic.
         pub line_height: Option<f64>,
         /// Letters bent as a whole, such as along an arch.
@@ -768,6 +770,16 @@ data! {
         Center,
         Right,
         Justify,
+    }
+}
+
+data! {
+    #[derive(Copy, Default, Eq)]
+    pub enum TextAnchor {
+        #[default]
+        Top,
+        Middle,
+        Bottom,
     }
 }
 

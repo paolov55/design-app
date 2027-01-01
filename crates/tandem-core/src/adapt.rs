@@ -1,7 +1,7 @@
 //! Automatic layout.
 //!
 //! [`layout`] adapts a whole format at once with the `layout-adapt` engine and is
-//! used when a format or a layer is added and on "Reset to shared". [`adapt`]
+//! used when a format or a layer is added and on "Reset own changes". [`adapt`]
 //! maps one rectangle by its distance to the edges, for edits that carry an
 //! explicit position over (apply to all, paste, resizing a format).
 

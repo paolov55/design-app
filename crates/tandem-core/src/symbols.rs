@@ -5,14 +5,22 @@
 //! drawing and export know nothing of symbols. Updating the symbol from one
 //! instance rewrites what the others show, while each keeps where it is, how
 //! large it is in every format, its turn and its opacity.
+//!
+//! A symbol can also have variants, such as a pressed button or a card without
+//! its price. A variant is what differs from the symbol, so showing one is only
+//! a matter of the layers' own values, chosen for each instance and, if wanted,
+//! for each format.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::model::numbered;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use tandem_i18n::{noop, tr, trf};
 
 use crate::geom::Rect;
 use crate::groups::Group;
-use crate::model::{Clip, Document, Format, FormatId, Layer, LayerId};
+use crate::model::{Clip, Document, Format, FormatId, Layer, LayerId, Scope};
+use crate::props::{Prop, Props, Value};
 use crate::swatches::cleaned;
 
 /// Ties a layer to the symbol it shows.
@@ -34,6 +42,63 @@ pub struct Symbol {
     pub formats: Vec<Format>,
     #[serde(default)]
     pub groups: Vec<(Group, bool)>,
+    /// Other looks the instances can take. The symbol as saved is the default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variants: Vec<Variant>,
+}
+
+/// A named look of a symbol.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Variant {
+    pub name: String,
+    /// What each part shows differently from the symbol.
+    #[serde(deserialize_with = "known_values")]
+    pub parts: BTreeMap<u32, Vec<Value>>,
+}
+
+/// Leaves out values this version has no property for, so a design saved by a
+/// newer one still opens.
+fn known_values<'de, D: Deserializer<'de>>(from: D) -> Result<BTreeMap<u32, Vec<Value>>, D::Error> {
+    let parts = BTreeMap::<u32, Vec<serde_json::Value>>::deserialize(from)?;
+    let known = |v| serde_json::from_value::<Value>(v).ok();
+    Ok((parts.into_iter())
+        .map(|(part, values)| (part, values.into_iter().filter_map(known).collect()))
+        .collect())
+}
+
+impl Symbol {
+    pub fn variant(&self, name: &str) -> Option<&Variant> {
+        self.variants.iter().find(|v| v.name == name)
+    }
+
+    /// The properties of a part that some variant changes.
+    fn touched(&self, part: u32) -> BTreeSet<usize> {
+        (self.variants.iter())
+            .filter_map(|v| v.parts.get(&part))
+            .flatten()
+            .filter_map(|v| Prop::ALL.iter().position(|&p| p == v.prop()))
+            .collect()
+    }
+
+    /// What a part looks like in the symbol itself, as laid out in `format`.
+    fn base(&self, part: u32, format: FormatId) -> Option<Props> {
+        let layer = (self.layers.iter()).find(|l| l.link.is_some_and(|k| k.part == part))?;
+        let format = if layer.placements.contains_key(&format) {
+            format
+        } else {
+            layer.home
+        };
+        Some(layer.props(format))
+    }
+
+    /// What `prop` of a part is in the variant of that name, or by default.
+    fn wanted(&self, part: u32, format: FormatId, prop: Prop, name: Option<&str>) -> Option<Value> {
+        name.and_then(|n| self.variant(n))
+            .and_then(|v| v.parts.get(&part))
+            .and_then(|values| values.iter().find(|v| v.prop() == prop))
+            .cloned()
+            .or_else(|| Some(self.base(part, format)?.get(prop)))
+    }
 }
 
 fn union(rects: impl Iterator<Item = Rect>) -> Option<Rect> {
@@ -144,6 +209,7 @@ impl Document {
             layers: Vec::new(),
             formats: Vec::new(),
             groups: Vec::new(),
+            variants: Vec::new(),
         });
         self.define(symbol, &ids);
         Ok(symbol)
@@ -178,10 +244,196 @@ impl Document {
             .collect();
         others.sort_unstable();
         others.dedup();
+        // Each keeps the variant it shows, and the symbol stays the default.
+        let formats: Vec<FormatId> = self.formats.iter().map(|f| f.id).collect();
+        let mut shown = Vec::new();
+        for &instance in others.iter().chain([&link.instance]) {
+            for &format in &formats {
+                if let Some(Some(name)) = self.variant_shown(instance, format) {
+                    shown.push((instance, format, name));
+                }
+            }
+        }
+        for &(instance, format, _) in shown.iter().filter(|s| s.0 == link.instance) {
+            self.wear(instance, format, None);
+        }
+        let source = if shown.is_empty() {
+            source
+        } else {
+            self.parts(&source_ids)
+        };
         for instance in others {
             self.follow(&source, instance);
         }
         self.define(link.symbol, &source_ids);
+        for (instance, format, name) in shown {
+            self.wear(instance, format, Some(&name));
+        }
+        Ok(())
+    }
+
+    fn instance_link(&self, instance: u64) -> Option<Link> {
+        (self.layers.iter())
+            .filter_map(|l| l.link)
+            .find(|k| k.instance == instance)
+    }
+
+    /// The variant an instance shows in a format: `Some(None)` for the
+    /// default, `None` if it was changed into something that is neither.
+    fn variant_shown(&self, instance: u64, format: FormatId) -> Option<Option<String>> {
+        let symbol = self.symbol(self.instance_link(instance)?.symbol)?;
+        let shows = |name: Option<&str>| {
+            (self.layers.iter())
+                .filter_map(|l| Some((l, l.link.filter(|k| k.instance == instance)?)))
+                .all(|(layer, link)| {
+                    let props = layer.props(format);
+                    (symbol.touched(link.part).into_iter()).all(|i| {
+                        let prop = Prop::ALL[i];
+                        symbol
+                            .wanted(link.part, format, prop, name)
+                            .is_none_or(|w| w == props.get(prop))
+                    })
+                })
+        };
+        if shows(None) {
+            return Some(None);
+        }
+        (symbol.variants.iter())
+            .find(|v| shows(Some(&v.name)))
+            .map(|v| Some(v.name.clone()))
+    }
+
+    /// The variant the instance holding `layer` shows in a format, as
+    /// `variant_shown`.
+    pub fn shown_variant(&self, layer: LayerId, format: FormatId) -> Option<Option<String>> {
+        let link = self.layer(layer)?.link?;
+        self.variant_shown(link.instance, format)
+    }
+
+    /// Gives the parts of an instance the look of a variant in one format.
+    fn wear(&mut self, instance: u64, format: FormatId, name: Option<&str>) {
+        let Some(symbol) = (self.instance_link(instance))
+            .and_then(|k| self.symbol(k.symbol))
+            .cloned()
+        else {
+            return;
+        };
+        for layer in &mut self.layers {
+            let Some(link) = layer.link.filter(|k| k.instance == instance) else {
+                continue;
+            };
+            let Some(place) = layer.placements.get_mut(&format) else {
+                continue;
+            };
+            let own = layer.shared.with(&place.styled);
+            for i in symbol.touched(link.part) {
+                let prop = Prop::ALL[i];
+                let Some(wanted) = symbol.wanted(link.part, format, prop, name) else {
+                    continue;
+                };
+                if own.get(prop) == wanted {
+                    place.overrides.clear(prop);
+                } else {
+                    place.overrides.set(wanted);
+                }
+            }
+        }
+    }
+
+    /// Saves what the instance holding `layer` shows in `format` as a variant
+    /// of its symbol, replacing one of the same name.
+    pub fn save_variant(
+        &mut self,
+        layer: LayerId,
+        format: FormatId,
+        name: &str,
+    ) -> Result<(), String> {
+        let link = (self.layer(layer).and_then(|l| l.link))
+            .ok_or(tr("That layer is not part of a symbol."))?;
+        let name = cleaned(name);
+        if name.is_empty() {
+            return Err(tr("Give the variant a name.").into());
+        }
+        let symbol = self
+            .symbol(link.symbol)
+            .ok_or_else(|| missing(link.symbol))?;
+        let mut parts = BTreeMap::new();
+        for layer in &self.layers {
+            let Some(k) = layer.link.filter(|k| k.instance == link.instance) else {
+                continue;
+            };
+            let Some(base) = symbol.base(k.part, format) else {
+                continue;
+            };
+            let now = layer.props(format);
+            let changed: Vec<Value> = (Prop::ALL.iter())
+                .map(|&p| (now.get(p), base.get(p)))
+                .filter(|(now, base)| now != base)
+                .map(|(now, _)| now)
+                .collect();
+            if !changed.is_empty() {
+                parts.insert(k.part, changed);
+            }
+        }
+        if parts.is_empty() {
+            return Err(tr("Change how this copy looks first, then save it as a variant.").into());
+        }
+        let symbol = self.symbols.iter_mut().find(|s| s.id == link.symbol);
+        let variants = &mut symbol.ok_or_else(|| missing(link.symbol))?.variants;
+        let variant = Variant { name, parts };
+        match variants.iter_mut().find(|v| v.name == variant.name) {
+            Some(old) => *old = variant,
+            None => variants.push(variant),
+        }
+        Ok(())
+    }
+
+    /// Shows a variant, or with no name the default, in the instance holding
+    /// `layer`: in every format, or in `format` alone.
+    pub fn show_variant(
+        &mut self,
+        layer: LayerId,
+        format: FormatId,
+        scope: Scope,
+        name: Option<&str>,
+    ) -> Result<(), String> {
+        let link = (self.layer(layer).and_then(|l| l.link))
+            .ok_or(tr("That layer is not part of a symbol."))?;
+        let symbol = (self.symbol(link.symbol))
+            .ok_or_else(|| missing(link.symbol))?
+            .clone();
+        if let Some(name) = name
+            && symbol.variant(name).is_none()
+        {
+            return Err(trf!("There is no variant called {name}.", name));
+        }
+        let formats: Vec<FormatId> = match scope {
+            Scope::All => self.formats.iter().map(|f| f.id).collect(),
+            Scope::Format => vec![format],
+        };
+        if scope == Scope::All {
+            // Back to one value for all formats, where they agree on it.
+            for layer in &mut self.layers {
+                let Some(k) = layer.link.filter(|k| k.instance == link.instance) else {
+                    continue;
+                };
+                for i in symbol.touched(k.part) {
+                    if let Some(wanted) = symbol.wanted(k.part, format, Prop::ALL[i], name) {
+                        layer.shared.set(wanted);
+                    }
+                }
+            }
+        }
+        for format in formats {
+            self.wear(link.instance, format, name);
+        }
+        Ok(())
+    }
+
+    pub fn delete_variant(&mut self, id: u64, name: &str) -> Result<(), String> {
+        let symbol = self.symbols.iter_mut().find(|s| s.id == id);
+        let symbol = symbol.ok_or_else(|| missing(id))?;
+        symbol.variants.retain(|v| v.name != name);
         Ok(())
     }
 
@@ -506,6 +758,102 @@ mod tests {
         run(&mut doc, feed, Command::DeleteSymbol { symbol });
         assert!(doc.instance_of(ids[0]).is_empty());
         assert_eq!(doc.layers.len(), 5);
+    }
+
+    #[test]
+    fn a_variant_shows_per_instance_and_format_and_survives_updates() {
+        let (mut doc, feed, story, ids) = design();
+        let symbol = doc.make_symbol(&ids, "Badge").unwrap();
+        let copy = doc.place_symbol(symbol, 10.0).unwrap();
+
+        // Nothing differs yet, so there is nothing to save.
+        assert!(doc.save_variant(ids[0], feed, "Plain").is_err());
+        // Without its words, and blue: saved as a variant, then put back.
+        doc.set_prop(ids[1], feed, Scope::All, Value::Visible(false));
+        doc.set_prop(ids[0], feed, Scope::All, Value::Fill(BLUE));
+        run(
+            &mut doc,
+            feed,
+            Command::SaveVariant {
+                layer: ids[0],
+                name: "Plain".into(),
+            },
+        );
+        let show = |doc: &mut Document, layer, format, scope, name: Option<&str>| {
+            let command = Command::ShowVariant {
+                layer,
+                name: name.map(Into::into),
+            };
+            command.apply(doc, Target { format, scope }).unwrap();
+        };
+        show(&mut doc, ids[0], feed, Scope::All, None);
+        let looks = |doc: &Document, ids: &[LayerId], format| {
+            let fill = doc.layer(ids[0]).unwrap().props(format).fill;
+            let words = doc.layer(ids[1]).unwrap().props(format).visible;
+            (fill, words)
+        };
+        assert_eq!(looks(&doc, &ids, feed), (RED, true));
+        assert_eq!(looks(&doc, &ids, story), (RED, true));
+        assert_eq!(doc.shown_variant(ids[1], story), Some(None));
+
+        // The copy shows it in the story alone.
+        show(&mut doc, copy[0], story, Scope::Format, Some("Plain"));
+        assert_eq!(looks(&doc, &copy, story), (BLUE, false));
+        assert_eq!(looks(&doc, &copy, feed), (RED, true));
+        assert_eq!(
+            doc.shown_variant(copy[0], story),
+            Some(Some("Plain".into()))
+        );
+
+        // New words, sent to all copies, leave each on its variant.
+        doc.set_prop(ids[1], feed, Scope::All, Value::Text("Sale".into()));
+        run(&mut doc, feed, Command::UpdateSymbol { layer: ids[0] });
+        assert_eq!(doc.layer(copy[1]).unwrap().props(feed).text, "Sale");
+        assert_eq!(looks(&doc, &copy, story), (BLUE, false));
+        assert_eq!(looks(&doc, &copy, feed), (RED, true));
+        // Updating from the copy that shows it in one format does not make it
+        // the default.
+        run(&mut doc, feed, Command::UpdateSymbol { layer: copy[0] });
+        assert_eq!(looks(&doc, &ids, story), (RED, true));
+        assert_eq!(looks(&doc, &copy, story), (BLUE, false));
+
+        show(&mut doc, copy[0], feed, Scope::All, None);
+        assert_eq!(looks(&doc, &copy, story), (RED, true));
+        run(
+            &mut doc,
+            feed,
+            Command::DeleteVariant {
+                symbol,
+                name: "Plain".into(),
+            },
+        );
+        assert!(doc.symbol(symbol).unwrap().variants.is_empty());
+    }
+
+    #[test]
+    fn variants_are_saved_with_the_design_and_follow_colour_changes() {
+        let (mut doc, feed, _, ids) = design();
+        let symbol = doc.make_symbol(&ids, "Badge").unwrap();
+        doc.set_prop(ids[0], feed, Scope::All, Value::Fill(BLUE));
+        doc.save_variant(ids[0], feed, "Blue").unwrap();
+        doc.show_variant(ids[0], feed, Scope::All, None).unwrap();
+        // The brand's blue turns green, in the variant too.
+        let green = [0, 255, 0, 255];
+        doc.replace_color(BLUE, green, feed, Scope::All);
+        doc.replace_color(RED, BLUE, feed, Scope::All);
+        doc.show_variant(ids[0], feed, Scope::All, Some("Blue"))
+            .unwrap();
+        assert_eq!(doc.layer(ids[0]).unwrap().props(feed).fill, green);
+        doc.show_variant(ids[0], feed, Scope::All, None).unwrap();
+        assert_eq!(doc.layer(ids[0]).unwrap().props(feed).fill, BLUE);
+
+        let mut saved = serde_json::to_value(doc.symbol(symbol).unwrap()).unwrap();
+        // A property from some later version is passed over.
+        let values = &mut saved["variants"][0]["parts"]["0"];
+        let values = values.as_array_mut().unwrap();
+        values.push(serde_json::json!({ "sparkle": 3 }));
+        let read: Symbol = serde_json::from_value(saved).unwrap();
+        assert_eq!(read.variants, doc.symbol(symbol).unwrap().variants);
     }
 
     #[test]

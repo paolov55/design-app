@@ -1,6 +1,7 @@
 //! File > Export from spreadsheet: every row of a CSV or Excel file fills the design,
 //! and each filled design is exported in every format.
 
+use super::dialog;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -96,8 +97,6 @@ fn words(problem: Problem) -> String {
 
 /// What a run needs besides the design and the table.
 pub(crate) struct Settings {
-    /// The folder the spreadsheet is in.
-    pub beside: PathBuf,
     pub options: ExportOptions,
     pub stem: String,
     pub folder: PathBuf,
@@ -106,21 +105,22 @@ pub(crate) struct Settings {
 }
 
 /// Exports the design once for each row. `before_row` is told which row comes
-/// next and stops the run by answering no.
+/// next and stops the run by answering no, and `pictures` reads what a cell of
+/// a picture layer names.
 pub(crate) fn export_rows(
     doc: &Document,
     table: &Table,
     settings: &Settings,
     mut before_row: impl FnMut(usize) -> bool,
+    pictures: &mut dyn FnMut(&str) -> Result<Arc<Asset>, String>,
 ) -> Result<Versions, String> {
-    let mut pictures = Pictures::new(&settings.beside);
     let mut engine = TextEngine::new();
     let mut versions = Versions::default();
     for (at, row) in table.rows.iter().enumerate() {
         if !before_row(at) {
             break;
         }
-        let (mut filled, mut found) = merge::fill(doc, table, row, &mut |cell| pictures.open(cell));
+        let (mut filled, mut found) = merge::fill(doc, table, row, pictures);
         if settings.shrink {
             found.extend(merge::shrink(doc, &mut filled, &mut engine));
         }
@@ -171,20 +171,51 @@ pub(crate) fn export_from_file(
         Some(preset) => super::export_cli::preset_options(preset)?,
         None => ExportOptions::default(),
     };
+    let mut pictures = Pictures::new(data.parent().unwrap_or(Path::new("")));
     let settings = Settings {
-        beside: data.parent().unwrap_or(Path::new("")).to_path_buf(),
         options,
         stem: stem.into(),
         folder: folder.to_path_buf(),
         shrink: true,
     };
-    let mut versions = export_rows(&doc, &table, &settings, |_| true)?;
+    let mut versions = export_rows(&doc, &table, &settings, |_| true, &mut |cell| {
+        pictures.open(cell)
+    })?;
     if !plan.missing.is_empty() {
         let list = some(&plan.missing);
         versions.problems.push(trf!("No column for: {list}", list));
     }
     Ok(versions)
 }
+
+/// The rows an assistant sent. It names no files: `pictures` finds the ones it
+/// may use.
+pub(crate) fn versions_for_ai(
+    doc: &Document,
+    table: &Table,
+    options: ExportOptions,
+    stem: &str,
+    folder: &Path,
+    shrink: bool,
+    pictures: &mut dyn FnMut(&str) -> Result<Arc<Asset>, String>,
+) -> Result<Versions, String> {
+    super::check_ai_settings(&options)?;
+    let settings = Settings {
+        options,
+        stem: stem.into(),
+        folder: folder.to_path_buf(),
+        shrink,
+    };
+    export_rows(doc, table, &settings, |_| true, pictures)
+}
+
+/// The file endings of a spreadsheet that can be dropped on the window or
+/// opened with the app. Text files are only taken from the picker.
+pub(super) const SPREADSHEETS: [&str; 3] = ["xlsx", "csv", "tsv"];
+
+/// About how tall the window is with previews, in points, to place it near the
+/// middle of the screen.
+const TALL: f32 = 600.0;
 
 /// The most room a preview of one format takes, in points.
 const PREVIEW: egui::Vec2 = egui::Vec2::new(200.0, 140.0);
@@ -356,8 +387,8 @@ impl TandemApp {
             window.stage = Stage::Done(Err(tr("That preset has gone.").into()));
             return;
         };
+        let beside = window.beside.clone();
         let settings = Settings {
-            beside: window.beside.clone(),
             options,
             stem: (self.editor.path.as_deref().and_then(Path::file_stem))
                 .map(|s| s.to_string_lossy().into_owned())
@@ -371,11 +402,14 @@ impl TandemApp {
         let thread = std::thread::Builder::new().name("versions".into()).spawn({
             let (ctx, done, cancel) = (ctx.clone(), done.clone(), cancel.clone());
             move || {
-                let versions = export_rows(&doc, &table, &settings, |at| {
+                let mut pictures = Pictures::new(&beside);
+                let row = |at| {
                     done.store(at, Ordering::Relaxed);
                     ctx.request_repaint();
                     !cancel.load(Ordering::Relaxed)
-                });
+                };
+                let open = &mut |cell: &str| pictures.open(cell);
+                let versions = export_rows(&doc, &table, &settings, row, open);
                 ctx.request_repaint();
                 versions
             }
@@ -439,17 +473,21 @@ impl TandemApp {
         let presets: Vec<String> = self.export_presets.offered().map(str::to_owned).collect();
         let formats = self.editor.doc.formats.len();
         let (mut start, mut close) = (false, false);
-        let modal = egui::Modal::new(egui::Id::unique("data-merge")).show(ctx, |ui| {
+        // Held by its top edge: a row with a warning makes it taller, and one
+        // that stayed centred would move the arrows from under the pointer.
+        let id = egui::Id::unique("data-merge");
+        let top = (ctx.content_rect().height() - TALL).max(0.0) / 2.0;
+        let area = egui::Modal::default_area(id).anchor(egui::Align2::CENTER_TOP, [0.0, top]);
+        let modal = dialog::modal("data-merge").area(area).show(ctx, |ui| {
             ui.set_width(420.0);
             let title = trf!("Export from {file}", file = window.file);
-            ui.label(RichText::new(title).font(theme::semibold(14.0)));
-            ui.add_space(6.0);
+            dialog::title(ui, title);
             let rows = window.table.rows.len();
             match &window.stage {
                 Stage::Choosing if window.plan.used.is_empty() => {
                     ui.label(tr(NOTHING_TO_FILL));
                     ui.add_space(8.0);
-                    close = ui.button(tr("Close")).clicked();
+                    close = dialog::alone(ui, dialog::primary(tr("Close"))).clicked();
                 }
                 Stage::Choosing => {
                     ui.label(trf!(
@@ -545,9 +583,9 @@ impl TandemApp {
                     ui.horizontal(|ui| {
                         let ready = window.folder.is_some();
                         start = ui
-                            .add_enabled(ready, egui::Button::new(tr("Export")))
+                            .add_enabled(ready, dialog::primary(tr("Export")))
                             .clicked();
-                        close = ui.button(tr("Cancel")).clicked();
+                        close = ui.add(dialog::secondary(tr("Cancel"))).clicked();
                     });
                 }
                 Stage::Running(job) => {
@@ -556,7 +594,7 @@ impl TandemApp {
                     ui.label(trf!("Row {line} of {rows}", line, rows));
                     ui.add(egui::ProgressBar::new(done as f32 / rows as f32));
                     ui.add_space(8.0);
-                    if ui.button(tr("Stop")).clicked() {
+                    if dialog::alone(ui, dialog::secondary(tr("Stop"))).clicked() {
                         job.cancel.store(true, Ordering::Relaxed);
                     }
                 }
@@ -578,7 +616,7 @@ impl TandemApp {
                         }
                     }
                     ui.add_space(8.0);
-                    close = ui.button(tr("Close")).clicked();
+                    close = dialog::alone(ui, dialog::primary(tr("Close"))).clicked();
                 }
             }
         });

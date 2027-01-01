@@ -12,6 +12,10 @@ const MAX_PART: u64 = 20 * 1024 * 1024;
 /// Excel's last column.
 const LAST_COLUMN: usize = 16_384;
 
+/// Stand for the date formats that follow the language.
+const SHORT_DATE: &str = "@date";
+const SHORT_DATE_AND_TIME: &str = "@datetime";
+
 type Archive<'a> = ZipArchive<Cursor<&'a [u8]>>;
 
 /// How numbers and dates are written where a cell's format does not say.
@@ -140,11 +144,17 @@ fn built_in(id: &str) -> &'static str {
         "4" | "7" | "8" | "43" | "44" => "#,##0.00",
         "9" => "0%",
         "10" => "0.00%",
-        "14" | "15" => "d/m/yyyy",
-        "16" => "d/m",
-        "17" => "m/yyyy",
-        "18" | "19" | "20" | "21" | "45" | "46" | "47" => "h:mm",
-        "22" => "d/m/yyyy h:mm",
+        // Excel writes these in the order of the computer's country.
+        "14" | "15" => SHORT_DATE,
+        "22" => SHORT_DATE_AND_TIME,
+        "16" => "d-mmm",
+        "17" => "mmm-yy",
+        "18" => "h:mm AM/PM",
+        "19" => "h:mm:ss AM/PM",
+        "20" => "h:mm",
+        "21" => "h:mm:ss",
+        "45" | "47" => "mm:ss",
+        "46" => "[h]:mm:ss",
         "37" | "38" => "#,##0;(#,##0)",
         "39" | "40" => "#,##0.00;(#,##0.00)",
         _ => "General",
@@ -295,9 +305,20 @@ fn shown(number: f64, code: &str, writing: Writing) -> String {
     if code.eq_ignore_ascii_case("general") || code == "@" {
         return plain(number, writing);
     }
+    if code == SHORT_DATE || code == SHORT_DATE_AND_TIME {
+        let (day, clock) = match writing.lang {
+            Lang::English => ("m/d/yyyy", " h:mm"),
+            Lang::Chinese => ("yyyy/m/d", " h:mm"),
+            _ => ("dd/mm/yyyy", " hh:mm"),
+        };
+        let clock = if code == SHORT_DATE { "" } else { clock };
+        return date(number, &format!("{day}{clock}"), writing);
+    }
     let letters = letters(code);
-    if letters.contains(['y', 'm', 'd', 'h', 's']) && !letters.contains(['0', '#']) {
-        return date(number, &letters, writing);
+    if letters.contains(['y', 'd', 'h', 's'])
+        || (letters.contains('m') && !letters.contains(['0', '#']))
+    {
+        return date(number, code, writing);
     }
     let sections = sections(code);
     let (section, sign) = match sections.as_slice() {
@@ -465,20 +486,159 @@ fn civil(days: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
-/// A date or time, written short in the order the language uses, with the parts
-/// its format shows.
-fn date(number: f64, letters: &str, writing: Writing) -> String {
+/// One piece of a date format.
+enum Field {
+    /// A run of one of `y`, `m`, `d`, `h` or `s`, and how long it is.
+    Run(char, usize),
+    /// A count of all the hours, minutes or seconds, as `[h]`.
+    Total(char),
+    HalfDay,
+    Words(String),
+}
+
+/// The pieces of the first part of a date format.
+fn fields(code: &str) -> Vec<Field> {
+    let mut fields: Vec<Field> = Vec::new();
+    let chars: Vec<char> = sections(code)[0].chars().collect();
+    let mut i = 0;
+    let say = |fields: &mut Vec<Field>, c: char| match fields.last_mut() {
+        Some(Field::Words(before)) => before.push(c),
+        _ => fields.push(Field::Words(c.to_string())),
+    };
+    // Where the next `end` is, from `from`.
+    let until = |from: usize, end: char| {
+        (from..chars.len())
+            .find(|&i| chars[i] == end)
+            .unwrap_or(chars.len())
+    };
+    while i < chars.len() {
+        let c = chars[i];
+        let starts = |mark: &str| {
+            let rest = chars[i..].iter().map(char::to_ascii_uppercase);
+            rest.take(mark.len()).eq(mark.chars())
+        };
+        match c {
+            '"' => {
+                let end = until(i + 1, '"');
+                chars[i + 1..end].iter().for_each(|&c| say(&mut fields, c));
+                i = end + 1;
+                continue;
+            }
+            '[' => {
+                let end = until(i + 1, ']');
+                if let Some(first @ ('h' | 'm' | 's')) =
+                    chars.get(i + 1).map(char::to_ascii_lowercase)
+                {
+                    fields.push(Field::Total(first));
+                }
+                i = end + 1;
+                continue;
+            }
+            '\\' => {
+                if let Some(&next) = chars.get(i + 1) {
+                    say(&mut fields, next);
+                }
+                i += 2;
+                continue;
+            }
+            '_' | '*' => {
+                if c == '_' {
+                    say(&mut fields, ' ');
+                }
+                i += 2;
+                continue;
+            }
+            _ => {}
+        }
+        if starts("AM/PM") || starts("A/P") {
+            i += if starts("AM/PM") { 5 } else { 3 };
+            fields.push(Field::HalfDay);
+            continue;
+        }
+        let letter = c.to_ascii_lowercase();
+        if matches!(letter, 'y' | 'm' | 'd' | 'h' | 's') {
+            let run = chars[i..]
+                .iter()
+                .take_while(|c| c.to_ascii_lowercase() == letter)
+                .count();
+            fields.push(Field::Run(letter, run));
+            i += run;
+            // Parts of a second are left out.
+            if letter == 's' && chars.get(i) == Some(&'.') && chars.get(i + 1) == Some(&'0') {
+                i += 1;
+                while chars.get(i) == Some(&'0') {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        say(&mut fields, c);
+        i += 1;
+    }
+    fields
+}
+
+/// The language whose month and day names a format asks for, as in `[$-416]`,
+/// or else that of the app.
+fn names_of(code: &str, writing: Writing) -> Lang {
+    let place = code
+        .split_once("[$")
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .and_then(|(inner, _)| inner.split_once('-'))
+        .and_then(|(_, place)| u32::from_str_radix(place, 16).ok());
+    match place.map(|p| p & 0x3ff) {
+        Some(0x09) => Lang::English,
+        Some(0x0a) => Lang::Spanish,
+        Some(0x0c) => Lang::French,
+        Some(0x16) => Lang::Portuguese,
+        _ => writing.lang,
+    }
+}
+
+/// Month names, short and whole, then day names from Sunday. These are words
+/// of the spreadsheet, not of the interface; other languages get English.
+fn names(lang: Lang) -> [&'static str; 4] {
+    match lang {
+        Lang::Portuguese => [
+            "jan fev mar abr mai jun jul ago set out nov dez",
+            "janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro",
+            "dom seg ter qua qui sex sáb",
+            "domingo segunda-feira terça-feira quarta-feira quinta-feira sexta-feira sábado",
+        ],
+        Lang::Spanish => [
+            "ene feb mar abr may jun jul ago sept oct nov dic",
+            "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre",
+            "dom lun mar mié jue vie sáb",
+            "domingo lunes martes miércoles jueves viernes sábado",
+        ],
+        Lang::French => [
+            "janv. févr. mars avr. mai juin juil. août sept. oct. nov. déc.",
+            "janvier février mars avril mai juin juillet août septembre octobre novembre décembre",
+            "dim. lun. mar. mer. jeu. ven. sam.",
+            "dimanche lundi mardi mercredi jeudi vendredi samedi",
+        ],
+        _ => [
+            "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec",
+            "January February March April May June July August September October November December",
+            "Sun Mon Tue Wed Thu Fri Sat",
+            "Sunday Monday Tuesday Wednesday Thursday Friday Saturday",
+        ],
+    }
+}
+
+/// A date or time, with the parts of its format in the format's order.
+fn date(number: f64, code: &str, writing: Writing) -> String {
     if !(0.0..3_000_000.0).contains(&number) {
         return plain(number, writing);
     }
-    let minutes = (number * 1440.0).round() as i64;
-    let mut days = minutes / 1440;
-    let clock = format!("{:02}:{:02}", minutes / 60 % 24, minutes % 60);
-    let timed = letters.contains(['h', 's']);
-    let (year_shown, day_shown) = (letters.contains('y'), letters.contains('d'));
-    if timed && !year_shown && !day_shown {
-        return clock;
-    }
+    let seconds = (number * 86_400.0).round() as i64;
+    let (mut days, of_day) = (seconds / 86_400, seconds % 86_400);
+    let fields = fields(code);
+    let elapsed = |unit| match unit {
+        'h' => seconds / 3600,
+        'm' => seconds / 60,
+        _ => seconds,
+    };
     // Excel counts 29 February 1900, which never was.
     days += if writing.from_1904 {
         -24_107
@@ -486,21 +646,54 @@ fn date(number: f64, letters: &str, writing: Writing) -> String {
         -25_569 + i64::from(days < 61)
     };
     let (year, month, day) = civil(days);
-    let text = match (writing.lang, year_shown, day_shown) {
-        (Lang::English, true, true) => format!("{month}/{day}/{year}"),
-        (Lang::English, false, true) => format!("{month}/{day}"),
-        (Lang::Chinese, true, true) => format!("{year}/{month}/{day}"),
-        (Lang::Chinese, false, true) => format!("{month}/{day}"),
-        (_, true, true) => format!("{day:02}/{month:02}/{year}"),
-        (_, false, true) => format!("{day:02}/{month:02}"),
-        (_, true, false) => format!("{month:02}/{year}"),
-        (_, false, false) => format!("{month:02}"),
+    // 1 January 1970 was a Thursday.
+    let weekday = (days + 4).rem_euclid(7);
+    let lang = names_of(code, writing);
+    let name = |list: usize, at: i64| {
+        let found = names(lang)[list].split(' ').nth(at as usize);
+        found.unwrap_or_default().to_string()
     };
-    if timed {
-        format!("{text} {clock}")
-    } else {
-        text
+    let padded = |value: i64, run: usize| match run {
+        1 => value.to_string(),
+        _ => format!("{value:02}"),
+    };
+    let half_day = fields.iter().any(|f| matches!(f, Field::HalfDay));
+    // `m` is minutes right after hours or right before seconds.
+    let part = |field: &Field| match field {
+        Field::Run(c, _) | Field::Total(c) => Some(*c),
+        _ => None,
+    };
+    let mut out = String::new();
+    for (i, field) in fields.iter().enumerate() {
+        match field {
+            Field::Words(words) => out.push_str(words),
+            Field::HalfDay => out.push_str(if of_day < 43_200 { "AM" } else { "PM" }),
+            Field::Total(unit) => out.push_str(&elapsed(*unit).to_string()),
+            Field::Run(unit, run) => {
+                let run = *run;
+                let minutes = *unit == 'm'
+                    && run <= 2
+                    && (fields[..i].iter().rev().find_map(part) == Some('h')
+                        || fields[i + 1..].iter().find_map(part) == Some('s'));
+                out.push_str(&match (unit, run) {
+                    ('y', 1 | 2) => format!("{:02}", year % 100),
+                    ('y', _) => year.to_string(),
+                    ('m', _) if minutes => padded(of_day / 60 % 60, run),
+                    ('m', 1 | 2) => padded(month, run),
+                    ('m', 3) => name(0, month - 1),
+                    ('m', 5) => name(1, month - 1).chars().take(1).collect(),
+                    ('m', _) => name(1, month - 1),
+                    ('d', 1 | 2) => padded(day, run),
+                    ('d', 3) => name(2, weekday),
+                    ('d', _) => name(3, weekday),
+                    ('h', _) if half_day => padded((of_day / 3600 + 11) % 12 + 1, run),
+                    ('h', _) => padded(of_day / 3600, run),
+                    _ => padded(of_day % 60, run),
+                });
+            }
+        }
     }
+    out.trim().to_string()
 }
 
 #[cfg(test)]
@@ -541,11 +734,23 @@ mod tests {
                 pt,
                 "R$ -",
             ),
-            (45000.0, "d/m/yyyy", pt, "15/03/2023"),
-            (45000.0, "m/d/yy", en, "3/15/2023"),
+            // A format's own order holds whatever the language.
+            (45000.0, "dd/mm/yyyy", en, "15/03/2023"),
+            (45000.0, "d/m/yyyy", pt, "15/3/2023"),
+            (45000.0, "m/d/yy", pt, "3/15/23"),
+            (45000.0, "yyyy-mm-dd", en, "2023-03-15"),
             (45000.0, "dd/mm", pt, "15/03"),
-            (45000.0, "[$-416]d \"de\" mmmm;@", pt, "15/03"),
-            (45000.75, "dd/mm/yyyy hh:mm", pt, "15/03/2023 18:00"),
+            (45000.0, "mmm-yy", en, "Mar-23"),
+            (45000.0, "[$-416]d \"de\" mmmm;@", en, "15 de março"),
+            (45000.0, "dddd, d mmm", pt, "quarta-feira, 15 mar"),
+            // The formats Excel localises itself follow the language.
+            (45000.0, SHORT_DATE, en, "3/15/2023"),
+            (45000.0, SHORT_DATE, pt, "15/03/2023"),
+            (45000.75, SHORT_DATE_AND_TIME, pt, "15/03/2023 18:00"),
+            (45000.75, "dd/mm/yyyy hh:mm", en, "15/03/2023 18:00"),
+            (0.75, "h:mm AM/PM", en, "6:00 PM"),
+            (1.5, "[h]:mm", en, "36:00"),
+            (0.000_75, "mm:ss.0", en, "01:05"),
             (0.5, "h:mm", en, "12:00"),
             (1.0, "dd/mm/yyyy", pt, "01/01/1900"),
         ] {

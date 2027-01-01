@@ -1,11 +1,10 @@
 //! The Table window: rows typed or pasted in become a table on the design.
 
+use super::dialog;
 use eframe::egui;
 use tandem_core::props::Rgba;
 use tandem_core::{Command, GroupId, Rect, Table, TableFit, TableStyle};
 use tandem_i18n::{noop, tr};
-
-use crate::theme;
 
 use super::*;
 
@@ -159,14 +158,13 @@ impl TandemApp {
         let form = &mut self.table;
         let mut add = false;
         let mut close = false;
-        let modal = egui::Modal::new(egui::Id::unique("table")).show(ctx, |ui| {
+        let modal = dialog::modal("table").show(ctx, |ui| {
             ui.set_width(380.0);
             let title = match form.editing {
                 Some(_) => tr("Edit table"),
                 None => tr("Table"),
             };
-            ui.label(egui::RichText::new(title).font(theme::semibold(14.0)));
-            ui.add_space(8.0);
+            dialog::title(ui, title);
             ui.label(tr(
                 "One row on each line, cells parted by |, or paste from a spreadsheet.",
             ));
@@ -200,8 +198,8 @@ impl TandemApp {
                     Some(_) => tr("Update"),
                     None => tr("Add table"),
                 };
-                add = ui.button(label).clicked() || enter;
-                close = ui.button(tr("Cancel")).clicked();
+                add = ui.add(dialog::primary(label)).clicked() || enter;
+                close = ui.add(dialog::secondary(tr("Cancel"))).clicked();
             });
         });
         if add {
