@@ -8,13 +8,23 @@ pub struct Idea {
     pub prompt: String,
 }
 
+/// Asks for the notes pinned on the design to be acted on.
+pub fn comments_request() -> &'static str {
+    tr(
+        "Work through the open comments pinned on this design: make each change, then mark that \
+         comment done. If one is unclear, leave it open and tell me why.",
+    )
+}
+
 /// The requests worth offering while `format` is the one being worked on.
-pub fn ideas(format: &str) -> Vec<Idea> {
+/// `comments` is whether any are open.
+pub fn ideas(format: &str, comments: bool) -> Vec<Idea> {
     let idea = |label, prompt: &str| Idea {
         label,
         prompt: prompt.to_string(),
     };
-    vec![
+    let pinned = comments.then(|| idea(tr("Handle the comments"), comments_request()));
+    let usual = [
         idea(
             tr("Fix what doesn't fit"),
             tr(
@@ -52,16 +62,31 @@ pub fn ideas(format: &str) -> Vec<Idea> {
         ),
         // Left unfinished for the person to complete.
         idea(tr("Translate"), tr("Translate all the text into ")),
-    ]
+    ];
+    pinned.into_iter().chain(usual).collect()
 }
 
 /// Draws one button per idea and returns the request of the one clicked.
-pub fn buttons(ui: &mut egui::Ui, format: &str) -> Option<String> {
+pub fn buttons(ui: &mut egui::Ui, format: &str, comments: bool) -> Option<String> {
     let mut picked = None;
-    for idea in ideas(format) {
+    for idea in ideas(format, comments) {
         if ui.button(idea.label).on_hover_text(&idea.prompt).clicked() {
             picked = Some(idea.prompt);
         }
     }
     picked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_comments_are_offered_only_when_some_are_open() {
+        let without = ideas("Feed", false);
+        let with = ideas("Feed", true);
+        assert_eq!(with.len(), without.len() + 1);
+        assert_eq!(with[0].prompt, comments_request());
+        assert!(without.iter().all(|i| i.prompt != comments_request()));
+    }
 }

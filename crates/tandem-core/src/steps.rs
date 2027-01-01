@@ -39,6 +39,24 @@ pub fn describe(before: &Document, after: &Document) -> String {
         _ => return tr("Change formats").into(),
     }
 
+    // A carousel longer or shorter, whatever else moved with it.
+    let slides = before
+        .formats
+        .iter()
+        .zip(&after.formats)
+        .find(|(was, now)| {
+            was.height == now.height
+                && was.can_hold_slides()
+                && now.can_hold_slides()
+                && was.width != now.width
+        });
+    if let Some((was, now)) = slides {
+        return match now.slides().cmp(&was.slides()) {
+            std::cmp::Ordering::Greater => tr("Add slide").into(),
+            _ => tr("Delete slide").into(),
+        };
+    }
+
     let arranged: Vec<_> = after
         .formats
         .iter()
@@ -52,6 +70,24 @@ pub fn describe(before: &Document, after: &Document) -> String {
         [] => {}
         [one] => return trf!("Change layout of {name}", name = one.name),
         _ => return tr("Change layout of several formats").into(),
+    }
+
+    // Putting words on a path or in a shape uses the shape up: the step is
+    // about the words.
+    for now in &after.layers {
+        let Some(was) = before.layer(now.id) else {
+            continue;
+        };
+        let prop = if was.shared.on_path.path.subpaths.is_empty()
+            && !now.shared.on_path.path.subpaths.is_empty()
+        {
+            Prop::OnPath
+        } else if !was.shared.is_in_area() && now.shared.is_in_area() {
+            Prop::AreaText
+        } else {
+            continue;
+        };
+        return fill(tr(changing(prop)), &[("what", now.name.clone())]);
     }
 
     let added: Vec<_> = after
@@ -98,6 +134,9 @@ pub fn describe(before: &Document, after: &Document) -> String {
         let layers: Vec<_> = changed.iter().map(|(_, now)| *now).collect();
         if was.name != now.name {
             return trf!("Rename {what}", what = was.name);
+        }
+        if changed.iter().all(|(was, now)| given_back(was, now)) {
+            return trf!("Reset {what}", what = named(&layers));
         }
         return fill(tr(verb(was, now)), &[("what", named(&layers))]);
     }
@@ -204,6 +243,15 @@ pub fn reach(before: &Document, after: &Document) -> Option<FormatId> {
         1 => touched.first().copied(),
         _ => None,
     }
+}
+
+/// Whether all that happened to a layer is that formats with their own version
+/// went back to the shared one.
+fn given_back(was: &Layer, now: &Layer) -> bool {
+    let formats = now.placements.keys();
+    let mut moved = formats.filter(|f| was.placements.get(f) != now.placements.get(f));
+    let back = |f: &FormatId| was.is_custom(*f) && !now.is_custom(*f);
+    was.shared == now.shared && moved.next().is_some_and(back) && moved.all(back)
 }
 
 fn named(layers: &[&Layer]) -> String {

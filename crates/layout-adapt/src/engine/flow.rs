@@ -1419,6 +1419,109 @@ fn unfold(ctx: &Ctx<'_>, blocks: &mut [Block], src: Rect) -> Option<Rect> {
     Some(Rect::new(a.x, a.y, a.w.max(b.w), a.h + gap + b.h))
 }
 
+/// The blocks as one, where there are several and each lies over another.
+fn collage(blocks: &[&Block]) -> Option<Block> {
+    if blocks.len() < 2 {
+        return None;
+    }
+    let mut joined = vec![false; blocks.len()];
+    joined[0] = true;
+    while let Some(next) = (0..blocks.len()).find(|&i| {
+        !joined[i]
+            && blocks
+                .iter()
+                .zip(&joined)
+                .any(|(b, &in_it)| in_it && b.bounds.intersection_area(&blocks[i].bounds) > 0.0)
+    }) {
+        joined[next] = true;
+    }
+    if joined.contains(&false) {
+        return None;
+    }
+    let bounds = blocks.iter().map(|b| b.bounds).reduce(|a, b| a.union(&b))?;
+    Some(Block {
+        members: blocks.iter().flat_map(|b| b.members.clone()).collect(),
+        bounds,
+        home: bounds,
+        kind: Kind::Fixed,
+        visual: true,
+    })
+}
+
+/// A list cut in two for a wide canvas: what goes in each column, with what
+/// follows the list in both, and the frame either column is laid out from.
+struct Folded {
+    left: Vec<Block>,
+    right: Vec<Block>,
+    tail: Vec<usize>,
+    frame: Rect,
+}
+
+/// Puts the second half of a long ruled list (a menu, a price list) beside
+/// the first, so the type can be bigger. What follows the list goes under
+/// both, in the middle.
+fn fold(ctx: &Ctx<'_>, blocks: &[Block], src: Rect) -> Option<Folded> {
+    let canvas = &ctx.design.format;
+    let rule = |b: &Block| {
+        b.bounds.w >= 0.6 * src.w
+            && b.bounds.h <= 0.008 * canvas.height
+            && b.members
+                .iter()
+                .all(|&i| matches!(ctx.el(i).kind, ElementKind::Shape))
+    };
+    let mut rules: Vec<f32> = blocks
+        .iter()
+        .filter(|&b| rule(b))
+        .map(|b| b.bounds.cy())
+        .collect();
+    rules.sort_by(f32::total_cmp);
+    // Four rows or more, evenly spaced.
+    if rules.len() < 4 {
+        return None;
+    }
+    let pitch = (rules[rules.len() - 1] - rules[0]) / (rules.len() - 1) as f32;
+    if rules
+        .windows(2)
+        .any(|w| (w[1] - w[0] - pitch).abs() > 0.15 * pitch)
+    {
+        return None;
+    }
+    // Each rule closes a row; the first row starts a pitch above its rule.
+    let (start, end) = (rules[0] - pitch, rules[rules.len() - 1] + 0.05 * pitch);
+    if blocks.iter().any(|b| b.bounds.cy() < start) {
+        return None;
+    }
+    let first = rules.len().div_ceil(2);
+    let cut = rules[first - 1] + 0.05 * pitch;
+    let up = first as f32 * pitch;
+    let folded = (rules.len() - first) as f32 * pitch;
+    let (mut left, mut right, mut tail) = (Vec::new(), Vec::new(), Vec::new());
+    for b in blocks {
+        let cy = b.bounds.cy();
+        let mut b = b.clone();
+        if cy > end {
+            b.bounds.y -= folded;
+            tail.extend_from_slice(&b.members);
+            left.push(b.clone());
+            right.push(b);
+        } else if cy > cut {
+            b.bounds.y -= up;
+            right.push(b);
+        } else {
+            left.push(b);
+        }
+    }
+    let mut all = left.iter().map(|b| b.bounds);
+    let one = all.next()?;
+    let frame = all.fold(one, |a, b| a.union(&b));
+    Some(Folded {
+        left,
+        right,
+        tail,
+        frame,
+    })
+}
+
 /// The cards in a set of elements: large panels with words on them, when
 /// every element is one of them or is written on one.
 fn cards_in(ctx: &Ctx<'_>, members: &[usize]) -> Option<Vec<Vec<usize>>> {
@@ -1601,6 +1704,11 @@ pub(crate) fn run(
             }
         });
     let split = split || pair.is_some();
+    // A long list on a wide canvas goes in two columns.
+    let long = two_up && ctx.target.width > 1.4 * ctx.target.height;
+    let two_columns = (long && visual.is_empty() && card.is_none() && pair.is_none())
+        .then(|| fold(ctx, &blocks, src))
+        .flatten();
 
     let ok = if let Some((left, right)) = pair {
         let gutter = 0.06 * dst.w;
@@ -1648,6 +1756,10 @@ pub(crate) fn run(
                 .map(|b| (b.bounds.y, b.bounds.bottom()))
                 .collect::<Vec<_>>()
         };
+        // Pictures laid over one another are one composition: pulled apart to
+        // fill a column they end up small and scattered.
+        let collage = collage(&visual);
+        let visual = collage.as_ref().map_or(visual, |c| vec![c]);
         let (vb, ob) = (union(&visual), union(&other));
         let tol = 0.02 * src.h;
         // What was above goes left, what was below goes right.
@@ -1737,6 +1849,29 @@ pub(crate) fn run(
             across: (column.x, column.w),
         };
         solve(ctx, &region, slots)
+    } else if let Some(list) = &two_columns {
+        let gutter = 0.06 * dst.w;
+        let w = (dst.w - gutter) / 2.0;
+        let mut ok = true;
+        // The left column last, so that it places what follows the list.
+        for (n, half) in [(1, &list.right), (0, &list.left)] {
+            let x = dst.x + n as f32 * (w + gutter);
+            let region = Region {
+                blocks: half.iter().collect(),
+                src: list.frame,
+                dst: Rect::new(x, dst.y, w, dst.h),
+                removed: input.hidden.to_vec(),
+                align: None,
+                across: (x, w),
+            };
+            ok &= solve(ctx, &region, slots);
+        }
+        for &i in &list.tail {
+            if let Some(slot) = slots[i].as_mut() {
+                slot.rect.x += (w + gutter) / 2.0;
+            }
+        }
+        ok
     } else {
         let mut blocks = blocks.clone();
         match ctx.variant {
@@ -1757,7 +1892,7 @@ pub(crate) fn run(
     if !ok {
         warnings.push(Warning::DoesNotFit);
     }
-    if split {
+    if split || two_columns.is_some() {
         Arrangement::Split
     } else {
         Arrangement::Stack

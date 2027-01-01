@@ -64,6 +64,45 @@ pub enum PromptEvent {
 pub enum PromptError {
     #[error("{}", tr("The API key was not accepted. Check it in Settings."))]
     BadKey,
+    #[error(
+        "{}",
+        tr("This API key may not use this model. Choose another model in Settings.")
+    )]
+    NotAllowed,
+    #[error(
+        "{}",
+        tr("This model is not available. Choose another model in Settings.")
+    )]
+    NoModel,
+    #[error(
+        "{}",
+        tr("The account of this API key is out of credit. Add credit in the Claude Console.")
+    )]
+    NoCredit,
+    #[error(
+        "{}",
+        tr("Too many requests for this API key just now. Wait a minute, then send it again.")
+    )]
+    RateLimited,
+    #[error(
+        "{}",
+        tr("The AI service is busy or has a fault. Wait a moment, then send it again.")
+    )]
+    Busy,
+    #[error(
+        "{}",
+        tr(
+            "Could not connect to the AI service. Check the internet connection, then send it again."
+        )
+    )]
+    Offline,
+    #[error("{}", tr("The AI service took too long to answer. Send it again."))]
+    TooSlow,
+    #[error(
+        "{}",
+        tr("This conversation is too long for the model. Start a new conversation.")
+    )]
+    TooLong,
     #[error("{}", tr("The request was declined by the model's safety checks."))]
     Declined,
     #[error("{}", tr("The reply was cut off. Try a smaller request."))]
@@ -194,11 +233,30 @@ impl PromptSession {
     }
 }
 
+/// What went wrong, in words the person can act on.
 fn service_error(error: anthropic::CallError) -> PromptError {
+    use anthropic::{ApiErrorKind as Kind, CallError};
     match &error {
-        anthropic::CallError::Api(api) if api.kind() == anthropic::ApiErrorKind::Authentication => {
-            PromptError::BadKey
+        CallError::Api(api) => {
+            let says = |part| api.message().is_some_and(|m| m.contains(part));
+            match api.kind() {
+                Kind::Authentication => PromptError::BadKey,
+                Kind::PermissionDenied => PromptError::NotAllowed,
+                Kind::NotFound => PromptError::NoModel,
+                Kind::PaymentRequired => PromptError::NoCredit,
+                Kind::BadRequest if says("credit balance") => PromptError::NoCredit,
+                Kind::ContentTooLarge => PromptError::TooLong,
+                Kind::BadRequest if says("prompt is too long") => PromptError::TooLong,
+                Kind::RateLimit => PromptError::RateLimited,
+                Kind::InternalServerError | Kind::ServiceUnavailable | Kind::Overloaded => {
+                    PromptError::Busy
+                }
+                Kind::RequestTimeout | Kind::GatewayTimeout => PromptError::TooSlow,
+                _ => PromptError::Service(error.to_string()),
+            }
         }
+        CallError::Connection(_) => PromptError::Offline,
+        CallError::Timeout(_) => PromptError::TooSlow,
         _ => PromptError::Service(error.to_string()),
     }
 }

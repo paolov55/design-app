@@ -5,8 +5,10 @@ use eframe::egui::{self, Align2, Key, Modifiers, RichText, vec2};
 use tandem_i18n::{tr, trf};
 
 use super::{Ai, Line, brands, ideas};
+use crate::app::dialog;
 use crate::theme;
 
+const PROMPT: &str = "ai-prompt";
 const KEYS_PAGE: &str = "https://platform.claude.com/keys/api-keys";
 
 impl Ai {
@@ -30,6 +32,33 @@ impl Ai {
                     .show(ui, |ui| self.contents(ui, format));
             });
         self.open = open;
+        self.request_copied &= open;
+    }
+
+    fn has_key(&mut self) -> bool {
+        *self
+            .has_key
+            .get_or_insert_with(|| self.service.as_ref().is_some_and(|s| s.has_api_key()))
+    }
+
+    /// Asks for the open comments to be worked through: put in the prompt box
+    /// for a person with a key, or copied for a connected assistant.
+    pub fn handle_comments(&mut self, ctx: &egui::Context) {
+        self.open = true;
+        if self.service.is_none() {
+            return;
+        }
+        let request = ideas::comments_request();
+        if self.has_key() {
+            self.prompt = request.to_string();
+            self.focus_prompt = true;
+        } else {
+            ctx.copy_text(request.to_string());
+            self.request_copied = true;
+            // Someone whose assistant has already got in needs no setup steps.
+            let service = self.service.as_ref();
+            self.show_connections = service.is_some_and(|s| s.activity().connected.is_none());
+        }
     }
 
     fn contents(&mut self, ui: &mut egui::Ui, format: &str) {
@@ -37,16 +66,27 @@ impl Ai {
             ui.label(tr("The AI features could not be started on this computer."));
             return;
         }
-        let has_key = *self
-            .has_key
-            .get_or_insert_with(|| self.service.as_ref().is_some_and(|s| s.has_api_key()));
+        let has_key = self.has_key();
+        if self.request_copied {
+            ui.label(tr(
+                "Copied. Paste it to your connected assistant, and it will work through the \
+                 comments.",
+            ));
+            ui.separator();
+        }
+        // Without a key, what a connected assistant did is the news: above the
+        // steps for getting one, not under them.
         if has_key {
             self.conversation(ui, format);
-        } else {
-            self.key_entry(ui);
         }
         if self.review_connected {
             self.connected_changes(ui);
+        }
+        if !has_key {
+            if self.review_connected && self.review.is_some() {
+                ui.separator();
+            }
+            self.key_entry(ui);
         }
         ui.separator();
         let title = match &self.design_brand {
@@ -232,7 +272,8 @@ impl Ai {
                 .desired_width(f32::INFINITY),
         );
         let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-        if (ui.button(tr("Save key")).clicked() || entered) && !self.key_field.trim().is_empty() {
+        let save = dialog::primary(tr("Save key"));
+        if (dialog::alone(ui, save).clicked() || entered) && !self.key_field.trim().is_empty() {
             let key = self.key_field.clone();
             self.set_key(&key);
         }
@@ -244,13 +285,15 @@ impl Ai {
             "Already use an assistant such as Claude Desktop? It can edit your designs without \
              a key.",
         ));
-        if ui.button(tr("Set up an assistant")).clicked() {
+        let setup = dialog::secondary(tr("Set up an assistant"));
+        if dialog::alone(ui, setup).clicked() {
             self.show_connections = true;
             ui.ctx().request_repaint();
         }
     }
 
     fn conversation(&mut self, ui: &mut egui::Ui, format: &str) {
+        let comments = self.open_comments;
         let mut picked = None;
         let busy = self.service.as_ref().is_some_and(|s| s.is_busy());
         egui::ScrollArea::vertical()
@@ -270,7 +313,9 @@ impl Ai {
                         ))
                         .color(theme::DIM),
                     );
-                    ui.horizontal_wrapped(|ui| picked = ideas::buttons(ui, format));
+                    ui.horizontal_wrapped(|ui| {
+                        picked = ideas::buttons(ui, format, comments);
+                    });
                 }
                 for line in &self.lines {
                     match line {
@@ -304,8 +349,17 @@ impl Ai {
             self.undo_review = true;
             ui.ctx().request_repaint();
         }
+        // The key can be right for the account and still be typed wrong here.
+        let other = dialog::secondary(tr("Enter another key"));
+        if self.key_refused && !busy && dialog::alone(ui, other).clicked() {
+            self.set_key("");
+            ui.ctx().request_repaint();
+        }
         // Enter sends; Shift+Enter starts a new line.
-        let id = egui::Id::unique("ai-prompt");
+        let id = egui::Id::unique(PROMPT);
+        if std::mem::take(&mut self.focus_prompt) {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
         let send_key = ui.memory(|m| m.has_focus(id))
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
         ui.add(
@@ -318,24 +372,26 @@ impl Ai {
         ui.horizontal(|ui| {
             if busy {
                 ui.spinner();
-                if ui.button(tr("Stop")).clicked()
+                if ui.add(dialog::secondary(tr("Stop"))).clicked()
                     && let Some(service) = &mut self.service
                 {
                     service.cancel_prompt();
                 }
             } else {
-                if ui.button(tr("Send")).clicked() || send_key {
+                if ui.add(dialog::primary(tr("Send"))).clicked() || send_key {
                     self.send();
                 }
                 if !self.lines.is_empty() {
-                    if ui.button(tr("New conversation")).clicked() {
+                    if ui.add(dialog::secondary(tr("New conversation"))).clicked() {
                         if let Some(service) = &mut self.service {
                             service.new_conversation();
                         }
                         self.lines.clear();
                         self.review = None;
                     }
-                    ui.menu_button(tr("Ideas"), |ui| picked = ideas::buttons(ui, format));
+                    ui.menu_button(tr("Ideas"), |ui| {
+                        picked = ideas::buttons(ui, format, comments);
+                    });
                 }
             }
         });

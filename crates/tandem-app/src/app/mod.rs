@@ -53,6 +53,7 @@ mod guide;
 mod import;
 mod keyboard;
 pub(crate) mod library;
+mod linked;
 mod look_dialog;
 #[cfg(target_os = "macos")]
 mod mac_menu;
@@ -163,6 +164,8 @@ pub struct TandemApp {
     /// Files to open once the one being read is in, each alone or together.
     waiting: std::collections::VecDeque<Vec<PathBuf>>,
     import_notes: Option<import::ImportNotes>,
+    /// Pictures that came from files, to update when the files change.
+    links: linked::Links,
     /// A brand file being saved or added.
     sharing: Option<brand_file::Sharing>,
     /// A spreadsheet the design is being filled from.
@@ -274,6 +277,7 @@ impl TandemApp {
             importing: None,
             waiting: Default::default(),
             import_notes: None,
+            links: linked::Links::load(linked::Links::default_path()),
             sharing: None,
             data_merge: None,
             missing_fonts: None,
@@ -450,6 +454,7 @@ impl eframe::App for TandemApp {
         }
         self.poll_import();
         self.open_waiting(&ctx);
+        self.links.watch(&ctx, &self.editor.doc);
         let drag_at = files::file_drag_position(&ctx, frame);
         self.dropped_files(&ctx, drag_at);
         self.system_opened_files(&ctx);
@@ -464,7 +469,11 @@ impl eframe::App for TandemApp {
             return;
         }
         // Nothing can be edited while a file is being read or reported on.
-        if self.importing.is_none() && self.import_notes.is_none() && self.missing_fonts.is_none() {
+        if self.importing.is_none()
+            && self.import_notes.is_none()
+            && self.missing_fonts.is_none()
+            && !self.links.asking(&self.editor.doc)
+        {
             self.keyboard(&ctx);
         }
 
@@ -655,20 +664,17 @@ fn start_buttons(ctx: &egui::Context, canvas: egui::Rect, actions: &mut Vec<pane
         .fixed_pos(egui::pos2(canvas.center().x, canvas.bottom() - 54.0))
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                for (label, action) in [
-                    (
-                        tr("Start from a template…"),
-                        panels::Action::NewFromTemplate,
-                    ),
-                    (tr("Open a file…"), panels::Action::Open),
-                ] {
-                    let button = egui::Button::new(label)
-                        .fill(theme::PANEL)
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                        .min_size(egui::vec2(170.0, 26.0));
-                    if ui.add(button).clicked() {
-                        actions.push(action);
-                    }
+                let size = egui::vec2(170.0, 32.0);
+                let template = dialog::primary(tr("Start from a template…")).min_size(size);
+                if ui.add(template).clicked() {
+                    actions.push(panels::Action::NewFromTemplate);
+                }
+                // Filled, so the canvas does not show through it.
+                let open = dialog::secondary(tr("Open a file…"))
+                    .fill(theme::PANEL)
+                    .min_size(size);
+                if ui.add(open).clicked() {
+                    actions.push(panels::Action::Open);
                 }
             });
         });

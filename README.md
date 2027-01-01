@@ -34,6 +34,12 @@ Ctrl+G groups layers. A click takes the whole group, a double-click (or Enter) g
 it and Ctrl+click reaches a layer directly. A group aligns and distributes as one. Grouping
 is the same in every format.
 
+A format 1080 wide for each slide, and no taller than a story, is a carousel. **Object >
+Carousel** adds, copies, moves and deletes slides, as do the buttons under the format. In
+"All formats" every format with as many slides changes with it. A picture or shape can
+run from one slide into the next, and the export cuts the slides apart, numbered (ticked by
+default for a design with a carousel).
+
 Unsaved work is copied aside every few seconds. If the app stops without closing,
 it offers that copy at the next start. Your own file is only written when you save.
 
@@ -68,6 +74,8 @@ white, posterize and threshold.
 (warm, cool, vivid, soft matte, faded film, black and white), in place of their colour and light
 settings. **Save as look** keeps one picture's settings under a name, to give to others, so a
 series of posts matches. Brush work, masked adjustments, blurs and distortions stay as they were.
+To do the same without naming a look, use **Image → Copy adjustments** on one picture, select
+the others and **Paste adjustments**; this takes noise reduction along too.
 
 **Hue/Saturation** can change one family of colours alone (reds, yellows, greens, cyans, blues
 or magentas), for example to shift a product's colour and leave the rest of the photo.
@@ -129,6 +137,10 @@ it may export to. It cannot open or write any other file.
 
 An assistant can also make one version of the design per row it is given (names, prices,
 pictures from the allowed list) into that folder, at most 25 rows at a time.
+
+Comments pinned with the **Comment** tool can be handed to the assistant with **Let the AI
+handle them**. It marks each one done, and the window shows what changed in every format,
+with one button to undo all of it.
 
 Each change made by the AI is one undo step.
 

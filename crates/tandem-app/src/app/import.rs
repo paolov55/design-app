@@ -34,7 +34,8 @@ pub(super) enum Imported {
     Design(Opened),
     /// Several files that became the formats of one design.
     Together(Opened, usize),
-    Picture(Flattened),
+    /// A file placed as one picture, and where it is.
+    Picture(Flattened, PathBuf),
     /// Layers to add to the design that is open.
     Pasted(Opened),
 }
@@ -89,7 +90,7 @@ impl TandemApp {
         at: Option<(FormatId, f32, f32)>,
     ) {
         self.start_import(ctx, path, at, |path, text| {
-            tandem_import::flatten(path, text).map(Imported::Picture)
+            tandem_import::flatten(path, text).map(|p| Imported::Picture(p, path.into()))
         });
     }
 
@@ -198,13 +199,14 @@ impl TandemApp {
                 self.check_fonts();
                 without_font_notes(opened.notes)
             }
-            Ok(Imported::Picture(picture)) => {
+            Ok(Imported::Picture(picture, path)) => {
                 if let Some((format, ..)) = at
                     && self.editor.doc.format(format).is_some()
                 {
                     self.editor.active = format;
                 }
                 let at = at.map(|(_, x, y)| (x, y));
+                let linked = super::linked::key(&picture.png);
                 let placed = match self.editor.frame_for(at) {
                     Some(frame) => self.editor.fill_frame(frame, &picture.name, picture.png),
                     None => {
@@ -218,6 +220,7 @@ impl TandemApp {
                         .say(trf!("Could not place {file}: {error}", file, error));
                     return;
                 }
+                self.links.add(linked, &path);
                 self.editor.tool = Tool::Move;
                 picture.notes
             }
@@ -236,7 +239,32 @@ impl TandemApp {
         }
     }
 
+    /// Says what is not as the file had it in a picture just placed.
+    pub(super) fn tell_changed(&mut self, file: String, cut: bool, smaller: bool) {
+        let note = |message: String| Note {
+            message,
+            layers: Vec::new(),
+            missing_font: false,
+        };
+        let mut notes = Vec::new();
+        if cut {
+            let message = tr("The file is cut off: part of the picture is missing.");
+            notes.push(note(message.into()));
+        }
+        if smaller {
+            let pixels = tandem_core::asset::MAX_SIDE;
+            notes.push(note(trf!(
+                "The picture was over {pixels} pixels wide or tall, so it was made smaller.",
+                pixels
+            )));
+        }
+        self.import_notes = Some(ImportNotes { file, notes });
+    }
+
     pub(super) fn import_dialogs(&mut self, ctx: &egui::Context) {
+        if self.importing.is_none() && self.import_notes.is_none() {
+            self.links.dialog(ctx, &mut self.editor);
+        }
         if let Some(importing) = &self.importing {
             let modal = dialog::modal("importing").show(ctx, |ui| {
                 ui.set_width(300.0);

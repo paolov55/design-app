@@ -1,6 +1,7 @@
 //! Saving, opening and exporting.
 
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tandem_i18n::{tr, trf};
@@ -276,14 +277,66 @@ fn repair(doc: &mut Document) {
 
 /// Writes next to the target first, so a failed save keeps the old file.
 pub fn save(doc: &Document, path: &Path) -> Result<(), String> {
+    check_reads_back(doc)?;
     let temp = path.with_extension("kinwell.tmp");
     let json = to_json(doc)?;
-    let written = fs::write(&temp, json).and_then(|()| fs::rename(&temp, path));
+    let written = write_through(&temp, json.as_bytes()).and_then(|()| replace(&temp, path));
     written.map_err(|e| {
         // A half-written copy is of no use to anyone, and takes up room.
         let _ = fs::remove_file(&temp);
         e.to_string()
     })
+}
+
+/// Makes sure what is about to be written can be opened again. A number that
+/// is not one, such as the result of dividing by nothing, is written as an
+/// empty value that no version of the app can read. Saying so now keeps the
+/// file as it was.
+fn check_reads_back(doc: &Document) -> Result<(), String> {
+    // Without the pictures, which are large and hold no such numbers.
+    let reads = |doc: &Document| {
+        let mut light = doc.clone();
+        light.assets.clear();
+        light.versions.clear();
+        serde_json::to_string(&light)
+            .and_then(|json| serde_json::from_str::<Document>(&json))
+            .is_ok()
+    };
+    if reads(doc) && doc.versions.iter().all(|v| reads(&v.document)) {
+        Ok(())
+    } else {
+        Err(tr(
+            "The design holds a number that cannot be saved. Undo the last change and try again.",
+        )
+        .into())
+    }
+}
+
+/// Writes a file and waits until it is on the disk, so that losing power
+/// right after does not leave it empty.
+fn write_through(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut file = fs::File::create(path)?;
+    file.write_all(data)?;
+    file.sync_all()
+}
+
+/// Puts the new file in the old one's place. On Windows a virus scanner or a
+/// folder-syncing program may hold the old one open for a moment.
+fn replace(new: &Path, old: &Path) -> std::io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match fs::rename(new, old) {
+            Err(e)
+                if cfg!(windows)
+                    && e.kind() == std::io::ErrorKind::PermissionDenied
+                    && tries < 5 =>
+            {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            done => return done,
+        }
+    }
 }
 
 pub fn open(path: &Path) -> Result<Document, String> {
@@ -360,6 +413,24 @@ mod tests {
             .collect();
         fs::remove_dir_all(&folder).unwrap();
         assert_eq!(left, ["design.kinwell"]);
+    }
+
+    #[test]
+    fn a_number_that_cannot_be_read_back_is_not_saved_over_the_file() {
+        let folder = std::env::temp_dir().join(format!("tandem-nan-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let target = folder.join("design.kinwell");
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let rect = Rect::new(0.0, 0.0, 10.0, 10.0);
+        let id = doc.add_layer(LayerKind::Rect, feed, rect, Default::default());
+        save(&doc, &target).unwrap();
+        let before = fs::read_to_string(&target).unwrap();
+        let layer = doc.layers.iter_mut().find(|l| l.id == id).unwrap();
+        layer.placements.get_mut(&feed).unwrap().rect.x = f32::NAN;
+        assert!(save(&doc, &target).is_err());
+        assert_eq!(fs::read_to_string(&target).unwrap(), before);
+        fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

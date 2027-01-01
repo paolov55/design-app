@@ -90,6 +90,23 @@ fn state_in(folders: &[PathBuf], connection: &Connection) -> Desktop {
     }
 }
 
+/// macOS runs a freshly downloaded app from a temporary place, which an assistant set up
+/// with it would not find again.
+fn is_temporary(program: &str) -> bool {
+    program.contains("/AppTranslocation/") || program.starts_with("/Volumes/")
+}
+
+fn move_the_app() -> &'static str {
+    tr("Move Kinwell Design to the Applications folder, open it from there and try again.")
+}
+
+/// What to do first, if the app is where an assistant would lose it.
+pub fn setup_blocker(connection: &Connection) -> Option<&'static str> {
+    let settings: Value = serde_json::from_str(&connection.claude_desktop).ok()?;
+    let program = settings["mcpServers"][NAME]["command"].as_str()?;
+    is_temporary(program).then(move_the_app)
+}
+
 /// Adds this app to every Claude Desktop found, keeping everything else in its
 /// settings. The person has to restart Claude Desktop afterwards.
 pub fn add_to_claude_desktop(connection: &Connection) -> Result<(), String> {
@@ -97,13 +114,8 @@ pub fn add_to_claude_desktop(connection: &Connection) -> Result<(), String> {
         .map_err(|_| tr("The connection settings could not be read.").to_string())?;
     let entry = &settings["mcpServers"][NAME];
     let program = entry["command"].as_str().unwrap_or_default();
-    // macOS runs a freshly downloaded app from a temporary place.
-    if program.contains("/AppTranslocation/") || program.starts_with("/Volumes/") {
-        return Err(tr(
-            "Move Kinwell Design to the Applications folder, open it from there and try \
-             again.",
-        )
-        .into());
+    if is_temporary(program) {
+        return Err(move_the_app().into());
     }
     let folders = claude_desktop_folders();
     if folders.is_empty() {
@@ -179,7 +191,8 @@ pub fn clean_api_key(pasted: &str) -> Result<String, String> {
     let text = text.strip_prefix("export ").unwrap_or(text);
     let text = text.strip_prefix("ANTHROPIC_API_KEY=").unwrap_or(text);
     let key = text.trim_matches(|c: char| c.is_whitespace() || c == '"' || c == '\'');
-    if key.starts_with("sk-ant-") && !key.contains(char::is_whitespace) {
+    // Anything else could not be sent, and the failure would show what was typed.
+    if key.starts_with("sk-ant-") && key.chars().all(|c| c.is_ascii_graphic()) {
         Ok(key.to_string())
     } else {
         Err(tr("That is not an Anthropic API key. A key starts with sk-ant-.").into())
@@ -199,6 +212,14 @@ mod tests {
 
     fn read(path: &Path) -> Value {
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_key_that_could_not_be_sent_is_not_taken() {
+        assert!(clean_api_key("sk-ant-abc123_-x").is_ok());
+        for bad in ["sk-ant-ção", "sk-ant-a\u{200b}b", "sk-ant-a\tb"] {
+            assert!(clean_api_key(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

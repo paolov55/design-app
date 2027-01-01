@@ -143,27 +143,76 @@ pub enum BlendMode {
 
 /// The shared style of a layer. `font_size`, `stroke_width` and `corner_radius` are
 /// multiplied by each placement's `scale`.
+///
+/// Most layers have the usual value of most settings, and a large design has
+/// hundreds of layers, so those are left out of what is sent.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Style {
     pub fill: Paint,
+    #[serde(skip_serializing_if = "is_no_paint")]
     pub stroke: Paint,
+    #[serde(skip_serializing_if = "is_zero")]
     pub stroke_width: f32,
+    #[serde(skip_serializing_if = "is_zero")]
     pub corner_radius: f32,
     /// 0 to 1.
+    #[serde(skip_serializing_if = "is_one")]
     pub opacity: f32,
+    #[serde(skip_serializing_if = "is_normal")]
     pub blend: BlendMode,
     pub font_family: String,
     pub font_size: f32,
+    #[serde(skip_serializing_if = "is_false")]
     pub bold: bool,
     /// From 100 to 900; 0 goes by `bold`.
+    #[serde(skip_serializing_if = "is_no_weight")]
     pub weight: u16,
     /// How wide the letters are against their own shape; 1 is as designed.
+    #[serde(skip_serializing_if = "is_one")]
     pub width: f32,
+    #[serde(skip_serializing_if = "is_false")]
     pub italic: bool,
+    #[serde(skip_serializing_if = "is_false")]
     pub underline: bool,
+    #[serde(skip_serializing_if = "is_false")]
     pub strikethrough: bool,
+    #[serde(skip_serializing_if = "is_left")]
     pub align: TextAlign,
+    #[serde(skip_serializing_if = "is_usual_leading")]
     pub line_height: f32,
+}
+
+fn is_no_paint(paint: &Paint) -> bool {
+    *paint == Paint::None
+}
+
+fn is_zero(n: &f32) -> bool {
+    *n == 0.0
+}
+
+fn is_one(n: &f32) -> bool {
+    *n == 1.0
+}
+
+fn is_normal(blend: &BlendMode) -> bool {
+    *blend == BlendMode::Normal
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+fn is_no_weight(weight: &u16) -> bool {
+    *weight == 0
+}
+
+fn is_left(align: &TextAlign) -> bool {
+    *align == TextAlign::Left
+}
+
+fn is_usual_leading(n: &f32) -> bool {
+    *n == Style::default().line_height
 }
 
 impl Default for Style {
@@ -379,7 +428,7 @@ pub enum LayerKind {
 pub struct PlacementInfo {
     /// Degrees clockwise about the centre of the box; change it with the app
     /// command `set_rotation`.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub rotation: f32,
     pub format: FormatId,
     pub x: f32,
@@ -390,6 +439,7 @@ pub struct PlacementInfo {
     pub scale: f32,
     pub visible: bool,
     /// Position or size was set for this format alone, so all-format edits leave it.
+    #[serde(default, skip_serializing_if = "is_false")]
     pub custom_geometry: bool,
     /// Style values that differ from the shared style in this format.
     #[serde(default, skip_serializing_if = "StylePatch::is_empty")]
@@ -471,6 +521,9 @@ pub struct FormatInfo {
     pub width: u32,
     pub height: u32,
     pub background: Color,
+    /// For a carousel, how many slides 1080 wide it is cut into, left to right.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slides: Option<u32>,
 }
 
 /// A ruler guide and where it falls.
@@ -509,6 +562,9 @@ pub struct CommentInfo {
     pub text: String,
     #[serde(default)]
     pub done: bool,
+    /// The layers under the pin, topmost first: what the comment is most likely about.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on: Vec<LayerId>,
 }
 
 /// A text style saved in the design. `apply_text_style` gives it to text.

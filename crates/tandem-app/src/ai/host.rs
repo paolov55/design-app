@@ -18,7 +18,7 @@ use serde_json::json;
 use tandem_core::adapt::unit;
 use tandem_core::merge;
 use tandem_core::raster_tools::Effect;
-use tandem_core::render::{layer_rect, render_format};
+use tandem_core::render::{layer_rect, render, render_format};
 use tandem_core::{
     Asset, Blend, Command, Document, FormatId, LayerId, LayerKind, Prop, Props, Rect, Rgba, Scope,
     Target, TextAlign, Value,
@@ -36,7 +36,21 @@ use super::shares::{Shares, new_folder};
 
 /// Paths with more points than this are summarised instead of listed.
 const MAX_PROBLEM_NOTES: usize = 12;
+const MAX_PROBLEMS_LISTED: usize = 4;
 const MAX_LISTED_POINTS: usize = 2000;
+
+/// Which design the assistant last read, and how often the person had changed it by then.
+#[derive(Clone, Copy)]
+pub struct LastRead {
+    generation: u64,
+    resets: u64,
+}
+
+const OTHER_DESIGN: &str = "Another design was opened in Kinwell Design since you last read it, \
+     so the ids you have may mean other things. Call get_design again, and check with the \
+     person that this is the design they want changed.";
+const CHANGED_BY_HAND: &str = "The person changed the design by hand since you last read it. \
+     Call get_design to see their changes before changing the same things again.";
 
 /// Names of the steps the AI made that are still on top of the undo history.
 /// Any change by the person forgets them, so the AI never undoes their work.
@@ -84,6 +98,8 @@ impl AiHistory {
 pub struct EditorHost<'a> {
     pub editor: &'a mut Editor,
     pub history: &'a mut AiHistory,
+    /// When the assistant last read the design. Outlives the design, unlike `history`.
+    pub read: &'a mut Option<LastRead>,
     pub shares: &'a Shares,
     /// Built on first use, as laying the templates out takes a moment.
     pub templates: &'a mut Option<Library>,
@@ -818,6 +834,17 @@ fn only_words(commands: &[(Target, Command)]) -> bool {
     words
 }
 
+/// A text on top of a crowd overlaps each of them, which would make a large
+/// design many times larger to read.
+fn listed(mut problems: Vec<String>) -> Vec<String> {
+    let more = problems.len().saturating_sub(MAX_PROBLEMS_LISTED);
+    if more > 1 {
+        problems.truncate(MAX_PROBLEMS_LISTED);
+        problems.push(format!("and {more} more problems like these"));
+    }
+    problems
+}
+
 fn note_new_problems(report: &mut ApplyReport, doc: &Document, before: &Problems, after: Problems) {
     let mut new = Vec::new();
     for ((layer, format), problems) in after {
@@ -977,10 +1004,51 @@ fn picture_named(doc: &Document, shares: &Shares, cell: &str) -> Result<Arc<Asse
         .ok_or_else(|| format!("there is no picture called {cell:?} among `pictures`"))
 }
 
+/// A pin on a busy spot can have many layers under it; the top few say enough.
+const MAX_UNDER: usize = 6;
+
+fn comment_infos(editor: &mut Editor) -> Vec<CommentInfo> {
+    let comments = editor.doc.comments.clone();
+    comments
+        .into_iter()
+        .map(|c| {
+            let mut on = editor.layers_under(c.format, c.x, c.y);
+            on.truncate(MAX_UNDER);
+            CommentInfo {
+                id: c.id,
+                format: c.format,
+                x: c.x,
+                y: c.y,
+                text: c.text,
+                done: c.done,
+                on,
+            }
+        })
+        .collect()
+}
+
 impl DesignHost for EditorHost<'_> {
+    fn design_read(&mut self) {
+        let (_, resets) = self.history.position(self.editor);
+        *self.read = Some(LastRead {
+            generation: self.editor.generation,
+            resets,
+        });
+    }
+
+    fn same_design(&mut self) -> Result<(), HostError> {
+        match self.read {
+            Some(read) if read.generation != self.editor.generation => {
+                Err(HostError::Rejected(OTHER_DESIGN.into()))
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn snapshot(&mut self) -> Snapshot {
         self.history.sync(self.editor);
         let editor = &mut *self.editor;
+        let comments = comment_infos(editor);
         let formats = editor
             .doc
             .formats
@@ -991,6 +1059,7 @@ impl DesignHost for EditorHost<'_> {
                 width: f.width,
                 height: f.height,
                 background: Color(editor.doc.background_of(f.id)),
+                slides: Some(f.slides()).filter(|&n| n > 1),
             })
             .collect();
         let mut problems = checks::text_problems(&editor.doc, &mut editor.text);
@@ -1073,7 +1142,7 @@ impl DesignHost for EditorHost<'_> {
                             line_height: o.line_height,
                         },
                         text_override: o.text.clone(),
-                        problems: problems.remove(&(layer.id, f.id)).unwrap_or_default(),
+                        problems: listed(problems.remove(&(layer.id, f.id)).unwrap_or_default()),
                     })
                 })
                 .collect();
@@ -1227,16 +1296,7 @@ impl DesignHost for EditorHost<'_> {
                 })
                 .collect(),
             brand_notes: self.brand_notes.map(str::to_owned),
-            comments: (editor.doc.comments.iter())
-                .map(|c| CommentInfo {
-                    id: c.id,
-                    format: c.format,
-                    x: c.x,
-                    y: c.y,
-                    text: c.text.clone(),
-                    done: c.done,
-                })
-                .collect(),
+            comments,
         }
     }
 
@@ -1249,6 +1309,38 @@ impl DesignHost for EditorHost<'_> {
         let factor = (max_side as f32 / size.width.max(size.height).max(1) as f32).min(1.0);
         let pixmap = render_format(&self.editor.doc, format, &mut self.editor.text, factor)
             .ok_or_else(|| HostError::Rejected("the format is too large to draw".into()))?;
+        encode(&pixmap)
+    }
+
+    fn render_slide(
+        &mut self,
+        format: FormatId,
+        slide: u32,
+        max_side: u32,
+    ) -> Result<Rendered, HostError> {
+        let gone = || HostError::Rejected(format!("there is no format {format}"));
+        let size = self.editor.doc.format(format).ok_or_else(gone)?;
+        let (slides, height) = (size.slides(), size.height);
+        if slide >= slides {
+            let last = slides - 1;
+            return Err(HostError::Rejected(format!(
+                "that format has slides 0 to {last}"
+            )));
+        }
+        let width = size.width / slides;
+        let factor = (max_side as f32 / width.max(height).max(1) as f32).min(1.0);
+        let scaled = |side: u32| (side as f32 * factor).round().max(1.0) as u32;
+        let mut pixmap = tiny_skia::Pixmap::new(scaled(width), scaled(height))
+            .ok_or_else(|| HostError::Rejected("the format is too large to draw".into()))?;
+        let view = tiny_skia::Transform::from_scale(factor, factor)
+            .pre_translate(-((slide * width) as f32), 0.0);
+        render(
+            &self.editor.doc,
+            format,
+            &mut self.editor.text,
+            &mut pixmap.as_mut(),
+            view,
+        );
         encode(&pixmap)
     }
 
@@ -1273,9 +1365,11 @@ impl DesignHost for EditorHost<'_> {
         .map_err(HostError::Rejected)?;
         let before = checks::text_problems(&self.editor.doc, &mut self.editor.text);
         let was = only_words(&batch.commands).then(|| self.editor.doc.clone());
-        self.editor
-            .apply_batch(&batch.commands)
-            .map_err(HostError::Rejected)?;
+        // The copy already holds the result. Running the commands again on the
+        // design would double the wait on a large one.
+        if !batch.commands.is_empty() {
+            self.editor.replace_in_one_step(batch.doc);
+        }
         // Rewriting, a translation say, leaves the arranging to the app.
         if let Some(was) = was {
             self.editor.amend(|doc, text| {
@@ -1284,6 +1378,12 @@ impl DesignHost for EditorHost<'_> {
         }
         let after = checks::text_problems(&self.editor.doc, &mut self.editor.text);
         note_new_problems(&mut batch.report, &self.editor.doc, &before, after);
+        if self
+            .read
+            .is_some_and(|read| read.resets != self.history.resets)
+        {
+            batch.report.notes.push(CHANGED_BY_HAND.into());
+        }
         if !batch.commands.is_empty() {
             self.history.undo.push(label.to_string());
             self.history.redo.clear();
@@ -1549,6 +1649,7 @@ mod tests {
     struct Rest {
         shares: Shares,
         templates: Option<Library>,
+        read: Option<LastRead>,
         fit: bool,
     }
 
@@ -1561,12 +1662,104 @@ mod tests {
             EditorHost {
                 editor,
                 history,
+                read: &mut self.read,
                 shares: &self.shares,
                 templates: &mut self.templates,
                 brand_notes: None,
                 fit: &mut self.fit,
             }
         }
+    }
+
+    #[test]
+    fn a_large_crowded_design_stays_readable() {
+        let mut editor = editor();
+        let (mut history, mut rest) = Default::default();
+        let mut host = Rest::host(&mut rest, &mut editor, &mut history);
+        let format = host.snapshot().formats[0].id;
+        let many: Vec<_> = (0..20).map(|_| headline(format)).collect();
+        host.apply(&many, "AI: many").unwrap();
+
+        // One step, even though it is one change of the design.
+        assert_eq!(host.editor.doc.layers.len(), 20);
+        let snapshot = host.snapshot();
+        let problems = &snapshot.layers[0].placements[0].problems;
+        assert_eq!(problems.len(), MAX_PROBLEMS_LISTED + 1, "{problems:?}");
+        assert!(problems.last().unwrap().contains("more problems"));
+
+        let json = serde_json::to_value(&snapshot.layers[0]).unwrap();
+        assert_eq!(json["style"]["font_size"], 100.0);
+        assert!(json["style"].get("stroke_width").is_none(), "{json}");
+        assert!(json["placements"][0].get("custom_geometry").is_none());
+        let read: LayerInfo = serde_json::from_value(json).unwrap();
+        assert_eq!(read.style, snapshot.layers[0].style);
+
+        host.undo().unwrap();
+        assert!(host.editor.doc.layers.is_empty());
+    }
+
+    #[test]
+    fn an_assistant_must_read_again_after_another_design_is_opened() {
+        let mut editor = editor();
+        let (mut history, mut rest) = Default::default();
+        let mut host = Rest::host(&mut rest, &mut editor, &mut history);
+        // Nothing read yet: nothing to be stale.
+        host.same_design().unwrap();
+        host.design_read();
+        let format = host.snapshot().formats[0].id;
+        host.apply(&[headline(format)], "AI: headline").unwrap();
+        host.same_design().unwrap();
+
+        host.editor.replace_document(Document::new_social(), None);
+        // As the app does on a new design.
+        *host.history = AiHistory::default();
+        let refused = host.same_design().unwrap_err().to_string();
+        assert!(refused.contains("Call get_design again"), "{refused}");
+        host.design_read();
+        host.same_design().unwrap();
+    }
+
+    #[test]
+    fn an_assistant_is_told_of_changes_made_by_hand() {
+        let mut editor = editor();
+        let (mut history, mut rest) = Default::default();
+        let mut host = Rest::host(&mut rest, &mut editor, &mut history);
+        host.design_read();
+        let format = host.snapshot().formats[0].id;
+        let told = |report: &ApplyReport| report.notes.iter().any(|n| n == CHANGED_BY_HAND);
+        let report = host.apply(&[headline(format)], "AI: headline").unwrap();
+        assert!(!told(&report));
+
+        host.editor.undo();
+        let report = host.apply(&[headline(format)], "AI: again").unwrap();
+        assert!(told(&report), "{:?}", report.notes);
+
+        host.design_read();
+        let report = host.apply(&[headline(format)], "AI: more").unwrap();
+        assert!(!told(&report), "{:?}", report.notes);
+    }
+
+    #[test]
+    fn a_carousel_can_be_seen_slide_by_slide() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let mut rest = Rest::default();
+        let feed = editor.doc.formats[0].id;
+        let mut host = rest.host(&mut editor, &mut history);
+        assert_eq!(host.snapshot().formats[0].slides, None);
+        let add = EditCommand::App {
+            format: feed,
+            scope: S::One,
+            command: json!({"command": "add_slide"}),
+        };
+        host.apply(std::slice::from_ref(&add), "AI: slide").unwrap();
+        assert_eq!(host.snapshot().formats[0].slides, Some(2));
+
+        let whole = host.render(feed, 1024).unwrap();
+        let slide = host.render_slide(feed, 1, 1024).unwrap();
+        assert_eq!((whole.width, whole.height), (1024, 640));
+        assert_eq!((slide.width, slide.height), (819, 1024));
+        assert!(host.render_slide(feed, 2, 1024).is_err());
     }
 
     fn headline(format: FormatId) -> EditCommand {
@@ -2190,6 +2383,11 @@ mod tests {
             assert!(commands.contains(name), "{name}");
         }
         assert!(!commands.contains("add_image\""));
+        // Newer features, and not the one that takes a picture from a file.
+        for name in ["save_variant", "show_variant", "make_symbol"] {
+            assert!(commands.contains(name), "{name}");
+        }
+        assert!(!commands.contains("update_picture"));
 
         let anchor = |x: f32, y: f32| json!({"pos": {"x": x, "y": y}, "kind": "Corner"});
         let triangle = |top: f32| {
@@ -2547,6 +2745,11 @@ mod tests {
         let commands = host.app_commands().unwrap();
         let offered = &commands["export_settings"]["properties"];
         assert!(offered.get("quality").is_some());
+        // A PowerPoint file can be asked for too.
+        assert!(offered.get("pptx").is_some());
+        let slides = json!({"png": false, "pptx": true});
+        let files = host.export(&[], Some(&slides)).unwrap().files;
+        assert!(files.iter().any(|f| f.ends_with(".pptx")), "{files:?}");
         // Where files go and what they are called stay with the person.
         for own in ["folder", "pattern", "on_existing"] {
             assert!(offered.get(own).is_none(), "{own}");

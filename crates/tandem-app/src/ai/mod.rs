@@ -10,7 +10,7 @@ use tandem_templates::Library;
 
 use crate::app::IMAGE_TYPES;
 use crate::editor::Editor;
-use host::{AiHistory, EditorHost};
+use host::{AiHistory, EditorHost, LastRead};
 use review::{Baseline, Review};
 use shares::Shares;
 
@@ -39,6 +39,8 @@ pub struct Ai {
     /// Missing only if its background threads could not be started.
     service: Option<AiService>,
     history: AiHistory,
+    /// What the assistant last read, kept across designs to notice a switch.
+    last_read: Option<LastRead>,
     /// The document the conversation is about.
     document: u64,
     pub open: bool,
@@ -59,6 +61,12 @@ pub struct Ai {
     guide: connect::Guide,
     /// Open the section about connecting an assistant.
     show_connections: bool,
+    /// The request about the comments was put on the clipboard.
+    request_copied: bool,
+    /// The prompt box should take the keyboard.
+    focus_prompt: bool,
+    /// Whether the design has comments still to deal with.
+    open_comments: bool,
     shares: Shares,
     brands: brands::Brands,
     /// The brand the open design names, kept here for the window to show.
@@ -80,6 +88,10 @@ pub struct Ai {
     before_connected: Option<Baseline>,
     /// `review` shows those changes, not a prompt's.
     review_connected: bool,
+    /// The request being worked on, to put back in the box if nothing comes of it.
+    sent: Option<String>,
+    /// The saved key was not accepted, so another one is offered.
+    key_refused: bool,
 }
 
 impl Ai {
@@ -126,6 +138,7 @@ impl Ai {
             prefs,
             service: AiService::new(move || ctx.request_repaint()).ok(),
             history: AiHistory::default(),
+            last_read: None,
             document: 0,
             open: false,
             prompt: String::new(),
@@ -139,6 +152,9 @@ impl Ai {
             desktop_note: None,
             guide: connect::Guide::default(),
             show_connections: false,
+            request_copied: false,
+            focus_prompt: false,
+            open_comments: false,
             shares: Shares::default(),
             brands: brands::Brands::load(brands::Brands::default_path()),
             design_brand: None,
@@ -152,6 +168,8 @@ impl Ai {
             undo_review: false,
             before_connected: None,
             review_connected: false,
+            sent: None,
+            key_refused: false,
         }
     }
 
@@ -167,6 +185,7 @@ impl Ai {
         if std::mem::take(&mut self.restore_connections) {
             self.allow_connections(true);
         }
+        self.open_comments = editor.doc.comments.iter().any(|c| !c.done);
         let Some(service) = &mut self.service else {
             return;
         };
@@ -177,6 +196,7 @@ impl Ai {
             service.new_conversation();
             service.poll();
             self.lines.clear();
+            self.sent = None;
             self.baseline = None;
             self.review = None;
             self.undo_review = false;
@@ -225,6 +245,7 @@ impl Ai {
             service.pump(&mut EditorHost {
                 editor,
                 history: &mut self.history,
+                read: &mut self.last_read,
                 shares: &self.shares,
                 templates: &mut self.templates,
                 brand_notes: brand_notes.as_deref(),
@@ -241,7 +262,9 @@ impl Ai {
                 ServiceEvent::Progress(PromptEvent::Said(text)) => {
                     self.lines.push(Line::Assistant(text));
                 }
+                ServiceEvent::KeyRefused => self.key_refused = true,
                 ServiceEvent::Finished(result) => {
+                    let failed = result.is_err();
                     if let Err(problem) = result {
                         self.lines.push(Line::Problem(problem));
                     }
@@ -251,6 +274,14 @@ impl Ai {
                         .and_then(|from| Review::new(editor, &mut self.history, &from));
                     self.review_connected = false;
                     self.before_connected = None;
+                    // With nothing changed, it can simply be sent again.
+                    if let Some(sent) = self.sent.take()
+                        && failed
+                        && self.review.is_none()
+                        && self.prompt.is_empty()
+                    {
+                        self.prompt = sent;
+                    }
                 }
             }
         }
@@ -266,6 +297,8 @@ impl Ai {
         {
             self.review = Review::new(editor, &mut self.history, from);
             self.review_connected = self.review.is_some();
+            // The request has been pasted and acted on.
+            self.request_copied &= !self.review_connected;
         }
     }
 
@@ -279,6 +312,8 @@ impl Ai {
         }
         match service.send_prompt(&prompt, &self.settings) {
             Ok(()) => {
+                self.sent = Some(prompt.clone());
+                self.key_refused = false;
                 self.lines.push(Line::Person(prompt));
                 self.prompt.clear();
                 self.baseline = None;
@@ -342,6 +377,7 @@ impl Ai {
         match saved {
             Ok(key) => {
                 self.has_key = Some(!key.is_empty());
+                self.key_refused = false;
                 self.key_problem = None;
                 self.key_field.clear();
             }
