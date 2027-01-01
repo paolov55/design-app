@@ -201,4 +201,47 @@ mod tests {
             assert!(c.y <= 1.0 && c.right() >= *w as f32 - 1.0, "{name}: {c:?}");
         }
     }
+
+    /// A starter design's first format laid out at 1920 by 1080, with where
+    /// each named layer went.
+    fn widescreen(slug: &str) -> impl Fn(&str) -> tandem_core::Rect {
+        let mut doc = Library::new().document(slug).unwrap();
+        let home = doc.formats[0].id;
+        doc.formats.retain(|f| f.id == home);
+        for layer in &mut doc.layers {
+            layer.placements.retain(|&f, _| f == home);
+        }
+        let wide = doc.add_format("Widescreen", 1920, 1080);
+        move |name| {
+            let layer = doc.layers.iter().find(|l| l.name == name).unwrap();
+            layer.placements[&wide].rect
+        }
+    }
+
+    #[test]
+    fn a_menu_takes_two_columns_on_a_wide_canvas() {
+        let rect = widescreen("brunch-menu");
+        let [one, two, three, four] = [1, 2, 3, 4].map(|n| rect(&format!("Dish {n}")));
+        assert!(
+            (one.y - three.y).abs() < 1.0 && (two.y - four.y).abs() < 1.0,
+            "{one:?} {three:?}"
+        );
+        assert!(one.right() < three.x, "{one:?} {three:?}");
+        assert!(one.bottom() < two.y);
+        // What follows the list is under both columns, in the middle.
+        let (x, _) = rect("Footer pill").center();
+        assert!((x - 960.0).abs() < 20.0, "{x}");
+    }
+
+    #[test]
+    fn overlapping_prints_stay_together_on_a_wide_canvas() {
+        let rect = widescreen("week-recap");
+        let prints = [1, 2, 3].map(|n| rect(&format!("Print {n}")));
+        for (n, a) in prints.iter().enumerate() {
+            let touches = prints.iter().enumerate().any(|(m, b)| {
+                m != n && a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+            });
+            assert!(touches, "Print {} is on its own: {prints:?}", n + 1);
+        }
+    }
 }
