@@ -239,15 +239,27 @@ impl TandemApp {
     ) {
         let name = &file_name(path);
         let frame = self.editor.frame_for(at);
+        let cut = data.as_deref().is_ok_and(tandem_import::is_cut_off_jpeg);
+        let mut smaller = false;
+        let data = data.map(|data| match tandem_core::asset::shrunk(&data) {
+            Some(shrunk) => {
+                smaller = true;
+                shrunk
+            }
+            None => data,
+        });
         let picture = data.as_deref().ok().map(linked::key);
         let result = data.and_then(|data| match frame {
             Some(frame) => self.editor.fill_frame(frame, name, data),
             None => self.editor.add_image(name, data, at),
         });
-        if result.is_ok()
-            && let Some(picture) = picture
-        {
-            self.links.add(picture, path);
+        if result.is_ok() {
+            if let Some(picture) = picture {
+                self.links.add(picture, path);
+            }
+            if cut || smaller {
+                self.tell_changed(name.to_owned(), cut, smaller);
+            }
         }
         self.placed(name, result);
     }
@@ -264,9 +276,22 @@ impl TandemApp {
         let Some((path, data)) = self.pick_image() else {
             return;
         };
-        match data.and_then(|d| tandem_core::Asset::decode(&file_name(&path), d)) {
+        let cut = data.as_deref().is_ok_and(tandem_import::is_cut_off_jpeg);
+        let mut smaller = false;
+        let data = data.map(|data| match tandem_core::asset::shrunk(&data) {
+            Some(shrunk) => {
+                smaller = true;
+                shrunk
+            }
+            None => data,
+        });
+        let name = file_name(&path);
+        match data.and_then(|d| tandem_core::Asset::decode(&name, d)) {
             Ok(asset) => {
                 self.links.add(linked::key(&asset.data), &path);
+                if cut || smaller {
+                    self.tell_changed(name, cut, smaller);
+                }
                 self.editor.replace_selected_image(asset);
             }
             Err(error) => self.editor.say(error),

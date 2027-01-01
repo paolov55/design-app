@@ -104,7 +104,44 @@ impl std::fmt::Debug for Asset {
 }
 
 /// Larger images are refused to keep memory bounded.
-const MAX_SIDE: u32 = 12_000;
+pub const MAX_SIDE: u32 = 12_000;
+
+/// A copy of a picture with a side over [`MAX_SIDE`], such as a phone's wide
+/// panorama, made small enough to place. None for a picture that fits as it
+/// is, cannot be read, or is too large even to shrink.
+pub fn shrunk(data: &[u8]) -> Option<Vec<u8>> {
+    /// Pixels beyond which reading the picture would take too much memory.
+    const MOST: u64 = 300_000_000;
+    let reader = || {
+        image::ImageReader::new(std::io::Cursor::new(data))
+            .with_guessed_format()
+            .ok()
+    };
+    let (width, height) = reader()?.into_dimensions().ok()?;
+    if width.max(height) <= MAX_SIDE || u64::from(width) * u64::from(height) > MOST {
+        return None;
+    }
+    let mut reader = reader()?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MOST * 8);
+    reader.limits(limits);
+    let photo = reader.format() == Some(image::ImageFormat::Jpeg);
+    let mut decoder = reader.into_decoder().ok()?;
+    let orientation = image::ImageDecoder::orientation(&mut decoder).ok();
+    let mut picture = image::DynamicImage::from_decoder(decoder).ok()?;
+    if let Some(orientation) = orientation {
+        picture.apply_orientation(orientation);
+    }
+    let picture = picture.resize(MAX_SIDE, MAX_SIDE, image::imageops::FilterType::Triangle);
+    let mut out = std::io::Cursor::new(Vec::new());
+    if photo {
+        let quality = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 92);
+        picture.into_rgb8().write_with_encoder(quality).ok()?;
+    } else {
+        picture.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    }
+    Some(out.into_inner())
+}
 
 impl Asset {
     pub fn decode(name: &str, data: Vec<u8>) -> Result<Asset, String> {
@@ -485,5 +522,26 @@ mod tests {
         assert_eq!(images.len(), count);
         let broken = json.replacen(&stored[count - 1].data, "AAAA", 1);
         assert!(serde_json::from_str::<Images>(&broken).is_err());
+    }
+}
+
+#[cfg(test)]
+mod shrink_tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_over_the_limit_is_made_small_enough_to_place() {
+        let png = |width, height| {
+            let mut data = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::new(width, height)
+                .write_to(&mut data, image::ImageFormat::Png)
+                .unwrap();
+            data.into_inner()
+        };
+        assert!(shrunk(&png(200, 100)).is_none());
+        let wide = png(MAX_SIDE + 4000, 400);
+        assert!(Asset::decode("wide.png", wide.clone()).is_err());
+        let fitted = Asset::decode("wide.png", shrunk(&wide).unwrap()).unwrap();
+        assert_eq!((fitted.width(), fitted.height()), (MAX_SIDE, 300));
     }
 }
