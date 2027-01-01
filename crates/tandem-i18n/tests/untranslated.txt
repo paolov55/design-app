@@ -83,3 +83,5 @@ usage: kinwell-design mcp-stdio [--port N] [--check]
 Claude Code
 Claude Desktop
 {}\nAuthorization: Bearer {}
+# A short list of names and how many more.
+{first} +{more}

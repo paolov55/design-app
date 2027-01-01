@@ -15,6 +15,7 @@ use crate::canvas::Canvas;
 use crate::editor::{Align as AlignTo, Editor, Same};
 use crate::image_edits::ImageOp;
 use crate::looks::Looks;
+use crate::slides::SlideStep;
 
 use super::image::{ADJUSTMENT_LAYERS, MORE_ADJUSTMENTS};
 use super::layers::{LABELS, label_tick};
@@ -595,6 +596,12 @@ pub fn menu_bar(
                     stacked,
                     Action::RemoveAutoLayout,
                 );
+                submenu(ui, "Carousel", |ui| {
+                    for step in SlideStep::ALL {
+                        let can = editor.can_change_slide(step);
+                        act(ui, step.label(), "", can, Action::Slide(step));
+                    }
+                });
                 act(ui, "Make symbol", "", selected, Action::MakeSymbol);
                 act(ui, "Save to library", "", selected, Action::SaveToLibrary);
                 separator(ui);
@@ -720,6 +727,12 @@ pub fn menu_bar(
                         act(ui, label, "", on, Action::Filter(tool));
                     }
                 });
+                let can_copy = editor.can_copy_adjustments();
+                let copy = Action::CopyAdjustments;
+                act(ui, "Copy adjustments", "", can_copy, copy);
+                let can_paste = on && editor.copied_adjustments.is_some();
+                let paste = Action::PasteAdjustments;
+                act(ui, "Paste adjustments", "", can_paste, paste);
                 submenu(ui, "Looks", |ui| {
                     for (at, name) in Looks::ready_names().enumerate() {
                         act(ui, name, "", on, Action::ApplyLook(at));

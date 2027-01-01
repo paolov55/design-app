@@ -5,8 +5,8 @@ use tandem_core::{LayerKind, TextEngine};
 
 use super::*;
 
-/// The controls drawn by `draw` that would be read out as nothing.
-fn unnamed(editor: &mut Editor) -> Vec<String> {
+/// Everything on the editor's screen, as a screen reader gets it.
+fn nodes(editor: &mut Editor) -> Vec<(accesskit::NodeId, accesskit::Node)> {
     let ctx = egui::Context::default();
     crate::theme::apply(&ctx);
     ctx.enable_accesskit();
@@ -75,6 +75,11 @@ fn unnamed(editor: &mut Editor) -> Vec<String> {
         }
     }
     found
+}
+
+/// The controls that would be read out as nothing.
+fn unnamed(editor: &mut Editor) -> Vec<String> {
+    nodes(editor)
         .iter()
         .filter(|(_, node)| node.supports_action(accesskit::Action::Focus))
         .filter(|(_, node)| {
@@ -107,4 +112,36 @@ fn every_control_of_the_editor_has_a_name() {
             "with a {kind:?}"
         );
     }
+}
+
+#[test]
+fn a_difference_is_marked_when_the_formats_have_no_room_for_columns() {
+    use tandem_core::{Command, Rect as DocRect, Scope};
+    let mut editor = Editor::new(crate::sample::document(), TextEngine::bundled_only());
+    while editor.doc.formats.len() < 6 {
+        let name = format!("Extra {}", editor.doc.formats.len());
+        editor.run_step([Command::AddFormat {
+            name,
+            width: 1200,
+            height: 628,
+        }]);
+    }
+    let layer = editor.doc.layers.last().unwrap();
+    let (id, name) = (layer.id, layer.name.clone());
+    let story = editor.doc.formats[1].id;
+    let at = editor.rect(id, story).unwrap();
+    editor.active = story;
+    editor.scope = Scope::Format;
+    editor.run_step([Command::SetRect {
+        id,
+        rect: DocRect::new(at.x + 20.0, at.y, at.w, at.h),
+    }]);
+    editor.scope = Scope::All;
+    editor.active = editor.doc.formats[0].id;
+    let said = format!("{name} in Story: own change");
+    let nodes = nodes(&mut editor);
+    assert!(
+        nodes.iter().any(|(_, n)| n.label() == Some(said.as_str())),
+        "{said}"
+    );
 }

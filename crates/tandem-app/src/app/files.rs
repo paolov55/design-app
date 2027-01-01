@@ -90,7 +90,7 @@ impl TandemApp {
         };
         if IMAGE_TYPES.contains(&extension(&path).as_str()) {
             let data = heic::read_picture(&path);
-            self.place_image_or_fill(&file_name(&path), data, None);
+            self.place_image_or_fill(&path, data, None);
         } else {
             self.import_picture(ctx, path, None);
         }
@@ -211,12 +211,12 @@ impl TandemApp {
         }
     }
 
-    pub(super) fn pick_image(&self) -> Option<(String, Result<Vec<u8>, String>)> {
+    pub(super) fn pick_image(&self) -> Option<(PathBuf, Result<Vec<u8>, String>)> {
         let path = rfd::FileDialog::new()
             .add_filter(tr("Images"), &IMAGE_TYPES)
             .pick_file()?;
-        let name = file_name(&path);
-        Some((name, heic::read_picture(&path)))
+        let data = heic::read_picture(&path);
+        Some((path, data))
     }
 
     pub(super) fn place_image(
@@ -229,14 +229,15 @@ impl TandemApp {
         self.placed(name, result);
     }
 
-    /// Places an image inside the selected shape when there is one for it, and
-    /// on its own otherwise.
+    /// Places an image file inside the selected shape when there is one for it,
+    /// and on its own otherwise.
     pub(super) fn place_image_or_fill(
         &mut self,
-        name: &str,
+        path: &Path,
         data: Result<Vec<u8>, String>,
         at: Option<(f32, f32)>,
     ) {
+        let name = &file_name(path);
         let frame = self.editor.frame_for(at);
         let cut = data.as_deref().is_ok_and(tandem_import::is_cut_off_jpeg);
         let mut smaller = false;
@@ -247,12 +248,18 @@ impl TandemApp {
             }
             None => data,
         });
+        let picture = data.as_deref().ok().map(linked::key);
         let result = data.and_then(|data| match frame {
             Some(frame) => self.editor.fill_frame(frame, name, data),
             None => self.editor.add_image(name, data, at),
         });
-        if result.is_ok() && (cut || smaller) {
-            self.tell_changed(name.to_owned(), cut, smaller);
+        if result.is_ok() {
+            if let Some(picture) = picture {
+                self.links.add(picture, path);
+            }
+            if cut || smaller {
+                self.tell_changed(name.to_owned(), cut, smaller);
+            }
         }
         self.placed(name, result);
     }
@@ -266,7 +273,7 @@ impl TandemApp {
     }
 
     pub(super) fn replace_image(&mut self) {
-        let Some((name, data)) = self.pick_image() else {
+        let Some((path, data)) = self.pick_image() else {
             return;
         };
         let cut = data.as_deref().is_ok_and(tandem_import::is_cut_off_jpeg);
@@ -278,8 +285,10 @@ impl TandemApp {
             }
             None => data,
         });
+        let name = file_name(&path);
         match data.and_then(|d| tandem_core::Asset::decode(&name, d)) {
             Ok(asset) => {
+                self.links.add(linked::key(&asset.data), &path);
                 if cut || smaller {
                     self.tell_changed(name, cut, smaller);
                 }
@@ -343,7 +352,7 @@ impl TandemApp {
                 } else {
                     file.bytes()
                 };
-                self.place_image_or_fill(&file_name(&path), data, at.map(|a| (a.1, a.2)));
+                self.place_image_or_fill(&path, data, at.map(|a| (a.1, a.2)));
             } else if can_import(&path) {
                 // Onto an artboard places the file; anywhere else opens it.
                 match at {

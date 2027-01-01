@@ -345,6 +345,8 @@ pub struct Editor {
     pub entered: Option<GroupId>,
     /// The format that was last clicked or edited.
     pub active: FormatId,
+    /// The slide of a carousel last clicked, counted from 0.
+    pub slide: u32,
     pub scope: Scope,
     pub tool: Tool,
     /// Characters selected while typing on the canvas. Bold, italic, the lines,
@@ -370,6 +372,8 @@ pub struct Editor {
     pub distorting: Option<LayerId>,
     /// Ready-made and saved looks for pictures.
     pub looks: Looks,
+    /// The adjustments of a picture, waiting to be pasted onto others.
+    pub copied_adjustments: Option<Vec<tandem_core::raster_tools::Step>>,
     /// The panel asked to remove the selected object with the model; the window does it.
     #[cfg(feature = "ai-remove")]
     pub removal_asked: bool,
@@ -419,6 +423,7 @@ impl Editor {
     pub fn new(doc: Document, text: TextEngine) -> Self {
         let active = doc.formats[0].id;
         Editor {
+            slide: 0,
             doc,
             text,
             selection: Vec::new(),
@@ -438,6 +443,7 @@ impl Editor {
             masking: None,
             distorting: None,
             looks: Looks::default(),
+            copied_adjustments: None,
             #[cfg(feature = "ai-remove")]
             removal_asked: false,
             brush: BrushSettings::default(),
@@ -494,8 +500,14 @@ impl Editor {
     /// Runs a command as part of the edit in progress.
     pub fn run(&mut self, command: Command) -> Vec<u64> {
         let target = self.target();
+        let adds = adds_layers(&command);
         match self.change(|doc, _| command.apply(doc, target)) {
-            Ok(created) => created,
+            Ok(created) => {
+                if adds && !created.is_empty() {
+                    self.note_new_layers(target.scope);
+                }
+                created
+            }
             Err(error) => {
                 self.say(error);
                 Vec::new()
@@ -557,6 +569,12 @@ impl Editor {
             self.history.push(before);
             self.touched();
             self.validate();
+        }
+        let adds = batch.iter().find(|(_, command)| adds_layers(command));
+        if let Some(&(target, _)) = adds
+            && !created.is_empty()
+        {
+            self.note_new_layers(target.scope);
         }
         Ok(created)
     }
@@ -2508,6 +2526,14 @@ impl Editor {
         }]);
     }
 
+    /// A layer made while editing one format is still made in all of them,
+    /// which the person has no reason to expect.
+    fn note_new_layers(&mut self, scope: Scope) {
+        if scope == Scope::Format && self.doc.formats.len() > 1 {
+            self.say("New layers show in every format.");
+        }
+    }
+
     pub(crate) fn note_shared_only(&mut self, what: &str) {
         if self.scope == Scope::Format {
             self.say(trf!(
@@ -3009,6 +3035,16 @@ fn path_hit(props: &Props, scale: f32, rect: Rect, x: f32, y: f32, reach: f32) -
     }
     let grab = f64::from(reach.max(props.stroke_width * scale / 2.0));
     path.nearest(at).is_some_and(|n| n.distance <= grab)
+}
+
+fn adds_layers(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::AddLayer { .. }
+            | Command::AddImage { .. }
+            | Command::Paste { .. }
+            | Command::Duplicate { .. }
+    )
 }
 
 #[cfg(test)]
@@ -3937,5 +3973,26 @@ mod tests {
         e.step_spacing(-900.0, 0.0);
         e.step_spacing(0.0, 9.0);
         assert_eq!((look(&e).tracking, look(&e).line_height), (-200.0, 4.0));
+    }
+
+    #[test]
+    fn a_layer_made_while_editing_one_format_says_it_shows_in_all() {
+        let mut e = editor();
+        let first = rect(&mut e);
+        assert!(e.status.is_none());
+        e.scope = Scope::Format;
+        e.selection = vec![first];
+        e.copy();
+        e.paste(false);
+        let (said, _) = e.status.take().expect("pasting says so");
+        assert_eq!(said, "New layers show in every format.");
+        e.duplicate();
+        assert!(e.status.take().is_some());
+        rect(&mut e);
+        assert!(e.status.take().is_some());
+        // Nothing to say where all the formats are being edited.
+        e.scope = Scope::All;
+        e.paste(false);
+        assert!(e.status.is_none());
     }
 }
