@@ -2374,6 +2374,11 @@ mod tests {
             assert!(commands.contains(name), "{name}");
         }
         assert!(!commands.contains("add_image\""));
+        // Newer features, and not the one that takes a picture from a file.
+        for name in ["save_variant", "show_variant", "make_symbol"] {
+            assert!(commands.contains(name), "{name}");
+        }
+        assert!(!commands.contains("update_picture"));
 
         let anchor = |x: f32, y: f32| json!({"pos": {"x": x, "y": y}, "kind": "Corner"});
         let triangle = |top: f32| {
@@ -2731,6 +2736,11 @@ mod tests {
         let commands = host.app_commands().unwrap();
         let offered = &commands["export_settings"]["properties"];
         assert!(offered.get("quality").is_some());
+        // A PowerPoint file can be asked for too.
+        assert!(offered.get("pptx").is_some());
+        let slides = json!({"png": false, "pptx": true});
+        let files = host.export(&[], Some(&slides)).unwrap().files;
+        assert!(files.iter().any(|f| f.ends_with(".pptx")), "{files:?}");
         // Where files go and what they are called stay with the person.
         for own in ["folder", "pattern", "on_existing"] {
             assert!(offered.get(own).is_none(), "{own}");
