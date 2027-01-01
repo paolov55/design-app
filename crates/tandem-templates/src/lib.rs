@@ -202,16 +202,25 @@ mod tests {
         }
     }
 
-    /// A starter design's first format laid out at 1920 by 1080, with where
-    /// each named layer went.
     fn widescreen(slug: &str) -> impl Fn(&str) -> tandem_core::Rect {
+        laid_out(slug, "Widescreen", 1920, 1080)
+    }
+
+    /// A starter design's first format laid out at another size, with where
+    /// each named layer went.
+    fn laid_out(
+        slug: &str,
+        preset: &str,
+        width: u32,
+        height: u32,
+    ) -> impl Fn(&str) -> tandem_core::Rect {
         let mut doc = Library::new().document(slug).unwrap();
         let home = doc.formats[0].id;
         doc.formats.retain(|f| f.id == home);
         for layer in &mut doc.layers {
             layer.placements.retain(|&f, _| f == home);
         }
-        let wide = doc.add_format("Widescreen", 1920, 1080);
+        let wide = doc.add_format(preset, width, height);
         move |name| {
             let layer = doc.layers.iter().find(|l| l.name == name).unwrap();
             layer.placements[&wide].rect
@@ -242,6 +251,29 @@ mod tests {
                 m != n && a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
             });
             assert!(touches, "Print {} is on its own: {prints:?}", n + 1);
+        }
+    }
+
+    #[test]
+    fn a_menu_header_goes_beside_the_list_on_a_banner() {
+        let rect = laid_out("brunch-menu", "YouTube banner", 2560, 1440);
+        let (header, dish) = (rect("Header"), rect("Dish 1"));
+        assert!(header.h > 1439.0 && header.w < 1280.0, "{header:?}");
+        assert!(dish.x > header.right(), "{dish:?}");
+        // Twice the 17 points high it was under the header.
+        assert!(dish.h > 34.0, "{dish:?}");
+    }
+
+    #[test]
+    fn prints_move_beside_a_counter_rather_than_shrink_above_it() {
+        for (preset, width, height, least) in [
+            ("YouTube banner", 2560, 1440, 170.0),
+            ("LinkedIn cover", 1584, 396, 160.0),
+        ] {
+            let rect = laid_out("week-recap", preset, width, height);
+            let (print, count) = (rect("Print 2"), rect("Count"));
+            assert!(print.w > least, "{preset}: {print:?}");
+            assert!(print.right() < count.x, "{preset}: {print:?} {count:?}");
         }
     }
 }
