@@ -15,6 +15,7 @@ use crate::canvas::Canvas;
 use crate::editor::{Align as AlignTo, Editor, Same};
 use crate::image_edits::ImageOp;
 use crate::looks::Looks;
+use crate::slides::SlideStep;
 
 use super::image::{ADJUSTMENT_LAYERS, MORE_ADJUSTMENTS};
 use super::layers::{LABELS, label_tick};
@@ -595,6 +596,12 @@ pub fn menu_bar(
                     stacked,
                     Action::RemoveAutoLayout,
                 );
+                submenu(ui, "Carousel", |ui| {
+                    for step in SlideStep::ALL {
+                        let can = editor.can_change_slide(step);
+                        act(ui, step.label(), "", can, Action::Slide(step));
+                    }
+                });
                 act(ui, "Make symbol", "", selected, Action::MakeSymbol);
                 act(ui, "Save to library", "", selected, Action::SaveToLibrary);
                 separator(ui);

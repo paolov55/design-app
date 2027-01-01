@@ -39,6 +39,24 @@ pub fn describe(before: &Document, after: &Document) -> String {
         _ => return tr("Change formats").into(),
     }
 
+    // A carousel longer or shorter, whatever else moved with it.
+    let slides = before
+        .formats
+        .iter()
+        .zip(&after.formats)
+        .find(|(was, now)| {
+            was.height == now.height
+                && was.can_hold_slides()
+                && now.can_hold_slides()
+                && was.width != now.width
+        });
+    if let Some((was, now)) = slides {
+        return match now.slides().cmp(&was.slides()) {
+            std::cmp::Ordering::Greater => tr("Add slide").into(),
+            _ => tr("Delete slide").into(),
+        };
+    }
+
     let arranged: Vec<_> = after
         .formats
         .iter()

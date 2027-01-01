@@ -192,6 +192,7 @@ impl TandemApp {
                 }
                 self.editor.commit();
             }
+            Action::Slide(step) => self.canvas.change_slide(&mut self.editor, step),
             Action::Qr => self.open_qr(),
             Action::EditQr => self.open_edit_qr(),
             Action::FitIntoShape => self.editor.fit_into_top_shape(),

@@ -7,6 +7,7 @@ pub mod appearance;
 pub mod asset;
 pub mod autolayout;
 pub mod brush;
+pub mod carousel;
 mod case;
 pub mod chart;
 pub mod clipping;
