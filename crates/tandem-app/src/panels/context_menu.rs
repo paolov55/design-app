@@ -120,6 +120,14 @@ pub fn context_menu(
             }
         });
         act(ui, "Save to library", "", true, Action::SaveToLibrary);
+        if images_only {
+            let can_copy = editor.can_copy_adjustments();
+            let copy = Action::CopyAdjustments;
+            act(ui, "Copy adjustments", "", can_copy, copy);
+            let can_paste = editor.copied_adjustments.is_some();
+            let paste = Action::PasteAdjustments;
+            act(ui, "Paste adjustments", "", can_paste, paste);
+        }
         if !images_only && !text {
             let label = tr("Convert to path");
             act(ui, label, "Ctrl+Shift+O", true, Action::ConvertToPath);
