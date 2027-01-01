@@ -308,6 +308,11 @@ pub fn menu_bar(
                 );
                 act(ui, "Paste in front", "Ctrl+F", true, Action::PasteFront);
                 act(ui, "Paste in back", "Ctrl+B", true, Action::PasteBack);
+                let keys = "Ctrl+Alt+C";
+                act(ui, "Copy style", keys, selected, Action::CopyStyle);
+                let styled = editor.has_style() && selected;
+                let keys = "Ctrl+Alt+V";
+                act(ui, "Paste style", keys, styled, Action::PasteStyle);
                 act(ui, "Duplicate", "Ctrl+D", selected, Action::Duplicate);
                 act(ui, "Delete", noop("Del"), selected, Action::Delete);
                 let area = editor.area.is_some();
@@ -365,15 +370,15 @@ pub fn menu_bar(
                     act(ui, "Send to back", "[", selected, Action::Back);
                 });
                 submenu(ui, "Align", |ui| {
-                    for (label, how) in [
-                        (noop("Align left"), AlignTo::Left),
-                        (noop("Align horizontal centres"), AlignTo::HCenter),
-                        (noop("Align right"), AlignTo::Right),
-                        (noop("Align top"), AlignTo::Top),
-                        (noop("Align vertical centres"), AlignTo::VCenter),
-                        (noop("Align bottom"), AlignTo::Bottom),
+                    for (label, keys, how) in [
+                        (noop("Align left"), "Alt+A", AlignTo::Left),
+                        (noop("Align horizontal centres"), "Alt+H", AlignTo::HCenter),
+                        (noop("Align right"), "Alt+D", AlignTo::Right),
+                        (noop("Align top"), "Alt+W", AlignTo::Top),
+                        (noop("Align vertical centres"), "Alt+V", AlignTo::VCenter),
+                        (noop("Align bottom"), "Alt+S", AlignTo::Bottom),
                     ] {
-                        act(ui, label, "", selected, Action::Align(how));
+                        act(ui, label, keys, selected, Action::Align(how));
                     }
                     separator(ui);
                     let several = editor.selection.len() > 2;
@@ -385,11 +390,11 @@ pub fn menu_bar(
                     }
                 });
                 submenu(ui, "Transform", |ui| {
-                    for (label, horizontal) in [
-                        (noop("Flip horizontal"), true),
-                        (noop("Flip vertical"), false),
+                    for (label, keys, horizontal) in [
+                        (noop("Flip horizontal"), "Shift+H", true),
+                        (noop("Flip vertical"), "Shift+V", false),
                     ] {
-                        act(ui, label, "", selected, Action::Flip { horizontal });
+                        act(ui, label, keys, selected, Action::Flip { horizontal });
                     }
                     let keys = "Ctrl+Alt+Shift+D";
                     act(ui, "Transform each…", keys, selected, Action::TransformEach);

@@ -1,5 +1,6 @@
 //! Editing state and commands, independent of the widgets that trigger them.
 
+use crate::image_edits::ImageOp;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -417,6 +418,8 @@ pub struct Editor {
     /// Whether there was unsaved work before that edit.
     was_dirty: bool,
     clipboard: Option<Clip>,
+    /// What Copy style took: the kind of layer and how it looked.
+    style: Option<(LayerKind, Box<Props>)>,
 }
 
 impl Editor {
@@ -469,6 +472,7 @@ impl Editor {
             pending: None,
             was_dirty: false,
             clipboard: None,
+            style: None,
         }
     }
 
@@ -930,30 +934,15 @@ impl Editor {
             if layer.locked || layer.kind == LayerKind::Image {
                 continue;
             }
-            let mut set = |value| commands.push(Command::Set { id, value });
             if let Some((from, kind, look)) = &source {
                 if *from == id {
                     continue;
                 }
-                set(Value::Fill(look.fill));
-                set(Value::FillStyle(look.fill_style.clone()));
-                set(Value::Stroke(look.stroke));
-                set(Value::StrokeWidth(look.stroke_width));
-                set(Value::Line(look.line));
-                set(Value::Appearance(look.appearance.clone()));
-                set(Value::Opacity(look.opacity));
-                set(Value::BlendMode(look.blend));
-                if *kind == LayerKind::Text && layer.kind == LayerKind::Text {
-                    set(Value::FontFamily(look.font_family.clone()));
-                    set(Value::FontSize(look.font_size));
-                    set(Value::Bold(look.bold));
-                    set(Value::Italic(look.italic));
-                    set(Value::Underline(look.underline));
-                    set(Value::Strikethrough(look.strikethrough));
-                    set(Value::LineHeight(look.line_height));
-                    set(Value::Tracking(look.tracking));
-                }
+                commands.extend(
+                    style_of(*kind, look, layer.kind).map(|value| Command::Set { id, value }),
+                );
             } else if let Some(color) = color {
+                let mut set = |value| commands.push(Command::Set { id, value });
                 let props = layer.props(self.active);
                 // Something drawn only as a line takes the colour there.
                 if !props.has_fill() && props.stroke_width > 0.0 {
@@ -966,6 +955,46 @@ impl Editor {
         }
         if commands.is_empty() {
             self.say("Nothing selected can take a colour.");
+            return;
+        }
+        self.run_step(commands);
+    }
+
+    /// Figma's and Canva's Copy style: remembers how the selected layer
+    /// looks, to give to others, in this design or another.
+    pub fn copy_style(&mut self) {
+        let look = (self.selection.iter())
+            .filter_map(|&id| self.doc.layer(id))
+            // A photo has no style to give.
+            .find(|l| l.kind != LayerKind::Image)
+            .map(|l| (l.kind, Box::new(l.props(self.active))));
+        if look.is_some() {
+            self.style = look;
+            self.say("Style copied.");
+        } else {
+            self.say("Select a shape or a text to copy its style.");
+        }
+    }
+
+    pub fn has_style(&self) -> bool {
+        self.style.is_some()
+    }
+
+    pub fn paste_style(&mut self) {
+        let Some((kind, look)) = self.style.clone() else {
+            self.say("Copy a style first.");
+            return;
+        };
+        let commands: Vec<_> = (self.unlocked_selection().into_iter())
+            .filter_map(|id| self.doc.layer(id))
+            .filter(|l| l.kind != LayerKind::Image)
+            .flat_map(|l| {
+                let id = l.id;
+                style_of(kind, &look, l.kind).map(move |value| Command::Set { id, value })
+            })
+            .collect();
+        if commands.is_empty() {
+            self.say("Nothing selected can take a style.");
             return;
         }
         self.run_step(commands);
@@ -1582,6 +1611,16 @@ impl Editor {
 
     /// Mirrors the selected paths about their own centres.
     pub fn flip(&mut self, horizontal: bool) {
+        // A picture is flipped inside its frame.
+        let pictures = self.selected_images().len();
+        if pictures > 0 && pictures == self.selection.len() {
+            self.image_op(if horizontal {
+                ImageOp::FlipHorizontal
+            } else {
+                ImageOp::FlipVertical
+            });
+            return;
+        }
         let format = self.active;
         let commands: Vec<Command> = self
             .unlocked_selection()
@@ -3037,6 +3076,33 @@ fn path_hit(props: &Props, scale: f32, rect: Rect, x: f32, y: f32, reach: f32) -
     path.nearest(at).is_some_and(|n| n.distance <= grab)
 }
 
+/// What makes one layer look like another. Type goes only from text to text.
+fn style_of(from: LayerKind, look: &Props, onto: LayerKind) -> impl Iterator<Item = Value> {
+    let mut values = vec![
+        Value::Fill(look.fill),
+        Value::FillStyle(look.fill_style.clone()),
+        Value::Stroke(look.stroke),
+        Value::StrokeWidth(look.stroke_width),
+        Value::Line(look.line),
+        Value::Appearance(look.appearance.clone()),
+        Value::Opacity(look.opacity),
+        Value::BlendMode(look.blend),
+    ];
+    if from == LayerKind::Text && onto == LayerKind::Text {
+        values.extend([
+            Value::FontFamily(look.font_family.clone()),
+            Value::FontSize(look.font_size),
+            Value::Bold(look.bold),
+            Value::Italic(look.italic),
+            Value::Underline(look.underline),
+            Value::Strikethrough(look.strikethrough),
+            Value::LineHeight(look.line_height),
+            Value::Tracking(look.tracking),
+        ]);
+    }
+    values.into_iter()
+}
+
 fn adds_layers(command: &Command) -> bool {
     matches!(
         command,
@@ -3994,5 +4060,26 @@ mod tests {
         e.scope = Scope::All;
         e.paste(false);
         assert!(e.status.is_none());
+    }
+
+    #[test]
+    fn a_copied_style_is_given_to_other_layers_in_one_step() {
+        let mut e = editor();
+        let [from, onto] = [(); 2].map(|()| rect(&mut e));
+        e.selection = vec![from];
+        e.set_selected(Value::Fill([10, 20, 30, 255]));
+        e.set_selected(Value::Opacity(0.5));
+        e.commit();
+        e.copy_style();
+        e.selection = vec![onto];
+        e.paste_style();
+        let format = e.active;
+        let look = |e: &Editor| {
+            let props = e.doc.layer(onto).unwrap().props(format);
+            (props.fill, props.opacity)
+        };
+        assert_eq!(look(&e), ([10, 20, 30, 255], 0.5));
+        e.undo();
+        assert_eq!(look(&e).1, 1.0);
     }
 }
