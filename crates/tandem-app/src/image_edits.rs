@@ -1065,6 +1065,16 @@ mod tests {
     }
 
     #[test]
+    fn flip_turns_a_picture_over_too() {
+        let (mut editor, id) = editor_with_photo();
+        editor.selection = vec![id];
+        editor.flip(true);
+        assert!(props(&editor, id).framing.flip_h);
+        editor.flip(false);
+        assert!(props(&editor, id).framing.flip_v);
+    }
+
+    #[test]
     fn a_control_adds_changes_and_removes_one_edit() {
         let (mut editor, id) = editor_with_photo();
         let tool = Op::Adjust(Adjustment::Invert);
