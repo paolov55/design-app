@@ -314,6 +314,7 @@ fn parse<T: for<'de> Deserialize<'de>>(arguments: Value) -> Result<T, ToolOutput
 }
 
 fn get_design(host: &mut dyn DesignHost) -> ToolOutput {
+    host.design_read();
     match serde_json::to_string(&host.snapshot()) {
         Ok(json) => ToolOutput::text(json),
         Err(e) => ToolOutput::error(e),
@@ -371,6 +372,9 @@ fn render_design(host: &mut dyn DesignHost, input: RenderInput) -> ToolOutput {
 }
 
 fn edit_design(host: &mut dyn DesignHost, input: EditInput) -> ToolOutput {
+    if let Err(e) = host.same_design() {
+        return ToolOutput::error(format!("Nothing was changed. {e}"));
+    }
     if let Err(rejected) = commands::validate(&host.snapshot(), &input.commands) {
         return ToolOutput::error(format!("Nothing was changed. {rejected}"));
     }
@@ -462,19 +466,25 @@ impl ToolRunner for HostHandle {
                 }) as Work
             }),
             "get_layer" => parse::<LayerInput>(arguments).map(|input| {
-                Box::new(move |h: &mut dyn DesignHost| json_output(h.layer_details(input.layer)))
-                    as Work
+                Box::new(move |h: &mut dyn DesignHost| {
+                    json_output(h.same_design().and_then(|()| h.layer_details(input.layer)))
+                }) as Work
             }),
             "view_picture" => parse::<PictureInput>(arguments).map(|input| {
                 Box::new(move |h: &mut dyn DesignHost| view_picture(h, input)) as Work
             }),
             "export_design" => parse::<ExportInput>(arguments).map(|input| {
                 Box::new(move |h: &mut dyn DesignHost| {
-                    json_output(h.export(&input.formats, input.settings.as_ref()))
+                    json_output(
+                        h.same_design()
+                            .and_then(|()| h.export(&input.formats, input.settings.as_ref())),
+                    )
                 }) as Work
             }),
             "make_versions" => parse::<Versions>(arguments).map(|input| {
-                Box::new(move |h: &mut dyn DesignHost| json_output(h.make_versions(&input))) as Work
+                Box::new(move |h: &mut dyn DesignHost| {
+                    json_output(h.same_design().and_then(|()| h.make_versions(&input)))
+                }) as Work
             }),
             "list_templates" => parse::<NoInput>(arguments)
                 .map(|_| Box::new(|h: &mut dyn DesignHost| json_output(h.templates())) as Work),

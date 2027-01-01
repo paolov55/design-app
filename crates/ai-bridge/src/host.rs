@@ -54,6 +54,15 @@ pub trait DesignHost {
 
     // The rest is optional: a host offers what its app can do.
 
+    /// The assistant is being given the whole design: the ids it has are now this one's.
+    fn design_read(&mut self) {}
+
+    /// Fails when another design was opened after the assistant last read one, as
+    /// the ids it holds could mean other things in this one.
+    fn same_design(&mut self) -> Result<(), HostError> {
+        Ok(())
+    }
+
     /// The JSON schema of the commands accepted by `EditCommand::App`.
     fn app_commands(&mut self) -> Option<serde_json::Value> {
         None

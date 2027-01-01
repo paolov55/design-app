@@ -39,6 +39,19 @@ const MAX_PROBLEM_NOTES: usize = 12;
 const MAX_PROBLEMS_LISTED: usize = 4;
 const MAX_LISTED_POINTS: usize = 2000;
 
+/// Which design the assistant last read, and how often the person had changed it by then.
+#[derive(Clone, Copy)]
+pub struct LastRead {
+    generation: u64,
+    resets: u64,
+}
+
+const OTHER_DESIGN: &str = "Another design was opened in Kinwell Design since you last read it, \
+     so the ids you have may mean other things. Call get_design again, and check with the \
+     person that this is the design they want changed.";
+const CHANGED_BY_HAND: &str = "The person changed the design by hand since you last read it. \
+     Call get_design to see their changes before changing the same things again.";
+
 /// Names of the steps the AI made that are still on top of the undo history.
 /// Any change by the person forgets them, so the AI never undoes their work.
 #[derive(Default)]
@@ -85,6 +98,8 @@ impl AiHistory {
 pub struct EditorHost<'a> {
     pub editor: &'a mut Editor,
     pub history: &'a mut AiHistory,
+    /// When the assistant last read the design. Outlives the design, unlike `history`.
+    pub read: &'a mut Option<LastRead>,
     pub shares: &'a Shares,
     /// Built on first use, as laying the templates out takes a moment.
     pub templates: &'a mut Option<Library>,
@@ -1013,6 +1028,23 @@ fn comment_infos(editor: &mut Editor) -> Vec<CommentInfo> {
 }
 
 impl DesignHost for EditorHost<'_> {
+    fn design_read(&mut self) {
+        let (_, resets) = self.history.position(self.editor);
+        *self.read = Some(LastRead {
+            generation: self.editor.generation,
+            resets,
+        });
+    }
+
+    fn same_design(&mut self) -> Result<(), HostError> {
+        match self.read {
+            Some(read) if read.generation != self.editor.generation => {
+                Err(HostError::Rejected(OTHER_DESIGN.into()))
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn snapshot(&mut self) -> Snapshot {
         self.history.sync(self.editor);
         let editor = &mut *self.editor;
@@ -1313,6 +1345,12 @@ impl DesignHost for EditorHost<'_> {
         }
         let after = checks::text_problems(&self.editor.doc, &mut self.editor.text);
         note_new_problems(&mut batch.report, &self.editor.doc, &before, after);
+        if self
+            .read
+            .is_some_and(|read| read.resets != self.history.resets)
+        {
+            batch.report.notes.push(CHANGED_BY_HAND.into());
+        }
         if !batch.commands.is_empty() {
             self.history.undo.push(label.to_string());
             self.history.redo.clear();
@@ -1578,6 +1616,7 @@ mod tests {
     struct Rest {
         shares: Shares,
         templates: Option<Library>,
+        read: Option<LastRead>,
         fit: bool,
     }
 
@@ -1590,6 +1629,7 @@ mod tests {
             EditorHost {
                 editor,
                 history,
+                read: &mut self.read,
                 shares: &self.shares,
                 templates: &mut self.templates,
                 brand_notes: None,
@@ -1602,14 +1642,34 @@ mod tests {
     fn zz_measure() {
         let mut editor = editor();
         let (mut history, mut rest) = Default::default();
-        let mut host = EditorHost { ..Rest::host(&mut rest, &mut editor, &mut history) };
+        let mut host = EditorHost {
+            ..Rest::host(&mut rest, &mut editor, &mut history)
+        };
         let format = host.snapshot().formats[0].id;
-        host.apply(&[EditCommand::AddFormat{name:"Square".into(),width:1080,height:1080,background:None}], "AI: x").unwrap();
+        host.apply(
+            &[EditCommand::AddFormat {
+                name: "Square".into(),
+                width: 1080,
+                height: 1080,
+                background: None,
+            }],
+            "AI: x",
+        )
+        .unwrap();
         for i in 0..6 {
-            let many: Vec<_> = (0..100).map(|n| { let mut c = headline(format); if let EditCommand::AddLayer{y, name, ..} = &mut c { *y = (n*10+i) as f32; *name=Some(format!("Text {i} {n}")); } c }).collect();
+            let many: Vec<_> = (0..100)
+                .map(|n| {
+                    let mut c = headline(format);
+                    if let EditCommand::AddLayer { y, name, .. } = &mut c {
+                        *y = (n * 10 + i) as f32;
+                        *name = Some(format!("Text {i} {n}"));
+                    }
+                    c
+                })
+                .collect();
             let t = std::time::Instant::now();
             host.apply(&many, "AI: many").unwrap();
-            println!("apply 100 -> {:?} in {:?}", (i+1)*100, t.elapsed());
+            println!("apply 100 -> {:?} in {:?}", (i + 1) * 100, t.elapsed());
             let t = std::time::Instant::now();
             let snap = host.snapshot();
             let json = serde_json::to_string(&snap).unwrap();
@@ -1650,6 +1710,47 @@ mod tests {
 
         host.undo().unwrap();
         assert!(host.editor.doc.layers.is_empty());
+    }
+
+    #[test]
+    fn an_assistant_must_read_again_after_another_design_is_opened() {
+        let mut editor = editor();
+        let (mut history, mut rest) = Default::default();
+        let mut host = Rest::host(&mut rest, &mut editor, &mut history);
+        // Nothing read yet: nothing to be stale.
+        host.same_design().unwrap();
+        host.design_read();
+        let format = host.snapshot().formats[0].id;
+        host.apply(&[headline(format)], "AI: headline").unwrap();
+        host.same_design().unwrap();
+
+        host.editor.replace_document(Document::new_social(), None);
+        // As the app does on a new design.
+        *host.history = AiHistory::default();
+        let refused = host.same_design().unwrap_err().to_string();
+        assert!(refused.contains("Call get_design again"), "{refused}");
+        host.design_read();
+        host.same_design().unwrap();
+    }
+
+    #[test]
+    fn an_assistant_is_told_of_changes_made_by_hand() {
+        let mut editor = editor();
+        let (mut history, mut rest) = Default::default();
+        let mut host = Rest::host(&mut rest, &mut editor, &mut history);
+        host.design_read();
+        let format = host.snapshot().formats[0].id;
+        let told = |report: &ApplyReport| report.notes.iter().any(|n| n == CHANGED_BY_HAND);
+        let report = host.apply(&[headline(format)], "AI: headline").unwrap();
+        assert!(!told(&report));
+
+        host.editor.undo();
+        let report = host.apply(&[headline(format)], "AI: again").unwrap();
+        assert!(told(&report), "{:?}", report.notes);
+
+        host.design_read();
+        let report = host.apply(&[headline(format)], "AI: more").unwrap();
+        assert!(!told(&report), "{:?}", report.notes);
     }
 
     fn headline(format: FormatId) -> EditCommand {

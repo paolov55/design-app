@@ -10,7 +10,7 @@ use tandem_templates::Library;
 
 use crate::app::IMAGE_TYPES;
 use crate::editor::Editor;
-use host::{AiHistory, EditorHost};
+use host::{AiHistory, EditorHost, LastRead};
 use review::{Baseline, Review};
 use shares::Shares;
 
@@ -39,6 +39,8 @@ pub struct Ai {
     /// Missing only if its background threads could not be started.
     service: Option<AiService>,
     history: AiHistory,
+    /// What the assistant last read, kept across designs to notice a switch.
+    last_read: Option<LastRead>,
     /// The document the conversation is about.
     document: u64,
     pub open: bool,
@@ -132,6 +134,7 @@ impl Ai {
             prefs,
             service: AiService::new(move || ctx.request_repaint()).ok(),
             history: AiHistory::default(),
+            last_read: None,
             document: 0,
             open: false,
             prompt: String::new(),
@@ -235,6 +238,7 @@ impl Ai {
             service.pump(&mut EditorHost {
                 editor,
                 history: &mut self.history,
+                read: &mut self.last_read,
                 shares: &self.shares,
                 templates: &mut self.templates,
                 brand_notes: brand_notes.as_deref(),
