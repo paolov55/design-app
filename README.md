@@ -34,6 +34,11 @@ Ctrl+G groups layers. A click takes the whole group, a double-click (or Enter) g
 it and Ctrl+click reaches a layer directly. A group aligns and distributes as one. Grouping
 is the same in every format.
 
+A format 1080 wide for each slide, and no taller than a story, is a carousel. **Object >
+Carousel** adds, copies, moves and deletes slides, as do the buttons under the format. In
+"All formats" every format with as many slides changes with it. A picture or shape can
+run from one slide into the next, and the export cuts the slides apart, numbered.
+
 Unsaved work is copied aside every few seconds. If the app stops without closing,
 it offers that copy at the next start. Your own file is only written when you save.
 
