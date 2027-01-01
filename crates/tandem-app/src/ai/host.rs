@@ -1672,53 +1672,6 @@ mod tests {
     }
 
     #[test]
-    fn zz_measure() {
-        let mut editor = editor();
-        let (mut history, mut rest) = Default::default();
-        let mut host = EditorHost {
-            ..Rest::host(&mut rest, &mut editor, &mut history)
-        };
-        let format = host.snapshot().formats[0].id;
-        host.apply(
-            &[EditCommand::AddFormat {
-                name: "Square".into(),
-                width: 1080,
-                height: 1080,
-                background: None,
-            }],
-            "AI: x",
-        )
-        .unwrap();
-        for i in 0..6 {
-            let many: Vec<_> = (0..100)
-                .map(|n| {
-                    let mut c = headline(format);
-                    if let EditCommand::AddLayer { y, name, .. } = &mut c {
-                        *y = (n * 10 + i) as f32;
-                        *name = Some(format!("Text {i} {n}"));
-                    }
-                    c
-                })
-                .collect();
-            let t = std::time::Instant::now();
-            host.apply(&many, "AI: many").unwrap();
-            println!("apply 100 -> {:?} in {:?}", (i + 1) * 100, t.elapsed());
-            let t = std::time::Instant::now();
-            let snap = host.snapshot();
-            let json = serde_json::to_string(&snap).unwrap();
-            println!("snapshot {} bytes, {:?}", json.len(), t.elapsed());
-            let one = serde_json::to_string(&snap.layers[0]).unwrap();
-            println!("one layer {one}");
-        }
-        let t = std::time::Instant::now();
-        host.apply(&[headline(format)], "AI: one").unwrap();
-        println!("apply one {:?}", t.elapsed());
-        let t = std::time::Instant::now();
-        host.render(format, 1024).unwrap();
-        println!("render {:?}", t.elapsed());
-    }
-
-    #[test]
     fn a_large_crowded_design_stays_readable() {
         let mut editor = editor();
         let (mut history, mut rest) = Default::default();
