@@ -134,6 +134,14 @@ pub struct Freeformed {
     pub fill: Freeform,
 }
 
+/// A selected layer filled with a gradient, as one format has it.
+pub struct Gradiented {
+    pub id: LayerId,
+    pub rect: Rect,
+    pub rotation: f32,
+    pub gradient: Gradient,
+}
+
 /// The layer's gradient laid from `from` to `to` in format pixels. Gradients
 /// are kept in units of the layer's box, so every format shows the same one.
 fn gradient_along(
@@ -2089,6 +2097,34 @@ impl Editor {
                 _ => None,
             }
         })
+    }
+
+    /// The first selected layer with a gradient fill.
+    pub fn gradient(&mut self, format: FormatId) -> Option<Gradiented> {
+        self.unlocked_selection().into_iter().find_map(|id| {
+            let layer = self.doc.layer(id)?;
+            let placed = layer.placements.get(&format)?;
+            let rect = layer_rect(&mut self.text, layer, format)?;
+            match layer.props(format).fill_style {
+                FillStyle::Gradient(gradient) if layer.kind != LayerKind::Image => {
+                    Some(Gradiented {
+                        id,
+                        rect,
+                        rotation: placed.rotation,
+                        gradient,
+                    })
+                }
+                _ => None,
+            }
+        })
+    }
+
+    /// Changes that gradient as part of the edit in progress.
+    pub fn set_gradient(&mut self, format: FormatId, gradient: Gradient) {
+        if let Some(id) = self.gradient(format).map(|g| g.id) {
+            let value = Value::FillStyle(FillStyle::Gradient(gradient));
+            self.run(Command::Set { id, value });
+        }
     }
 
     /// Changes a freeform gradient as part of the edit in progress.

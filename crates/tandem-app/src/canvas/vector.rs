@@ -97,6 +97,16 @@ pub(super) enum Gesture {
         format: FormatId,
         index: usize,
     },
+    /// A handle or stop of the gradient on the move.
+    GradientHandle {
+        format: FormatId,
+        hold: super::gradient::Hold,
+        /// The gradient as pressed.
+        base: tandem_core::Gradient,
+        /// The same before a press added a stop: when a drag ends back there,
+        /// nothing is recorded.
+        was: tandem_core::Gradient,
+    },
     /// A Gradient tool drag.
     Gradient {
         format: FormatId,
@@ -232,6 +242,7 @@ impl Canvas {
                         self.vector.gesture = Gesture::FreeformPoint { format, index };
                     }
                     Some(None) => return,
+                    None if self.press_gradient(editor, format, pos, modifiers) => {}
                     None => self.vector.gesture = Gesture::Gradient { format, start: pos },
                 }
                 self.drag = Drag::Vector;
@@ -464,6 +475,11 @@ impl Canvas {
             Gesture::FreeformPoint { format, index } => {
                 self.drag_freeform(editor, *format, *index, pos);
             }
+            Gesture::GradientHandle {
+                format, hold, base, ..
+            } => {
+                self.drag_gradient_handle(editor, *format, *hold, base, pos, modifiers);
+            }
             Gesture::Line { .. } | Gesture::Shape { .. } | Gesture::Idle => {}
         }
         self.vector.gesture = gesture;
@@ -526,6 +542,19 @@ impl Canvas {
             Gesture::FreeformPoint { format, index } => {
                 self.drag_freeform(editor, format, index, pos);
                 editor.commit();
+            }
+            Gesture::GradientHandle {
+                format,
+                hold,
+                base,
+                was,
+            } => {
+                self.drag_gradient_handle(editor, format, hold, &base, pos, modifiers);
+                if editor.gradient(format).is_some_and(|g| g.gradient == was) {
+                    editor.cancel();
+                } else {
+                    editor.commit();
+                }
             }
             Gesture::Gradient { format, start } => {
                 self.gradient_to(editor, format, start, pos, modifiers);
@@ -848,6 +877,7 @@ impl Canvas {
             }
             // Its trail is painted by `paint_path_brush`.
             Gesture::FreeformPoint { .. }
+            | Gesture::GradientHandle { .. }
             | Gesture::Pen
             | Gesture::Curve
             | Gesture::PathBrush { .. }
