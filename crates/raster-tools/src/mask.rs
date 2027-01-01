@@ -95,6 +95,43 @@ pub enum MaskShape {
     },
 }
 
+/// The longest side a settled selection is stored at.
+const SETTLED_SIDE: u32 = 3000;
+
+/// `mask` at `width` by `height`. Made smaller, each point is the mean of what it
+/// stands for, as the picture's own pixels are.
+fn resampled(mask: &Mask, width: u32, height: u32) -> Mask {
+    let mut out = Mask::new(width, height);
+    if mask.data.is_empty() {
+        return out;
+    }
+    let (mw, mh) = (u64::from(mask.width), u64::from(mask.height));
+    let (w, h) = (u64::from(width), u64::from(height));
+    if w <= mw && h <= mh {
+        out.for_each(|x, y, v| {
+            let (x, y) = (u64::from(x), u64::from(y));
+            let (left, right) = (x * mw / w, ((x + 1) * mw / w).max(x * mw / w + 1));
+            let (top, bottom) = (y * mh / h, ((y + 1) * mh / h).max(y * mh / h + 1));
+            let mut sum = 0u64;
+            for sy in top..bottom {
+                for sx in left..right {
+                    sum += u64::from(mask.get(sx as u32, sy as u32));
+                }
+            }
+            let n = (right - left) * (bottom - top);
+            *v = ((sum + n / 2) / n) as u8;
+        });
+        return out;
+    }
+    // Made larger, a hard edge stays hard.
+    out.for_each(|x, y, v| {
+        let sx = (u64::from(x) * mw / w) as u32;
+        let sy = (u64::from(y) * mh / h) as u32;
+        *v = mask.get(sx, sy);
+    });
+    out
+}
+
 /// `mask` moved `dx` right and `dy` down; what comes in from outside is empty.
 fn shifted(mask: &Mask, dx: i64, dy: i64) -> Mask {
     let mut out = Mask::new(mask.width, mask.height);
@@ -108,6 +145,34 @@ fn shifted(mask: &Mask, dx: i64, dy: i64) -> Mask {
 }
 
 impl MaskShape {
+    /// A selection that spreads from a point or a stroke, kept as what it selects
+    /// on `source`, the picture at full size. Worked out again at another size it
+    /// can stop somewhere else, since a smaller copy has less grain, and then what
+    /// is exported is not what was selected on screen. `None` for other shapes.
+    pub fn settled(&self, source: &Image) -> Option<MaskShape> {
+        if !matches!(self, MaskShape::MagicWand { .. } | MaskShape::Quick { .. }) {
+            return None;
+        }
+        let part = MaskPart {
+            combine: Combine::Replace,
+            shape: self.clone(),
+        };
+        let spec = MaskSpec {
+            parts: vec![part],
+            ..MaskSpec::default()
+        };
+        let mask = spec.render(source, 1.0);
+        // Kept no finer than an edge can be seen, so a design stays small.
+        let long = mask.width.max(mask.height);
+        if long <= SETTLED_SIDE {
+            return Some(MaskShape::bitmap(&mask));
+        }
+        let side =
+            |v: u32| (u64::from(v) * u64::from(SETTLED_SIDE) / u64::from(long)).max(1) as u32;
+        let smaller = resampled(&mask, side(mask.width), side(mask.height));
+        Some(MaskShape::bitmap(&smaller))
+    }
+
     /// Stores an arbitrary mask (for example one produced by an AI segmentation model).
     pub fn bitmap(mask: &Mask) -> Self {
         let mut rle = Vec::new();
@@ -228,16 +293,7 @@ impl MaskShape {
                 if (bitmap.width, bitmap.height) == (w, h) {
                     return bitmap;
                 }
-                let mut out = Mask::new(w, h);
-                if bitmap.data.is_empty() {
-                    return out;
-                }
-                out.for_each(|x, y, v| {
-                    let sx = (x as u64 * bitmap.width as u64 / w as u64) as u32;
-                    let sy = (y as u64 * bitmap.height as u64 / h as u64) as u32;
-                    *v = bitmap.get(sx, sy);
-                });
-                out
+                resampled(&bitmap, w, h)
             }
         }
     }

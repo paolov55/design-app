@@ -42,6 +42,7 @@ impl Canvas {
                     contiguous: editor.contiguous,
                 };
                 editor.select_area(id, wand, combine);
+                editor.settle_area();
             }
             return;
         }
@@ -128,6 +129,7 @@ impl Canvas {
         if matches!(editor.area_shape, AreaShape::Brush | AreaShape::Quick) {
             editor.area = self.area_before.take();
             self.brush_area(editor, format, id, combine, &points);
+            editor.settle_area();
             return;
         }
         if points

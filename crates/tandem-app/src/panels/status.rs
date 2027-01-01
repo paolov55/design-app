@@ -5,7 +5,7 @@ use tandem_core::Scope;
 use tandem_i18n::{tr, trf};
 
 use crate::canvas::Canvas;
-use crate::editor::Editor;
+use crate::editor::{Editor, NEW_LAYERS};
 use crate::theme;
 
 use super::*;
@@ -22,7 +22,13 @@ pub fn status_bar(
             .status
             .as_ref()
             .filter(|(_, at)| at.elapsed().as_secs() < 5);
+        // The note on new layers stays while they can still be kept here,
+        // unless something else has to be said.
+        let note = tr(NEW_LAYERS);
+        let offer = editor.new_layers_here().is_some()
+            && recent.is_none_or(|(message, _)| *message == note);
         let sentence = match recent {
+            _ if offer => note.to_string(),
             Some((message, _)) => message.clone(),
             None => {
                 let own: Vec<String> = (editor.own_formats().into_iter())
@@ -38,6 +44,12 @@ pub fn status_bar(
             }
         };
         ui.label(RichText::new(sentence).color(theme::SOFT));
+        if offer {
+            let format = editor.format_name(editor.active);
+            if ui.button(trf!("Only in {format}", format)).clicked() {
+                actions.push(Action::KeepNewLayersHere);
+            }
+        }
         if tandem_core::photo::busy() {
             ui.add_space(8.0);
             ui.spinner();

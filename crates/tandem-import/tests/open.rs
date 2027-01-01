@@ -1159,3 +1159,16 @@ fn spaced_out_point_text_stays_on_one_line() {
     let first = pieces.first().unwrap().baseline;
     assert!(pieces.iter().all(|p| p.baseline == first), "wrapped");
 }
+
+#[test]
+fn a_placed_file_says_which_fonts_are_missing() {
+    let file = std::env::temp_dir().join(format!("kinwell-font-{}.svg", std::process::id()));
+    let markup = r#"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100">
+        <text x="10" y="60" font-family="Nonexistent Grotesk" font-size="40">Hi</text></svg>"#;
+    std::fs::write(&file, markup).unwrap();
+    let flat = tandem_import::flatten(&file, &mut tandem_core::TextEngine::new()).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    let missing: Vec<_> = flat.notes.iter().filter(|n| n.missing_font).collect();
+    assert_eq!(missing.len(), 1, "{:?}", flat.notes.len());
+    assert!(missing[0].message.contains("Nonexistent Grotesk"));
+}

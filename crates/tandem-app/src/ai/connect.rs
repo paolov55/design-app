@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use ai_bridge::setup::{Desktop, claude_desktop_state};
+use ai_bridge::setup::{Desktop, claude_desktop_state, setup_blocker};
 use ai_bridge::{Connection, Probe, Seen};
 use eframe::egui::{self, RichText};
 use tandem_i18n::{tr, trf};
@@ -228,11 +228,15 @@ impl Ai {
         match self.guide.assistant {
             Assistant::ClaudeDesktop => self.desktop_steps(ui, &connection),
             Assistant::ClaudeCode => {
-                ui.label(tr("1. Copy the command and run it in a terminal."));
-                if ui.button(tr("Copy command for Claude Code")).clicked() {
-                    ui.ctx().copy_text(connection.claude_code.clone());
+                if let Some(first) = setup_blocker(&connection) {
+                    line(ui, Tone::Bad, first);
+                } else {
+                    ui.label(tr("1. Copy the command and run it in a terminal."));
+                    if ui.button(tr("Copy command for Claude Code")).clicked() {
+                        ui.ctx().copy_text(connection.claude_code.clone());
+                    }
+                    question(ui, tr("2. Start Claude Code and ask it:"));
                 }
-                question(ui, tr("2. Start Claude Code and ask it:"));
             }
             Assistant::Other => {
                 ui.label(tr(

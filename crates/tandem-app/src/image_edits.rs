@@ -540,6 +540,36 @@ impl Editor {
         });
     }
 
+    /// Keeps what the magic wand or Quick Selection found on the full picture,
+    /// so the canvas and the exported file agree on it.
+    pub fn settle_area(&mut self) {
+        let Some(area) = &self.area else {
+            return;
+        };
+        let props = self.doc.layer(area.layer).map(|l| l.props(self.active));
+        let asset = props.and_then(|p| self.doc.asset(p.asset?).cloned());
+        let Some(asset) = asset else {
+            return;
+        };
+        let spreading = |p: &MaskPart| {
+            matches!(
+                p.shape,
+                MaskShape::MagicWand { .. } | MaskShape::Quick { .. }
+            )
+        };
+        if !area.mask.parts.iter().any(spreading) {
+            return;
+        }
+        let source = photo::source(&asset);
+        if let Some(area) = &mut self.area {
+            for part in &mut Arc::make_mut(&mut area.mask).parts {
+                if let Some(shape) = part.shape.settled(&source) {
+                    part.shape = shape;
+                }
+            }
+        }
+    }
+
     /// Select > Subject: what stands out from the backdrop of the selected picture.
     pub fn select_subject(&mut self) -> bool {
         let Some(&(id, ..)) = self.selected_images().first() else {
@@ -1383,6 +1413,44 @@ mod tests {
         editor.delete_selected();
         editor.reselect_area();
         assert!(editor.area.is_none());
+    }
+
+    /// A wand that worked out its selection anew at each size picked a fifth of
+    /// this photo differently on the canvas and in the exported file.
+    #[test]
+    fn a_wand_selection_is_the_same_at_canvas_size_and_full_size() {
+        use tandem_core::raster_tools::{Image, Mask};
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let photo = include_bytes!("../../tandem-templates/assets/photos/otter.jpg");
+        let id = editor.add_image("otter.jpg", photo.to_vec(), None).unwrap();
+        editor.selection = vec![id];
+        let wand = MaskShape::MagicWand {
+            x: 100.0,
+            y: 100.0,
+            tolerance: 32,
+            contiguous: true,
+        };
+        editor.select_area(id, wand, Combine::Replace);
+        editor.settle_area();
+
+        let props = props(&editor, id);
+        let asset = editor.doc.asset(props.asset.unwrap()).unwrap().clone();
+        let mask = editor.area_of(id).unwrap();
+        let full = mask.render(&photo::source(&asset), 1.0);
+        let level = asset.level(2);
+        let small = Image {
+            width: level.width(),
+            height: level.height(),
+            data: level.data().to_vec().into(),
+        };
+        let scale = small.width as f32 / asset.width() as f32;
+        let canvas = mask.render(&small, scale);
+        let share = |m: &Mask| {
+            let sum: u64 = m.data.iter().map(|&v| u64::from(v)).sum();
+            sum as f64 / 255.0 / m.data.len() as f64
+        };
+        assert!(share(&full) > 0.1 && share(&full) < 0.9);
+        assert!((share(&full) - share(&canvas)).abs() < 0.005);
     }
 
     /// A faded patch in a cut-out shows as a ghost of the backdrop, so nearly

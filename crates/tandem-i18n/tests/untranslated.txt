@@ -39,6 +39,8 @@ Text style
 clip path
 compound path
 # Said to AI clients and on the command line.
+credit balance
+prompt is too long
 one object with one of the names under `properties`, such as {"opacity": 0.5}
 an object with any of the names under `properties`, such as {"opacity": 0.5, "fill": [255, 0, 0, 255]}
 This is the index. Before using a name, call list_app_commands again with "names", such as ["add_table", "warp"], for its exact form.
@@ -46,7 +48,7 @@ there is nothing called {}; call list_app_commands without names for the index
 requests from web pages are not accepted
 unexpected Host header
 missing or wrong access token
-claude mcp add --transport http kinwell-design {url} --header "Authorization: Bearer {token}"
+claude mcp add --transport stdio kinwell-design -- {} mcp-stdio --port {port}
 usage: kinwell-design mcp-stdio [--port N]
 # Licence names and the file names of a packaged design.
 open font license

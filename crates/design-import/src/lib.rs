@@ -29,6 +29,7 @@ use tandem_i18n::{tr, trf};
 
 pub use error::{ImportError, Result};
 pub use palette::{PALETTE_EXTENSIONS, PaletteColor, read_palette};
+pub use raster::is_cut_off_jpeg;
 pub use raster_tools::Adjustment;
 pub use types::*;
 
@@ -139,7 +140,17 @@ pub fn import_bytes(
             .into(),
         ));
     }
-    match detect_format(data).ok_or(ImportError::UnsupportedFormat)? {
+    let unknown = || {
+        // A PowerPoint file is only known by what it holds, which a cut off one
+        // no longer shows.
+        let zip = data.starts_with(b"PK\x03\x04");
+        if zip && zip::ZipArchive::new(std::io::Cursor::new(data)).is_err() {
+            ImportError::Malformed(tr("part of it is missing").into())
+        } else {
+            ImportError::UnsupportedFormat
+        }
+    };
+    match detect_format(data).ok_or_else(unknown)? {
         SourceFormat::Svg => svg::import(data, options),
         SourceFormat::Psd => psd::import(data, options),
         SourceFormat::Pdf | SourceFormat::Ai => pdf::import(data, options),
