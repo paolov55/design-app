@@ -104,6 +104,40 @@ impl Stack {
             ..self
         }
     }
+
+    /// Whether two stacks would arrange the same members visibly differently.
+    fn differs(self, other: Stack) -> bool {
+        let far = |a: f32, b: f32| (a - b).abs() > 2.0;
+        self.direction != other.direction
+            || self.align != other.align
+            || self.hug != other.hug
+            || far(self.gap, other.gap)
+            || far(self.pad_x, other.pad_x)
+            || far(self.pad_y, other.pad_y)
+    }
+
+    /// Takes over what changed from `old` to `new`, keeping the rest.
+    fn take(&mut self, old: Stack, new: Stack) {
+        let changed = |a: f32, b: f32| (a - b).abs() > 0.01;
+        if new.direction != old.direction {
+            self.direction = new.direction;
+        }
+        if changed(new.gap, old.gap) {
+            self.gap = new.gap;
+        }
+        if changed(new.pad_x, old.pad_x) {
+            self.pad_x = new.pad_x;
+        }
+        if changed(new.pad_y, old.pad_y) {
+            self.pad_y = new.pad_y;
+        }
+        if new.align != old.align {
+            self.align = new.align;
+        }
+        if new.hug != old.hug {
+            self.hug = new.hug;
+        }
+    }
 }
 
 /// One thing in a stack: a layer, or a whole group inside the group.
@@ -259,6 +293,31 @@ fn frame_of(doc: &Document, group: GroupId, format: FormatId) -> Option<Rect> {
     }
 }
 
+/// What the members of a stack fill as they lie, texts counted by their words
+/// rather than their boxes; or the background, where there is one. Turning auto
+/// layout on holds the stack there.
+fn seen(doc: &Document, group: GroupId, format: FormatId) -> Option<Rect> {
+    let auto = doc.group(group)?.auto.as_ref()?;
+    let hug = auto.stack_in(format).hug;
+    let units = units(doc, group, format);
+    match &units[..] {
+        [back, _, ..] if auto.framed => Some(back.rect),
+        units => units
+            .iter()
+            .map(|u| lies(doc, u, format, hug))
+            .reduce(union),
+    }
+}
+
+/// Where a unit's content is.
+fn lies(doc: &Document, unit: &Unit, format: FormatId, hug: bool) -> Rect {
+    if hug {
+        return words_box(doc, unit, format);
+    }
+    let height = size_of(doc, unit, format, None).1;
+    Rect::new(unit.rect.x, unit.rect.y, unit.rect.w, height)
+}
+
 /// Stacks one group in one format, keeping the order the members have along
 /// `axis`. The whole stays where `anchor` was, or else where it is.
 fn restack(
@@ -405,7 +464,8 @@ pub(crate) fn refresh(doc: &mut Document, before: &Watch) {
             let was = before.get(&(group, format));
             if was != now.get(&(group, format)) {
                 let axis = was.map(|(stack, _)| stack.direction);
-                restack(doc, group, format, axis, None);
+                let anchor = was.is_none().then(|| seen(doc, group, format)).flatten();
+                restack(doc, group, format, axis, anchor);
             }
         }
     }
@@ -542,11 +602,10 @@ impl Document {
         });
         // A label on a button, or tags in a line, are as wide as their words.
         let hug = direction == Direction::Row || (framed && texts.count() == 1 && units.len() <= 2);
-        if hug {
-            // Their boxes may be wider than what shows.
-            for unit in &mut units {
-                unit.rect = words_box(self, unit, format);
-            }
+        // Boxes may be wider or taller than what shows, and the stack goes by
+        // the words.
+        for unit in &mut units {
+            unit.rect = lies(self, unit, format, hug);
         }
         units.sort_by(|a, b| centre(a.rect, direction).total_cmp(&centre(b.rect, direction)));
         let row = direction == Direction::Row;
@@ -616,9 +675,32 @@ impl Document {
             Some(auto) => auto.framed,
             None => self.suggest_stack(group, format).is_some_and(|s| s.1),
         };
-        let units = units(self, group, format);
-        let first = usize::from(framed && units.len() > 1);
-        let scale = scale_of(self, &units[first..], format);
+        let mine = units(self, group, format);
+        let first = usize::from(framed && mine.len() > 1);
+        let scale = scale_of(self, &mine[first..], format);
+        // Turned on as the members lie: each other format keeps its own
+        // arrangement and spacing too.
+        let mut own = BTreeMap::new();
+        let new = self.group(group).is_some_and(|g| g.auto.is_none());
+        if let Some(asked) = stack
+            && new
+            && scope == Scope::All
+            && self
+                .suggest_stack(group, format)
+                .is_some_and(|(found, _)| !found.differs(asked))
+        {
+            let shared = asked.scaled(1.0 / scale);
+            for other in self.formats.iter().map(|f| f.id).filter(|&f| f != format) {
+                let Some((found, back)) = self.suggest_stack(group, other) else {
+                    continue;
+                };
+                let k = scale_of(self, &units(self, group, other)[first..], other);
+                let found = found.scaled(1.0 / k);
+                if back == framed && found.differs(shared) {
+                    own.insert(other, found);
+                }
+            }
+        }
         let stack = stack.map(|s| s.checked().scaled(1.0 / scale));
         let group = self.groups.iter_mut().find(|g| g.id == group);
         let group = group.ok_or_else(missing)?;
@@ -631,15 +713,18 @@ impl Document {
                 auto.own.insert(format, stack);
             }
             Some(auto) => {
-                auto.own.remove(&format);
-                auto.stack = stack;
+                // What was changed reaches every format; the rest of a format's
+                // own arrangement stays.
+                let old = auto.stack_in(format);
+                auto.stack.take(old, stack);
+                let shared = auto.stack;
+                for theirs in auto.own.values_mut() {
+                    theirs.take(old, stack);
+                }
+                auto.own.retain(|_, theirs| *theirs != shared);
             }
             None => {
-                group.auto = Some(Box::new(AutoLayout {
-                    stack,
-                    framed,
-                    own: BTreeMap::new(),
-                }));
+                group.auto = Some(Box::new(AutoLayout { stack, framed, own }));
             }
         }
         Ok(())
@@ -827,6 +912,62 @@ mod tests {
             assert!(frame.x >= 0.0 && frame.x + frame.w <= width, "{frame:?}");
         }
         assert!(rect(&doc, back, feed).h > low * 1.5);
+    }
+
+    #[test]
+    fn turning_it_on_leaves_every_format_as_it_lay() {
+        let mut doc = Document::new_social();
+        let (feed, story) = (doc.formats[0].id, doc.formats[1].id);
+        // Two texts in boxes much taller than their words, one above the other
+        // in the feed and side by side in the story.
+        let ids: Vec<LayerId> = [("Big sale", 80.0), ("This week only", 420.0)]
+            .map(|(words, y)| {
+                let props = Props {
+                    text: words.into(),
+                    font_size: 60.0,
+                    ..Props::default()
+                };
+                let rect = Rect::new(100.0, y, 500.0, 300.0);
+                doc.add_layer_here(LayerKind::Text, feed, rect, props)
+            })
+            .into();
+        for (&id, x) in ids.iter().zip([40.0, 600.0]) {
+            doc.set_rect(id, story, Scope::Format, Rect::new(x, 500.0, 440.0, 200.0));
+        }
+        let before: Vec<_> = [feed, story]
+            .map(|f| ids.iter().map(|&id| rect(&doc, id, f)).collect::<Vec<_>>())
+            .into();
+        let group = doc.group_layers(&ids).unwrap();
+        let (stack, _) = doc.suggest_stack(group, feed).unwrap();
+        let on = Command::SetAutoLayout {
+            group,
+            layout: Some(stack),
+        };
+        run(&mut doc, feed, Scope::All, on);
+        let still = |doc: &Document| {
+            for (f, was) in [feed, story].into_iter().zip(&before) {
+                for (&id, was) in ids.iter().zip(was) {
+                    let now = rect(doc, id, f);
+                    assert!(
+                        close(now.x, was.x) && close(now.y, was.y),
+                        "{was:?} {now:?}"
+                    );
+                }
+            }
+        };
+        still(&doc);
+        let auto = doc.group(group).unwrap().auto.clone().unwrap();
+        assert_eq!(auto.stack_in(story).direction, Direction::Row);
+
+        // A change of spacing reaches the story, which stays a row.
+        let wider = Command::SetAutoLayout {
+            group,
+            layout: Some(Stack { gap: 40.0, ..stack }),
+        };
+        run(&mut doc, feed, Scope::All, wider);
+        let auto = doc.group(group).unwrap().auto.clone().unwrap();
+        assert_eq!(auto.stack_in(story).direction, Direction::Row);
+        assert_eq!(auto.stack_in(story).gap, auto.stack.gap);
     }
 
     #[test]

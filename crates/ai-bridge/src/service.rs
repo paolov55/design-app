@@ -6,13 +6,16 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::time::Duration;
 use tandem_i18n::tr;
 
 use anthropic::Client;
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
+use crate::activity::{Activity, Seen, Watched};
 use crate::agent::{PromptEvent, PromptSession, PromptSettings};
+use crate::check::{self, Probe};
 use crate::host::{DesignHost, HostHandle, HostPump};
 use crate::secrets::{API_KEY, SecretStore, SystemStore, access_token, new_access_token};
 use crate::server::McpServer;
@@ -33,6 +36,8 @@ pub enum ServiceEvent {
     Progress(PromptEvent),
     /// The prompt ended; on failure the text says why, in words for the person.
     Finished(Result<(), String>),
+    /// The answer to [`AiService::check_connection`].
+    Checked(Probe),
 }
 
 struct Running {
@@ -50,6 +55,7 @@ pub struct AiService {
     wake: Arc<dyn Fn() + Send + Sync>,
     secrets: Arc<dyn SecretStore>,
     server: Option<McpServer>,
+    activity: Activity,
     session: Option<(PromptSettings, Session)>,
     running: Option<Running>,
     events: (mpsc::Sender<ServiceEvent>, mpsc::Receiver<ServiceEvent>),
@@ -77,6 +83,7 @@ impl AiService {
             runtime,
             handle,
             pump,
+            activity: Activity::new(wake.clone()),
             wake,
             secrets,
             server: None,
@@ -113,7 +120,10 @@ impl AiService {
             .block_on(McpServer::start(
                 port,
                 &token,
-                Arc::new(self.handle.clone()),
+                Arc::new(Watched {
+                    inner: self.handle.clone(),
+                    activity: self.activity.clone(),
+                }),
             ))
             .map_err(|e| e.to_string())?;
         let connection = connection(&server, token);
@@ -125,6 +135,29 @@ impl AiService {
         if let Some(server) = self.server.take() {
             self.runtime.block_on(server.stop());
         }
+        self.activity.clear();
+    }
+
+    /// Who has connected since connections were allowed, and when.
+    pub fn activity(&self) -> Seen {
+        self.activity.seen()
+    }
+
+    /// Tries the connection the way an assistant makes it. The answer arrives through
+    /// [`AiService::poll`] as [`ServiceEvent::Checked`].
+    pub fn check_connection(&self) {
+        let port = self.server.as_ref().map(|s| s.address().port());
+        let events = self.events.0.clone();
+        let wake = self.wake.clone();
+        std::thread::spawn(move || {
+            let probe = match (port, std::env::current_exe()) {
+                (None, _) => Probe::Unreachable,
+                (_, Err(_)) => Probe::NotStarted,
+                (Some(port), Ok(program)) => check::run(&program, port, Duration::from_secs(60)),
+            };
+            let _ = events.send(ServiceEvent::Checked(probe));
+            wake();
+        });
     }
 
     pub fn connections_allowed(&self) -> bool {
@@ -259,14 +292,26 @@ fn connection(server: &McpServer, token: String) -> Connection {
 /// For `kinwell-design mcp-stdio [--port N]`: call this from `main` before opening any window,
 /// and exit when it returns. Writes nothing but protocol messages to stdout.
 pub fn run_stdio(arguments: &[String]) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let (arguments, check_only) = match arguments {
+        [rest @ .., last] if last == "--check" => (rest, true),
+        all => (all, false),
+    };
     let port = match arguments {
         [] => crate::server::DEFAULT_PORT,
         [flag, port] if flag == "--port" => port.parse()?,
-        _ => return Err("usage: kinwell-design mcp-stdio [--port N]".into()),
+        _ => return Err("usage: kinwell-design mcp-stdio [--port N] [--check]".into()),
     };
-    let token = access_token(&SystemStore::default())?;
-    tokio::runtime::Builder::new_current_thread()
+    let token = access_token(&SystemStore::default());
+    let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
-        .build()?
-        .block_on(crate::stdio::run(port, token))
+        .build()?;
+    if check_only {
+        let probe = match token {
+            Ok(token) => runtime.block_on(crate::stdio::probe(port, token)),
+            Err(_) => Probe::NoToken,
+        };
+        println!("{}", probe.word());
+        return Ok(());
+    }
+    runtime.block_on(crate::stdio::run(port, token?))
 }
