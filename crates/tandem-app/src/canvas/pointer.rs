@@ -461,12 +461,9 @@ impl Canvas {
                         delta += vec2(dx, dy);
                     }
                 }
-                for (id, placed, _) in originals.iter() {
-                    editor.run(Command::SetRect {
-                        id: *id,
-                        rect: placed.translated(delta.x, delta.y),
-                    });
-                }
+                let (dx, dy) = (delta.x, delta.y);
+                let ids = originals.iter().map(|o| o.0).collect();
+                editor.run(Command::MoveBy { ids, dx, dy });
             }
             Drag::Resize {
                 format,

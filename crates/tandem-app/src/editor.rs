@@ -2587,8 +2587,9 @@ impl Editor {
 
     /// Moves the selection by a distance in pixels of the active format.
     pub fn nudge(&mut self, dx: f32, dy: f32) {
-        for id in self.unlocked_selection() {
-            self.run(Command::Translate { id, dx, dy });
+        let ids = self.unlocked_selection();
+        if !ids.is_empty() {
+            self.run(Command::MoveBy { ids, dx, dy });
         }
     }
 
