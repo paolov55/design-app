@@ -586,19 +586,32 @@ pub(super) fn layers(
                                     to_format = Some(of.id);
                                 }
                             }
-                        } else if links
-                            .get(
-                                editor
-                                    .doc
-                                    .formats
-                                    .iter()
-                                    .position(|f| f.id == format)
-                                    .unwrap_or(0),
-                            )
-                            .is_some_and(|l| *l == Link::Own)
-                        {
-                            let at = pos2(rect.right() - 54.0, rect.center().y);
-                            ui.painter().circle_filled(at, 3.5, theme::LOCAL);
+                        } else {
+                            // No room for a column each: one dot says that
+                            // some format has its own version.
+                            let own: Vec<_> = (editor.doc.formats.iter().zip(&links))
+                                .filter(|(_, link)| **link == Link::Own)
+                                .map(|(f, _)| f)
+                                .collect();
+                            if let Some(first) = own.first() {
+                                let at = pos2(rect.right() - 54.0, rect.center().y);
+                                ui.painter().circle_filled(at, 3.5, theme::LOCAL);
+                                let formats: Vec<&str> =
+                                    own.iter().map(|f| f.name.as_str()).collect();
+                                let what = trf!(
+                                    "{name} in {format}: {how}",
+                                    name,
+                                    format = tandem_i18n::join(&formats),
+                                    how = tr("own change")
+                                );
+                                let area = Rect::from_center_size(at, vec2(CELL, ROW - 8.0));
+                                let dot =
+                                    ui.interact(area, response.id.with("own"), Sense::click());
+                                if called(dot, &what).on_hover_text(what).clicked() {
+                                    let here = own.iter().find(|f| f.id == format);
+                                    to_format = Some(here.unwrap_or(first).id);
+                                }
+                            }
                         }
                         // The name is one line in the middle of the row.
                         let name_rect = Rect::from_min_max(
