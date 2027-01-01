@@ -25,7 +25,8 @@ use crate::server::McpServer;
 pub struct Connection {
     pub url: String,
     pub token: String,
-    /// A command for Claude Code.
+    /// A command for Claude Code. It starts the app's own bridge, so that the token stays in
+    /// the password store instead of a terminal's history and Claude Code's settings.
     pub claude_code: String,
     /// The `mcpServers` entry for Claude Desktop's configuration file.
     pub claude_desktop: String,
@@ -280,18 +281,35 @@ fn connection(server: &McpServer, token: String) -> Connection {
     let program = std::env::current_exe()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| "kinwell-design".into());
+    let port = server.address().port();
     let desktop = serde_json::json!({ "mcpServers": { "kinwell-design": {
         "command": program,
-        "args": ["mcp-stdio", "--port", server.address().port().to_string()],
+        "args": ["mcp-stdio", "--port", port.to_string()],
     } } });
     Connection {
         claude_code: format!(
-            "claude mcp add --transport http kinwell-design {url} --header \"Authorization: Bearer {token}\""
+            "claude mcp add --transport stdio kinwell-design -- {} mcp-stdio --port {port}",
+            quoted(&program, cfg!(windows))
         ),
         claude_desktop: serde_json::to_string_pretty(&desktop).unwrap_or_default(),
         url,
         token,
     }
+}
+
+/// `path` as one argument of a command line: in double quotes, and on macOS and Linux with
+/// what a shell still reads inside them escaped. Windows paths cannot hold a quote, and
+/// their backslashes are meant as they are.
+fn quoted(path: &str, windows: bool) -> String {
+    let mut out = String::from("\"");
+    for c in path.chars() {
+        if !windows && matches!(c, '"' | '\\' | '$' | '`') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
+    out
 }
 
 /// For `kinwell-design mcp-stdio [--port N]`: call this from `main` before opening any window,
@@ -319,4 +337,19 @@ pub fn run_stdio(arguments: &[String]) -> Result<(), Box<dyn std::error::Error +
         return Ok(());
     }
     runtime.block_on(crate::stdio::run(port, token?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quoted;
+
+    #[test]
+    fn a_program_path_stays_one_argument() {
+        let windows = r"C:\Program Files\Kinwell Design\kinwell-design.exe";
+        assert_eq!(quoted(windows, true), format!("\"{windows}\""));
+        assert_eq!(
+            quoted("/Users/a $b/`c`/\"d\"", false),
+            r#""/Users/a \$b/\`c\`/\"d\"""#
+        );
+    }
 }
