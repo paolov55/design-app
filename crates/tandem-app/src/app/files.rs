@@ -238,10 +238,22 @@ impl TandemApp {
         at: Option<(f32, f32)>,
     ) {
         let frame = self.editor.frame_for(at);
+        let cut = data.as_deref().is_ok_and(tandem_import::is_cut_off_jpeg);
+        let mut smaller = false;
+        let data = data.map(|data| match tandem_core::asset::shrunk(&data) {
+            Some(shrunk) => {
+                smaller = true;
+                shrunk
+            }
+            None => data,
+        });
         let result = data.and_then(|data| match frame {
             Some(frame) => self.editor.fill_frame(frame, name, data),
             None => self.editor.add_image(name, data, at),
         });
+        if result.is_ok() && (cut || smaller) {
+            self.tell_changed(name.to_owned(), cut, smaller);
+        }
         self.placed(name, result);
     }
 
@@ -257,8 +269,20 @@ impl TandemApp {
         let Some((name, data)) = self.pick_image() else {
             return;
         };
+        let cut = data.as_deref().is_ok_and(tandem_import::is_cut_off_jpeg);
+        let mut smaller = false;
+        let data = data.map(|data| match tandem_core::asset::shrunk(&data) {
+            Some(shrunk) => {
+                smaller = true;
+                shrunk
+            }
+            None => data,
+        });
         match data.and_then(|d| tandem_core::Asset::decode(&name, d)) {
             Ok(asset) => {
+                if cut || smaller {
+                    self.tell_changed(name, cut, smaller);
+                }
                 self.editor.replace_selected_image(asset);
             }
             Err(error) => self.editor.say(error),
