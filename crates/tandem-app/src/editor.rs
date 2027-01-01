@@ -1164,11 +1164,14 @@ impl Editor {
     /// The geometry of a path layer as placed in a format, in its pixels.
     pub fn placed_path(&self, id: LayerId, format: FormatId) -> Option<vector_tools::Path> {
         let layer = self.doc.layer(id)?;
-        if layer.kind != LayerKind::Path {
-            return None;
-        }
+        let props = layer.props(format);
+        let unit = match layer.kind {
+            LayerKind::Path => props.outline?,
+            // Words on a path: the path is theirs to edit.
+            LayerKind::Text if !props.on_path.path.subpaths.is_empty() => props.on_path.path,
+            _ => return None,
+        };
         let rect = layer.placements.get(&format)?.rect;
-        let unit = layer.props(format).outline?;
         Some(outline::place(&unit, rect))
     }
 

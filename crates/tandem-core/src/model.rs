@@ -17,7 +17,7 @@ use crate::asset::{Asset, AssetRef};
 use crate::geom::{Rect, wrap_degrees};
 use crate::groups::{Group, GroupId};
 use crate::guides::{Grid, Guide};
-use crate::props::{FillStyle, Overrides, Prop, Props, Rgba, Value};
+use crate::props::{FillStyle, OnPath, Overrides, Prop, Props, Rgba, Value};
 use crate::review::{Comment, SavedVersion};
 use crate::runs::{self, CharStyle, StyleRun};
 use crate::styles::TextStyle;
@@ -1446,7 +1446,16 @@ impl Document {
         else {
             return;
         };
-        self.set_prop(id, format, scope, Value::Outline(Some(unit_path)));
+        // Words on a path have that path reshaped, and stay on it.
+        let value = match self.layer(id) {
+            Some(l) if l.kind == LayerKind::Text => Value::OnPath(OnPath {
+                path: unit_path,
+                ..l.props(format).on_path
+            }),
+            _ => Value::Outline(Some(unit_path)),
+        };
+        let prop = value.prop();
+        self.set_prop(id, format, scope, value);
         let Some(layer) = self.layer_mut(id) else {
             return;
         };
@@ -1454,7 +1463,7 @@ impl Document {
             let before = p.rect;
             if *other == format {
                 p.rect = new;
-            } else if scope == Scope::All && !p.overrides.has(Prop::Outline) {
+            } else if scope == Scope::All && !p.overrides.has(prop) {
                 let sx = if old.w > 0.0 { p.rect.w / old.w } else { 1.0 };
                 let sy = if old.h > 0.0 { p.rect.h / old.h } else { 1.0 };
                 p.rect = Rect::new(
