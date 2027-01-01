@@ -988,3 +988,12 @@ fn a_colour_range_changes_its_own_colours_and_shares_those_between() {
     let none = create_step("hue_saturation", &serde_json::json!({"hue": 5.0})).unwrap();
     assert!(!serde_json::to_string(&none).unwrap().contains("ranges"));
 }
+
+#[test]
+fn a_stored_mask_made_smaller_is_averaged() {
+    let mut checks = Mask::new(8, 8);
+    checks.for_each(|x, y, v| *v = if (x + y) % 2 == 0 { 255 } else { 0 });
+    let spec = MaskSpec::new(MaskShape::bitmap(&checks));
+    let small = spec.render(&Image::new(4, 4), 0.5);
+    assert!(small.data.iter().all(|&v| v == 128), "{:?}", small.data);
+}
