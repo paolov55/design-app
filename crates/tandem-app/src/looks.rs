@@ -157,7 +157,10 @@ impl Looks {
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder)?;
         }
-        std::fs::write(path, serde_json::to_vec_pretty(&self.saved)?)
+        // In full beside the file first, so a crash cannot lose the saved looks.
+        let new = path.with_extension("new");
+        std::fs::write(&new, serde_json::to_vec_pretty(&self.saved)?)?;
+        std::fs::rename(new, path)
     }
 
     pub fn ready_names() -> impl Iterator<Item = &'static str> {
