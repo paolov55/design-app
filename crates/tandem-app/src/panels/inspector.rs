@@ -179,6 +179,15 @@ fn fill_section(
     {
         stop.color = Color(c);
     }
+    // The stops between, added on the canvas with the Gradient tool.
+    let last = changed.stops.len().saturating_sub(1);
+    for (i, stop) in changed.stops.iter_mut().enumerate().take(last).skip(1) {
+        ui.push_id(i, |ui| {
+            if let Some(c) = color_row(ui, "Color", stop.color.0, false) {
+                stop.color = Color(c);
+            }
+        });
+    }
     if let Some(c) = color_row(ui, "End", end.0, false)
         && let Some(stop) = changed.stops.last_mut()
     {
