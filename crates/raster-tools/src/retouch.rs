@@ -95,6 +95,9 @@ pub enum Retouch {
         region: MaskSpec,
         rect: Rect,
         png: PatchPng,
+        /// Made by content-aware fill, for its name in the list of edits.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        from_fill: bool,
     },
     /// Drags colours along the stroke. `strength` 0..1.
     Smudge {
@@ -152,9 +155,9 @@ impl Retouch {
             Retouch::ContentAwareFill { region } => {
                 content_aware_fill(input, &mut out, source, region, scale)
             }
-            Retouch::Patch { region, rect, png } => {
-                lay_patch(input, &mut out, source, region, *rect, &png.text, scale)
-            }
+            Retouch::Patch {
+                region, rect, png, ..
+            } => lay_patch(input, &mut out, source, region, *rect, &png.text, scale),
             Retouch::Smudge { stroke, strength } => {
                 smudge(input, &mut out, stroke, *strength, scale)
             }
@@ -1245,20 +1248,194 @@ impl Redraw {
         if rgb.len() != self.rgb.len() {
             return None;
         }
-        let data: Vec<u8> = rgb.iter().flatten().copied().collect();
-        let mut bytes = Vec::new();
-        let mut encoder = png::Encoder::new(&mut bytes, self.side, self.side);
-        encoder.set_color(png::ColorType::Rgb);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header().ok()?;
-        writer.write_image_data(&data).ok()?;
-        writer.finish().ok()?;
+        // Around the hole the picture itself is kept, whatever the model made of it,
+        // so that later colour changes can be told from it.
+        let pixels = rgb.iter().zip(&self.rgb).zip(&self.hole);
+        let pixels = pixels.flat_map(|((drawn, was), &hole)| if hole { *drawn } else { *was });
+        let png = patch_png(self.side, self.side, pixels.collect())?;
         Some(Retouch::Patch {
             region: self.region.clone(),
             rect: self.rect,
-            png: Arc::<str>::from(BASE64.encode(bytes)).into(),
+            png,
+            from_fill: false,
         })
     }
+}
+
+/// The longest side of the pixels kept for a content-aware fill.
+const FILL_SIDE: u32 = 1536;
+
+/// Runs content-aware fill once, on `picture` (the photo as edited so far) at full
+/// resolution, and keeps what it drew as a patch. Worked out again at each size it
+/// is shown, it would pick other patches to copy, and the exported file would not
+/// be what was on screen. `None` if nothing is picked.
+pub fn bake_fill(picture: &Image, source: &Image, region: &MaskSpec) -> Option<Retouch> {
+    let region = tame(region);
+    let mask = render_region(picture, source, &region, 1.0);
+    let (x, y, w, h) = mask.bounds()?;
+    let fill = Retouch::ContentAwareFill {
+        region: region.clone(),
+    };
+    let filled = fill.apply(picture, source, 1.0);
+    // Some of what is around, to tell later how the colours there have changed.
+    let margin = (w.max(h) / 8).max(8);
+    let (left, top) = (x.saturating_sub(margin), y.saturating_sub(margin));
+    let right = (x + w + margin).min(picture.width);
+    let bottom = (y + h + margin).min(picture.height);
+    let (cw, ch) = (right - left, bottom - top);
+    let long = cw.max(ch);
+    let fit = |v: u32| {
+        let fitted = u64::from(v) * u64::from(FILL_SIDE.min(long)) / u64::from(long);
+        (fitted as u32).max(1)
+    };
+    let (kw, kh) = (fit(cw), fit(ch));
+    let mut rgb = Vec::with_capacity((kw * kh * 3) as usize);
+    for j in 0..kh {
+        let (y0, y1) = (j * ch / kh, ((j + 1) * ch / kh).max(j * ch / kh + 1));
+        for i in 0..kw {
+            let (x0, x1) = (i * cw / kw, ((i + 1) * cw / kw).max(i * cw / kw + 1));
+            let mut sum = [0u32; 3];
+            for py in y0..y1 {
+                for px in x0..x1 {
+                    let p = filled.pixel(left + px, top + py);
+                    for c in 0..3 {
+                        sum[c] += u32::from(p[c]);
+                    }
+                }
+            }
+            let n = (x1 - x0) * (y1 - y0);
+            rgb.extend(sum.map(|s| ((s + n / 2) / n) as u8));
+        }
+    }
+    Some(Retouch::Patch {
+        region,
+        rect: Rect::new(left as f32, top as f32, cw as f32, ch as f32),
+        png: patch_png(kw, kh, rgb)?,
+        from_fill: true,
+    })
+}
+
+fn patch_png(width: u32, height: u32, rgb: Vec<u8>) -> Option<PatchPng> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, width, height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().ok()?;
+    writer.write_image_data(&rgb).ok()?;
+    writer.finish().ok()?;
+    Some(Arc::<str>::from(BASE64.encode(bytes)).into())
+}
+
+/// What a patch had and what the picture has now, outside the region it replaces,
+/// as the mean colours of small blocks, so that grain and resampling do not count.
+fn around(
+    input: &Image,
+    area: Area,
+    mask: &Mask,
+    patch: impl Fn(u32, u32) -> [f32; 3],
+) -> Vec<([f32; 3], [f32; 3])> {
+    let block = (area.w.max(area.h) / 24).max(4);
+    let mut pairs = Vec::new();
+    for top in (area.y..area.y + area.h).step_by(block as usize) {
+        for left in (area.x..area.x + area.w).step_by(block as usize) {
+            let (mut was, mut is, mut n) = ([0.0f32; 3], [0.0f32; 3], 0u32);
+            for y in top..(top + block).min(area.y + area.h) {
+                for x in left..(left + block).min(area.x + area.w) {
+                    let p = input.pixel(x, y);
+                    if mask.get(x, y) != 0 || p[3] != 255 {
+                        continue;
+                    }
+                    let had = patch(x, y);
+                    for c in 0..3 {
+                        was[c] += had[c];
+                        is[c] += f32::from(p[c]);
+                    }
+                    n += 1;
+                }
+            }
+            if n * 2 >= block * block {
+                pairs.push((was.map(|v| v / n as f32), is.map(|v| v / n as f32)));
+            }
+        }
+    }
+    pairs
+}
+
+/// How the colours around a patch have changed since it was made, as one line per
+/// channel: a weight for each of red, green and blue, and an amount added.
+///
+/// `pairs` holds what the patch has at a point outside what it replaces, and what
+/// the picture has there now.
+fn colour_change(pairs: &[([f32; 3], [f32; 3])]) -> Option<[[f32; 4]; 3]> {
+    let n = pairs.len() as f32;
+    if pairs.len() < 16 {
+        return None;
+    }
+    let apart: f32 = pairs
+        .iter()
+        .map(|(was, is)| (0..3).map(|c| (was[c] - is[c]).abs()).sum::<f32>())
+        .sum();
+    // Near enough the same: lay the patch as it is.
+    if apart / (n * 3.0) < 3.0 {
+        return None;
+    }
+    let mut mean = [[0.0f32; 3]; 2];
+    for (was, is) in pairs {
+        for c in 0..3 {
+            mean[0][c] += was[c] / n;
+            mean[1][c] += is[c] / n;
+        }
+    }
+    // Least squares for the weights about the means, leaning towards "unchanged"
+    // where the surroundings are too even to tell.
+    let lean = n * 25.0;
+    let mut a = [[0.0f32; 3]; 3];
+    let mut b = [[0.0f32; 3]; 3];
+    for (was, is) in pairs {
+        let d = [0, 1, 2].map(|c| was[c] - mean[0][c]);
+        for i in 0..3 {
+            for j in 0..3 {
+                a[i][j] += d[i] * d[j];
+            }
+            for c in 0..3 {
+                b[c][i] += d[i] * (is[c] - mean[1][c]);
+            }
+        }
+    }
+    for i in 0..3 {
+        a[i][i] += lean;
+        b[i][i] += lean;
+    }
+    let det = |m: &[[f32; 3]; 3]| {
+        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+    };
+    let whole = det(&a);
+    let mut out = [[0.0f32; 4]; 3];
+    for c in 0..3 {
+        for i in 0..3 {
+            let mut with = a;
+            for row in 0..3 {
+                with[row][i] = b[c][row];
+            }
+            out[c][i] = det(&with) / whole;
+        }
+        out[c][3] = mean[1][c] - (0..3).map(|i| out[c][i] * mean[0][i]).sum::<f32>();
+    }
+    // Only a change of colour is followed: one that does not account for most of
+    // the difference is something else, and guessing at it would do harm.
+    let left: f32 = pairs
+        .iter()
+        .map(|(was, is)| {
+            let off = |c: usize| {
+                let m = out[c];
+                (m[0] * was[0] + m[1] * was[1] + m[2] * was[2] + m[3] - is[c]).abs()
+            };
+            (0..3).map(off).sum::<f32>()
+        })
+        .sum();
+    (left < apart * 0.5).then_some(out)
 }
 
 /// The picture inside a patch. `None` if the text is not one, or is larger than any patch.
@@ -1301,13 +1478,27 @@ fn lay_patch(
     };
     let mask = render_region(input, source, &tame(region), scale);
     let (kx, ky) = (patch.width as f32 / at.w, patch.height as f32 / at.h);
+    let sample =
+        |x: u32, y: u32| patch.sample((x as f32 + 0.5 - at.x) * kx, (y as f32 + 0.5 - at.y) * ky);
+    // Adjustments made before this edit may have changed since the patch was drawn:
+    // it follows what they did to its surroundings.
+    let rgb = |p: [u8; 4]| [0, 1, 2].map(|c| f32::from(p[c]));
+    let pairs = around(input, area, &mask, |x, y| rgb(sample(x, y)));
+    let change = colour_change(&pairs);
     for i in 0..area.len() {
         let (x, y) = area.at(i);
         let t = f32::from(mask.get(x, y)) / 255.0;
         if t <= 0.0 {
             continue;
         }
-        let new = patch.sample((x as f32 + 0.5 - at.x) * kx, (y as f32 + 0.5 - at.y) * ky);
+        let mut new = sample(x, y);
+        if let Some(change) = &change {
+            let was = rgb(new);
+            for c in 0..3 {
+                let m = change[c];
+                new[c] = to_u8(m[0] * was[0] + m[1] * was[1] + m[2] * was[2] + m[3]);
+            }
+        }
         // What was see-through stays so.
         let alpha = input.pixel(x, y)[3];
         mix_into(out, x, y, premultiply([new[0], new[1], new[2], alpha]), t);
