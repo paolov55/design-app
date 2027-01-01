@@ -253,13 +253,16 @@ const INDENT: f32 = 14.0;
 const ROW: f32 = 36.0;
 /// How wide the column of one format is.
 const CELL: f32 = 16.0;
+/// The least a name keeps beside the columns; a longer one ends in an ellipsis.
+/// Small enough for three formats in the narrowest window.
+const NAME: f32 = 40.0;
 /// Room at the right of a row for the lock and the eye.
 const BUTTONS: f32 = 48.0;
 
 /// Whether rows of this width have room for a column per format beside the
 /// name. A design with one format has nothing to compare.
 fn shows_links(width: f32, formats: usize) -> bool {
-    formats > 1 && width - 40.0 - BUTTONS - formats as f32 * CELL >= 56.0
+    formats > 1 && width - 40.0 - BUTTONS - formats as f32 * CELL >= NAME
 }
 
 /// Where the column of a format is, in a row ending at `right`.

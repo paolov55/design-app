@@ -245,6 +245,20 @@ impl Palette<'_> {
             Some("lgDashDot" | "lgDashDotDot" | "sysDashDotDot") => &[8.0, 3.0, 1.0, 3.0],
             _ => &[],
         };
+        // Or a pattern of its own, in shares of the line's width.
+        let own: Vec<f64> = kind("custDash")
+            .into_iter()
+            .flat_map(xml::elements)
+            .take(32)
+            .flat_map(|ds| {
+                ["d", "sp"].map(|name| xml::share(ds, name).unwrap_or(1.0).clamp(0.0, 1000.0))
+            })
+            .collect();
+        let dashes = if own.iter().sum::<f64>() > 0.0 {
+            &own[..]
+        } else {
+            dashes
+        };
         Some(Stroke {
             paint: Paint::Solid(color),
             width,

@@ -73,6 +73,8 @@ white, posterize and threshold.
 (warm, cool, vivid, soft matte, faded film, black and white), in place of their colour and light
 settings. **Save as look** keeps one picture's settings under a name, to give to others, so a
 series of posts matches. Brush work, masked adjustments, blurs and distortions stay as they were.
+To do the same without naming a look, use **Image → Copy adjustments** on one picture, select
+the others and **Paste adjustments**; this takes noise reduction along too.
 
 **Hue/Saturation** can change one family of colours alone (reds, yellows, greens, cyans, blues
 or magentas), for example to shift a product's colour and leave the rest of the photo.
@@ -134,6 +136,10 @@ it may export to. It cannot open or write any other file.
 
 An assistant can also make one version of the design per row it is given (names, prices,
 pictures from the allowed list) into that folder, at most 25 rows at a time.
+
+Comments pinned with the **Comment** tool can be handed to the assistant with **Let the AI
+handle them**. It marks each one done, and the window shows what changed in every format,
+with one button to undo all of it.
 
 Each change made by the AI is one undo step.
 

@@ -231,6 +231,8 @@ pub enum Action {
     FitSelection,
     ToggleSafeZones,
     ToggleComments,
+    /// Ask the assistant to work through the open comments.
+    HandleComments,
     Versions,
     Preview,
     ToggleSnapping,
@@ -254,6 +256,8 @@ pub enum Action {
     ApplyLook(usize),
     SaveLook,
     DeleteLook(usize),
+    CopyAdjustments,
+    PasteAdjustments,
     TogglePanels,
     /// Marks the selected layers with a colour, or takes the mark off.
     LabelColor(Option<LayerColor>),

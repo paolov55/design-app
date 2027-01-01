@@ -29,6 +29,7 @@ pub mod presets;
 pub mod props;
 pub mod qr;
 pub mod recolour;
+mod relink;
 pub mod render;
 pub mod repeat;
 pub mod review;
