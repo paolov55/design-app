@@ -227,7 +227,16 @@ fn note(path: &Path, text: Option<&str>) -> Result<(), String> {
 }
 
 fn remove_files(copy: &Path) {
-    for extension in [io::EXTENSION, io::OLD_EXTENSION, "path", "name", "lock"] {
+    // The last one is a copy that was still being written.
+    let all = [
+        io::EXTENSION,
+        io::OLD_EXTENSION,
+        "path",
+        "name",
+        "lock",
+        "kinwell.tmp",
+    ];
+    for extension in all {
         let _ = fs::remove_file(copy.with_extension(extension));
     }
 }

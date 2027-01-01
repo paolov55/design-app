@@ -40,11 +40,17 @@ impl TandemApp {
             Action::RemoveObject => self.editor.removal_asked = true,
             Action::MaskToSelection => self.editor.mask_to_area(),
             Action::PatternPicture => {
-                if let Some((name, data)) = self.pick_image()
-                    && let Err(error) =
-                        data.and_then(|data| self.editor.pattern_from_file(&name, data))
-                {
-                    self.editor.say(error);
+                if let Some((path, data)) = self.pick_image() {
+                    let picture = data.as_deref().ok().map(linked::key);
+                    let name = files::file_name(&path);
+                    match data.and_then(|data| self.editor.pattern_from_file(&name, data)) {
+                        Ok(_) => {
+                            if let Some(picture) = picture {
+                                self.links.add(picture, &path);
+                            }
+                        }
+                        Err(error) => self.editor.say(error),
+                    }
                 }
             }
             Action::Image(op) => self.editor.image_op(op),
@@ -186,6 +192,7 @@ impl TandemApp {
                 }
                 self.editor.commit();
             }
+            Action::Slide(step) => self.canvas.change_slide(&mut self.editor, step),
             Action::Qr => self.open_qr(),
             Action::EditQr => self.open_edit_qr(),
             Action::FitIntoShape => self.editor.fit_into_top_shape(),
@@ -221,6 +228,7 @@ impl TandemApp {
             Action::Zoom100 => self.canvas.zoom_to = Some(1.0 / ctx.pixels_per_point()),
             Action::FitAll => self.canvas.fit_requested = true,
             Action::FitSelection => self.canvas.fit_selection_requested = true,
+            Action::HandleComments => self.ai.handle_comments(ctx),
             Action::ToggleComments => {
                 self.canvas.show_comments = !self.canvas.show_comments;
             }
@@ -262,6 +270,8 @@ impl TandemApp {
             Action::ApplyLook(at) => self.editor.apply_look(at),
             Action::SaveLook => self.look_name = Some(String::new()),
             Action::DeleteLook(at) => self.editor.delete_look(at),
+            Action::CopyAdjustments => self.editor.copy_adjustments(),
+            Action::PasteAdjustments => self.editor.paste_adjustments(),
             Action::GridSettings => {
                 self.show_grid();
                 self.grid_open = true;
