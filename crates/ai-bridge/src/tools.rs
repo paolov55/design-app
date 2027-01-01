@@ -48,7 +48,7 @@ get_design's `brand_notes`, when there, are what the person wants kept to, such 
 fonts, tone and language: follow them unless the request says otherwise. \
 get_design also lists ruler guides and the layout grid; change them with app commands such as \
 add_guide and set_grid. \
-For tables, QR codes, charts, auto layout, another layout for a format, gradients, shapes and \
+For tables, QR codes, charts, carousel slides, auto layout, another layout for a format, gradients, shapes and \
 anything else edit_design has no operation for, read the index from list_app_commands, then the forms \
 of the names you need, and send those with the \"app\" operation. Pictures can only come \
 from the `pictures` list; if the one needed is not there, ask the person to add it in Kinwell Design's \
@@ -137,6 +137,9 @@ struct RenderInput {
     /// Longest side of each picture in pixels (default 1024, at most 2048).
     #[serde(default)]
     max_side: Option<u32>,
+    /// One slide of a carousel, counted from 0, to see it up close. Needs `format`.
+    #[serde(default)]
+    slide: Option<u32>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -327,6 +330,20 @@ fn render_design(host: &mut dyn DesignHost, input: RenderInput) -> ToolOutput {
         .unwrap_or(DEFAULT_RENDER_SIDE)
         .clamp(64, MAX_RENDER_SIDE);
     let snapshot = host.snapshot();
+    if let Some(slide) = input.slide {
+        let Some(format) = input.format else {
+            return ToolOutput::error("name the format the slide is in");
+        };
+        return match host.render_slide(format, slide, side) {
+            Ok(picture) => ToolOutput {
+                parts: vec![Part::Png {
+                    data: BASE64.encode(&picture.png),
+                }],
+                is_error: false,
+            },
+            Err(e) => ToolOutput::error(e),
+        };
+    }
     let formats: Vec<_> = match input.format {
         Some(id) => match snapshot.format(id) {
             Some(format) => vec![format.clone()],
@@ -352,6 +369,14 @@ fn render_design(host: &mut dyn DesignHost, input: RenderInput) -> ToolOutput {
                 output.parts.push(Part::Png {
                     data: BASE64.encode(&picture.png),
                 });
+                if let Some(slides) = format.slides {
+                    output.parts.push(Part::Text {
+                        text: format!(
+                            "This is a carousel of {slides} slides: give `slide` to see one \
+                             up close."
+                        ),
+                    });
+                }
             }
             Err(e) => return ToolOutput::error(e),
         }

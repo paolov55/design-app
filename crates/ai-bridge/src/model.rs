@@ -521,6 +521,9 @@ pub struct FormatInfo {
     pub width: u32,
     pub height: u32,
     pub background: Color,
+    /// For a carousel, how many slides 1080 wide it is cut into, left to right.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slides: Option<u32>,
 }
 
 /// A ruler guide and where it falls.

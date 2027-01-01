@@ -56,6 +56,7 @@ impl StubDocument {
             width: 1080,
             height,
             background: Color([0x10, 0x22, 0x3A, 255]),
+            slides: None,
         };
         let mut document = Self {
             state: Snapshot {
@@ -338,6 +339,7 @@ impl StubDocument {
                     width: *width,
                     height: *height,
                     background: background.unwrap_or(source.background),
+                    slides: None,
                 };
                 for layer in &mut self.state.layers {
                     if let Some(from) = layer.placements.iter().find(|p| p.format == source.id) {

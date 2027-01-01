@@ -18,7 +18,7 @@ use serde_json::json;
 use tandem_core::adapt::unit;
 use tandem_core::merge;
 use tandem_core::raster_tools::Effect;
-use tandem_core::render::{layer_rect, render_format};
+use tandem_core::render::{layer_rect, render, render_format};
 use tandem_core::{
     Asset, Blend, Command, Document, FormatId, LayerId, LayerKind, Prop, Props, Rect, Rgba, Scope,
     Target, TextAlign, Value,
@@ -1059,6 +1059,7 @@ impl DesignHost for EditorHost<'_> {
                 width: f.width,
                 height: f.height,
                 background: Color(editor.doc.background_of(f.id)),
+                slides: Some(f.slides()).filter(|&n| n > 1),
             })
             .collect();
         let mut problems = checks::text_problems(&editor.doc, &mut editor.text);
@@ -1308,6 +1309,38 @@ impl DesignHost for EditorHost<'_> {
         let factor = (max_side as f32 / size.width.max(size.height).max(1) as f32).min(1.0);
         let pixmap = render_format(&self.editor.doc, format, &mut self.editor.text, factor)
             .ok_or_else(|| HostError::Rejected("the format is too large to draw".into()))?;
+        encode(&pixmap)
+    }
+
+    fn render_slide(
+        &mut self,
+        format: FormatId,
+        slide: u32,
+        max_side: u32,
+    ) -> Result<Rendered, HostError> {
+        let gone = || HostError::Rejected(format!("there is no format {format}"));
+        let size = self.editor.doc.format(format).ok_or_else(gone)?;
+        let (slides, height) = (size.slides(), size.height);
+        if slide >= slides {
+            let last = slides - 1;
+            return Err(HostError::Rejected(format!(
+                "that format has slides 0 to {last}"
+            )));
+        }
+        let width = size.width / slides;
+        let factor = (max_side as f32 / width.max(height).max(1) as f32).min(1.0);
+        let scaled = |side: u32| (side as f32 * factor).round().max(1.0) as u32;
+        let mut pixmap = tiny_skia::Pixmap::new(scaled(width), scaled(height))
+            .ok_or_else(|| HostError::Rejected("the format is too large to draw".into()))?;
+        let view = tiny_skia::Transform::from_scale(factor, factor)
+            .pre_translate(-((slide * width) as f32), 0.0);
+        render(
+            &self.editor.doc,
+            format,
+            &mut self.editor.text,
+            &mut pixmap.as_mut(),
+            view,
+        );
         encode(&pixmap)
     }
 
@@ -1751,6 +1784,29 @@ mod tests {
         host.design_read();
         let report = host.apply(&[headline(format)], "AI: more").unwrap();
         assert!(!told(&report), "{:?}", report.notes);
+    }
+
+    #[test]
+    fn a_carousel_can_be_seen_slide_by_slide() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let mut rest = Rest::default();
+        let feed = editor.doc.formats[0].id;
+        let mut host = rest.host(&mut editor, &mut history);
+        assert_eq!(host.snapshot().formats[0].slides, None);
+        let add = EditCommand::App {
+            format: feed,
+            scope: S::One,
+            command: json!({"command": "add_slide"}),
+        };
+        host.apply(std::slice::from_ref(&add), "AI: slide").unwrap();
+        assert_eq!(host.snapshot().formats[0].slides, Some(2));
+
+        let whole = host.render(feed, 1024).unwrap();
+        let slide = host.render_slide(feed, 1, 1024).unwrap();
+        assert_eq!((whole.width, whole.height), (1024, 640));
+        assert_eq!((slide.width, slide.height), (819, 1024));
+        assert!(host.render_slide(feed, 2, 1024).is_err());
     }
 
     fn headline(format: FormatId) -> EditCommand {

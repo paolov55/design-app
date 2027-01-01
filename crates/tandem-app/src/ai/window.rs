@@ -350,7 +350,8 @@ impl Ai {
             ui.ctx().request_repaint();
         }
         // The key can be right for the account and still be typed wrong here.
-        if self.key_refused && !busy && ui.button(tr("Enter another key")).clicked() {
+        let other = dialog::secondary(tr("Enter another key"));
+        if self.key_refused && !busy && dialog::alone(ui, other).clicked() {
             self.set_key("");
             ui.ctx().request_repaint();
         }

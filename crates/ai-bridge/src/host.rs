@@ -63,6 +63,16 @@ pub trait DesignHost {
         Ok(())
     }
 
+    /// Draws one slide of a carousel, counted from 0, as PNG.
+    fn render_slide(
+        &mut self,
+        _format: FormatId,
+        _slide: u32,
+        _max_side: u32,
+    ) -> Result<Rendered, HostError> {
+        Err(unavailable())
+    }
+
     /// The JSON schema of the commands accepted by `EditCommand::App`.
     fn app_commands(&mut self) -> Option<serde_json::Value> {
         None
