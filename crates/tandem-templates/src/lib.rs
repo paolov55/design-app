@@ -173,4 +173,32 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn corner_circles_keep_off_the_agenda_in_every_size() {
+        let mut doc = Library::new().document("workshop").unwrap();
+        // The first format alone, so that every size is laid out from it.
+        let home = doc.formats[0].id;
+        doc.formats.retain(|f| f.id == home);
+        for layer in &mut doc.layers {
+            layer.placements.retain(|&f, _| f == home);
+        }
+        let named = |doc: &tandem_core::Document, name: &str| {
+            doc.layers.iter().find(|l| l.name == name).unwrap().id
+        };
+        let circle = named(&doc, "Blue circle");
+        let rows = [1, 2, 3].map(|n| named(&doc, &format!("Slot {n} name")));
+        for (name, w, h) in tandem_core::presets::PRESETS {
+            let format = doc.add_format(name, *w, *h);
+            let rect = |id| doc.layer(id).unwrap().placements[&format].rect;
+            let c = rect(circle);
+            for row in rows {
+                let r = rect(row);
+                let wide = c.right().min(r.right()) - c.x.max(r.x);
+                let tall = c.bottom().min(r.bottom()) - c.y.max(r.y);
+                assert!(wide <= 1.0 || tall <= 1.0, "{name}: {c:?} on {r:?}");
+            }
+            assert!(c.y <= 1.0 && c.right() >= *w as f32 - 1.0, "{name}: {c:?}");
+        }
+    }
 }
