@@ -61,6 +61,16 @@ pub fn context_menu(
     });
     act(ui, "Duplicate", "Ctrl+D", true, Action::Duplicate);
     act(ui, "Delete", tr("Del"), true, Action::Delete);
+    let images_only = editor.selection.iter().all(|id| {
+        editor
+            .doc
+            .layer(*id)
+            .is_some_and(|l| l.kind == LayerKind::Image)
+    });
+    // Changing the photo is the most common thing to do to one.
+    if images_only && editor.selection.len() == 1 {
+        act(ui, "Replace image…", "", true, Action::ReplaceImage);
+    }
     ui.separator();
     ui.menu_button(tr("Arrange"), |ui| {
         act(ui, "Bring to front", "]", true, Action::Front);
@@ -94,12 +104,6 @@ pub fn context_menu(
     } else {
         act(ui, "Make clipping mask", "Ctrl+7", true, Action::ClipMask);
     }
-    let images_only = editor.selection.iter().all(|id| {
-        editor
-            .doc
-            .layer(*id)
-            .is_some_and(|l| l.kind == LayerKind::Image)
-    });
     // Text's outlines are asked for often; a shape's path less so.
     let text = editor.has_text_selected();
     if !images_only && text {
@@ -122,8 +126,10 @@ pub fn context_menu(
         }
     });
     ui.separator();
-    act(ui, "Reset own changes", "", true, Action::ResetToShared);
-    act(ui, "Apply to all formats", "", true, Action::ApplyToAll);
+    let reset = editor.can_reset();
+    act(ui, "Reset own changes", "", reset, Action::ResetToShared);
+    let own = editor.own_formats().contains(&editor.active);
+    act(ui, "Apply to all formats", "", own, Action::ApplyToAll);
 }
 
 /// Photoshop's and Figma's way to reach a layer that others cover. Left out
