@@ -19,6 +19,7 @@ mod palette;
 mod panels;
 mod sample;
 mod selection;
+mod slides;
 mod sums;
 mod theme;
 mod updates;

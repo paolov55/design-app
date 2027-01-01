@@ -345,6 +345,8 @@ pub struct Editor {
     pub entered: Option<GroupId>,
     /// The format that was last clicked or edited.
     pub active: FormatId,
+    /// The slide of a carousel last clicked, counted from 0.
+    pub slide: u32,
     pub scope: Scope,
     pub tool: Tool,
     /// Characters selected while typing on the canvas. Bold, italic, the lines,
@@ -370,6 +372,8 @@ pub struct Editor {
     pub distorting: Option<LayerId>,
     /// Ready-made and saved looks for pictures.
     pub looks: Looks,
+    /// The adjustments of a picture, waiting to be pasted onto others.
+    pub copied_adjustments: Option<Vec<tandem_core::raster_tools::Step>>,
     /// The panel asked to remove the selected object with the model; the window does it.
     #[cfg(feature = "ai-remove")]
     pub removal_asked: bool,
@@ -419,6 +423,7 @@ impl Editor {
     pub fn new(doc: Document, text: TextEngine) -> Self {
         let active = doc.formats[0].id;
         Editor {
+            slide: 0,
             doc,
             text,
             selection: Vec::new(),
@@ -438,6 +443,7 @@ impl Editor {
             masking: None,
             distorting: None,
             looks: Looks::default(),
+            copied_adjustments: None,
             #[cfg(feature = "ai-remove")]
             removal_asked: false,
             brush: BrushSettings::default(),
@@ -494,8 +500,14 @@ impl Editor {
     /// Runs a command as part of the edit in progress.
     pub fn run(&mut self, command: Command) -> Vec<u64> {
         let target = self.target();
+        let adds = adds_layers(&command);
         match self.change(|doc, _| command.apply(doc, target)) {
-            Ok(created) => created,
+            Ok(created) => {
+                if adds && !created.is_empty() {
+                    self.note_new_layers(target.scope);
+                }
+                created
+            }
             Err(error) => {
                 self.say(error);
                 Vec::new()
@@ -557,6 +569,12 @@ impl Editor {
             self.history.push(before);
             self.touched();
             self.validate();
+        }
+        let adds = batch.iter().find(|(_, command)| adds_layers(command));
+        if let Some(&(target, _)) = adds
+            && !created.is_empty()
+        {
+            self.note_new_layers(target.scope);
         }
         Ok(created)
     }
@@ -2508,6 +2526,14 @@ impl Editor {
         }]);
     }
 
+    /// A layer made while editing one format is still made in all of them,
+    /// which the person has no reason to expect.
+    fn note_new_layers(&mut self, scope: Scope) {
+        if scope == Scope::Format && self.doc.formats.len() > 1 {
+            self.say("New layers show in every format.");
+        }
+    }
+
     pub(crate) fn note_shared_only(&mut self, what: &str) {
         if self.scope == Scope::Format {
             self.say(trf!(
@@ -2637,9 +2663,46 @@ impl Editor {
         self.commit();
     }
 
+    /// The formats in which a selected layer differs from the shared design.
+    pub fn own_formats(&self) -> Vec<FormatId> {
+        let layers: Vec<_> = (self.selection.iter())
+            .filter_map(|id| self.doc.layer(*id))
+            .collect();
+        (self.doc.formats.iter())
+            .map(|f| f.id)
+            .filter(|f| layers.iter().any(|l| l.is_custom(*f)))
+            .collect()
+    }
+
+    /// Whether `reset_selected` has anything to put back.
+    pub fn can_reset(&self) -> bool {
+        match self.scope {
+            Scope::All => !self.own_formats().is_empty(),
+            Scope::Format => self.own_formats().contains(&self.active),
+        }
+    }
+
+    /// Gives the selected layers the shared design back: in every format while
+    /// all are being edited, otherwise in the one being edited. A format with
+    /// nothing of its own is left as it is.
     pub fn reset_selected(&mut self) {
-        let ids = self.selection.clone();
-        self.run_step(ids.into_iter().map(|id| Command::ResetToShared { id }));
+        let mut formats = self.own_formats();
+        if self.scope == Scope::Format {
+            formats.retain(|f| *f == self.active);
+        }
+        let scope = self.scope;
+        let mut batch = Vec::new();
+        for format in formats {
+            for &id in &self.selection {
+                if self.doc.layer(id).is_some_and(|l| l.is_custom(format)) {
+                    let target = Target { format, scope };
+                    batch.push((target, Command::ResetToShared { id }));
+                }
+            }
+        }
+        if let Err(error) = self.apply_batch(&batch) {
+            self.say(error);
+        }
     }
 
     pub fn apply_selected_to_all(&mut self) {
@@ -2972,6 +3035,16 @@ fn path_hit(props: &Props, scale: f32, rect: Rect, x: f32, y: f32, reach: f32) -
     }
     let grab = f64::from(reach.max(props.stroke_width * scale / 2.0));
     path.nearest(at).is_some_and(|n| n.distance <= grab)
+}
+
+fn adds_layers(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::AddLayer { .. }
+            | Command::AddImage { .. }
+            | Command::Paste { .. }
+            | Command::Duplicate { .. }
+    )
 }
 
 #[cfg(test)]
@@ -3597,6 +3670,30 @@ mod tests {
     }
 
     #[test]
+    fn reset_with_all_formats_on_puts_back_only_the_formats_that_differ() {
+        let mut e = editor();
+        let id = rect(&mut e);
+        e.selection = vec![id];
+        let (feed, story) = (e.doc.formats[0].id, e.doc.formats[1].id);
+        let shared = e.rect(id, story).unwrap();
+        e.active = story;
+        e.scope = Scope::Format;
+        let moved = Rect::new(shared.x + 40.0, shared.y + 60.0, shared.w, shared.h);
+        e.run_step([Command::SetRect { id, rect: moved }]);
+        e.scope = Scope::All;
+        e.active = feed;
+        let before = e.rect(id, feed).unwrap();
+        assert_eq!(e.own_formats(), [story]);
+        let changed = e.doc.clone();
+        e.reset_selected();
+        let step = tandem_core::steps::describe(&changed, &e.doc);
+        assert!(step.starts_with("Reset "), "{step}");
+        assert!(e.own_formats().is_empty() && !e.can_reset());
+        assert_eq!(e.rect(id, story).unwrap(), shared);
+        assert_eq!(e.rect(id, feed).unwrap(), before);
+    }
+
+    #[test]
     fn unlock_all_and_show_all_bring_everything_back() {
         let mut e = editor();
         let id = rect(&mut e);
@@ -3876,5 +3973,26 @@ mod tests {
         e.step_spacing(-900.0, 0.0);
         e.step_spacing(0.0, 9.0);
         assert_eq!((look(&e).tracking, look(&e).line_height), (-200.0, 4.0));
+    }
+
+    #[test]
+    fn a_layer_made_while_editing_one_format_says_it_shows_in_all() {
+        let mut e = editor();
+        let first = rect(&mut e);
+        assert!(e.status.is_none());
+        e.scope = Scope::Format;
+        e.selection = vec![first];
+        e.copy();
+        e.paste(false);
+        let (said, _) = e.status.take().expect("pasting says so");
+        assert_eq!(said, "New layers show in every format.");
+        e.duplicate();
+        assert!(e.status.take().is_some());
+        rect(&mut e);
+        assert!(e.status.take().is_some());
+        // Nothing to say where all the formats are being edited.
+        e.scope = Scope::All;
+        e.paste(false);
+        assert!(e.status.is_none());
     }
 }
