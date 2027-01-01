@@ -311,6 +311,10 @@ impl Canvas {
                         Stroke::new(1.5, accent),
                     ));
                 } else {
+                    // Orange where the format has its own version, which a
+                    // change to all of them leaves alone.
+                    let own = editor.doc.layer(id).is_some_and(|l| l.is_custom(format));
+                    let accent = if own { theme::LOCAL } else { accent };
                     let corners = [a, b, c, d, a];
                     painter.extend(Shape::dashed_line(
                         &corners,

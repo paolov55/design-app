@@ -598,8 +598,10 @@ pub fn menu_bar(
                 act(ui, "Make symbol", "", selected, Action::MakeSymbol);
                 act(ui, "Save to library", "", selected, Action::SaveToLibrary);
                 separator(ui);
-                act(ui, "Reset own changes", "", selected, Action::ResetToShared);
-                act(ui, "Apply to all formats", "", selected, Action::ApplyToAll);
+                let reset = Action::ResetToShared;
+                act(ui, "Reset own changes", "", editor.can_reset(), reset);
+                let own = editor.own_formats().contains(&editor.active);
+                act(ui, "Apply to all formats", "", own, Action::ApplyToAll);
             });
             menu(ui, "Type", |ui| {
                 let text = editor.has_text_selected();

@@ -24,11 +24,18 @@ pub fn status_bar(
             .filter(|(_, at)| at.elapsed().as_secs() < 5);
         let sentence = match recent {
             Some((message, _)) => message.clone(),
-            None => scope_sentence(
-                editor.scope,
-                editor.doc.formats.len(),
-                &editor.format_name(editor.active),
-            ),
+            None => {
+                let own: Vec<String> = (editor.own_formats().into_iter())
+                    .filter(|f| *f != editor.active)
+                    .map(|f| editor.format_name(f))
+                    .collect();
+                scope_sentence(
+                    editor.scope,
+                    editor.doc.formats.len(),
+                    &editor.format_name(editor.active),
+                    &own,
+                )
+            }
         };
         ui.label(RichText::new(sentence).color(theme::SOFT));
         if tandem_core::photo::busy() {
@@ -87,13 +94,21 @@ fn switch(ui: &mut egui::Ui, label: &str, on: bool) -> bool {
 }
 
 /// Says which formats a change will reach.
-fn scope_sentence(scope: Scope, formats: usize, active: &str) -> String {
+/// `own` names the other formats where the selection has its own version.
+fn scope_sentence(scope: Scope, formats: usize, active: &str, own: &[String]) -> String {
     match scope {
         // With one format there is nothing to choose between.
         _ if formats == 1 => trf!(
             "Editing {active}. Add a format to design two at once.",
             active
         ),
+        Scope::All if !own.is_empty() => {
+            let own: Vec<&str> = own.iter().map(String::as_str).collect();
+            trf!(
+                "Editing all formats. {names}: own changes stay.",
+                names = tandem_i18n::join(&own)
+            )
+        }
         Scope::All => trf!(
             "Editing all {formats} formats. Press Q to edit one.",
             formats
@@ -112,16 +127,20 @@ mod tests {
     #[test]
     fn the_scope_sentence_counts_formats() {
         assert_eq!(
-            scope_sentence(Scope::All, 1, "Feed"),
+            scope_sentence(Scope::All, 1, "Feed", &[]),
             "Editing Feed. Add a format to design two at once."
         );
         assert_eq!(
-            scope_sentence(Scope::All, 2, "Feed"),
+            scope_sentence(Scope::All, 2, "Feed", &[]),
             "Editing all 2 formats. Press Q to edit one."
         );
         assert_eq!(
-            scope_sentence(Scope::Format, 2, "Story"),
+            scope_sentence(Scope::Format, 2, "Story", &[]),
             "Editing Story only. Press Q to edit all formats."
+        );
+        assert_eq!(
+            scope_sentence(Scope::All, 2, "Feed", &["Story".to_string()]),
+            "Editing all formats. Story: own changes stay."
         );
     }
 }
