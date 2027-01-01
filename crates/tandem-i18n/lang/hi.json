@@ -2417,5 +2417,14 @@
   "{written} files saved": "{written} फ़ाइलें सेव हुईं",
   "{w} × {h}": "{w} × {h}",
   "“{name}” is not on this computer, so nothing about it is sent.": "“{name}” इस कंप्यूटर पर नहीं है, इसलिए उसके बारे में कुछ नहीं भेजा जाता।",
-  "• {text}": "• {text}"
+  "• {text}": "• {text}",
+  "This API key may not use this model. Choose another model in Settings.": "इस API कुंजी से यह मॉडल इस्तेमाल नहीं हो सकता। सेटिंग्स में कोई दूसरा मॉडल चुनें।",
+  "This model is not available. Choose another model in Settings.": "यह मॉडल उपलब्ध नहीं है। सेटिंग्स में कोई दूसरा मॉडल चुनें।",
+  "The account of this API key is out of credit. Add credit in the Claude Console.": "इस API कुंजी के खाते में क्रेडिट खत्म हो गया है। Claude Console में क्रेडिट जोड़ें।",
+  "Too many requests for this API key just now. Wait a minute, then send it again.": "अभी इस API कुंजी से बहुत ज़्यादा अनुरोध हो रहे हैं। एक मिनट रुकें, फिर दोबारा भेजें।",
+  "The AI service is busy or has a fault. Wait a moment, then send it again.": "AI सेवा व्यस्त है या उसमें कोई खराबी है। थोड़ा रुकें, फिर दोबारा भेजें।",
+  "Could not connect to the AI service. Check the internet connection, then send it again.": "AI सेवा से कनेक्ट नहीं हो सका। इंटरनेट कनेक्शन जाँचें, फिर दोबारा भेजें।",
+  "The AI service took too long to answer. Send it again.": "AI सेवा ने जवाब देने में बहुत देर कर दी। दोबारा भेजें।",
+  "This conversation is too long for the model. Start a new conversation.": "यह बातचीत मॉडल के लिए बहुत लंबी हो गई है। नई बातचीत शुरू करें।",
+  "Enter another key": "दूसरी कुंजी डालें"
 }

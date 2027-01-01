@@ -14,7 +14,7 @@ use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
 use crate::activity::{Activity, Seen, Watched};
-use crate::agent::{PromptEvent, PromptSession, PromptSettings};
+use crate::agent::{PromptError, PromptEvent, PromptSession, PromptSettings};
 use crate::check::{self, Probe};
 use crate::host::{DesignHost, HostHandle, HostPump};
 use crate::secrets::{API_KEY, SecretStore, SystemStore, access_token, new_access_token};
@@ -36,6 +36,8 @@ pub enum ServiceEvent {
     Progress(PromptEvent),
     /// The prompt ended; on failure the text says why, in words for the person.
     Finished(Result<(), String>),
+    /// The saved API key was not accepted, so the person needs a way to give another.
+    KeyRefused,
     /// The answer to [`AiService::check_connection`].
     Checked(Probe),
 }
@@ -211,9 +213,12 @@ impl AiService {
                     let _ = events.send(ServiceEvent::Progress(event));
                     wake();
                 })
-                .await
-                .map_err(|e| e.to_string());
+                .await;
             if !done.swap(true, Ordering::SeqCst) {
+                if matches!(result, Err(PromptError::BadKey)) {
+                    let _ = events.send(ServiceEvent::KeyRefused);
+                }
+                let result = result.map_err(|e| e.to_string());
                 let _ = events.send(ServiceEvent::Finished(result));
                 wake();
             }

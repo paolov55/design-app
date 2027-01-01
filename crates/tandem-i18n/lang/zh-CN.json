@@ -2417,5 +2417,14 @@
   "{written} files saved": "已存储 {written} 个文件",
   "{w} × {h}": "{w} × {h}",
   "“{name}” is not on this computer, so nothing about it is sent.": "本机上没有“{name}”，因此不会发送与它有关的任何内容。",
-  "• {text}": "• {text}"
+  "• {text}": "• {text}",
+  "This API key may not use this model. Choose another model in Settings.": "此 API 密钥无权使用该模型。请在“设置”中选择其他模型。",
+  "This model is not available. Choose another model in Settings.": "该模型不可用。请在“设置”中选择其他模型。",
+  "The account of this API key is out of credit. Add credit in the Claude Console.": "此 API 密钥所属账户的额度已用完。请在 Claude Console 中充值。",
+  "Too many requests for this API key just now. Wait a minute, then send it again.": "此 API 密钥目前请求过多。请等一分钟后重新发送。",
+  "The AI service is busy or has a fault. Wait a moment, then send it again.": "AI 服务繁忙或出现故障。请稍候后重新发送。",
+  "Could not connect to the AI service. Check the internet connection, then send it again.": "无法连接到 AI 服务。请检查网络连接后重新发送。",
+  "The AI service took too long to answer. Send it again.": "AI 服务响应超时。请重新发送。",
+  "This conversation is too long for the model. Start a new conversation.": "此对话对模型来说太长了。请开始新对话。",
+  "Enter another key": "输入其他密钥"
 }

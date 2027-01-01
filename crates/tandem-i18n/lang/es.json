@@ -2417,5 +2417,14 @@
   "{written} files saved": "{written} archivos guardados",
   "{w} × {h}": "{w} × {h}",
   "“{name}” is not on this computer, so nothing about it is sent.": "«{name}» no está en este equipo, así que no se envía nada sobre ella.",
-  "• {text}": "• {text}"
+  "• {text}": "• {text}",
+  "This API key may not use this model. Choose another model in Settings.": "Esta clave de API no puede usar este modelo. Elige otro modelo en Ajustes.",
+  "This model is not available. Choose another model in Settings.": "Este modelo no está disponible. Elige otro modelo en Ajustes.",
+  "The account of this API key is out of credit. Add credit in the Claude Console.": "La cuenta de esta clave de API se ha quedado sin saldo. Añade saldo en la Claude Console.",
+  "Too many requests for this API key just now. Wait a minute, then send it again.": "Demasiadas solicitudes con esta clave de API en este momento. Espera un minuto y vuelve a enviarlo.",
+  "The AI service is busy or has a fault. Wait a moment, then send it again.": "El servicio de IA está ocupado o tiene un fallo. Espera un momento y vuelve a enviarlo.",
+  "Could not connect to the AI service. Check the internet connection, then send it again.": "No se pudo conectar con el servicio de IA. Revisa la conexión a Internet y vuelve a enviarlo.",
+  "The AI service took too long to answer. Send it again.": "El servicio de IA tardó demasiado en responder. Vuelve a enviarlo.",
+  "This conversation is too long for the model. Start a new conversation.": "Esta conversación es demasiado larga para el modelo. Empieza una conversación nueva.",
+  "Enter another key": "Introducir otra clave"
 }

@@ -2417,5 +2417,14 @@
   "{written} files saved": "عدد الملفات المحفوظة: {written}",
   "{w} × {h}": "{w} × {h}",
   "“{name}” is not on this computer, so nothing about it is sent.": "«{name}» غير موجودة على هذا الكمبيوتر، لذا لا يرسل أي شيء عنها.",
-  "• {text}": "• {text}"
+  "• {text}": "• {text}",
+  "This API key may not use this model. Choose another model in Settings.": "لا يحق لمفتاح API هذا استخدام هذا النموذج. اختر نموذجًا آخر في الإعدادات.",
+  "This model is not available. Choose another model in Settings.": "هذا النموذج غير متاح. اختر نموذجًا آخر في الإعدادات.",
+  "The account of this API key is out of credit. Add credit in the Claude Console.": "نفد رصيد حساب مفتاح API هذا. أضف رصيدًا في Claude Console.",
+  "Too many requests for this API key just now. Wait a minute, then send it again.": "طلبات كثيرة جدًا على مفتاح API هذا الآن. انتظر دقيقة ثم أرسل الطلب مجددًا.",
+  "The AI service is busy or has a fault. Wait a moment, then send it again.": "خدمة الذكاء الاصطناعي مشغولة أو بها خلل. انتظر قليلًا ثم أرسل الطلب مجددًا.",
+  "Could not connect to the AI service. Check the internet connection, then send it again.": "تعذر الاتصال بخدمة الذكاء الاصطناعي. تحقق من اتصال الإنترنت ثم أرسل الطلب مجددًا.",
+  "The AI service took too long to answer. Send it again.": "استغرقت خدمة الذكاء الاصطناعي وقتًا طويلًا للرد. أرسل الطلب مجددًا.",
+  "This conversation is too long for the model. Start a new conversation.": "أصبحت هذه المحادثة أطول من أن يتسع لها النموذج. ابدأ محادثة جديدة.",
+  "Enter another key": "إدخال مفتاح آخر"
 }
