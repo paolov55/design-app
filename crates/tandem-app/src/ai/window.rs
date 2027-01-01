@@ -5,6 +5,7 @@ use eframe::egui::{self, Align2, Key, Modifiers, RichText, vec2};
 use tandem_i18n::{tr, trf};
 
 use super::{Ai, Line, brands, ideas};
+use crate::app::dialog;
 use crate::theme;
 
 const PROMPT: &str = "ai-prompt";
@@ -271,7 +272,8 @@ impl Ai {
                 .desired_width(f32::INFINITY),
         );
         let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-        if (ui.button(tr("Save key")).clicked() || entered) && !self.key_field.trim().is_empty() {
+        let save = dialog::primary(tr("Save key"));
+        if (dialog::alone(ui, save).clicked() || entered) && !self.key_field.trim().is_empty() {
             let key = self.key_field.clone();
             self.set_key(&key);
         }
@@ -283,7 +285,8 @@ impl Ai {
             "Already use an assistant such as Claude Desktop? It can edit your designs without \
              a key.",
         ));
-        if ui.button(tr("Set up an assistant")).clicked() {
+        let setup = dialog::secondary(tr("Set up an assistant"));
+        if dialog::alone(ui, setup).clicked() {
             self.show_connections = true;
             ui.ctx().request_repaint();
         }
@@ -363,17 +366,17 @@ impl Ai {
         ui.horizontal(|ui| {
             if busy {
                 ui.spinner();
-                if ui.button(tr("Stop")).clicked()
+                if ui.add(dialog::secondary(tr("Stop"))).clicked()
                     && let Some(service) = &mut self.service
                 {
                     service.cancel_prompt();
                 }
             } else {
-                if ui.button(tr("Send")).clicked() || send_key {
+                if ui.add(dialog::primary(tr("Send"))).clicked() || send_key {
                     self.send();
                 }
                 if !self.lines.is_empty() {
-                    if ui.button(tr("New conversation")).clicked() {
+                    if ui.add(dialog::secondary(tr("New conversation"))).clicked() {
                         if let Some(service) = &mut self.service {
                             service.new_conversation();
                         }
