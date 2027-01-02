@@ -322,6 +322,13 @@ pub struct PanelState {
     thumbs: thumbs::Thumbs,
     /// The layer shown alone by Alt+click on its eye, and what that hid.
     solo: Option<(LayerId, Vec<LayerId>)>,
+    /// The selection as the layers list last drew it, to notice one made
+    /// elsewhere.
+    seen: Vec<LayerId>,
+    /// What was already hidden or locked in a group when its eye or lock was
+    /// used, so that using it again leaves those as they were.
+    group_hidden: std::collections::HashMap<(GroupId, tandem_core::FormatId), Vec<LayerId>>,
+    group_locked: std::collections::HashMap<GroupId, Vec<LayerId>>,
     /// Groups shown closed in the layers panel.
     pub(super) collapsed: std::collections::HashSet<GroupId>,
     /// What the layers list is narrowed to.
@@ -347,6 +354,9 @@ impl PanelState {
         self.anchor = None;
         self.solo = None;
         self.collapsed.clear();
+        self.seen.clear();
+        self.group_hidden.clear();
+        self.group_locked.clear();
         self.filter = Default::default();
         self.recolour = None;
         self.swatch_drag = None;

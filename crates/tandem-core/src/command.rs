@@ -683,6 +683,18 @@ pub enum Command {
         id: GroupId,
         to: usize,
     },
+    /// Moves layers and whole groups together to a position in the stack,
+    /// counted from the bottom among the layers that stay, and into the group
+    /// `into`, or out of all groups. A group keeps what it holds.
+    MoveInto {
+        #[serde(default)]
+        ids: Vec<LayerId>,
+        #[serde(default)]
+        groups: Vec<GroupId>,
+        #[serde(default)]
+        into: Option<GroupId>,
+        to: usize,
+    },
     /// Resizes several layers as one by the two factors. `anchor` stays put,
     /// as fractions of the box around them: [0, 0] top left, [0.5, 0.5] centre.
     Scale {
@@ -1466,6 +1478,23 @@ impl Command {
                     return Err(trf!("There is no group {id}.", id));
                 }
                 doc.move_group(*id, *to);
+                Vec::new()
+            }
+            Command::MoveInto {
+                ids,
+                groups,
+                into,
+                to,
+            } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                if let Some(into) = into
+                    && doc.group(*into).is_none()
+                {
+                    return Err(trf!("There is no group {group}.", group = into));
+                }
+                doc.move_into(ids, groups, *into, *to)?;
                 Vec::new()
             }
             Command::Scale {

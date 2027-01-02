@@ -415,6 +415,56 @@ impl Document {
         self.tidy_groups();
     }
 
+    /// Moves layers and whole groups to one place: into `into`, or out of all
+    /// groups, `to` counted from the bottom among the layers that stay. They
+    /// keep their order, and each group keeps what it holds.
+    pub fn move_into(
+        &mut self,
+        ids: &[LayerId],
+        groups: &[GroupId],
+        into: Option<GroupId>,
+        to: usize,
+    ) -> Result<(), String> {
+        for &id in groups {
+            if self.group(id).is_none() {
+                return Err(trf!("There is no group {id}.", id));
+            }
+        }
+        let target = self.group_chain(into);
+        if groups.iter().any(|g| target.contains(g)) {
+            return Err(tr("A group can't go inside itself.").to_string());
+        }
+        // A group or layer inside a moving group travels with it.
+        let outer: Vec<GroupId> = (groups.iter().copied())
+            .filter(|&g| {
+                let chain = self.group_chain(Some(g));
+                !chain.iter().any(|c| *c != g && groups.contains(c))
+            })
+            .collect();
+        let carried: BTreeSet<LayerId> = (outer.iter())
+            .flat_map(|&g| self.group_members(g))
+            .collect();
+        let moving: BTreeSet<LayerId> = carried.iter().chain(ids).copied().collect();
+        for group in &mut self.groups {
+            if outer.contains(&group.id) {
+                group.parent = into;
+            }
+        }
+        for layer in &mut self.layers {
+            if moving.contains(&layer.id) && !carried.contains(&layer.id) {
+                layer.group = into;
+            }
+        }
+        let (block, mut rest): (Vec<Layer>, Vec<Layer>) = std::mem::take(&mut self.layers)
+            .into_iter()
+            .partition(|l| moving.contains(&l.id));
+        let to = to.min(rest.len());
+        rest.splice(to..to, block);
+        self.layers = rest;
+        self.tidy_groups();
+        Ok(())
+    }
+
     /// Restores what every group relies on: no missing or empty groups, and
     /// each group's layers next to each other, where its lowest one is.
     pub fn tidy_groups(&mut self) {
@@ -589,6 +639,34 @@ mod tests {
             scope: Scope::All,
         };
         command.apply(doc, target).unwrap()
+    }
+
+    #[test]
+    fn layers_and_groups_move_together_into_a_group_and_keep_their_order() {
+        let mut doc = Document::new_social();
+        let home = doc.formats[0].id;
+        let rect = Rect::new(0.0, 0.0, 10.0, 10.0);
+        let ids: Vec<LayerId> = (0..6)
+            .map(|_| doc.add_layer(LayerKind::Rect, home, rect, Props::default()))
+            .collect();
+        let low = doc.group_layers(&ids[..2]).unwrap();
+        let high = doc.group_layers(&ids[3..5]).unwrap();
+
+        // A group and a loose layer go inside the other group, at its top.
+        doc.move_into(&[ids[5]], &[low], Some(high), 3).unwrap();
+        assert_eq!(doc.group(low).unwrap().parent, Some(high));
+        assert_eq!(doc.layer(ids[0]).unwrap().group, Some(low));
+        assert_eq!(doc.layer(ids[5]).unwrap().group, Some(high));
+        let order: Vec<LayerId> = doc.layers.iter().map(|l| l.id).collect();
+        assert_eq!(order, [ids[2], ids[3], ids[4], ids[0], ids[1], ids[5]]);
+
+        // A group can't go inside itself.
+        assert!(doc.move_into(&[], &[high], Some(low), 0).is_err());
+
+        // And out again, to the bottom.
+        doc.move_into(&[], &[low], None, 0).unwrap();
+        assert_eq!(doc.group(low).unwrap().parent, None);
+        assert_eq!(doc.layers[0].id, ids[0]);
     }
 
     #[test]
