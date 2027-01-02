@@ -234,7 +234,12 @@ pub(crate) fn office_shift(engine: &mut TextEngine, block: &Block) -> f32 {
         (up > 0.0).then_some(up / (up + down))
     });
     let line = block.props.line_height * first.size;
-    share.map_or(0.0, |share| line * share - first.baseline)
+    // Lines left empty at the start have no piece, but do push it down.
+    let text = &block.props.text;
+    let blank = text.len() - text.trim_start().len();
+    let above = text[..blank].matches('\n').count() as f32;
+    let baseline = first.baseline - above * block.props.line_height * block.size;
+    share.map_or(0.0, |share| line * share - baseline)
 }
 
 fn warp_shape(shape: di::WarpShape) -> Warp {
@@ -662,4 +667,30 @@ fn baseline(engine: &mut TextEngine, props: &Props, size: f32) -> f32 {
     engine
         .path(&probe, size, 1_000_000.0)
         .map_or(size * 0.9, |p| p.bounds().bottom())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_left_empty_at_the_start_does_not_move_boxed_text_up() {
+        let mut engine = TextEngine::new();
+        let mut shift = |text: &str| {
+            let block = Block {
+                props: Props {
+                    text: text.to_string(),
+                    font_size: 40.0,
+                    line_height: 1.2,
+                    ..Props::default()
+                },
+                size: 40.0,
+                x: 0.0,
+                y: 0.0,
+                width: 600.0,
+            };
+            office_shift(&mut engine, &block)
+        };
+        assert!((shift("\n\nTitle") - shift("Title")).abs() < 0.5);
+    }
 }
