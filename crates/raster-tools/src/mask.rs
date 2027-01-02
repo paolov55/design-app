@@ -49,6 +49,10 @@ pub enum MaskShape {
     /// All but a plain background; see [`select::not_background`].
     NotBackground {
         tolerance: u8,
+        /// Also keeps the inside of what Select subject finds, so a subject as
+        /// dark or as pale as the backdrop is not eaten into from its edge.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        keep_subject: bool,
     },
     Luminosity {
         low: f32,
@@ -247,10 +251,17 @@ impl MaskShape {
                 (y * scale).round() as i64,
             ),
             MaskShape::Subject => subject::subject(reference),
-            MaskShape::NotBackground { tolerance } => {
+            MaskShape::NotBackground {
+                tolerance,
+                keep_subject,
+            } => {
                 let mut kept = select::not_background(reference, *tolerance);
                 // Dark stripes and gaps in fur or feathers let the backdrop reach in.
                 select::close(&mut kept, (6.0 * scale).round().max(1.0) as usize, 0);
+                if *keep_subject {
+                    let margin = reference.width.max(reference.height) as usize / 125;
+                    select::add_inside(&mut kept, &subject::subject(reference), margin);
+                }
                 kept
             }
             MaskShape::Luminosity {
@@ -324,6 +335,10 @@ pub struct MaskSpec {
     /// see [`select::refine`].
     #[serde(default)]
     pub refine: f32,
+    /// Takes the colour that was behind the cut-out out of its rim; see
+    /// [`crate::defringe`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clean_edges: bool,
 }
 
 impl Default for MaskSpec {
@@ -335,6 +350,7 @@ impl Default for MaskSpec {
             invert: false,
             density: 1.0,
             refine: 0.0,
+            clean_edges: false,
         }
     }
 }

@@ -197,7 +197,9 @@ pub(super) fn image_section(
         return;
     };
 
-    selection_section(ui, editor, id, props, overridden(Prop::Mask));
+    if !selecting(editor, id) {
+        selection_section(ui, editor, id, props, overridden(Prop::Mask));
+    }
 
     ui.separator();
     subheading(
@@ -574,6 +576,28 @@ fn edge_slider<'a>(value: &'a mut f32, from: f32, label: &'a str) -> egui::Slide
         .max_decimals(0)
 }
 
+/// Whether the selection is what the person is working on, so that its controls
+/// come first in the panel rather than after everything about the layer.
+fn selecting(editor: &Editor, id: LayerId) -> bool {
+    editor.tool == Tool::Area || editor.area_of(id).is_some() || editor.painted_mask() == Some(id)
+}
+
+/// The selection and mask controls, at the top of the panel while selecting.
+pub(super) fn selection_first(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    props: &Props,
+    overridden: impl Fn(Prop) -> bool,
+) {
+    let images = editor.selected_images();
+    let Some((id, _, _)) = images.into_iter().next() else {
+        return;
+    };
+    if selecting(editor, id) {
+        selection_section(ui, editor, id, props, overridden(Prop::Mask));
+    }
+}
+
 /// What can be done with the selection, and the layer's mask.
 fn selection_section(
     ui: &mut egui::Ui,
@@ -585,7 +609,6 @@ fn selection_section(
     ui.separator();
     subheading(ui, "Selection and mask", overridden);
     if editor.area_of(id).is_some() {
-        ui.label(RichText::new(tr("Adjustments and filters apply inside the selection.")).small());
         ui.horizontal_wrapped(|ui| {
             if ui
                 .button(tr("Content-aware fill"))
@@ -692,10 +715,11 @@ fn selection_section(
     };
     let mut brushing = editor.masking == Some(id);
     if ui
-        .toggle_value(&mut brushing, tr("Brush the mask"))
+        .add(egui::Button::new(tr("Brush the mask")).selected(brushing))
         .on_hover_text(tr("Fix by hand what the mask hides"))
-        .changed()
+        .clicked()
     {
+        brushing = !brushing;
         editor.masking = brushing.then_some(id);
         if brushing && !matches!(editor.tool, Tool::Brush | Tool::Eraser) {
             editor.tool = Tool::Brush;
@@ -742,6 +766,19 @@ fn selection_section(
             ..mask.clone()
         });
     }
+    let mut clean_edges = mask.clean_edges;
+    if ui
+        .checkbox(&mut clean_edges, tr("Clean edge colours"))
+        .on_hover_text(tr(
+            "Take the old background's colour out of the rim of the cut-out",
+        ))
+        .changed()
+    {
+        changed = Some(MaskSpec {
+            clean_edges,
+            ..mask.clone()
+        });
+    }
     let mut density = mask.density * 100.0;
     let slider = egui::Slider::new(&mut density, 0.0..=100.0)
         .text(tr("Mask strength"))
@@ -758,7 +795,10 @@ fn selection_section(
         .iter()
         .position(|p| matches!(p.shape, MaskShape::NotBackground { .. }));
     if let Some(index) = background
-        && let MaskShape::NotBackground { mut tolerance } = mask.parts[index].shape
+        && let MaskShape::NotBackground {
+            mut tolerance,
+            keep_subject,
+        } = mask.parts[index].shape
         && ui
             .add(egui::Slider::new(&mut tolerance, 0..=128).text(tr("Background range")))
             .on_hover_text(tr(
@@ -767,7 +807,10 @@ fn selection_section(
             .changed()
     {
         let mut with = mask.clone();
-        with.parts[index].shape = MaskShape::NotBackground { tolerance };
+        with.parts[index].shape = MaskShape::NotBackground {
+            tolerance,
+            keep_subject,
+        };
         changed = Some(with);
     }
     let mut invert = mask.invert;

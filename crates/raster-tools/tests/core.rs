@@ -708,7 +708,11 @@ fn a_plain_background_goes_and_the_subject_stays() {
             image.data[i..i + 4].copy_from_slice(&[200, 20, 20, 255]);
         }
     }
-    let mask = MaskSpec::new(MaskShape::NotBackground { tolerance: 30 }).render(&image, 1.0);
+    let mask = MaskSpec::new(MaskShape::NotBackground {
+        tolerance: 30,
+        keep_subject: false,
+    })
+    .render(&image, 1.0);
     assert_eq!(mask.get(0, 0), 0);
     assert_eq!(mask.get(2, 19), 0);
     assert_eq!(mask.get(10, 10), 255);
@@ -778,7 +782,11 @@ fn thin_dark_gaps_do_not_let_the_backdrop_eat_into_a_subject() {
         let v = if inside { [90, 60, 40] } else { [0, 0, 0] };
         p.copy_from_slice(&[v[0], v[1], v[2], 255]);
     });
-    let mask = MaskSpec::new(MaskShape::NotBackground { tolerance: 24 }).render(&picture, 1.0);
+    let mask = MaskSpec::new(MaskShape::NotBackground {
+        tolerance: 24,
+        keep_subject: false,
+    })
+    .render(&picture, 1.0);
     assert_eq!((mask.get(30, 24), mask.get(30, 30)), (255, 255));
     assert_eq!(
         (mask.get(5, 5), mask.get(80, 30), mask.get(10, 30)),
