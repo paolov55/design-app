@@ -5,8 +5,8 @@ mod common;
 use common::solid;
 use design_export::{
     Adjustment, Artboard, ExportRequest, LayerEffect, LayeredImage, Output, OutputSpec, PsdAlign,
-    PsdBlend, PsdLayer, PsdMask, PsdSettings, PsdSpan, PsdText, Raster, export, psd_can_adjust,
-    psd_can_style, to_psd,
+    PsdBlend, PsdFolder, PsdLayer, PsdMask, PsdSettings, PsdSpan, PsdText, Raster, export,
+    psd_can_adjust, psd_can_style, to_psd,
 };
 use design_import::{BlendMode, ImportOptions, LayerKind, import_bytes};
 use raster_tools::LevelsChannel;
@@ -40,6 +40,7 @@ fn sample(background: [u8; 4]) -> LayeredImage {
     shine.clipped = true;
     shine.visible = false;
     LayeredImage {
+        folders: Vec::new(),
         composite: solid(40, 30, background),
         layers: vec![
             layer("Background", Some(solid(40, 30, background))),
@@ -97,6 +98,7 @@ fn one_file_is_written_for_each_format_and_size() {
     let board = Artboard::new("Feed", 40, 30).with_layers(|size| {
         let composite = solid(size.width, size.height, [1, 2, 3, 255]);
         Ok(LayeredImage {
+            folders: Vec::new(),
             layers: vec![layer("Background", Some(composite.clone()))],
             composite,
         })
@@ -462,4 +464,40 @@ fn layer_effects_are_written_as_layer_styles() {
         assert!(styled(effects).is_err());
     }
     assert!(!psd_can_style(&[]));
+}
+
+#[test]
+fn folders_are_written_around_their_layers() {
+    let folder = |name: &str, layers, visible| PsdFolder {
+        name: name.into(),
+        layers,
+        visible,
+    };
+    let mut image = sample([10, 120, 90, 255]);
+    image.folders = vec![
+        folder("Dentro", 1..2, true),
+        folder("Fora ☕", 1..3, false),
+        // These cross the others or the end, so they are left out.
+        folder("crossing", 2..4, true),
+        folder("past the end", 3..9, true),
+    ];
+    let psd = to_psd(&image, &PsdSettings::default()).unwrap();
+    let read = import_bytes(&psd.bytes, None, &ImportOptions::default()).unwrap();
+
+    let [back, outer, last] = &read.layers[..] else {
+        panic!("{} layers", read.layers.len());
+    };
+    assert_eq!(last.name, "Empty");
+    assert_eq!(back.name, "Background");
+    assert_eq!((outer.name.as_str(), outer.visible), ("Fora ☕", false));
+    let LayerKind::Group(group) = &outer.kind else {
+        panic!("not a folder");
+    };
+    assert!(group.pass_through);
+    let names: Vec<_> = group.children.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names, ["Dentro", "Shine"]);
+    let LayerKind::Group(inner) = &group.children[0].kind else {
+        panic!("not a folder");
+    };
+    assert_eq!(inner.children[0].name, "Selo de café ☕");
 }

@@ -358,10 +358,11 @@ impl Builder {
         Ok(())
     }
 
-    /// Makes the source file's groups, innermost first. A group of one layer
-    /// is just a wrapper, and one whose layers ended up apart in the shared
-    /// stack is left out, since grouping would change what covers what.
-    fn group(&mut self) {
+    /// Makes the source file's groups, innermost first. A group whose layers
+    /// ended up apart in the shared stack is left out, since grouping would
+    /// change what covers what. Unless they are `folders`, a group of one
+    /// layer, or of the same layers as one inside it, is just a wrapper.
+    fn group(&mut self, folders: bool) {
         let mut groups = std::mem::take(&mut self.groups);
         groups.sort_by_key(|g| std::cmp::Reverse(g.path.len()));
         let places: HashMap<LayerId, usize> = self
@@ -382,7 +383,8 @@ impl Builder {
             let (Some(&low), Some(&high)) = (at.iter().min(), at.iter().max()) else {
                 continue;
             };
-            if at.len() < 2 || high - low + 1 != at.len() || !made.insert((low, high)) {
+            let wrapper = !folders && (at.len() < 2 || !made.insert((low, high)));
+            if wrapper || high - low + 1 != at.len() {
                 continue;
             }
             runs.push((group.name, low..high + 1));
@@ -432,7 +434,8 @@ fn same_outline(a: &Option<Path>, b: &Option<Path>) -> bool {
         })
 }
 
-pub(crate) fn document(mut boards: Vec<Board>) -> Result<Document, String> {
+/// `folders` says the groups are Photoshop folders, each worth keeping.
+pub(crate) fn document(mut boards: Vec<Board>, folders: bool) -> Result<Document, String> {
     let mut doc = Document::default();
     let mut formats = Vec::new();
     // A background all artboards have is the design's own.
@@ -466,7 +469,7 @@ pub(crate) fn document(mut boards: Vec<Board>) -> Result<Document, String> {
     for shared in merge(&mut boards) {
         builder.add(&shared)?;
     }
-    builder.group();
+    builder.group(folders);
     textwrap::refresh(&mut builder.doc);
     // A lone canvas shares its guides with formats added later, each keeping
     // its distance to the nearest edge or the middle.
