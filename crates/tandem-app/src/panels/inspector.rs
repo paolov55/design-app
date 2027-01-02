@@ -562,7 +562,7 @@ fn color_row(ui: &mut egui::Ui, label: &str, color: Rgba, overridden: bool) -> O
 const SCROLL_BAR: f32 = 10.0;
 
 /// Where the panel notes what it is showing, for `color_row`.
-const SHOWING: &str = "inspector showing";
+const SHOWING: &str = "inspector_showing";
 
 pub fn inspector(
     ui: &mut egui::Ui,
