@@ -16,6 +16,7 @@ use tandem_core::command::Command;
 use tandem_core::{Asset, Document, TextEngine};
 use tandem_i18n::{tr, trf};
 
+use super::default_button::entered;
 use super::{IMAGE_TYPES, dialog, files, import};
 use crate::editor::Editor;
 use crate::heic;
@@ -206,6 +207,7 @@ impl Links {
             return;
         };
         let name = files::file_name(&file);
+        let enter = entered(ctx, "linked-file");
         let modal = dialog::modal("linked-file").show(ctx, |ui| {
             ui.set_width(380.0);
             dialog::title(ui, trf!("{name} has changed", name));
@@ -220,7 +222,8 @@ impl Links {
             })
             .inner
         });
-        if let Some(update) = modal.inner.or(modal.should_close().then_some(false)) {
+        let answer = modal.inner.or(modal.should_close().then_some(false));
+        if let Some(update) = answer.or(enter.then_some(true)) {
             self.answer(editor, &file, update);
         }
     }

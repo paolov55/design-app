@@ -28,7 +28,7 @@ use super::export_zip::zip_files;
 use super::*;
 use crate::theme;
 
-const DANGER: Color32 = Color32::from_rgb(0xE5, 0x53, 0x4B);
+const DANGER: Color32 = theme::ERROR;
 
 /// Choices that are remembered while the app is open.
 ///
