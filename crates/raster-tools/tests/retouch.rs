@@ -498,3 +498,40 @@ fn a_baked_fill_is_the_fill_and_follows_later_colour_changes() {
     });
     assert!(bake_fill(&source, &source, &nothing).is_none());
 }
+
+#[test]
+fn liquify_pushes_as_far_on_a_preview_as_on_the_full_picture() {
+    // Red tells how far across a pixel came from, green how far down.
+    let ramp = |w: u32, h: u32| {
+        let data = (0..w * h)
+            .flat_map(|i| {
+                let (x, y) = (i % w, i / w);
+                [(x * 255 / w) as u8, (y * 255 / h) as u8, 0, 255]
+            })
+            .collect();
+        Image::from_rgba8(w, h, data).unwrap()
+    };
+    let brush = Brush {
+        size: 120.0,
+        hardness: 0.6,
+        ..Brush::default()
+    };
+    let stroke = Stroke::new(brush, [(200.0, 220.0), (600.0, 380.0)]);
+    let mode = LiquifyMode::Push;
+    let push = Retouch::Liquify { stroke, mode };
+    let full = push.apply(&ramp(800, 600), &ramp(800, 600), 1.0);
+    let small = push.apply(&ramp(100, 75), &ramp(100, 75), 0.125);
+
+    // Along the stroke, each small pixel shows what its 8x8 block of the export does.
+    let (mut apart, mut count) = (0, 0);
+    for step in 0..=40 {
+        let (x, y) = (30 + step, 30 + step * 2 / 5);
+        let block = (0..64).map(|i| full.pixel(x * 8 + i % 8, y * 8 + i / 8));
+        for c in 0..2 {
+            let seen = block.clone().map(|p| p[c] as i32).sum::<i32>() / 64;
+            apart += (seen - small.pixel(x, y)[c] as i32).abs();
+            count += 1;
+        }
+    }
+    assert!(apart <= count * 2, "{apart} over {count}");
+}

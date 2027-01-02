@@ -29,7 +29,7 @@ pub use error::ExportError;
 pub use image_export::{EncodedImage, ImageFormat, ImageSettings, encode_image, human_size};
 pub use pdf::{Pdf, PdfSettings, to_pdf};
 pub use pptx::{Pptx, to_pptx};
-pub use psd::{LayeredImage, Psd, PsdBlend, PsdLayer, PsdMask, PsdSettings, to_psd};
+pub use psd::{LayeredImage, Psd, PsdBlend, PsdFolder, PsdLayer, PsdMask, PsdSettings, to_psd};
 pub use psd_adjustment::psd_can_adjust;
 pub use psd_effects::psd_can_style;
 pub use psd_shape::{PsdLine, PsdLineAlign, PsdShape, PsdSubpath};
