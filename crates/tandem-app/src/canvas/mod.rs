@@ -484,6 +484,12 @@ impl Canvas {
         if std::mem::take(&mut self.fit_selection_requested) {
             self.fit_selection(editor);
         }
+        // Moves to a format that undo went to, if it is out of view.
+        if let Some(board) = editor.bring.take().and_then(|f| self.board(&editor.doc, f))
+            && !self.area.contains(self.to_screen(board.center()))
+        {
+            self.center = board.center().to_vec2();
+        }
 
         self.navigate(ui, &response, &editor.doc);
         editor.reach = HANDLE_REACH / self.zoom;

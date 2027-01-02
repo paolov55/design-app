@@ -418,6 +418,8 @@ pub struct Editor {
     /// Changes whenever the document does, to know when to draw again.
     pub revision: u64,
     pub status: Option<(String, Instant)>,
+    /// A format the canvas should bring into view.
+    pub bring: Option<FormatId>,
     /// The layers last made while editing one format, and which format.
     new_layers: Option<(FormatId, Vec<LayerId>)>,
     /// Goes up when another document replaces this one.
@@ -477,6 +479,7 @@ impl Editor {
             blank: false,
             revision: 1,
             status: None,
+            bring: None,
             new_layers: None,
             generation: 0,
             history: History::default(),
@@ -673,18 +676,58 @@ impl Editor {
     }
 
     pub fn undo(&mut self) {
-        self.commit();
-        if self.history.undo(&mut self.doc) {
-            self.touched();
-            self.validate();
-        }
+        self.travel(History::undo);
     }
 
     pub fn redo(&mut self) {
+        self.travel(History::redo);
+    }
+
+    /// Goes through the history and shows what changed on the way.
+    fn travel(&mut self, go: impl FnOnce(&mut History, &mut Document) -> bool) {
         self.commit();
-        if self.history.redo(&mut self.doc) {
+        let before = self.doc.clone();
+        if go(&mut self.history, &mut self.doc) {
             self.touched();
             self.validate();
+            self.show_what_changed(&before);
+        }
+    }
+
+    /// A step that stayed in one format is shown there, and the layers it
+    /// changed are selected, so that nothing is undone out of sight.
+    fn show_what_changed(&mut self, before: &Document) {
+        let after = &self.doc;
+        let mut own = (after.formats.iter()).filter(|f| before.format(f.id) != Some(*f));
+        let format = match (own.next(), own.next()) {
+            (Some(one), None) => Some(one.id),
+            (None, _) => steps::reach(before, after).or_else(|| lived_in(before, after)),
+            _ => None,
+        };
+        let changed: Vec<LayerId> = (after.layers.iter())
+            .filter(|l| before.layer(l.id) != Some(*l))
+            .map(|l| l.id)
+            .collect();
+        // Where a format itself changed, or every layer at once, selecting
+        // them all would show nothing.
+        let picked = before.formats == after.formats
+            && (changed.len() == 1 || changed.len() < after.layers.len());
+        if let Some(&first) = changed.first()
+            && picked
+        {
+            let path = after.group_path(first);
+            let whole = path.first().is_none_or(|&group| {
+                let members = after.group_members(group);
+                members.iter().all(|id| changed.contains(id))
+            });
+            self.entered = path.last().copied().filter(|_| !whole);
+            self.selection = changed;
+        }
+        if let Some(format) = format
+            && format != self.active
+        {
+            self.active = format;
+            self.bring = Some(format);
         }
     }
 
@@ -714,9 +757,8 @@ impl Editor {
 
     pub fn go_to_step(&mut self, step: usize) {
         self.commit();
-        if step != self.history.position() && self.history.go_to(&mut self.doc, step) {
-            self.touched();
-            self.validate();
+        if step != self.history.position() {
+            self.travel(|history, doc| history.go_to(doc, step));
         }
     }
 
@@ -3214,6 +3256,30 @@ fn style_of(from: LayerKind, look: &Props, onto: LayerKind) -> impl Iterator<Ite
     values.into_iter()
 }
 
+/// The one format that shows the layers a step made or took away, if only one
+/// does: where the person drew or deleted them.
+fn lived_in(before: &Document, after: &Document) -> Option<FormatId> {
+    if after.formats.len() < 2 {
+        return None;
+    }
+    let only_in = |a: &Document, b: &Document| {
+        (a.layers.iter())
+            .filter(|l| b.layer(l.id).is_none())
+            .flat_map(|l| {
+                let formats = a.formats.iter().map(|f| f.id);
+                formats.filter(|&f| l.props(f).visible).collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut seen = only_in(before, after);
+    seen.extend(only_in(after, before));
+    seen.dedup();
+    match seen[..] {
+        [one] => Some(one),
+        _ => None,
+    }
+}
+
 fn adds_layers(command: &Command) -> bool {
     matches!(
         command,
@@ -4232,5 +4298,52 @@ mod tests {
         e.set_selected(Value::Fill(fill));
         e.commit();
         assert!(e.can_redo());
+    }
+
+    #[test]
+    fn undo_and_redo_show_the_format_and_layer_that_changed() {
+        let mut e = editor();
+        let [a, b] = [(); 2].map(|()| rect(&mut e));
+        let [feed, story] = [0, 1].map(|at| e.doc.formats[at].id);
+        (e.active, e.scope) = (story, Scope::Format);
+        e.selection = vec![a];
+        e.set_selected(Value::Fill([1, 2, 3, 255]));
+        e.commit();
+        let only_story = e.doc.clone();
+
+        (e.active, e.scope) = (feed, Scope::All);
+        e.selection = vec![b];
+        e.undo();
+        assert_eq!((e.active, e.selection.clone()), (story, vec![a]));
+        assert_eq!(e.bring.take(), Some(story));
+
+        e.active = feed;
+        e.redo();
+        assert_eq!((e.active, e.selection.clone()), (story, vec![a]));
+        assert!(e.doc == only_story);
+
+        // A step in every format leaves the one being looked at.
+        e.scope = Scope::All;
+        e.selection = vec![b];
+        e.set_selected(Value::Opacity(0.5));
+        e.commit();
+        (e.active, e.selection) = (feed, Vec::new());
+        e.undo();
+        assert_eq!((e.active, e.selection.clone()), (feed, vec![b]));
+    }
+
+    #[test]
+    fn undoing_what_was_drawn_in_one_format_shows_that_format() {
+        let mut e = editor();
+        rect(&mut e);
+        let [feed, story] = [0, 1].map(|at| e.doc.formats[at].id);
+        (e.active, e.scope) = (story, Scope::Format);
+        rect(&mut e);
+        e.active = feed;
+        e.undo();
+        assert_eq!(e.active, story);
+        e.active = feed;
+        e.redo();
+        assert_eq!(e.active, story);
     }
 }
