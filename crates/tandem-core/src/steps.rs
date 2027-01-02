@@ -421,7 +421,7 @@ fn changing(prop: Prop) -> &'static str {
         | Prop::Underline
         | Prop::Strikethrough => noop("Style {what}"),
         Prop::TextStyle => noop("Change text style of {what}"),
-        Prop::Align => noop("Align text of {what}"),
+        Prop::Align | Prop::Valign => noop("Align text of {what}"),
         Prop::LineHeight | Prop::Tracking => noop("Change spacing of {what}"),
         Prop::Outline => noop("Reshape {what}"),
         Prop::Edits => noop("Adjust {what}"),

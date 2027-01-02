@@ -39,6 +39,8 @@ struct Words {
     /// New words that this module may resize.
     changed: bool,
     part: f32,
+    /// The height of a box its lines sit lower in, which stays theirs.
+    floor: f32,
 }
 
 impl Words {
@@ -49,7 +51,7 @@ impl Words {
     fn height(&self, engine: &mut TextEngine, width: f32) -> f32 {
         let mut props = self.props.clone();
         props.font_size *= self.part;
-        engine.height(&props, self.size(), width)
+        engine.height(&props, self.size(), width).max(self.floor)
     }
 
     /// Whether no single word is wider than the box.
@@ -138,8 +140,12 @@ fn items(
         if layer.kind == LayerKind::Text {
             let (was, props) = (old_layer.props(format), layer.props(format));
             let was_size = was.font_size * old_placement.scale;
-            old.h = engine.height(&was, was_size, old.w);
-            now.h = engine.height(&props, props.font_size * placement.scale, now.w);
+            old = engine.boxed(&was, was_size, old);
+            now = engine.boxed(&props, props.font_size * placement.scale, now);
+            let floor = match props.seat() > 0.0 {
+                true => placement.rect.h,
+                false => 0.0,
+            };
             // An auto layout makes its own room.
             let stacked = after
                 .group_path(layer.id)
@@ -157,6 +163,7 @@ fn items(
                 props,
                 changed,
                 part: 1.0,
+                floor,
             });
         }
         items.push(Item {

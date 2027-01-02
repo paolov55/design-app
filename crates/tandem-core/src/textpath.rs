@@ -188,7 +188,8 @@ impl Document {
         let drawn = if props.is_on_path() {
             glyphs_on_path(text, &props, size, p.rect)
         } else {
-            let place = Transform::from_translate(p.rect.x, p.rect.y);
+            let lines = text.seated(&props, size, p.rect);
+            let place = Transform::from_translate(lines.x, lines.y);
             text.path(&props, size, p.rect.w)
                 .and_then(|glyphs| glyphs.transform(place))
         };
@@ -293,7 +294,8 @@ impl Document {
                 let drawn = if props.is_on_path() {
                     drawn
                 } else {
-                    let place = Transform::from_translate(p.rect.x, p.rect.y);
+                    let lines = text.seated(&props, size, p.rect);
+                    let place = Transform::from_translate(lines.x, lines.y);
                     drawn.and_then(|glyphs| glyphs.transform(place))
                 };
                 let shape = drawn.and_then(|d| split(&editable(&d)));

@@ -682,6 +682,10 @@ pub fn menu_bar(
                     ] {
                         act(ui, label, "", text, Action::TextAlign(align));
                     }
+                    separator(ui);
+                    for (valign, _, label) in super::inspector::VALIGNS {
+                        act(ui, label, "", text, Action::TextValign(valign));
+                    }
                 });
                 separator(ui);
                 submenu(ui, "Text on paths and in shapes", |ui| {

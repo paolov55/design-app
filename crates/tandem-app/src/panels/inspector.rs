@@ -12,7 +12,8 @@ use tandem_core::{
     StrokeAlign, TextWrap, ThreeD, Tip,
 };
 use tandem_core::{
-    Blend, Command, LayerKind, Pattern, Prop, Rect as DocRect, Rgba, Scope, TextAlign, Value,
+    Blend, Command, LayerKind, Pattern, Prop, Rect as DocRect, Rgba, Scope, TextAlign, TextValign,
+    Value,
 };
 use tandem_i18n::{noop, tr, trf};
 
@@ -980,6 +981,7 @@ fn prop_name(prop: Prop) -> &'static str {
         Prop::Underline => noop("Underline"),
         Prop::Strikethrough => noop("Strikethrough"),
         Prop::Align => noop("Alignment"),
+        Prop::Valign => noop("Vertical alignment"),
         Prop::Outline => noop("Shape"),
         Prop::Appearance => noop("Extra fills and lines"),
         Prop::Edits => noop("Adjustments"),
@@ -1424,7 +1426,10 @@ fn layer_inspector(
                 moved |= field(a, "W##width", &mut w, 1.0..=20000.0, false, "");
                 // Words and shapes bend as a live effect, which can be changed or taken off.
                 let bends = match layer.kind {
-                    LayerKind::Text => !props.is_on_path() && !props.is_in_area(),
+                    // Lines set lower in their box leave its height to be chosen.
+                    LayerKind::Text => {
+                        !props.is_on_path() && !props.is_in_area() && props.seat() == 0.0
+                    }
                     LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path => true,
                     LayerKind::Image | LayerKind::Adjustment => false,
                 };
@@ -1446,7 +1451,9 @@ fn layer_inspector(
             }
             if moved {
                 let lines = !props.is_on_path() && !props.is_in_area();
-                let height = if layer.kind == LayerKind::Text && lines {
+                // A height that was not touched stays as it was stored.
+                let grows = props.seat() == 0.0 || h == shown.h;
+                let height = if layer.kind == LayerKind::Text && lines && grows {
                     placed.h
                 } else {
                     h
@@ -1955,7 +1962,40 @@ fn text_section(
             }
         }
     });
+    // Only text in a box can sit higher or lower in it.
+    if !props.is_boxed() {
+        return;
+    }
+    ui.horizontal(|ui| {
+        for (valign, icon, tip) in VALIGNS {
+            let on = props.valign == valign;
+            let button = icons.button(ui, icon, 28.0, on, tr(tip));
+            dot(ui, &button, over(Prop::Valign) && on);
+            if button.clicked() {
+                editor.set_selected(Value::Valign(valign));
+            }
+        }
+    });
 }
+
+/// The buttons that sit text against the top, middle or bottom of its box.
+pub(crate) const VALIGNS: [(TextValign, Icon, &str); 3] = [
+    (
+        TextValign::Top,
+        Icon::TextValignTop,
+        noop("Align text to top"),
+    ),
+    (
+        TextValign::Middle,
+        Icon::TextValignMiddle,
+        noop("Align text to middle"),
+    ),
+    (
+        TextValign::Bottom,
+        Icon::TextValignBottom,
+        noop("Align text to bottom"),
+    ),
+];
 
 /// Layer effects. Sizes are design units, so each format gets them at its own
 /// scale.

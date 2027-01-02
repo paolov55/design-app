@@ -162,6 +162,10 @@ impl TandemApp {
                 self.editor.set_selected(Value::Align(align));
                 self.editor.commit();
             }
+            Action::TextValign(valign) => {
+                self.editor.set_selected(Value::Valign(valign));
+                self.editor.commit();
+            }
             Action::Forward => self.editor.reorder(true, false),
             Action::Backward => self.editor.reorder(false, false),
             Action::Front => self.editor.reorder(true, true),

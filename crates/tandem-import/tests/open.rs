@@ -1,9 +1,9 @@
 use design_import::{ImportOptions, import_bytes};
 use tandem_core::raster_tools::{Filter, Step};
-use tandem_core::render::render_format;
+use tandem_core::render::{lines_rect, render_format};
 use tandem_core::vector_tools::effects::Warp as AppWarp;
 use tandem_core::vector_tools::paint::{Gradient, GradientKind};
-use tandem_core::{Command, FillStyle, LayerKind, Scope, Target, TextEngine, Value};
+use tandem_core::{Command, FillStyle, LayerKind, Scope, Target, TextEngine, TextValign, Value};
 use tandem_import::{Opened, convert_document, convert_documents, flatten_document};
 
 fn import(svg: &str) -> design_import::ImportedDocument {
@@ -1133,13 +1133,21 @@ fn boxed_text_keeps_its_place_and_word_sizes() {
         assert_eq!((props.font_size * scale).round(), 100.0);
         assert_eq!(props.runs.len(), 1);
         assert_eq!(props.runs[0].scale, Some(0.5));
-        doc.layers[0].placements[&format].rect
+        let mut engine = TextEngine::bundled_only();
+        let lines = lines_rect(&mut engine, &doc.layers[0], format).unwrap();
+        (doc.layers[0].placements[&format].rect, lines, props.valign)
     };
-    let top = placed(TextAnchor::Top);
-    let middle = placed(TextAnchor::Middle);
-    let bottom = placed(TextAnchor::Bottom);
-    assert!((bottom.y + bottom.h - top.y - 600.0).abs() < 1.0);
-    assert!((middle.y - (top.y + bottom.y) / 2.0).abs() < 1.0);
+    let (_, top, set) = placed(TextAnchor::Top);
+    assert_eq!(set, TextValign::Top);
+    // The others keep the frame as their box, and stay set in it.
+    let (frame, middle, set) = placed(TextAnchor::Middle);
+    assert_eq!(set, TextValign::Middle);
+    assert!((frame.y - top.y).abs() < 1.0 && (frame.h - 600.0).abs() < 1.0);
+    assert!((middle.center().1 - frame.center().1).abs() < 1.0);
+    let (frame, bottom, set) = placed(TextAnchor::Bottom);
+    assert_eq!(set, TextValign::Bottom);
+    assert!((frame.h - 600.0).abs() < 1.0);
+    assert!((bottom.y + bottom.h - frame.y - 600.0).abs() < 1.0);
 }
 
 #[test]

@@ -288,6 +288,7 @@ pub enum Action {
     /// Makes the selected text larger or smaller by this many points.
     TextSize(f32),
     TextAlign(tandem_core::TextAlign),
+    TextValign(tandem_core::TextValign),
     /// Brings back the part of a picture last let go of.
     Reselect,
     SelectInverse,

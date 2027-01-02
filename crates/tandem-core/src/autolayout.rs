@@ -267,7 +267,12 @@ fn size_of(doc: &Document, unit: &Unit, format: FormatId, hug: Option<f32>) -> (
             }
             width = width.min(most);
         }
-        (width, text.height(&props, size, width))
+        let mut height = text.height(&props, size, width);
+        // Lines that sit lower in their box keep the box.
+        if props.seat() > 0.0 {
+            height = height.max(placement.rect.h);
+        }
+        (width, height)
     })
 }
 
@@ -491,9 +496,9 @@ impl Document {
             .map(|(&format, p)| {
                 let props = layer.props(format);
                 let size = props.font_size * p.scale;
-                let (width, height) = with_text(|t| {
+                let (width, lines) = with_text(|t| {
                     let width = words_width(t, &props, size).min(p.rect.w);
-                    (width, t.height(&props, size, p.rect.w))
+                    (width, t.seated(&props, size, p.rect))
                 });
                 let aside = match props.align {
                     TextAlign::Left => 0.0,
@@ -503,9 +508,9 @@ impl Document {
                 let x = p.rect.x + (p.rect.w - width) * aside;
                 let round = Rect::new(
                     x - size * 0.7,
-                    p.rect.y - size * 0.35,
+                    lines.y - size * 0.35,
                     width + size * 1.4,
-                    height + size * 0.7,
+                    lines.h + size * 0.7,
                 );
                 (format, round, p.scale)
             })

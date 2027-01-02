@@ -7,7 +7,7 @@ use design_import as di;
 use tandem_core::groups::{GroupBlend, GroupLook};
 use tandem_core::props::Blend;
 use tandem_core::vector_tools::kurbo::Affine;
-use tandem_core::{FillStyle, LayerKind, Props, Rect, TextEngine};
+use tandem_core::{FillStyle, LayerKind, Props, Rect, TextEngine, TextValign};
 use tiny_skia as sk;
 
 use crate::Notes;
@@ -886,6 +886,11 @@ impl Converter<'_> {
         } else {
             (x, w)
         };
+        let valign = match (&text.frame, text.anchor) {
+            (di::TextFrame::Area { .. }, di::TextAnchor::Middle) => TextValign::Middle,
+            (di::TextFrame::Area { .. }, di::TextAnchor::Bottom) => TextValign::Bottom,
+            _ => TextValign::Top,
+        };
         // Text on a line takes the line's box, and needs no turn of its own.
         let followed = text
             .path
@@ -909,10 +914,20 @@ impl Converter<'_> {
                 );
                 ((line, 0.0), bounds)
             }
-            None => (
-                turned_box(di::Rect::new(box_x, y, box_w, h), t, &frame),
-                di::Rect::new(x, y, w, h).transformed(t),
-            ),
+            None => {
+                // Lines set in the middle or at the bottom of a box take the
+                // whole box with them, and stay set there when edited.
+                let (top, tall) = match text.frame {
+                    di::TextFrame::Area { height, .. } if valign != TextValign::Top => {
+                        (0.0, height)
+                    }
+                    _ => (y, h),
+                };
+                (
+                    turned_box(di::Rect::new(box_x, top, box_w, tall), t, &frame),
+                    di::Rect::new(x, y, w, h).transformed(t),
+                )
+            }
         };
         // Masks and clips cannot apply to live text.
         let cut = inherited.cuts.iter().any(|c| {
@@ -965,6 +980,10 @@ impl Converter<'_> {
             effects: item.props.effects,
             font_size: block.props.font_size * k,
             stroke_width: block.props.stroke_width * k,
+            valign: match followed {
+                Some(_) => TextValign::Top,
+                None => valign,
+            },
             ..block.props
         };
         if let Some((_, on_path)) = followed {

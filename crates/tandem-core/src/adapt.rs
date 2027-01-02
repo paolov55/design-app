@@ -367,10 +367,36 @@ pub(crate) fn layout(
     target: &Format,
     without: &[LayerId],
 ) -> BTreeMap<LayerId, Laid> {
-    match slides_apart(doc, source, target) {
+    let mut laid = match slides_apart(doc, source, target) {
         Some(slides) => slide_by_slide(doc, source, target, without, slides),
         None => one_canvas(doc, source, target, without),
+    };
+    for (&id, there) in &mut laid {
+        reseat(doc, source, target.id, id, there);
     }
+    laid
+}
+
+/// Text that sits in the middle or at the bottom of its box is laid out where
+/// its lines are; this puts the box, grown as the letters were, round them.
+fn reseat(doc: &Document, source: FormatId, target: FormatId, id: LayerId, laid: &mut Laid) {
+    let Some(layer) = doc.layer(id).filter(|l| l.kind == LayerKind::Text) else {
+        return;
+    };
+    let props = layer.props(target);
+    let seat = props.seat();
+    let Some(from) = layer.placements.get(&source).filter(|_| seat > 0.0) else {
+        return;
+    };
+    let size = (props.font_size * laid.scale).max(1.0);
+    let lines = with_text(|t| t.height(&props, size, laid.rect.w));
+    let grown = match layer.props(source).seat() > 0.0 {
+        true => from.rect.h * laid.scale / from.scale.max(f32::EPSILON),
+        false => 0.0,
+    };
+    let height = grown.max(lines);
+    laid.rect.y -= (height - lines) * seat;
+    laid.rect.h = height;
 }
 
 /// One slide of `source` alone: a copy of the document where `source` is that
@@ -449,6 +475,11 @@ fn slide_by_slide(
         // height as it did.
         let mut rect = p.rect;
         if layer.kind == LayerKind::Text {
+            let props = layer.props(source);
+            if props.seat() > 0.0 {
+                let size = (props.font_size * p.scale).max(1.0);
+                rect = with_text(|t| t.seated(&props, size, rect));
+            }
             rect.y = (rect.y + rect.h / 2.0) * ratio - rect.h / 2.0;
         } else {
             rect.y *= ratio;
@@ -572,8 +603,9 @@ fn design_of(
             (LayerKind::Text, _) if props.is_in_area() => engine::ElementKind::Lettering,
             (LayerKind::Text, _) => {
                 let size = (props.font_size * placement.scale).max(1.0);
-                // A text box is as tall as its lines, whatever was stored.
-                rect.h = with_text(|t| t.height(&props, size, p.w));
+                // What is laid out is the lines, whatever height was stored.
+                let lines = with_text(|t| t.seated(&props, size, p));
+                (rect.y, rect.h) = (lines.y, lines.h);
                 let mut spec = engine::TextSpec::new(props.text.clone(), size);
                 spec.line_height = props.line_height.clamp(0.5, 4.0);
                 spec.align = match props.align {

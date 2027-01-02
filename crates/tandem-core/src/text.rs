@@ -12,6 +12,7 @@ use tiny_skia::{Path, PathBuilder, PathSegment, Point};
 
 use vector_tools::effects::warp_within;
 
+use crate::Rect;
 use crate::props::{ListStyle, Props, Rgba, TextAlign, WarpStyle};
 use crate::runs::{self, CharStyle};
 
@@ -526,6 +527,27 @@ impl TextEngine {
         let buffer = self.layout(props, size, width);
         let total: f32 = buffer.layout_runs().map(|run| run.line_height).sum();
         total.max(buffer.metrics().line_height)
+    }
+
+    /// The box a text takes up when `rect` is the one it was given: as tall
+    /// as its lines when they stand at the top. Otherwise it keeps the height
+    /// it was given, or grows to hold the lines where they then stand.
+    pub fn boxed(&mut self, props: &Props, size: f32, rect: Rect) -> Rect {
+        let lines = self.height(props, size, rect.w);
+        let seat = props.seat();
+        if seat == 0.0 {
+            return Rect::new(rect.x, rect.y, rect.w, lines);
+        }
+        let h = rect.h.max(lines);
+        Rect::new(rect.x, rect.y + (rect.h - h) * seat, rect.w, h)
+    }
+
+    /// Where the lines of a text in the box `rect` are: at its top, or further
+    /// down as [`Props::valign`] says. As tall as the lines.
+    pub fn seated(&mut self, props: &Props, size: f32, rect: Rect) -> Rect {
+        let lines = self.height(props, size, rect.w);
+        let down = (rect.h - lines) * props.seat();
+        Rect::new(rect.x, rect.y + down, rect.w, lines)
     }
 
     /// Whether some of the words of a text in a shape found no room.
