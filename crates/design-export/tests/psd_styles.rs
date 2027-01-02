@@ -21,6 +21,7 @@ fn raster() -> Raster {
 /// The layer the importer finds in place of `layer`.
 fn read_back(effects: Vec<Style>, shape: Option<PsdShape>) -> design_import::Layer {
     let image = LayeredImage {
+        folders: Vec::new(),
         composite: raster(),
         layers: vec![PsdLayer {
             name: "Styled".into(),
