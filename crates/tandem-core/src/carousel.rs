@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::geom::Rect;
 use crate::groups::GroupId;
-use crate::model::{Document, Format, FormatId, Layer, LayerId, Scope};
+use crate::model::{Document, Format, FormatId, Layer, LayerId, LayerKind, Scope};
 use tandem_i18n::{tr, trf};
 
 /// The width of one slide, in pixels.
@@ -45,6 +45,12 @@ impl Format {
     /// How many slides the format holds: one for any other format.
     pub fn slides(&self) -> u32 {
         slides_in(self.width, self.height)
+    }
+
+    /// The size of one slide of the format, which is what things on it are
+    /// measured against.
+    pub fn slide_size(&self) -> (f32, f32) {
+        (self.width as f32 / self.slides() as f32, self.height as f32)
     }
 }
 
@@ -156,6 +162,33 @@ impl Document {
         })
     }
 
+    /// The formats of one slide that show the cover of one of `carousels` just
+    /// as automatic layout made it. They are laid out again when the slides
+    /// change, so that they go on showing the first one.
+    fn covers(&self, carousels: &[FormatId], scope: Scope) -> Vec<FormatId> {
+        if scope == Scope::Format {
+            return Vec::new();
+        }
+        self.formats
+            .iter()
+            .filter(|f| f.slides() == 1 && !carousels.contains(&f.id))
+            .filter(|f| {
+                self.main_source(f.id)
+                    .is_some_and(|source| carousels.contains(&source))
+                    && self.follows_layout(f.id)
+            })
+            .map(|f| f.id)
+            .collect()
+    }
+
+    fn lay_out_again(&mut self, covers: Vec<FormatId>) {
+        for id in covers {
+            if let Some(option) = self.format(id).map(|f| f.arrangement) {
+                self.arrange_format(id, option);
+            }
+        }
+    }
+
     fn slide_number(&self, format: FormatId, index: u32) -> Result<(), String> {
         let slides = self.format(format).map_or(1, Format::slides);
         if index < slides {
@@ -175,6 +208,8 @@ impl Document {
             return;
         };
         let after = ((change.slides * SLIDE_WIDTH) as f32, before.1);
+        // A band or ground shape from one end to the other still reaches both.
+        let grown = after.0 - before.0;
         // Guides of this format alone stay with their slide. Those of every
         // format keep their distance to the edges, as when a format is resized.
         self.guides.retain_mut(|guide| {
@@ -193,8 +228,16 @@ impl Document {
             let Some(&(slide, x)) = seats.get(&layer.id) else {
                 continue;
             };
+            let shape = matches!(
+                layer.kind,
+                LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path
+            );
             if let Some(p) = layer.placements.get_mut(&format) {
-                p.rect.x += change.shift(slide, x);
+                if shape && p.rect.x <= 0.5 && p.rect.right() >= before.0 - 0.5 {
+                    p.rect.w += grown;
+                } else {
+                    p.rect.x += change.shift(slide, x);
+                }
             }
         }
         self.comments.retain_mut(|comment| {
@@ -228,6 +271,7 @@ impl Document {
             return Err(trf!("A carousel holds at most {most} slides.", most));
         }
         let at = at.unwrap_or(slides).min(slides);
+        let covers = self.covers(&formats, scope);
         for id in formats {
             let count = self.format(id).map_or(1, Format::slides);
             let at = at.min(count);
@@ -240,6 +284,7 @@ impl Document {
             };
             self.reseat(id, &change);
         }
+        self.lay_out_again(covers);
         Ok(())
     }
 
@@ -298,6 +343,7 @@ impl Document {
         let formats = self.slide_formats(format, scope)?;
         self.slide_number(format, from)?;
         self.slide_number(format, to)?;
+        let covers = self.covers(&formats, scope);
         for id in formats {
             let count = self.format(id).map_or(1, Format::slides);
             if from >= count || to >= count {
@@ -315,6 +361,7 @@ impl Document {
             };
             self.reseat(id, &change);
         }
+        self.lay_out_again(covers);
         Ok(())
     }
 
@@ -330,6 +377,7 @@ impl Document {
         if self.format(format).map_or(1, Format::slides) < 2 {
             return Err(tr("A format keeps at least one slide.").to_string());
         }
+        let covers = self.covers(&formats, scope);
         // Where each layer goes with the slide, and whether it shows anywhere else.
         let mut going: BTreeMap<LayerId, BTreeSet<FormatId>> = BTreeMap::new();
         for &id in &formats {
@@ -344,12 +392,13 @@ impl Document {
             let Some(from) = going.get(&layer.id) else {
                 continue;
             };
+            // A cover that follows the carousel does not keep a layer alive.
             let kept = layer
                 .placements
                 .keys()
-                .any(|f| !from.contains(f) && layer.props(*f).visible);
+                .any(|f| !from.contains(f) && !covers.contains(f) && layer.props(*f).visible);
             if kept {
-                for f in from {
+                for f in from.iter().chain(&covers) {
                     if let Some(p) = layer.placements.get_mut(f) {
                         p.overrides.visible = Some(false);
                     }
@@ -377,6 +426,7 @@ impl Document {
             self.reseat(id, &change);
         }
         self.remove_layers(&gone);
+        self.lay_out_again(covers);
         Ok(())
     }
 }
@@ -385,7 +435,6 @@ impl Document {
 mod tests {
     use super::*;
     use crate::command::{Command, Target};
-    use crate::model::LayerKind;
 
     fn doc() -> (Document, FormatId, FormatId) {
         let mut doc = Document::default();
@@ -615,5 +664,110 @@ mod tests {
             .unwrap();
         let size = doc.format(feed).unwrap().size();
         assert_eq!(doc.guides[0].position(size), was + 1080.0);
+    }
+
+    fn words(doc: &mut Document, format: FormatId, x: f32) -> LayerId {
+        let add = Command::AddLayer {
+            kind: LayerKind::Text,
+            rect: Rect::new(x, 600.0, 800.0, 100.0),
+            props: Box::new(crate::props::Props {
+                text: "Calm studios".into(),
+                font_size: 80.0,
+                ..Default::default()
+            }),
+            name: None,
+        };
+        add.apply(doc, all(format)).unwrap()[0]
+    }
+
+    /// A two-slide carousel and a story made from it.
+    fn with_cover() -> (Document, FormatId, FormatId, LayerId, LayerId) {
+        let mut doc = Document::default();
+        let feed = doc.add_format("Feed", 2160, 1350);
+        let first = words(&mut doc, feed, 140.0);
+        let second = words(&mut doc, feed, 1220.0);
+        let story = doc.add_format("Story", 1080, 1920);
+        (doc, feed, story, first, second)
+    }
+
+    fn shows(doc: &Document, id: LayerId, format: FormatId) -> bool {
+        doc.layer(id).unwrap().props(format).visible
+    }
+
+    #[test]
+    fn one_slide_formats_show_the_cover_of_a_carousel() {
+        let (mut doc, feed, story, first, second) = with_cover();
+        assert!(shows(&doc, first, story) && !shows(&doc, second, story));
+        let r = doc.layer(first).unwrap().placements[&story].rect;
+        assert!(r.w > 500.0 && r.right() <= 1081.0, "{r:?}");
+        // What is drawn later on another slide stays off it.
+        let later = words(&mut doc, feed, 1220.0);
+        assert!(!shows(&doc, later, story));
+    }
+
+    #[test]
+    fn a_cover_follows_the_slide_moved_to_the_front() {
+        let (mut doc, feed, story, first, second) = with_cover();
+        Command::MoveSlide { from: 1, to: 0 }
+            .apply(&mut doc, all(feed))
+            .unwrap();
+        assert!(!shows(&doc, first, story) && shows(&doc, second, story));
+
+        Command::RemoveSlide { index: 0 }
+            .apply(&mut doc, all(feed))
+            .unwrap();
+        assert!(doc.layer(second).is_none(), "nothing keeps it alive");
+        assert!(shows(&doc, first, story));
+    }
+
+    #[test]
+    fn a_cover_arranged_by_hand_is_left_alone() {
+        let (mut doc, feed, story, first, second) = with_cover();
+        let only = Target {
+            format: story,
+            scope: Scope::Format,
+        };
+        let nudge = Command::Translate {
+            id: first,
+            dx: 0.0,
+            dy: 200.0,
+        };
+        nudge.apply(&mut doc, only).unwrap();
+        let before = doc.layer(first).unwrap().placements[&story].rect;
+        Command::MoveSlide { from: 1, to: 0 }
+            .apply(&mut doc, all(feed))
+            .unwrap();
+        assert!(shows(&doc, first, story) && !shows(&doc, second, story));
+        assert_eq!(doc.layer(first).unwrap().placements[&story].rect, before);
+    }
+
+    #[test]
+    fn a_nudge_lands_on_the_same_slide_in_a_shorter_carousel() {
+        let mut doc = Document::default();
+        let feed = doc.add_format("Feed", 3240, 1350);
+        let id = words(&mut doc, feed, 140.0);
+        let square = doc.add_format("Square", 3240, 1080);
+        let before = x(&doc, id, square);
+        let across = Command::Translate {
+            id,
+            dx: 1080.0,
+            dy: 0.0,
+        };
+        across.apply(&mut doc, all(feed)).unwrap();
+        assert_eq!(x(&doc, id, square), before + 1080.0);
+    }
+
+    #[test]
+    fn a_band_from_end_to_end_grows_with_the_carousel() {
+        let (mut doc, feed, _) = doc();
+        let band = shape(&mut doc, feed, 0.0, 1080.0);
+        Command::AddSlide { at: None }
+            .apply(&mut doc, all(feed))
+            .unwrap();
+        assert_eq!(doc.layer(band).unwrap().placements[&feed].rect.w, 2160.0);
+        Command::RemoveSlide { index: 1 }
+            .apply(&mut doc, all(feed))
+            .unwrap();
+        assert_eq!(doc.layer(band).unwrap().placements[&feed].rect.w, 1080.0);
     }
 }
