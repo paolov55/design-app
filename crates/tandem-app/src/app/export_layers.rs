@@ -1,10 +1,13 @@
 //! A format's layers as separate pictures, for PSD files.
 
+use std::ops::Range;
+
 use design_export::scene::{LineCap, LineJoin};
 use design_export::{
-    LayeredImage, PsdAlign, PsdBlend, PsdLayer, PsdLine, PsdLineAlign, PsdMask, PsdSettings,
-    PsdShape, PsdSpan, PsdSubpath, PsdText, Raster, psd_can_adjust, psd_can_style,
+    LayeredImage, PsdAlign, PsdBlend, PsdFolder, PsdLayer, PsdLine, PsdLineAlign, PsdMask,
+    PsdSettings, PsdShape, PsdSpan, PsdSubpath, PsdText, Raster, psd_can_adjust, psd_can_style,
 };
+use tandem_core::groups::GroupId;
 use tandem_core::raster_tools::{BlendMode, Effect, Op};
 use tandem_core::render::{Part, adjustment_reach, layer_rect, render_format, render_layer};
 use tandem_core::vector_tools::FillRule;
@@ -514,6 +517,73 @@ fn rgb([r, g, b, _]: [u8; 4]) -> [u8; 3] {
     [r, g, b]
 }
 
+/// The design's groups as folders around the PSD layers made from their
+/// members. A group hidden as a whole becomes a hidden folder with its layers
+/// showing inside, so that switching the folder on brings them back.
+fn folders(
+    doc: &Document,
+    format: &Format,
+    layers: &mut [PsdLayer],
+    homes: &[(usize, Option<GroupId>)],
+) -> Vec<PsdFolder> {
+    let mut chains = vec![Vec::new(); layers.len()];
+    for &(start, group) in homes {
+        let chain = doc.group_chain(group);
+        for slot in chains.iter_mut().skip(start) {
+            slot.clone_from(&chain);
+        }
+    }
+    let hidden = |group: GroupId| {
+        doc.layers
+            .iter()
+            .filter(|l| doc.group_chain(l.group).contains(&group))
+            .filter(|l| l.placements.contains_key(&format.id))
+            .all(|l| !l.props(format.id).visible)
+    };
+    let mut folders = Vec::new();
+    for group in &doc.groups {
+        let mut inside = (0..chains.len()).filter(|&i| chains[i].contains(&group.id));
+        let Some(start) = inside.next() else {
+            continue;
+        };
+        let (mut end, mut count) = (start + 1, 1);
+        for i in inside {
+            (end, count) = (i + 1, count + 1);
+        }
+        // A clipping mask cannot reach into or out of a folder.
+        let cuts = |at: usize| layers.get(at).is_some_and(|l| l.clipped);
+        if count != end - start || cuts(start) || cuts(end) {
+            continue;
+        }
+        let visible = !hidden(group.id);
+        folders.push(PsdFolder {
+            name: group.name.clone(),
+            layers: start..end,
+            visible,
+        });
+    }
+    for folder in folders.iter().filter(|f| !f.visible) {
+        for layer in &mut layers[folder.layers.clone()] {
+            layer.visible = true;
+        }
+    }
+    // Inside a hidden folder the inner ones show, for the same reason.
+    let off: Vec<_> = folders
+        .iter()
+        .filter(|f| !f.visible)
+        .map(|f| f.layers.clone())
+        .collect();
+    for folder in &mut folders {
+        let within = |outer: &Range<usize>| {
+            *outer != folder.layers
+                && outer.start <= folder.layers.start
+                && folder.layers.end <= outer.end
+        };
+        folder.visible |= off.iter().any(within);
+    }
+    folders
+}
+
 /// `format` at `scale`, with a background layer and one layer for each of the
 /// design's, hidden ones included.
 pub(super) fn layered(
@@ -552,6 +622,10 @@ pub(super) fn layered(
         });
     }
 
+    // The group of the design each run of PSD layers comes from: where the run
+    // starts, and the group.
+    let mut homes: Vec<(usize, Option<GroupId>)> = Vec::new();
+
     // Masks and what is clipped to them, grouped as the canvas draws them.
     let mut index = 0;
     while index < doc.layers.len() {
@@ -577,6 +651,7 @@ pub(super) fn layered(
         }
         for i in index..end {
             let layer = &doc.layers[i];
+            homes.push((layers.len(), layer.group));
             if !layer.placements.contains_key(&format.id) {
                 continue;
             }
@@ -706,11 +781,14 @@ pub(super) fn layered(
                     pixel.fill(0);
                 }
             }
+            homes.push((layers.len(), base.group));
             layers.push(applied(name, cropped(&pixels)));
         }
         index = end;
     }
+    let folders = folders(doc, format, &mut layers, &homes);
     Ok(LayeredImage {
+        folders,
         composite: raster(composite.take())?,
         layers,
     })
@@ -1261,5 +1339,65 @@ mod tests {
         doc.layers[0].shared.effects.clear();
         doc.layers[0].shared.fill = [10, 20, 30, 100];
         assert!(square(&doc, &keep).shape.is_none());
+    }
+
+    #[test]
+    fn groups_are_folders_that_come_back_from_the_psd() {
+        let mut doc = sample::document();
+        let id =
+            |doc: &Document, name: &str| doc.layers.iter().find(|l| l.name == name).unwrap().id;
+        let run = |doc: &mut Document, command: Command| {
+            let target = Target {
+                format: doc.formats[0].id,
+                scope: Scope::All,
+            };
+            command.apply(doc, target).unwrap()
+        };
+        let cup = vec![id(&doc, "Cup rim"), id(&doc, "Coffee")];
+        run(&mut doc, Command::Group { ids: cup });
+        // A folder of one layer, and one with a folder and a layer inside it.
+        let words = vec![id(&doc, "Headline")];
+        run(&mut doc, Command::Group { ids: words });
+        let outer = doc.group_path(id(&doc, "Headline"))[0];
+        let name = "Texto & título".to_string();
+        run(&mut doc, Command::RenameGroup { id: outer, name });
+        for layer in &mut doc.layers {
+            if ["Cup rim", "Coffee"].contains(&layer.name.as_str()) {
+                layer.shared.visible = false;
+            }
+            if layer.name == "Headline" {
+                layer.shared.opacity = 0.5;
+            }
+        }
+
+        let mut text = TextEngine::bundled_only();
+        let format = doc.formats[0].clone();
+        let image = layered(&doc, &format, &mut text, 1.0, &PsdSettings::default()).unwrap();
+        assert_eq!(image.folders.len(), 2);
+        let psd = to_psd(&image, &PsdSettings::default()).unwrap();
+        let back = tandem_import::open_bytes(&psd.bytes, "card", &mut text)
+            .unwrap()
+            .document;
+
+        let names = |doc: &Document| -> Vec<(String, Vec<String>)> {
+            doc.layers
+                .iter()
+                .filter(|l| l.group.is_some())
+                .map(|l| {
+                    let path = doc.group_path(l.id);
+                    let folders = path.iter().map(|g| doc.group(*g).unwrap().name.clone());
+                    (l.name.clone(), folders.collect())
+                })
+                .collect()
+        };
+        assert_eq!(names(&back), names(&doc));
+        assert_eq!(names(&back).len(), 3);
+        let props = |name: &str| {
+            let layer = back.layers.iter().find(|l| l.name == name).unwrap();
+            layer.props(back.formats[0].id)
+        };
+        // The hidden folder hides its layers again, and opacity stays.
+        assert!(!props("Cup rim").visible && !props("Coffee").visible);
+        assert!((props("Headline").opacity - 0.5).abs() < 0.01);
     }
 }

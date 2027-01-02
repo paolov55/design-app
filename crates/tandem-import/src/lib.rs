@@ -167,8 +167,13 @@ pub fn convert_documents(
     if !build::clips_hold(&boards) {
         (boards, notes) = read(false);
     }
+    // Photoshop's folders are the designer's own; other formats wrap things in
+    // groups for reasons of their own.
+    let folders = files
+        .iter()
+        .all(|(doc, _)| doc.format == design_import::SourceFormat::Psd);
     Ok(Opened {
-        document: build::document(boards)?,
+        document: build::document(boards, folders)?,
         notes: notes.0,
     })
 }
