@@ -500,12 +500,11 @@ impl TandemApp {
             }
             return;
         }
-        let Some(size) = self.editor.doc.format(self.editor.active).map(|f| f.size()) else {
+        let Some(format) = self.editor.doc.format(self.editor.active) else {
             return;
         };
-        let unit = tandem_core::adapt::unit(size);
-        let (w, h) = (800.0 * unit, 80.0 * unit);
-        let rect = tandem_core::Rect::new((size.0 - w) / 2.0, (size.1 - h) / 2.0, w, h);
+        let unit = format.unit();
+        let rect = format.in_middle(800.0 * unit, 80.0 * unit);
         let props = tandem_core::Props {
             text: text.trim_end().to_string(),
             font_size: 64.0 * unit,

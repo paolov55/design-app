@@ -68,6 +68,8 @@ pub struct Ai {
     /// Whether the design has comments still to deal with.
     open_comments: bool,
     shares: Shares,
+    /// Where colours and text styles are kept across designs.
+    kept: Option<std::path::PathBuf>,
     brands: brands::Brands,
     /// The brand the open design names, kept here for the window to show.
     design_brand: Option<String>,
@@ -156,6 +158,7 @@ impl Ai {
             focus_prompt: false,
             open_comments: false,
             shares: Shares::default(),
+            kept: crate::app::library::Library::default_folder(),
             brands: brands::Brands::load(brands::Brands::default_path()),
             design_brand: None,
             pick_brand: None,
@@ -249,6 +252,7 @@ impl Ai {
                 shares: &self.shares,
                 templates: &mut self.templates,
                 brand_notes: brand_notes.as_deref(),
+                kept: self.kept.as_deref(),
                 fit,
             });
         }

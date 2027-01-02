@@ -52,6 +52,25 @@ impl Format {
     pub fn slide_size(&self) -> (f32, f32) {
         (self.width as f32 / self.slides() as f32, self.height as f32)
     }
+
+    /// A box of `width` by `height` in the middle of the format, or of its
+    /// middle slide, so that it isn't cut in two.
+    pub fn in_middle(&self, width: f32, height: f32) -> Rect {
+        let (slide, tall) = self.slide_size();
+        let left = slide * ((self.slides() - 1) / 2) as f32;
+        Rect::new(
+            left + (slide - width) / 2.0,
+            (tall - height) / 2.0,
+            width,
+            height,
+        )
+    }
+
+    /// Pixels per design unit of what is made in the format. A carousel is no
+    /// bigger to draw on than one of its slides.
+    pub fn unit(&self) -> f32 {
+        crate::adapt::unit(self.slide_size())
+    }
 }
 
 /// The slide that holds most of `rect`, or `None` when it runs across slides.
@@ -435,6 +454,7 @@ impl Document {
 mod tests {
     use super::*;
     use crate::command::{Command, Target};
+    use crate::props::Props;
 
     fn doc() -> (Document, FormatId, FormatId) {
         let mut doc = Document::default();
@@ -769,5 +789,30 @@ mod tests {
             .apply(&mut doc, all(feed))
             .unwrap();
         assert_eq!(doc.layer(band).unwrap().placements[&feed].rect.w, 1080.0);
+    }
+
+    #[test]
+    fn what_is_new_on_a_carousel_is_sized_by_one_slide() {
+        let mut doc = Document::default();
+        let carousel = doc.add_format("Carousel", 3240, 1350);
+        let feed = doc.add_format("Feed", 1080, 1350);
+        let words = Props {
+            font_size: 64.0,
+            ..Props::default()
+        };
+        let area = Rect::new(100.0, 100.0, 600.0, 80.0);
+        let id = doc.add_layer(LayerKind::Text, carousel, area, words);
+        for format in [carousel, feed] {
+            let layer = doc.layer(id).unwrap();
+            let shown = layer.props(format).font_size * layer.placements[&format].scale;
+            assert_eq!(shown, 64.0);
+        }
+
+        let format = doc.format(carousel).unwrap();
+        assert_eq!(format.unit(), 1.0);
+        // The middle of the middle slide, or of the first of two.
+        assert_eq!(format.in_middle(80.0, 50.0).x, 1580.0);
+        let two = doc.add_format("Two", 2160, 1350);
+        assert_eq!(doc.format(two).unwrap().in_middle(80.0, 50.0).x, 500.0);
     }
 }

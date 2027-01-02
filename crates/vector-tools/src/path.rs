@@ -4,6 +4,7 @@ use kurbo::{
     Affine, BezPath, CubicBez, Line, ParamCurve, ParamCurveArclen, ParamCurveNearest, PathEl,
     PathSeg, Point, Rect, Shape as _, Vec2,
 };
+use tandem_i18n::noop;
 
 /// Distance under which two points count as the same point.
 pub(crate) const SAME: f64 = 1e-6;
@@ -305,8 +306,8 @@ impl Path {
 
     /// Parses SVG path data (the `d` attribute).
     pub fn from_svg(d: &str) -> crate::Result<Path> {
-        let bez =
-            BezPath::from_svg(d).map_err(|_| crate::Error::Invalid("not valid SVG path data"))?;
+        let bez = BezPath::from_svg(d)
+            .map_err(|_| crate::Error::Invalid(noop("not valid SVG path data")))?;
         if !bez.is_finite() {
             return Err(crate::Error::NotFinite);
         }

@@ -140,7 +140,7 @@ pub fn convert_documents(
 ) -> Result<Opened, String> {
     let files: Vec<_> = files
         .iter()
-        .map(|(doc, name)| (fit::widths(soft::resolve(doc, text), text), *name))
+        .map(|(doc, name)| (fit::pdf_text(soft::resolve(doc, text), text), *name))
         .collect();
     // Photoshop's folders are the designer's own; other formats wrap things in
     // groups for reasons of their own.
@@ -158,6 +158,10 @@ pub fn convert_documents(
                 notes: &mut notes,
                 keep_clips,
                 folders,
+                roomy: matches!(
+                    doc.format,
+                    design_import::SourceFormat::Pdf | design_import::SourceFormat::Ai
+                ),
             };
             for mut board in convert::boards(doc, name, &mut converter) {
                 // Two files of one size would otherwise look the same.
@@ -233,7 +237,7 @@ pub fn flatten_document(
     const MAX_SIDE: f64 = 8192.0;
     /// Small ones are painted a whole number of times larger, up to this side.
     const SHARP_SIDE: f64 = 2048.0;
-    let doc = &*fit::widths(soft::resolve(doc, text), text);
+    let doc = &*fit::pdf_text(soft::resolve(doc, text), text);
     // A flattened copy saved by the source program is exact, so nothing is lost.
     if let Some(composite) = &doc.composite
         && let Some(pixmap) = paint::pixmap_of(composite)
