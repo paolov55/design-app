@@ -1760,7 +1760,7 @@ impl Editor {
     /// Puts another picture in the selected image layers.
     pub fn replace_selected_image(&mut self, asset: Asset) {
         let asset = Arc::new(asset);
-        let commands: Vec<_> = self
+        let pictures: Vec<_> = self
             .selection
             .iter()
             .copied()
@@ -1769,6 +1769,13 @@ impl Editor {
                     .layer(*id)
                     .is_some_and(|l| !l.locked && l.kind == LayerKind::Image)
             })
+            .collect();
+        let retouched = pictures.iter().any(|id| {
+            let edits = self.doc.layer(*id).map(|l| l.props(self.active).edits);
+            edits.is_some_and(|e| e.steps.iter().any(|s| s.tied_to_picture()))
+        });
+        let commands: Vec<_> = pictures
+            .into_iter()
             .map(|id| Command::ReplaceImage {
                 id,
                 asset: asset.clone(),
@@ -1776,6 +1783,11 @@ impl Editor {
             .collect();
         if !commands.is_empty() {
             self.run_step(commands);
+            if retouched {
+                self.say(tr(
+                    "Retouching made on the old photo was taken out. Adjustments stay.",
+                ));
+            }
         }
     }
 

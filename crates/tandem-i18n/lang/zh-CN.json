@@ -1477,6 +1477,7 @@
   "Restore version {name}": "恢复版本 {name}",
   "Restored {name}. Undo brings back what you had.": "已恢复 {name}。撤销即可回到之前的内容。",
   "Retouch": "修饰",
+  "Retouching made on the old photo was taken out. Adjustments stay.": "已移除在旧照片上做的修饰，调整仍保留。",
   "Reverse": "反向",
   "Ribbon": "丝带",
   "Ridges": "隆起数",

@@ -1477,6 +1477,7 @@
   "Restore version {name}": "استعادة الإصدار {name}",
   "Restored {name}. Undo brings back what you had.": "تمت استعادة {name}. يعيد التراجع ما كان لديك.",
   "Retouch": "تنقيح",
+  "Retouching made on the old photo was taken out. Adjustments stay.": "أُزيلت التنقيحات التي أُجريت على الصورة القديمة. وبقيت التعديلات.",
   "Reverse": "عكس",
   "Ribbon": "شريط",
   "Ridges": "النتوءات",

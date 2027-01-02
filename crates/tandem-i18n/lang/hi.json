@@ -1477,6 +1477,7 @@
   "Restore version {name}": "संस्करण {name} बहाल करें",
   "Restored {name}. Undo brings back what you had.": "{name} वापस लाया गया। पूर्ववत करने से पहले वाला लौट आएगा।",
   "Retouch": "रीटच",
+  "Retouching made on the old photo was taken out. Adjustments stay.": "पुरानी फ़ोटो पर किया गया रीटच हटा दिया गया। एडजस्टमेंट बने हुए हैं।",
   "Reverse": "उलटें",
   "Ribbon": "रिबन",
   "Ridges": "रिज",
