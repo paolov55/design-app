@@ -78,6 +78,9 @@ pub(super) enum Drag {
         originals: Vec<(LayerId, DocRect, DocRect)>,
         moved: bool,
         duplicated: bool,
+        /// The design, layers and selection from before an Alt drag made its
+        /// copy, to go back to if Alt is let go first.
+        copied_from: Option<Box<pointer::BeforeCopy>>,
         /// A plain click on one layer of a multiple selection selects it alone.
         click_selects: Option<LayerId>,
         /// The drag began on the pixel selection, so only that part moves.
@@ -119,6 +122,9 @@ pub(super) enum Drag {
         center: Pos2,
         from: f32,
         initial: f32,
+        start: Pos2,
+        /// Without a drag this was a click, on whatever is there.
+        moved: bool,
     },
     /// Turning or resizing the selection with the Rotate or Scale tool.
     Turn(Box<pivot_tools::Turning>),
@@ -819,5 +825,74 @@ mod view_tests {
         canvas.fit_screen(&editor.doc, area);
         let now = on_screen(&canvas, &editor, vec2(400.0, 350.0));
         assert!((now - canvas.area.center()).length() < 0.5, "at {now:?}");
+    }
+
+    /// A large layer with a small one on top of it, in the second format.
+    fn small_on_large() -> (Canvas, Editor, LayerId, LayerId) {
+        let (mut canvas, mut editor) = zoomed_out();
+        canvas.zoom = 0.5;
+        editor.active = editor.doc.formats[1].id;
+        let mut add = |x, y, w, h| {
+            let rect = tandem_core::Rect::new(x, y, w, h);
+            editor.add_layer(LayerKind::Rect, rect, Props::default())
+        };
+        let large = add(100.0, 100.0, 800.0, 800.0).unwrap();
+        let small = add(300.0, 300.0, 100.0, 100.0).unwrap();
+        editor.commit();
+        (canvas, editor, large, small)
+    }
+
+    fn drag(canvas: &mut Canvas, editor: &mut Editor, from: Pos2, to: Pos2) {
+        let none = egui::Modifiers::NONE;
+        canvas.begin(editor, from, false, none);
+        canvas.update(editor, to, none);
+        canvas.end(editor, to, none);
+    }
+
+    #[test]
+    fn a_click_beside_a_corner_selects_what_is_there() {
+        let (mut canvas, mut editor, large, small) = small_on_large();
+        editor.selection = vec![small];
+        // Ten points right of and below the small layer's corner.
+        let beside = on_screen(&canvas, &editor, vec2(420.0, 420.0));
+        drag(&mut canvas, &mut editor, beside, beside);
+        assert_eq!(editor.selection, vec![large]);
+
+        // Dragged from there, the layer still turns.
+        editor.selection = vec![small];
+        let to = beside + vec2(-40.0, 20.0);
+        drag(&mut canvas, &mut editor, beside, to);
+        assert_eq!(editor.selection, vec![small]);
+        assert!(editor.rotation(small, editor.active) != 0.0);
+    }
+
+    #[test]
+    fn a_box_started_beside_the_formats_picks_in_the_one_it_covers() {
+        let (mut canvas, mut editor, _, small) = small_on_large();
+        let above = on_screen(&canvas, &editor, vec2(330.0, -200.0));
+        let onto = on_screen(&canvas, &editor, vec2(370.0, 320.0));
+        assert!(canvas.format_at(&editor.doc, above).is_none());
+        editor.active = editor.doc.formats[0].id;
+        editor.selection.clear();
+        drag(&mut canvas, &mut editor, above, onto);
+        assert_eq!(editor.active, editor.doc.formats[1].id);
+        assert!(editor.selection.contains(&small));
+    }
+
+    #[test]
+    fn letting_go_of_alt_before_the_button_leaves_no_copy() {
+        let (mut canvas, mut editor, _, small) = small_on_large();
+        editor.selection = vec![small];
+        let (none, alt) = (egui::Modifiers::NONE, egui::Modifiers::ALT);
+        let from = on_screen(&canvas, &editor, vec2(350.0, 350.0));
+        canvas.begin(&mut editor, from, false, none);
+        canvas.update(&mut editor, from + vec2(60.0, 0.0), alt);
+        assert_eq!(editor.doc.layers.len(), 3);
+        canvas.update(&mut editor, from + vec2(80.0, 0.0), none);
+        canvas.end(&mut editor, from + vec2(80.0, 0.0), none);
+        assert_eq!(editor.doc.layers.len(), 2);
+        assert_eq!(editor.selection, vec![small]);
+        let x = editor.rect(small, editor.active).unwrap().x;
+        assert!(x > 400.0, "not moved: {x}");
     }
 }

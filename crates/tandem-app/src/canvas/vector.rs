@@ -953,32 +953,37 @@ pub(super) mod tests {
             self.canvas.to_screen(board.min + vec2(x, y))
         }
 
-        fn button(pos: Pos2, pressed: bool) -> Event {
+        /// A press or release, saying which keys are held, as a real one does.
+        fn button(&self, pos: Pos2, pressed: bool) -> Event {
             Event::PointerButton {
                 pos,
                 button: PointerButton::Primary,
                 pressed,
-                modifiers: Modifiers::NONE,
+                modifiers: self.ctx.input(|i| i.modifiers),
             }
         }
 
         /// Moves to a screen position and holds the button down there.
         pub(in crate::canvas) fn press(&mut self, at: Pos2) {
             self.frame(vec![Event::PointerMoved(at)]);
-            self.frame(vec![Self::button(at, true)]);
+            let event = self.button(at, true);
+            self.frame(vec![event]);
         }
 
         pub(in crate::canvas) fn release(&mut self, at: Pos2) {
             self.frame(vec![Event::PointerMoved(at)]);
-            self.frame(vec![Self::button(at, false)]);
+            let event = self.button(at, false);
+            self.frame(vec![event]);
         }
 
         pub(in crate::canvas) fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
             let (a, b) = (self.at(from.0, from.1), self.at(to.0, to.1));
             self.frame(vec![Event::PointerMoved(a)]);
-            self.frame(vec![Self::button(a, true)]);
+            let event = self.button(a, true);
+            self.frame(vec![event]);
             self.frame(vec![Event::PointerMoved(b)]);
-            self.frame(vec![Self::button(b, false)]);
+            let event = self.button(b, false);
+            self.frame(vec![event]);
         }
 
         fn click(&mut self, x: f32, y: f32) {
@@ -1189,13 +1194,15 @@ pub(super) mod tests {
         let first = w.at(points[0].0, points[0].1);
         w.time += 1.0;
         w.frame(vec![Event::PointerMoved(first)]);
-        w.frame(vec![Window::button(first, true)]);
+        let event = w.button(first, true);
+        w.frame(vec![event]);
         for (x, y) in points {
             let p = w.at(x, y);
             w.frame(vec![Event::PointerMoved(p)]);
         }
         let last = w.at(900.0, 320.0);
-        w.frame(vec![Window::button(last, false)]);
+        let event = w.button(last, false);
+        w.frame(vec![event]);
         assert_eq!(w.editor.doc.layers.len(), 4);
         let bounds = w.path().bounds().unwrap();
         assert!(near(Point::new(bounds.x0, bounds.y0), 600.0, 200.0));
@@ -1267,10 +1274,12 @@ pub(super) mod tests {
         w.time += 1.0;
         let points = [w.at(250.0, 450.0), w.at(420.0, 450.0), w.at(600.0, 450.0)];
         w.frame(vec![Event::PointerMoved(points[0])]);
-        w.frame(vec![Window::button(points[0], true)]);
+        let event = w.button(points[0], true);
+        w.frame(vec![event]);
         w.frame(vec![Event::PointerMoved(points[1])]);
         w.frame(vec![Event::PointerMoved(points[2])]);
-        w.frame(vec![Window::button(points[2], false)]);
+        let event = w.button(points[2], false);
+        w.frame(vec![event]);
         // Both squares were crossed from end to end, so one shape is left.
         assert_eq!(w.editor.doc.layers.len(), 1);
         assert_eq!(w.editor.selection, [w.editor.doc.layers[0].id]);
@@ -1389,7 +1398,8 @@ pub(super) mod tests {
         w.frame(vec![Event::PointerMoved(moved)]);
         w.canvas.space_held = false;
         w.frame(vec![Event::PointerMoved(to)]);
-        w.frame(vec![Window::button(to, false)]);
+        let event = w.button(to, false);
+        w.frame(vec![event]);
         let layer = w.editor.doc.layers.last().unwrap();
         let rect = w.editor.rect(layer.id, w.editor.active).unwrap();
         assert_eq!(

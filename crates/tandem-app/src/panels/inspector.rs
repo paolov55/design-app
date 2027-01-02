@@ -1181,7 +1181,14 @@ fn layer_inspector(
         own_changes(ui, editor, &layer, actions);
     }
     // A picture is adjusted more than it is laid out, so that comes first.
-    if layer.kind == LayerKind::Image {
+    // With other things selected beside it, lining them up does.
+    let picture = layer.kind == LayerKind::Image;
+    let is_picture = |id: &LayerId| {
+        let layer = editor.doc.layer(*id);
+        layer.is_some_and(|l| l.kind == LayerKind::Image)
+    };
+    let only_pictures = picture && editor.selection.iter().all(is_picture);
+    if only_pictures {
         image::adjust_section(ui, editor, &props, over, actions);
     }
 
@@ -1276,6 +1283,10 @@ fn layer_inspector(
                 actions.push(Action::Blend);
             }
         });
+    }
+
+    if picture && !only_pictures {
+        image::adjust_section(ui, editor, &props, over, actions);
     }
 
     ui.separator();
