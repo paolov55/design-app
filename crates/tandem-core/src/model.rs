@@ -619,8 +619,10 @@ impl Document {
             (p.rect.x - b.rect.x).abs() < 1.0
                 && (p.rect.y - b.rect.y).abs() < 1.0
                 && (p.rect.w - b.rect.w).abs() < 1.0
-                // A text box takes its height from its lines.
-                && (layer.kind == LayerKind::Text || (p.rect.h - b.rect.h).abs() < 1.0)
+                // A text box takes its height from its lines, unless they sit
+                // lower in it.
+                && (layer.kind == LayerKind::Text && layer.props(format).seat() == 0.0
+                    || (p.rect.h - b.rect.h).abs() < 1.0)
         });
         any && same
     }
@@ -684,9 +686,11 @@ impl Document {
                 (p.rect.x - b.rect.x).abs() < 1.0
                     && (p.rect.y - b.rect.y).abs() < 1.0
                     && (p.rect.w - b.rect.w).abs() < 1.0
-                    // A text box takes its height from its lines.
-                    && (self.layer(*id).is_some_and(|l| l.kind == LayerKind::Text)
-                        || (p.rect.h - b.rect.h).abs() < 1.0)
+                    // A text box takes its height from its lines, unless they
+                    // sit lower in it.
+                    && (self.layer(*id).is_some_and(|l| {
+                        l.kind == LayerKind::Text && l.props(format.id).seat() == 0.0
+                    }) || (p.rect.h - b.rect.h).abs() < 1.0)
             })
         });
         if untouched {

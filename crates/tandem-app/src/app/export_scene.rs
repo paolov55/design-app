@@ -14,7 +14,7 @@ use design_export::scene::{
 use tandem_core::appearance::{self, Painted};
 use tandem_core::raster_tools::Effect;
 use tandem_core::render::{
-    Part, freeform_picture, layer_rect, pattern_tiles, render_format, render_layer,
+    Part, freeform_picture, layer_rect, lines_rect, pattern_tiles, render_format, render_layer,
 };
 use tandem_core::text::{ColourLetter, FAKE_ITALIC_DEGREES, FontId, TextPiece};
 use tandem_core::textpath::{colour_letters_on_path, coloured_on_path, glyphs_on_path};
@@ -169,7 +169,8 @@ fn mask_of(doc: &Document, format: &Format, layer: &Layer, text: &mut TextEngine
             let Some(path) = text.path(&props, size, rect.w) else {
                 return Mask::Nothing;
             };
-            path_commands(&path, rect.x, rect.y)
+            let lines = text.seated(&props, size, rect);
+            path_commands(&path, lines.x, lines.y)
         }
         LayerKind::Path => {
             let Some(unit) = &props.outline else {
@@ -1005,7 +1006,7 @@ impl SceneBuilder {
         } else {
             // A gradient covers the box the words fill, which the layer's own
             // box may be taller or shorter than.
-            let drawn = layer_rect(text, layer, format.id)?;
+            let drawn = lines_rect(text, layer, format.id)?;
             let scale = placement.scale;
             if !self.powerpoint && oval_gradient(&props, drawn) {
                 self.oval_text_node(&layer.name, &props, drawn, scale, text)

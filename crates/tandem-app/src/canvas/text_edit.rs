@@ -50,6 +50,8 @@ struct Shown {
     props: Props,
     /// Its box in the format, with the height of the wrapped text.
     rect: DocRect,
+    /// How far below the top of the box the lines start.
+    lead: f32,
     degrees: f32,
     size: f32,
     board: Rect,
@@ -71,10 +73,16 @@ impl Canvas {
         }
         let props = layer.props(format);
         let placement = layer.placements.get(&format)?;
+        let size = props.font_size * placement.scale;
+        let lead = match props.seat() == 0.0 {
+            true => 0.0,
+            false => editor.text.seated(&props, size, placement.rect).y - rect.y,
+        };
         Some(Shown {
             rect,
+            lead,
             degrees: placement.rotation,
-            size: props.font_size * placement.scale,
+            size,
             props,
             board,
         })
@@ -82,7 +90,7 @@ impl Canvas {
 
     /// A point of the text box, on screen.
     fn box_to_screen(&self, shown: &Shown, x: f32, y: f32) -> Pos2 {
-        let at = (shown.rect.x + x, shown.rect.y + y);
+        let at = (shown.rect.x + x, shown.rect.y + shown.lead + y);
         let (x, y) = turn(at, shown.rect.center(), shown.degrees);
         self.to_screen(shown.board.min + vec2(x, y))
     }
@@ -93,7 +101,7 @@ impl Canvas {
         let (x, y) = turn((p.x, p.y), shown.rect.center(), -shown.degrees);
         let (x, y) = (x - shown.rect.x, y - shown.rect.y);
         let inside = (0.0..=shown.rect.w).contains(&x) && (0.0..=shown.rect.h).contains(&y);
-        (x, y, inside)
+        (x, y - shown.lead, inside)
     }
 
     fn start_typing(&mut self, editor: &mut Editor, layer: LayerId, typing: Typing) {
@@ -359,7 +367,9 @@ impl Canvas {
         let typing = &editing.typing;
         let at = |x: f32, y: f32| self.box_to_screen(&shown, x, y);
         let (w, h) = (shown.rect.w, shown.rect.h);
-        let outline = vec![at(0.0, 0.0), at(w, 0.0), at(w, h), at(0.0, h)];
+        // The frame is the box itself, wherever the lines sit in it.
+        let (above, below) = (-shown.lead, h - shown.lead);
+        let outline = vec![at(0.0, above), at(w, above), at(w, below), at(0.0, below)];
         painter.add(egui::Shape::closed_line(
             outline,
             Stroke::new(1.0, theme::SHARED),

@@ -11,7 +11,7 @@ use tandem_core::align::{AlignTo, AlignX, AlignY, Spread};
 use tandem_core::appearance;
 use tandem_core::outline;
 use tandem_core::photo;
-use tandem_core::render::layer_rect;
+use tandem_core::render::{layer_rect, lines_rect};
 use tandem_core::runs;
 use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
@@ -2219,7 +2219,7 @@ impl Editor {
         self.unlocked_selection().into_iter().find_map(|id| {
             let layer = self.doc.layer(id)?;
             let placed = layer.placements.get(&format)?;
-            let rect = layer_rect(&mut self.text, layer, format)?;
+            let rect = painted_rect(&mut self.text, layer, format)?;
             match layer.props(format).fill_style {
                 FillStyle::Freeform(fill) if layer.kind != LayerKind::Image => Some(Freeformed {
                     id,
@@ -2237,7 +2237,7 @@ impl Editor {
         self.unlocked_selection().into_iter().find_map(|id| {
             let layer = self.doc.layer(id)?;
             let placed = layer.placements.get(&format)?;
-            let rect = layer_rect(&mut self.text, layer, format)?;
+            let rect = painted_rect(&mut self.text, layer, format)?;
             match layer.props(format).fill_style {
                 FillStyle::Gradient(gradient) if layer.kind != LayerKind::Image => {
                     Some(Gradiented {
@@ -2283,7 +2283,7 @@ impl Editor {
             }
             let props = layer.props(format);
             let rotation = placed.rotation;
-            let Some(rect) = layer_rect(&mut self.text, layer, format) else {
+            let Some(rect) = painted_rect(&mut self.text, layer, format) else {
                 continue;
             };
             let gradient = gradient_along(&props, rect, rotation, from, to);
@@ -3205,7 +3205,8 @@ fn covers(
         if props.is_warped()
             && let Some(p) = layer.placements.get(&format)
             && let Some(b) = text.ink(&props, props.font_size * p.scale, p.rect.w)
-            && Rect::new(r.x + b.x(), r.y + b.y(), b.width(), b.height()).contains(x, y)
+            && let Some(lines) = lines_rect(text, layer, format)
+            && Rect::new(r.x + b.x(), lines.y + b.y(), b.width(), b.height()).contains(x, y)
         {
             return true;
         }
@@ -3220,6 +3221,23 @@ fn covers(
         return dx * dx + dy * dy <= 1.0;
     }
     true
+}
+
+/// The rectangle a layer's fill is laid over, placed so that turning it about
+/// its own middle puts it where the canvas draws it.
+fn painted_rect(
+    text: &mut TextEngine,
+    layer: &tandem_core::Layer,
+    format: FormatId,
+) -> Option<Rect> {
+    let upright = layer_rect(text, layer, format)?;
+    let mut lines = lines_rect(text, layer, format)?;
+    let degrees = layer.placements.get(&format)?.rotation;
+    if degrees != 0.0 && lines != upright {
+        let (x, y) = turn(lines.center(), upright.center(), degrees);
+        (lines.x, lines.y) = (x - lines.w / 2.0, y - lines.h / 2.0);
+    }
+    Some(lines)
 }
 
 /// Whether a point falls on a part of a paint layer where nothing was painted.

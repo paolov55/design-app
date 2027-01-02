@@ -9,7 +9,9 @@ use design_export::{
 };
 use tandem_core::groups::{GroupBlend, GroupId};
 use tandem_core::raster_tools::{BlendMode, Effect, Op};
-use tandem_core::render::{Part, adjustment_reach, layer_rect, render_format, render_layer};
+use tandem_core::render::{
+    Part, adjustment_reach, layer_rect, lines_rect, render_format, render_layer,
+};
 use tandem_core::vector_tools::FillRule;
 use tandem_core::{
     Blend, Brush, Cap, Document, FillStyle, Format, Join, Layer, LayerKind, LineProfile, ListStyle,
@@ -180,6 +182,7 @@ fn editable_text(
     };
     // Turned about the middle of the layer's box, as on the canvas.
     let (cx, cy) = layer_rect(text, layer, format.id)?.center();
+    let rect = lines_rect(text, layer, format.id)?;
     let (sin, cos) = placement.rotation.to_radians().sin_cos();
     let (dx, dy) = (x - cx, rect.y + top - cy);
     let at = (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos);

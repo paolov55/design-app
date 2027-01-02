@@ -33,7 +33,21 @@ pub fn layer_rect(text: &mut TextEngine, layer: &Layer, format: FormatId) -> Opt
         && let props = layer.props(format)
         && !props.is_on_path()
     {
-        rect.h = text.height(&props, props.font_size * placement.scale, rect.w);
+        rect = text.boxed(&props, props.font_size * placement.scale, rect);
+    }
+    Some(rect)
+}
+
+/// Where the lines of a layer's text are in `format`, before any turn; the
+/// box of any other layer.
+pub fn lines_rect(text: &mut TextEngine, layer: &Layer, format: FormatId) -> Option<Rect> {
+    let placement = layer.placements.get(&format)?;
+    let mut rect = placement.rect;
+    if layer.kind == LayerKind::Text
+        && let props = layer.props(format)
+        && !props.is_on_path()
+    {
+        rect = text.seated(&props, props.font_size * placement.scale, rect);
     }
     Some(rect)
 }
@@ -894,6 +908,11 @@ fn draw_own(
 
     if kind == LayerKind::Text {
         let size = props.font_size * scale;
+        // The lines may stand lower in the box than its top.
+        let rect = match props.is_on_path() {
+            true => rect,
+            false => text.seated(props, size, rect),
+        };
         // Emoji are pictures, made as large as they will be on the target.
         let zoom = view.sx.hypot(view.ky);
         let mut letters = if props.is_on_path() {

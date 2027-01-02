@@ -91,7 +91,7 @@ fn in_space(
     // The same box as the layer itself is seen in.
     let mut area = rect;
     if kind == LayerKind::Text && !props.is_on_path() {
-        area.h = text.height(props, props.font_size * scale, rect.w);
+        area = text.seated(props, props.font_size * scale, rect);
     }
     let middle = (area.x + area.w / 2.0, area.y + area.h / 2.0);
     let camera = threed::Camera::new(props.three_d, middle, area.w, area.h, scale);
@@ -125,7 +125,8 @@ fn own_outlines(
                 let paths = crate::textpath::coloured_on_path(text, props, size, rect);
                 (paths, Affine::IDENTITY)
             } else {
-                let shift = Affine::translate((f64::from(rect.x), f64::from(rect.y)));
+                let lines = text.seated(props, size, rect);
+                let shift = Affine::translate((f64::from(lines.x), f64::from(lines.y)));
                 (text.coloured_paths(props, size, rect.w), shift)
             };
             paths

@@ -614,12 +614,12 @@ pub(crate) fn keep_off_the_face(
 /// Where the glyphs of a text are, which may be well inside its box.
 fn inked(props: &Props, p: &Placement) -> Rect {
     let size = props.font_size * p.scale;
-    match with_text(|t| t.path(props, size, p.rect.w)) {
-        Some(path) => {
+    match with_text(|t| (t.path(props, size, p.rect.w), t.seated(props, size, p.rect))) {
+        (Some(path), lines) => {
             let b = path.bounds();
-            Rect::new(p.rect.x + b.x(), p.rect.y + b.y(), b.width(), b.height())
+            Rect::new(lines.x + b.x(), lines.y + b.y(), b.width(), b.height())
         }
-        None => p.rect,
+        (None, _) => p.rect,
     }
 }
 

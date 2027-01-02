@@ -493,7 +493,11 @@ impl Canvas {
                 let kind = layer.map(|l| l.kind);
                 let text = kind == Some(LayerKind::Text) && !on_path;
                 let keeps = text || kind == Some(LayerKind::Image);
-                let keep_ratio = keeps != modifiers.shift;
+                // Lines that sit lower in their box give it a height of its
+                // own, which the sides change one at a time.
+                let seated = text && layer.is_some_and(|l| l.props(*format).seat() > 0.0);
+                let corner = handle.0 != 0 && handle.1 != 0;
+                let keep_ratio = (keeps != modifiers.shift) && (corner || !seated);
                 let mut new = resized(*shown, *handle, delta, keep_ratio, modifiers.alt);
                 if snap && !keep_ratio && !modifiers.alt && degrees == 0.0 {
                     let (xs, ys) = self.snap_lines(editor, *format, &[*id]);
@@ -534,12 +538,17 @@ impl Canvas {
                 if text {
                     // Corners scale the lettering, sides change the wrap width.
                     let k = new.w / shown.w.max(1.0);
-                    let corner = handle.0 != 0 && handle.1 != 0;
-                    let h = if corner { placed.h * k } else { placed.h };
-                    let y = if corner && handle.1 < 0 {
-                        shown.bottom() - shown.h * k
+                    let tall = if seated { shown.h } else { placed.h };
+                    let (y, h) = if corner && handle.1 < 0 {
+                        (shown.bottom() - shown.h * k, tall * k)
+                    } else if corner {
+                        (shown.y, tall * k)
+                    } else if !seated {
+                        (shown.y, placed.h)
+                    } else if handle.1 != 0 {
+                        (new.y, new.h)
                     } else {
-                        shown.y
+                        (placed.y, placed.h)
                     };
                     editor.run(Command::SetRect {
                         id: *id,

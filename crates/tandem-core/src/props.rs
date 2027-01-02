@@ -24,6 +24,16 @@ pub enum TextAlign {
     Right,
 }
 
+/// Where the lines of a text stand between the top and the bottom of its box.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum TextValign {
+    #[default]
+    Top,
+    Middle,
+    Bottom,
+}
+
 /// What marks each line of the words of a text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -768,6 +778,11 @@ properties! {
     /// with `apply_text_style`, which also gives the text the style's look.
     TextStyle => text_style: u64,
     Align => align: TextAlign,
+    /// Where a text's lines stand in the height of its box: Top, Middle or
+    /// Bottom. With Top the box is as tall as the lines; the others keep the
+    /// height the box was given, as for the words in a button or a badge. Not
+    /// for text on a path, in a shape or flowing round objects.
+    Valign => valign: TextValign,
     LineHeight => line_height: f32,
     Tracking => tracking: f32,
     Outline => outline: Option<Path>,
@@ -831,6 +846,22 @@ impl Props {
         self.warp.bend != 0.0 && self.warp.bend.is_finite() && straight
     }
 
+    /// Whether the text has a box of its own to sit in, which text on a path,
+    /// inside a shape or around other layers does not.
+    pub fn is_boxed(&self) -> bool {
+        !self.is_on_path() && !self.is_in_area() && self.around.is_empty()
+    }
+
+    /// How much of the room a box has left over goes above the lines of this
+    /// text: none, half or all of it.
+    pub fn seat(&self) -> f32 {
+        match self.valign {
+            TextValign::Middle if self.is_boxed() => 0.5,
+            TextValign::Bottom if self.is_boxed() => 1.0,
+            _ => 0.0,
+        }
+    }
+
     /// Whether the inside is painted at all.
     pub fn has_fill(&self) -> bool {
         self.fill[3] > 0 || self.fill_style != FillStyle::Solid
@@ -860,6 +891,7 @@ impl Default for Props {
             strikethrough: false,
             text_style: 0,
             align: TextAlign::Left,
+            valign: TextValign::Top,
             line_height: 1.2,
             tracking: 0.0,
             outline: None,

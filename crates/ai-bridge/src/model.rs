@@ -108,6 +108,16 @@ pub enum TextAlign {
     Right,
 }
 
+/// Where the lines sit in a text box that is taller than they are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TextValign {
+    #[default]
+    Top,
+    Middle,
+    Bottom,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BlendMode {
@@ -179,6 +189,8 @@ pub struct Style {
     pub strikethrough: bool,
     #[serde(skip_serializing_if = "is_left")]
     pub align: TextAlign,
+    #[serde(skip_serializing_if = "is_top")]
+    pub valign: TextValign,
     #[serde(skip_serializing_if = "is_usual_leading")]
     pub line_height: f32,
 }
@@ -223,6 +235,10 @@ fn is_left(align: &TextAlign) -> bool {
     *align == TextAlign::Left
 }
 
+fn is_top(valign: &TextValign) -> bool {
+    *valign == TextValign::Top
+}
+
 fn is_usual_leading(n: &f32) -> bool {
     *n == Style::default().line_height
 }
@@ -245,6 +261,7 @@ impl Default for Style {
             underline: false,
             strikethrough: false,
             align: TextAlign::Left,
+            valign: TextValign::Top,
             line_height: 1.2,
         }
     }
@@ -290,6 +307,10 @@ pub struct StylePatch {
     pub strikethrough: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub align: Option<TextAlign>,
+    /// Where the lines sit in the text's box: "top", "middle" or "bottom". For a label on a
+    /// button or badge, give the text box the button's position and size and use "middle".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub valign: Option<TextValign>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_height: Option<f32>,
 }
@@ -312,6 +333,7 @@ macro_rules! each_style_field {
             underline,
             strikethrough,
             align,
+            valign,
             line_height
         )
     };

@@ -236,6 +236,18 @@ fn text_style(ui: &mut egui::Ui, editor: &mut Editor, icons: &mut Icons, props: 
             editor.set_selected(Value::Align(align));
         }
     }
+    if !props.is_boxed() {
+        return;
+    }
+    ui.separator();
+    for (valign, icon, tip) in super::inspector::VALIGNS {
+        if icons
+            .button(ui, icon, 26.0, props.valign == valign, tr(tip))
+            .clicked()
+        {
+            editor.set_selected(Value::Valign(valign));
+        }
+    }
 }
 
 /// What the selection tool draws.

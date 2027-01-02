@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::asset::{AssetRef, Reading, watched};
 use crate::model::Document;
-use crate::props::{Brush, FillStyle, LineProfile, LineStyle, ListStyle, TypeFeatures};
+use crate::props::{Brush, FillStyle, LineProfile, LineStyle, ListStyle, TextValign, TypeFeatures};
 use crate::render::render_format;
 use crate::review::SavedVersion;
 use crate::text::TextEngine;
@@ -27,9 +27,23 @@ pub const EXTENSIONS: [&str; 2] = [EXTENSION, OLD_EXTENSION];
 // that older builds can still open the rest.
 // 12 added comments and saved versions, and 13 the opacity and blending of
 // groups.
-const VERSION: u32 = 13;
+const VERSION: u32 = 14;
 
 fn version_of(doc: &Document) -> u32 {
+    // Text set lower in its box would jump to the top in an older app.
+    let seated = |doc: &Document| {
+        let lower = |v: TextValign| v != TextValign::Top;
+        doc.layers.iter().any(|layer| {
+            lower(layer.shared.valign)
+                || layer
+                    .placements
+                    .values()
+                    .any(|p| p.overrides.valign.is_some_and(lower))
+        })
+    };
+    if seated(doc) || doc.versions.iter().any(|v| seated(&v.document)) {
+        return 14;
+    }
     let grouped_look =
         |doc: &Document| (doc.groups.iter()).any(|g| !g.look.is_plain() || !g.own_look.is_empty());
     if grouped_look(doc) || doc.versions.iter().any(|v| grouped_look(&v.document)) {

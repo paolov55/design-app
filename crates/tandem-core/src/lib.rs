@@ -67,7 +67,8 @@ pub use outline::{PathOp, Warp};
 pub use props::{
     AreaText, ArrowKind, ArtShape, Blend, Brush, Cap, Color, ColorPoint, FillStyle, Freeform,
     Gradient, GradientKind, Join, LineStyle, ListStyle, OnPath, PatternFill, Prop, Props, Rgba,
-    Stop, StrokeAlign, TextAlign, TextWrap, ThreeD, Tip, TypeFeatures, Value, WarpStyle,
+    Stop, StrokeAlign, TextAlign, TextValign, TextWrap, ThreeD, Tip, TypeFeatures, Value,
+    WarpStyle,
 };
 pub use props::{ExtraPaint, LineProfile, PaintKind, WIDTH_POINTS, Widths};
 pub use raster_tools;

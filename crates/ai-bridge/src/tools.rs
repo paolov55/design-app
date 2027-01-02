@@ -221,7 +221,7 @@ pub fn catalogue() -> Vec<ToolSpec> {
                           placement in each format, what the person has selected, and undo state. \
                           A setting that is left out has its usual value: shown, not locked, \
                           scale 1, no stroke, opacity 1, normal blending, not bold or italic, no \
-                          rotation, aligned left, line height 1.2. Font size, stroke width and \
+                          rotation, aligned left and to the top of its box, line height 1.2. Font size, stroke width and \
                           corner radius are multiplied by the placement's `scale` to give pixels. \
                           A format with `slides` is a carousel, all its slides side by side in one \
                           strip: slide n, counted from 0, starts at x = 1080 × n.",
@@ -348,7 +348,7 @@ fn get_design(host: &mut dyn DesignHost) -> ToolOutput {
 }
 
 /// Settings of a style that only text has.
-const OF_TEXT: [&str; 10] = [
+const OF_TEXT: [&str; 11] = [
     "font_family",
     "font_size",
     "bold",
@@ -358,6 +358,7 @@ const OF_TEXT: [&str; 10] = [
     "underline",
     "strikethrough",
     "align",
+    "valign",
     "line_height",
 ];
 

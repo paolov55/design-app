@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use tandem_core::carousel::SLIDE_WIDTH;
 use tandem_core::presets::safe_insets;
-use tandem_core::render::layer_rect;
+use tandem_core::render::{layer_rect, lines_rect};
 use tandem_core::runs;
 use tandem_core::{Document, FormatId, Layer, LayerId, LayerKind, Rect, TextEngine};
 
@@ -34,10 +34,11 @@ pub(crate) fn text_ink(engine: &mut TextEngine, layer: &Layer, format: FormatId)
     let area = layer_rect(engine, layer, format)?;
     let size = props.font_size * placement.scale;
     let ink = engine.ink(&props, size, area.w)?;
+    let lines = lines_rect(engine, layer, format)?;
     Some(if placement.rotation == 0.0 {
         Rect::new(
             area.x + ink.left(),
-            area.y + ink.top(),
+            lines.y + ink.top(),
             ink.width(),
             ink.height(),
         )

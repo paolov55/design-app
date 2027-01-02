@@ -10,7 +10,7 @@ use ai_bridge::model::{
     BlendMode, BrandKit, FormatInfo, GridInfo, GroupInfo, GuideInfo, GuidePosition, KeptColor,
     KeptStyle, LayerInfo, LayerKind as AiKind, Paint, PhotoPatch, PictureInfo, PictureSource,
     PlacementInfo, Snapshot, Style, StylePatch, SwatchInfo, SymbolInfo, TextAlign as AiAlign,
-    TextStyleInfo,
+    TextStyleInfo, TextValign as AiValign,
 };
 use ai_bridge::{
     ApplyReport, Color, CommentInfo, DesignHost, EditCommand, Exported, HostError, Rendered,
@@ -22,7 +22,7 @@ use tandem_core::raster_tools::Effect;
 use tandem_core::render::{layer_rect, render, render_format};
 use tandem_core::{
     Asset, Blend, Command, Document, FormatId, LayerId, LayerKind, Prop, Props, Rect, Rgba, Scope,
-    Target, TextAlign, Value,
+    Target, TextAlign, TextValign, Value,
 };
 use tandem_templates::Library;
 
@@ -277,6 +277,22 @@ fn align_in(align: AiAlign) -> TextAlign {
     }
 }
 
+fn valign_out(valign: TextValign) -> AiValign {
+    match valign {
+        TextValign::Top => AiValign::Top,
+        TextValign::Middle => AiValign::Middle,
+        TextValign::Bottom => AiValign::Bottom,
+    }
+}
+
+fn valign_in(valign: AiValign) -> TextValign {
+    match valign {
+        AiValign::Top => TextValign::Top,
+        AiValign::Middle => TextValign::Middle,
+        AiValign::Bottom => TextValign::Bottom,
+    }
+}
+
 /// The new values a style patch asks for.
 fn values(patch: &StylePatch) -> Vec<Value> {
     let p = patch.clone();
@@ -296,6 +312,7 @@ fn values(patch: &StylePatch) -> Vec<Value> {
         p.underline.map(Value::Underline),
         p.strikethrough.map(Value::Strikethrough),
         p.align.map(|v| Value::Align(align_in(v))),
+        p.valign.map(|v| Value::Valign(valign_in(v))),
         p.line_height.map(Value::LineHeight),
     ]
     .into_iter()
@@ -1194,6 +1211,7 @@ impl DesignHost for EditorHost<'_> {
                 underline: s.underline,
                 strikethrough: s.strikethrough,
                 align: align_out(s.align),
+                valign: valign_out(s.valign),
                 line_height: s.line_height,
             };
             let placements = editor
@@ -1231,6 +1249,7 @@ impl DesignHost for EditorHost<'_> {
                             underline: o.underline,
                             strikethrough: o.strikethrough,
                             align: o.align.map(align_out),
+                            valign: o.valign.map(valign_out),
                             line_height: o.line_height,
                         },
                         text_override: o.text.clone(),
@@ -2736,6 +2755,25 @@ mod tests {
             let rect = editor.doc.layer(id).unwrap().placements[&format].rect;
             assert!((rect.center().0 - width / 2.0).abs() < 0.01);
         }
+    }
+
+    #[test]
+    fn the_assistant_can_set_a_label_in_the_middle_of_its_box() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let mut history = AiHistory::default();
+        let mut rest = Rest::default();
+        let mut host = rest.host(&mut editor, &mut history);
+        let feed = host.snapshot().formats[0].id;
+        let mut label = headline(feed);
+        if let EditCommand::AddLayer { height, style, .. } = &mut label {
+            *height = 300.0;
+            style.get_or_insert_default().valign = Some(AiValign::Middle);
+        }
+        host.apply(&[label], "AI: add").unwrap();
+        let read = &host.snapshot().layers[0];
+        assert_eq!(read.style.valign, AiValign::Middle);
+        let placed = read.placements.iter().find(|p| p.format == feed).unwrap();
+        assert_eq!((placed.y, placed.height), (500.0, 300.0));
     }
 
     #[test]

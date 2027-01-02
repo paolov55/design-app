@@ -666,9 +666,10 @@ impl Canvas {
             return None;
         }
         // Text on a path resizes like a shape: the box is the path, not the lines.
-        // Text in a shape does too: its lines follow the box.
+        // Text in a shape does too: its lines follow the box. So does text
+        // set lower in its box, whose height is then the person's to choose.
         let props = layer.props(format);
-        let kind = if props.is_on_path() || props.is_in_area() {
+        let kind = if props.is_on_path() || props.is_in_area() || props.seat() > 0.0 {
             LayerKind::Path
         } else {
             layer.kind
