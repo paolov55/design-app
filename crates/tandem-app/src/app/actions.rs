@@ -85,6 +85,8 @@ impl TandemApp {
             // as pasted text or a picture.
             Action::PasteClipboard => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
             Action::PasteInPlace => self.editor.paste(true),
+            Action::CopyStyle => self.editor.copy_style(),
+            Action::PasteStyle => self.editor.paste_style(),
             Action::PasteFront => self.editor.paste_beside(true),
             Action::PasteBack => self.editor.paste_beside(false),
             Action::Duplicate => self.editor.duplicate(),

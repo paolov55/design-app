@@ -25,6 +25,9 @@ Every format shows the same layers. The switch at the top left (or **Q**) sets t
 Tools and shortcuts follow common design software: V move, T text, R rectangle,
 O ellipse, H or Space pan, Z zoom, Ctrl (Cmd on macOS) + Z, C, V, D, Alt+drag to copy.
 
+The Gradient tool (G) draws the selected shape's gradient over it: drag its ends, drag or
+Alt-click its colour stops, and click the line to add one.
+
 Moving a layer snaps to edges, centres and equal gaps; hold Alt over another layer to
 measure to it. Rulers (Ctrl+R) give draggable guides: one pulled out in "All formats"
 keeps its distance to the same edge in every format. **View > Layout grid** adds columns

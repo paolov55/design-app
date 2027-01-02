@@ -366,6 +366,7 @@ impl Canvas {
         self.paint_vector(painter, editor, next_point, accent);
         if editor.tool == Tool::Gradient {
             self.paint_freeform(painter, editor, accent);
+            self.paint_gradient(painter, editor, accent);
         }
         self.paint_tape(painter, editor, accent);
         self.paint_pivot(painter, editor, accent);

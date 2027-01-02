@@ -6,7 +6,7 @@ use tandem_i18n::tr;
 use eframe::egui::{self, Event, Key, Modifiers};
 use tandem_core::{LayerId, LayerKind, TextAlign, Value};
 
-use crate::editor::Tool;
+use crate::editor::{Align, Tool};
 use crate::image_edits::{AreaShape, ImageOp};
 use crate::panels::Action;
 
@@ -317,6 +317,8 @@ impl TandemApp {
                 (command, Key::Plus, Action::ZoomIn),
                 (command, Key::Equals, Action::ZoomIn),
                 (command, Key::Minus, Action::ZoomOut),
+                // Photoshop's. Before Fit, which ignores an extra Alt.
+                (command | Modifiers::ALT, Key::Num0, Action::Zoom100),
                 (command, Key::Num0, Action::FitAll),
                 (command, Key::Num1, Action::Zoom100),
                 (shift, Key::Num1, Action::FitAll),
@@ -349,6 +351,31 @@ impl TandemApp {
                 }
             }
             self.clipboard_events(ctx, &mut actions);
+            if paste_in_place_key(ctx) {
+                actions.push(Action::PasteInPlace);
+            }
+            // Figma's and Canva's keys for a layer's style.
+            let styles = command | Modifiers::ALT;
+            if key(styles, Key::C) {
+                actions.push(Action::CopyStyle);
+            }
+            if key(styles, Key::V) {
+                actions.push(Action::PasteStyle);
+            }
+            // Figma's keys to align.
+            for (k, how) in [
+                (Key::A, Align::Left),
+                (Key::H, Align::HCenter),
+                (Key::D, Align::Right),
+                (Key::W, Align::Top),
+                (Key::V, Align::VCenter),
+                (Key::S, Align::Bottom),
+            ] {
+                // Not with Ctrl, which is also how AltGr arrives.
+                if !ctx.input(|i| i.modifiers.command) && key(Modifiers::ALT, k) {
+                    actions.push(Action::Align(how));
+                }
+            }
             // Photoshop's Free Transform: here the handles are always there.
             if key(command, Key::T) {
                 self.editor.tool = Tool::Move;
@@ -501,6 +528,12 @@ impl TandemApp {
         let shift = ctx.input(|i| i.modifiers.shift);
         if pressed(Key::Y) {
             self.editor.tool = Tool::MagicWand;
+        }
+        // Figma's Flip. Before H and V, which ignore an extra Shift.
+        for (k, horizontal) in [(Key::H, true), (Key::V, false)] {
+            if !self.editor.selection.is_empty() && shifted(k) {
+                self.editor.flip(horizontal);
+            }
         }
         // Before G, which ignores an extra Shift.
         if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::G)) {
@@ -748,6 +781,13 @@ fn ends_distort(ctx: &egui::Context, distorting: &mut Option<LayerId>) {
     }
 }
 
+/// The window reports a paste only for Ctrl+V on its own, so Paste in place
+/// has to be read from the keys.
+fn paste_in_place_key(ctx: &egui::Context) -> bool {
+    let held = Modifiers::COMMAND | Modifiers::SHIFT;
+    ctx.input_mut(|i| takes(i, held, Key::V))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -778,6 +818,30 @@ mod tests {
                 // With no handles up the key is left for its other uses.
                 assert_eq!(left, distorting.is_none(), "{key:?}");
             }
+        }
+    }
+
+    #[test]
+    fn ctrl_shift_v_asks_for_paste_in_place() {
+        let ctx = egui::Context::default();
+        for (held, wanted) in [
+            (Modifiers::COMMAND | Modifiers::SHIFT, true),
+            (Modifiers::COMMAND, false),
+        ] {
+            let input = egui::RawInput {
+                events: vec![Event::Key {
+                    key: Key::V,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: held,
+                }],
+                ..Default::default()
+            };
+            let mut got = false;
+            let mut output = ctx.run_ui(input, |ui| got = paste_in_place_key(ui.ctx()));
+            output.textures_delta.clear();
+            assert_eq!(got, wanted);
         }
     }
 

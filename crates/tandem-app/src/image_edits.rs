@@ -9,7 +9,7 @@ use serde_json::json;
 use tandem_core::raster_tools::{
     Adjustment, Brush, Combine, EditStack, Filter, Framing, Kind, LiquifyMode, MaskPart, MaskShape,
     MaskSpec, Op, Param, Point, Rect, Retouch, Step, Stroke, StrokePoint, auto_contrast, auto_tone,
-    catalog, create_step, select, suggest_focus,
+    bake_fill, catalog, create_step, render, select, suggest_focus,
 };
 use tandem_core::{
     Asset, Command, FormatId, LayerId, LayerKind, Prop, Props, Scope, Target, Value, photo,
@@ -506,13 +506,19 @@ impl Editor {
 
     /// Rebuilds what is selected from what surrounds it.
     pub fn content_aware_fill(&mut self) {
-        for (id, ..) in self.selected_images() {
+        for (id, props, asset) in self.selected_images() {
             let Some(region) = self.area_of(id).cloned() else {
+                continue;
+            };
+            // Filled once at full size, so the exported file is what is seen.
+            let source = photo::source(&asset);
+            let shown = render(&source, &props.edits, 1.0);
+            let Some(patch) = bake_fill(&shown, &source, &region) else {
                 continue;
             };
             self.run_step([Command::AddEdit {
                 id,
-                step: Box::new(Step::new(Op::Retouch(Retouch::ContentAwareFill { region }))),
+                step: Box::new(Step::new(Op::Retouch(patch))),
             }]);
         }
     }
@@ -1000,8 +1006,12 @@ pub fn edit_name(op: &Op) -> String {
     if matches!(op, Op::Filter(Filter::Perspective { .. })) {
         return tr("Distort").to_string();
     }
-    if matches!(op, Op::Retouch(Retouch::Patch { .. })) {
-        return tr("Removed object").to_string();
+    if let Op::Retouch(Retouch::Patch { from_fill, .. }) = op {
+        return if *from_fill {
+            tr("Content-aware fill").to_string()
+        } else {
+            tr("Removed object").to_string()
+        };
     }
     let (kind, fallback) = match op {
         Op::Adjust(a) => (serde_kind(a), tr("Adjustment")),
@@ -1062,6 +1072,16 @@ mod tests {
 
     fn props(editor: &Editor, id: LayerId) -> Props {
         editor.doc.layer(id).unwrap().props(editor.active)
+    }
+
+    #[test]
+    fn flip_turns_a_picture_over_too() {
+        let (mut editor, id) = editor_with_photo();
+        editor.selection = vec![id];
+        editor.flip(true);
+        assert!(props(&editor, id).framing.flip_h);
+        editor.flip(false);
+        assert!(props(&editor, id).framing.flip_v);
     }
 
     #[test]
