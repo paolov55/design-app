@@ -45,7 +45,7 @@ mod table;
 pub(crate) use package::package;
 mod transform_each;
 
-pub(crate) use export_cli::export_with_preset;
+pub(crate) use export_cli::{export_pictures, export_with_preset};
 pub(crate) use export_window::{ExportOptions, check_ai_settings, export_for_ai};
 mod change_keys;
 mod files;
