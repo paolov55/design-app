@@ -819,6 +819,31 @@ impl Document {
         id
     }
 
+    /// The pictures something in the design still shows or can show: its
+    /// layers, and its symbols with their variants.
+    pub(crate) fn pictures_in_use(&self) -> BTreeSet<u64> {
+        let mut used = BTreeSet::new();
+        let saved = self.symbols.iter().flat_map(|s| &s.layers);
+        for layer in self.layers.iter().chain(saved) {
+            used.extend(layer.shared.asset);
+            used.extend(layer.shared.fill_style.asset());
+            for p in layer.placements.values() {
+                used.extend(p.overrides.asset.flatten());
+                let fill = p.overrides.fill_style.as_ref();
+                used.extend(fill.and_then(FillStyle::asset));
+            }
+        }
+        let variants = self.symbols.iter().flat_map(|s| &s.variants);
+        for value in variants.flat_map(|v| v.parts.values()).flatten() {
+            match value {
+                Value::Asset(id) => used.extend(*id),
+                Value::FillStyle(style) => used.extend(style.asset()),
+                _ => {}
+            }
+        }
+        used
+    }
+
     pub fn add_asset(&mut self, mut asset: Asset) -> u64 {
         asset.id = self.take_id();
         let id = asset.id;
