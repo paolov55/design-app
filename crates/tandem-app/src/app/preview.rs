@@ -268,7 +268,7 @@ impl TandemApp {
             ui.add_space(8.0);
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 24.0;
-                ui.vertical(|ui| {
+                crate::mirror::vertical(ui, |ui| {
                     ui.set_width(width);
                     let Some(mut id) = feed else {
                         return;
@@ -289,7 +289,7 @@ impl TandemApp {
                         note(ui, tr("The feed cuts this format at the sides."));
                     }
                 });
-                ui.vertical(|ui| {
+                crate::mirror::vertical(ui, |ui| {
                     ui.set_width(width);
                     let Some(mut id) = story else {
                         note(
@@ -327,7 +327,7 @@ impl TandemApp {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.checkbox(&mut form.covered, tr("Shade what the app covers"));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.with_layout(crate::mirror::far(crate::mirror::rtl()), |ui| {
                     close = ui.button(tr("Close")).clicked();
                 });
             });

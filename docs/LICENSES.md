@@ -1,7 +1,8 @@
 # Licences of what the app includes or downloads
 
 The licence texts that the installers ship are listed in `packaging/licenses.txt`. Fonts and
-template photos are described in `crates/tandem-templates/LICENSES.md`.
+template photos are described in `crates/tandem-templates/LICENSES.md`. The libraries built into the app are covered by
+`Third-party-licenses.txt`, written while packaging (`packaging/third-party.py`).
 
 ## AI models
 

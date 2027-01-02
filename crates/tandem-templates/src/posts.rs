@@ -576,15 +576,15 @@ pub fn new_episode() -> Template {
         background: night,
         slides: 1,
         layers: vec![
-            photo("Photo", "microphone", (0.55, 0.5), 0.0, 0.0, W, 700.0),
-            rect("Tag", 72.0, 664.0, 330.0, 72.0, mint)
+            photo("Photo", "microphone", (0.55, 0.5), 0.0, 0.0, W, 650.0),
+            rect("Tag", 72.0, 686.0, 330.0, 72.0, mint)
                 .radius(36.0)
                 .group("tag"),
             text(
                 "Tag text",
                 "NEW EPISODE",
                 72.0,
-                682.0,
+                704.0,
                 330.0,
                 Font::Sans,
                 28.0,

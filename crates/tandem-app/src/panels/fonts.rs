@@ -111,19 +111,27 @@ impl Fonts {
                     .load_texture(format!("font-{family}"), image, TextureOptions::LINEAR)
             })
         });
+        // Laid out from left to right, and turned where reading starts at the
+        // right.
+        let rtl = crate::mirror::rtl();
+        let turned = |part: Rect| crate::mirror::flipped(rtl, row, part);
         let mut right = row.right() - 6.0;
         if let Some(texture) = sample {
             let size = texture.resolution();
             let size = vec2(size[0] as f32, size[1] as f32) / ppp;
             let at = Rect::from_min_size(pos2(right - size.x, row.center().y - size.y / 2.0), size);
             let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-            ui.painter().image(texture.id(), at, whole, Color32::WHITE);
+            ui.painter()
+                .image(texture.id(), turned(at), whole, Color32::WHITE);
             right = at.left() - 8.0;
         }
         let name = Rect::from_min_max(row.min, pos2(right, row.bottom()));
-        ui.painter_at(name).text(
-            pos2(row.left() + 6.0, row.center().y),
-            egui::Align2::LEFT_CENTER,
+        ui.painter_at(turned(name)).text(
+            pos2(
+                crate::mirror::flip_x(rtl, row, row.left() + 6.0),
+                row.center().y,
+            ),
+            crate::mirror::align(rtl, egui::Align2::LEFT_CENTER),
             family,
             egui::TextStyle::Button.resolve(ui.style()),
             theme::TEXT,

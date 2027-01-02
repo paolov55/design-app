@@ -225,67 +225,69 @@ impl Canvas {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     // Room for the three buttons of a posted comment in one row.
                     ui.set_width(280.0);
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(title).font(theme::semibold(13.0)));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let close = ui.add(theme::cross()).on_hover_text(tr("Close"));
-                            close.widget_info(|| {
-                                egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Close"))
+                    crate::mirror::inside(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(title).font(theme::semibold(13.0)));
+                            ui.with_layout(crate::mirror::far(crate::mirror::rtl()), |ui| {
+                                let close = ui.add(theme::cross()).on_hover_text(tr("Close"));
+                                close.widget_info(|| {
+                                    egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Close"))
+                                });
+                                if close.clicked() {
+                                    ask = Ask::Close;
+                                }
                             });
-                            if close.clicked() {
-                                ask = Ask::Close;
-                            }
                         });
-                    });
-                    // Enter posts, and Shift+Enter starts a new line.
-                    let new_line = KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter);
-                    let field = ui.add(
-                        egui::TextEdit::multiline(&mut card.text)
-                            .hint_text(tr("Write a comment"))
-                            .desired_width(f32::INFINITY)
-                            .desired_rows(3)
-                            .char_limit(tandem_core::review::MAX_COMMENT)
-                            .return_key(new_line),
-                    );
-                    ui.ctx().accesskit_node_builder(field.id, |node| {
-                        node.set_label(tr("Write a comment"));
-                    });
-                    // Only once the click that opened the card is over, or
-                    // letting go of the button would take the focus away.
-                    if card.focus {
-                        if ui.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
-                            ui.ctx().request_repaint();
-                        } else {
-                            card.focus = false;
-                            field.request_focus();
+                        // Enter posts, and Shift+Enter starts a new line.
+                        let new_line = KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter);
+                        let field = ui.add(
+                            egui::TextEdit::multiline(&mut card.text)
+                                .hint_text(tr("Write a comment"))
+                                .desired_width(f32::INFINITY)
+                                .desired_rows(3)
+                                .char_limit(tandem_core::review::MAX_COMMENT)
+                                .return_key(new_line),
+                        );
+                        ui.ctx().accesskit_node_builder(field.id, |node| {
+                            node.set_label(tr("Write a comment"));
+                        });
+                        // Only once the click that opened the card is over, or
+                        // letting go of the button would take the focus away.
+                        if card.focus {
+                            if ui.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
+                                ui.ctx().request_repaint();
+                            } else {
+                                card.focus = false;
+                                field.request_focus();
+                            }
                         }
-                    }
-                    let entered = field.has_focus()
-                        && ui.input(|i| i.key_pressed(Key::Enter) && !i.modifiers.shift);
-                    if entered {
-                        ask = Ask::Submit;
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        let written = !card.text.trim().is_empty();
-                        let changed = old.as_ref().is_none_or(|c| c.text != card.text.trim());
-                        let label = if old.is_some() {
-                            tr("Save")
-                        } else {
-                            tr("Post")
-                        };
-                        let post = dialog::primary(label);
-                        if ui.add_enabled(written && changed, post).clicked() {
+                        let entered = field.has_focus()
+                            && ui.input(|i| i.key_pressed(Key::Enter) && !i.modifiers.shift);
+                        if entered {
                             ask = Ask::Submit;
                         }
-                        if let Some(c) = &old {
-                            let label = if c.done { tr("Reopen") } else { tr("Resolve") };
-                            if ui.add(dialog::secondary(label)).clicked() {
-                                ask = Ask::Resolve(!c.done);
+                        ui.horizontal_wrapped(|ui| {
+                            let written = !card.text.trim().is_empty();
+                            let changed = old.as_ref().is_none_or(|c| c.text != card.text.trim());
+                            let label = if old.is_some() {
+                                tr("Save")
+                            } else {
+                                tr("Post")
+                            };
+                            let post = dialog::primary(label);
+                            if ui.add_enabled(written && changed, post).clicked() {
+                                ask = Ask::Submit;
                             }
-                            if ui.add(dialog::secondary(tr("Delete"))).clicked() {
-                                ask = Ask::Delete;
+                            if let Some(c) = &old {
+                                let label = if c.done { tr("Reopen") } else { tr("Resolve") };
+                                if ui.add(dialog::secondary(label)).clicked() {
+                                    ask = Ask::Resolve(!c.done);
+                                }
+                                if ui.add(dialog::secondary(tr("Delete"))).clicked() {
+                                    ask = Ask::Delete;
+                                }
                             }
-                        }
+                        });
                     });
                 });
             });

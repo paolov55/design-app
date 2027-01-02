@@ -81,7 +81,7 @@ struct Topic {
 
 const ALL: Name = Name::Label(noop("All formats"));
 
-const TOPICS: [Topic; 6] = [
+const TOPICS: [Topic; 8] = [
     Topic {
         title: noop("Make a post in several formats"),
         steps: &[
@@ -145,10 +145,65 @@ const TOPICS: [Topic; 6] = [
         ],
     },
     Topic {
+        title: noop("Make a carousel"),
+        steps: &[
+            step(
+                noop("Click a feed, story or square format, then choose {add}."),
+                &[(
+                    "add",
+                    Name::Submenu(noop("Object"), noop("Carousel"), noop("Add slide")),
+                )],
+            ),
+            step(
+                noop(
+                    "The buttons under the format add, copy, move and delete slides. A picture or shape can run across two of them.",
+                ),
+                &[],
+            ),
+            step(noop("Export saves each slide as its own picture."), &[]),
+        ],
+    },
+    Topic {
+        title: noop("Work with pictures"),
+        steps: &[
+            step(
+                noop("Drop a picture on a format, or choose {place}."),
+                &[(
+                    "place",
+                    Name::Menu(noop("File"), noop("Place image or design…")),
+                )],
+            ),
+            step(
+                noop(
+                    "To crop, select it, press {key} and drag a handle inward, or draw a box over the part to keep. {reset} shows it all again.",
+                ),
+                &[
+                    ("key", Name::Key("C")),
+                    ("reset", Name::Menu(noop("Image"), noop("Reset crop"))),
+                ],
+            ),
+            step(
+                noop("{background} cuts out the subject."),
+                &[(
+                    "background",
+                    Name::Menu(noop("Image"), noop("Remove background")),
+                )],
+            ),
+            step(
+                noop(
+                    "If a placed file is saved again in another program, Kinwell offers to update it in every format.",
+                ),
+                &[],
+            ),
+        ],
+    },
+    Topic {
         title: noop("Bring files from other programs"),
         steps: &[
             step(
-                noop("{open} reads Photoshop (PSD), Illustrator (AI), PDF, SVG and picture files."),
+                noop(
+                    "{open} reads PowerPoint, Photoshop (PSD), Illustrator (AI), PDF, SVG and picture files.",
+                ),
                 &[("open", Name::Menu(noop("File"), noop("Open…")))],
             ),
             step(
@@ -162,7 +217,9 @@ const TOPICS: [Topic; 6] = [
                 &[],
             ),
             step(
-                noop("Figma and Canva: export as SVG or PDF, then open that file."),
+                noop(
+                    "Canva: download as PowerPoint, SVG or PDF. Figma: export as SVG or PDF. Then open that file.",
+                ),
                 &[],
             ),
             step(
@@ -220,12 +277,14 @@ const TOPICS: [Topic; 6] = [
             ),
             step(
                 noop(
-                    "Tick the formats and the file types: PNG, JPG, WebP, TIFF, GIF, AVIF, PDF, SVG or PSD.",
+                    "Tick the formats and the file types: PNG, JPG, WebP, TIFF, GIF, AVIF, PDF, SVG, PSD or PowerPoint.",
                 ),
                 &[],
             ),
             step(
-                noop("The list on the right shows every file, and what its type will not keep."),
+                noop(
+                    "The list on the right shows every file with its size, and what will not be kept.",
+                ),
                 &[],
             ),
             step(
@@ -245,22 +304,23 @@ const TOPICS: [Topic; 6] = [
             ),
             step(
                 noop(
-                    "To type requests there, paste an Anthropic API key. Its use is billed to that account.",
+                    "To use an assistant such as Claude Desktop, which needs no key, press {setup} or open {connect}, tick {allow} and follow the numbered steps.",
+                ),
+                &[
+                    ("setup", Name::Label(noop("Set up an assistant"))),
+                    ("connect", Name::Label(noop("Connect an assistant (MCP)"))),
+                    ("allow", Name::Label(noop("Allow AI connections"))),
+                ],
+            ),
+            step(
+                noop(
+                    "Or paste an Anthropic API key to type requests in Kinwell. Its use is billed to that account.",
                 ),
                 &[],
             ),
             step(
                 noop("Write what you want changed. {key} takes a change back."),
                 &[("key", Name::Key("Ctrl+Z"))],
-            ),
-            step(
-                noop(
-                    "To use an assistant on this computer, such as Claude, open {connect} and tick {allow}.",
-                ),
-                &[
-                    ("connect", Name::Label(noop("Connect an assistant (MCP)"))),
-                    ("allow", Name::Label(noop("Allow AI connections"))),
-                ],
             ),
         ],
     },
@@ -316,6 +376,36 @@ const PLACES: &[(&str, &[Name])] = &[
         &[Name::Menu(noop("Image"), noop("Remove background"))],
     ),
     (
+        noop("Carousel or multi-page post"),
+        &[Name::Submenu(
+            noop("Object"),
+            noop("Carousel"),
+            noop("Add slide"),
+        )],
+    ),
+    (
+        noop("Charts, tables and QR codes"),
+        &[
+            Name::Submenu(noop("Object"), noop("Insert"), noop("Chart…")),
+            Name::Submenu(noop("Object"), noop("Insert"), noop("Table…")),
+            Name::Submenu(noop("Object"), noop("Insert"), noop("QR code…")),
+        ],
+    ),
+    (noop("Crop"), &[Name::Key("C")]),
+    (
+        noop("Opacity of a whole group"),
+        &[Name::Key("Ctrl+G"), Name::Label(noop("Appearance"))],
+    ),
+    (noop("Comments"), &[Name::Key("Shift+C")]),
+    (
+        noop("Version history"),
+        &[Name::Menu(noop("File"), noop("Versions…"))],
+    ),
+    (
+        noop("Preview as it will be posted"),
+        &[Name::Menu(noop("View"), noop("Preview in feed and story…"))],
+    ),
+    (
         noop("Export or download"),
         &[Name::Menu(noop("File"), noop("Export all formats…"))],
     ),
@@ -333,6 +423,10 @@ const PLACES: &[(&str, &[Name])] = &[
             Name::Menu(noop("Help"), noop("Search commands…")),
             Name::Key("Ctrl+K"),
         ],
+    ),
+    (
+        noop("Moving without a mouse"),
+        &[Name::Key("F6"), Name::Key(noop("Tab"))],
     ),
     (
         noop("Your own shortcuts"),
@@ -359,31 +453,36 @@ impl Help {
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(ctx.content_rect().center())
             .show(ctx, |ui| {
-                ui.horizontal_top(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(210.0);
-                        let titles = TOPICS.iter().map(|t| t.title).chain([TABLE]);
-                        for (at, title) in titles.enumerate() {
-                            if ui.selectable_label(self.at == at, tr(title)).clicked() {
-                                self.at = at;
-                            }
-                        }
-                    });
-                    ui.separator();
-                    ui.vertical(|ui| {
-                        ui.set_width(440.0);
-                        egui::ScrollArea::vertical()
-                            .id_salt(("how-to", self.at))
-                            .max_height(440.0)
-                            .min_scrolled_height(440.0)
-                            .show(ui, |ui| match TOPICS.get(self.at) {
-                                Some(topic) => steps(ui, topic),
-                                None => places(ui),
-                            });
-                    });
-                });
+                crate::mirror::inside(ui, |ui| self.contents(ui));
             });
         open
+    }
+
+    /// The topics beside what the chosen one says.
+    fn contents(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_top(|ui| {
+            crate::mirror::vertical(ui, |ui| {
+                ui.set_width(210.0);
+                let titles = TOPICS.iter().map(|t| t.title).chain([TABLE]);
+                for (at, title) in titles.enumerate() {
+                    if ui.selectable_label(self.at == at, tr(title)).clicked() {
+                        self.at = at;
+                    }
+                }
+            });
+            ui.separator();
+            crate::mirror::vertical(ui, |ui| {
+                ui.set_width(440.0);
+                egui::ScrollArea::vertical()
+                    .id_salt(("how-to", self.at))
+                    .max_height(440.0)
+                    .min_scrolled_height(440.0)
+                    .show(ui, |ui| match TOPICS.get(self.at) {
+                        Some(topic) => steps(ui, topic),
+                        None => places(ui),
+                    });
+            });
+        });
     }
 }
 
@@ -407,28 +506,35 @@ fn steps(ui: &mut egui::Ui, topic: &Topic) {
 
 fn places(ui: &mut egui::Ui) {
     heading(ui, TABLE);
-    egui::Grid::new("how-to-places")
-        .num_columns(2)
-        .spacing(vec2(16.0, 8.0))
-        .striped(true)
-        .show(ui, |ui| {
-            let cell = |ui: &mut egui::Ui, text: RichText| {
-                ui.vertical(|ui| {
-                    ui.set_width(200.0);
-                    ui.add(egui::Label::new(text).wrap());
-                });
-            };
-            for title in [noop("In other programs"), noop("In Kinwell")] {
-                cell(ui, RichText::new(tr(title)).color(theme::DIM));
-            }
-            ui.end_row();
-            for (term, names) in PLACES {
-                cell(ui, RichText::new(tr(term)).color(theme::SOFT));
-                let here: Vec<_> = names.iter().map(|n| n.shown(ui.ctx())).collect();
-                cell(ui, RichText::new(here.join("\n")).color(theme::TEXT));
-                ui.end_row();
-            }
-        });
+    let grid = |ui: &mut egui::Ui| {
+        egui::Grid::new("how-to-places")
+            .num_columns(2)
+            .spacing(vec2(16.0, 8.0))
+            .striped(true)
+            .show(ui, |ui| {
+                let row = |ui: &mut egui::Ui, first: RichText, second: RichText| {
+                    let cell = |ui: &mut egui::Ui, text: RichText| {
+                        crate::mirror::cell(ui, 200.0, |ui| {
+                            ui.add(egui::Label::new(text).wrap());
+                        });
+                    };
+                    crate::mirror::two(ui, |ui| cell(ui, first), |ui| cell(ui, second));
+                    ui.end_row();
+                };
+                let title = |text| RichText::new(tr(text)).color(theme::DIM);
+                row(
+                    ui,
+                    title(noop("In other programs")),
+                    title(noop("In Kinwell")),
+                );
+                for (term, names) in PLACES {
+                    let here: Vec<_> = names.iter().map(|n| n.shown(ui.ctx())).collect();
+                    let term = RichText::new(tr(term)).color(theme::SOFT);
+                    row(ui, term, RichText::new(here.join("\n")).color(theme::TEXT));
+                }
+            });
+    };
+    crate::mirror::table(ui, grid);
 }
 
 #[cfg(test)]

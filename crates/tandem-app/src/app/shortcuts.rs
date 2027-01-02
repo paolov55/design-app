@@ -233,16 +233,26 @@ pub(super) fn window(ctx: &egui::Context) -> bool {
                 for (title, keys) in SECTIONS {
                     ui.add_space(8.0);
                     ui.label(egui::RichText::new(tr(title)).font(theme::semibold(12.0)));
-                    egui::Grid::new(title)
-                        .striped(true)
-                        .min_col_width(190.0)
-                        .show(ui, |ui| {
-                            for (key, what) in *keys {
-                                ui.label(crate::keymap::shown(ui.ctx(), key));
-                                ui.label(tr(what));
-                                ui.end_row();
-                            }
-                        });
+                    crate::mirror::table(ui, |ui| {
+                        egui::Grid::new(title)
+                            .striped(true)
+                            .min_col_width(190.0)
+                            .show(ui, |ui| {
+                                for (key, what) in *keys {
+                                    let key = crate::keymap::shown(ui.ctx(), key);
+                                    crate::mirror::two(
+                                        ui,
+                                        |ui| crate::mirror::cell(ui, 190.0, |ui| _ = ui.label(key)),
+                                        |ui| {
+                                            crate::mirror::cell(ui, 190.0, |ui| {
+                                                ui.label(tr(what));
+                                            })
+                                        },
+                                    );
+                                    ui.end_row();
+                                }
+                            });
+                    });
                 }
             });
         ui.add_space(8.0);

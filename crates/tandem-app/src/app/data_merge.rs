@@ -477,7 +477,7 @@ impl TandemApp {
         // that stayed centred would move the arrows from under the pointer.
         let id = egui::Id::unique("data-merge");
         let top = (ctx.content_rect().height() - TALL).max(0.0) / 2.0;
-        let area = egui::Modal::default_area(id).anchor(egui::Align2::CENTER_TOP, [0.0, top]);
+        let area = dialog::area(id).anchor(egui::Align2::CENTER_TOP, [0.0, top]);
         let modal = dialog::modal("data-merge").area(area).show(ctx, |ui| {
             ui.set_width(420.0);
             let title = trf!("Export from {file}", file = window.file);

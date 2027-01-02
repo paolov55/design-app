@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use tandem_i18n::{tr, trf};
 
-use eframe::egui::{self, Align, Layout, RichText, vec2};
+use eframe::egui::{self, RichText, vec2};
 use tandem_core::{
     Clip, Command, Document, Rect, Swatch, TextEngine, TextStyle, render::render_format,
 };
@@ -207,7 +207,7 @@ fn row(ui: &mut egui::Ui, editor: &mut Editor, shelf: &mut Shelf, element: &Elem
                 offset: 0.0,
             }]);
         }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        ui.with_layout(crate::mirror::far(crate::mirror::rtl()), |ui| {
             let asked = shelf.deleting.as_ref() == Some(&element.file);
             let label = if asked { tr("Delete?") } else { "✖" };
             let what = tr("Delete from the library. Designs that use it keep it.");

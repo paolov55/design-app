@@ -1,6 +1,6 @@
 //! The right side of the top bar, with the design's name in the middle.
 
-use eframe::egui::{self, Align, Align2, Color32, Layout, RichText, Stroke, vec2};
+use eframe::egui::{self, Align2, Color32, RichText, Stroke, vec2};
 use tandem_core::Scope;
 
 use crate::editor::Editor;
@@ -15,7 +15,7 @@ const HEIGHT: f32 = 30.0;
 
 /// Draws into what the menus left of the bar.
 pub fn header(ui: &mut egui::Ui, editor: &Editor, icons: &mut Icons, actions: &mut Vec<Action>) {
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+    ui.with_layout(crate::mirror::far(crate::mirror::rtl()), |ui| {
         let (label, action) = match editor.scope {
             Scope::Format if editor.doc.formats.len() > 1 => (
                 trf!("Export {name}", name = editor.format_name(editor.active)),

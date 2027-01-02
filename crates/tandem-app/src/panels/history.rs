@@ -95,7 +95,10 @@ fn row(ui: &egui::Ui, rect: Rect, name: &str, format: Option<&str>, strength: f3
     } else {
         Link::Shared
     };
-    mark(painter, pos2(rect.left() + 11.0, rect.center().y), link);
+    // Laid out from left to right, and turned where reading starts at the right.
+    let rtl = crate::mirror::rtl();
+    let x = |at: f32| crate::mirror::flip_x(rtl, rect, at);
+    mark(painter, pos2(x(rect.left() + 11.0), rect.center().y), link);
     let place = painter.layout_no_wrap(
         format.unwrap_or_else(|| tr("All")).to_string(),
         FontId::proportional(11.5),
@@ -106,7 +109,11 @@ fn row(ui: &egui::Ui, rect: Rect, name: &str, format: Option<&str>, strength: f3
     let left = right - place.size().x.min(rect.width() / 3.0);
     let at = pos2(left, rect.center().y - place.size().y / 2.0);
     let shown = Rect::from_min_max(pos2(left, rect.top()), pos2(right, rect.bottom()));
-    painter.with_clip_rect(shown).galley(at, place, theme::DIM);
+    let turned = |part: Rect| crate::mirror::flipped(rtl, rect, part);
+    let at = turned(Rect::from_min_size(at, place.size())).min;
+    painter
+        .with_clip_rect(turned(shown))
+        .galley(at, place, theme::DIM);
 
     let mut job = egui::text::LayoutJob::simple_singleline(
         name.to_string(),
@@ -116,5 +123,6 @@ fn row(ui: &egui::Ui, rect: Rect, name: &str, format: Option<&str>, strength: f3
     job.wrap = egui::text::TextWrapping::truncate_at_width(left - rect.left() - 30.0);
     let said = painter.layout_job(job);
     let at = pos2(rect.left() + 22.0, rect.center().y - said.size().y / 2.0);
+    let at = turned(Rect::from_min_size(at, said.size())).min;
     painter.galley(at, said, theme::TEXT);
 }
