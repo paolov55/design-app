@@ -60,6 +60,7 @@ impl TandemApp {
         // On a button or the like, which has its own use for some keys.
         let walking = super::focus::walking(ctx);
         let dialog = self.leaving.is_some()
+            || self.changed_on_disk.is_some()
             || self.custom_format.is_some()
             || self.distort.is_some()
             || self.chart.open

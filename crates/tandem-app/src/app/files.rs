@@ -39,6 +39,10 @@ impl TandemApp {
 
     /// Returns false when the user cancels or saving fails.
     pub(super) fn save(&mut self, choose: bool) -> bool {
+        if !choose && self.editor.changed_outside() {
+            self.changed_on_disk = Some(None);
+            return false;
+        }
         let path = match &self.editor.path {
             Some(path) if !choose => Some(path.clone()),
             _ => self

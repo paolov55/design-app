@@ -114,6 +114,9 @@ pub struct TandemApp {
     show_panels: bool,
     workspaces: workspace::Workspaces,
     leaving: Option<Leaving>,
+    /// Save found the file written by something else and asks what to do,
+    /// then what to go on to.
+    changed_on_disk: Option<Option<Leaving>>,
     quitting: bool,
     custom_format: Option<CustomFormat>,
     distort: Option<distort::DistortDialog>,
@@ -236,6 +239,7 @@ impl TandemApp {
             show_panels: true,
             workspaces: workspace::Workspaces::start(),
             leaving: None,
+            changed_on_disk: None,
             quitting: false,
             custom_format: None,
             distort: None,

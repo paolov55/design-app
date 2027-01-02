@@ -4,7 +4,7 @@ use crate::image_edits::ImageOp;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 use tandem_i18n::{noop, tr, trf};
 
 use tandem_core::align::{AlignTo, AlignX, AlignY, Spread};
@@ -279,6 +279,7 @@ const PASTE_OFFSET: f32 = 24.0;
 /// What belongs to one document, kept while another one is being worked on.
 /// Tools, brushes and the clipboard are the person's, and stay in the `Editor`.
 pub struct Shelf {
+    seen: Option<FileStamp>,
     doc: Document,
     active: FormatId,
     selection: Vec<LayerId>,
@@ -297,6 +298,15 @@ pub struct Shelf {
     pending: Option<Document>,
     was_dirty: bool,
     blank: bool,
+}
+
+/// When a file was last written and how long it is, to tell whether something
+/// else has written it since.
+type FileStamp = (SystemTime, u64);
+
+fn stamp(path: &Path) -> Option<FileStamp> {
+    let file = std::fs::metadata(path).ok()?;
+    Some((file.modified().ok()?, file.len()))
 }
 
 /// Names a new design's formats in the language in use.
@@ -318,6 +328,7 @@ impl Shelf {
     pub fn blank() -> Self {
         let doc = new_design();
         Shelf {
+            seen: None,
             active: doc.formats[0].id,
             doc,
             selection: Vec::new(),
@@ -423,6 +434,7 @@ pub struct Editor {
     pub repeat_radial: (u32, f32),
     /// How close to a thin path a click has to be, in format pixels.
     pub reach: f32,
+    seen: Option<FileStamp>,
     pub path: Option<PathBuf>,
     /// What an unsaved design is called, such as the file it was imported from.
     pub name: Option<String>,
@@ -488,6 +500,7 @@ impl Editor {
             repeat_grid: (3, 3, 24.0),
             repeat_radial: (8, 200.0),
             reach: 6.0,
+            seen: None,
             path: None,
             name: None,
             dirty: false,
@@ -3006,6 +3019,7 @@ impl Editor {
     pub fn replace_document(&mut self, doc: Document, path: Option<PathBuf>) {
         self.active = doc.formats[0].id;
         self.doc = doc;
+        self.seen = path.as_deref().and_then(stamp);
         self.path = path;
         self.name = None;
         self.selection.clear();
@@ -3049,6 +3063,7 @@ impl Editor {
         swap(&mut self.copied, &mut shelf.copied);
         swap(&mut self.reveal, &mut shelf.reveal);
         swap(&mut self.path, &mut shelf.path);
+        swap(&mut self.seen, &mut shelf.seen);
         swap(&mut self.name, &mut shelf.name);
         swap(&mut self.dirty, &mut shelf.dirty);
         swap(&mut self.history, &mut shelf.history);
@@ -3068,9 +3083,24 @@ impl Editor {
         Ok(())
     }
 
+    /// Whether something else has written the design's file since it was
+    /// opened or saved here, so that saving would undo that.
+    pub fn changed_outside(&self) -> bool {
+        let (Some(path), Some(seen)) = (&self.path, self.seen) else {
+            return false;
+        };
+        stamp(path).is_some_and(|now| now != seen)
+    }
+
+    /// Takes the file as it is now, once the person chooses to replace it.
+    pub fn accept_outside_change(&mut self) {
+        self.seen = self.path.as_deref().and_then(stamp);
+    }
+
     pub fn save_to(&mut self, path: &Path) -> Result<(), String> {
         self.commit();
         io::save(&self.doc, path)?;
+        self.seen = stamp(path);
         self.path = Some(path.to_path_buf());
         self.dirty = false;
         Ok(())
@@ -4061,6 +4091,26 @@ mod tests {
         assert_eq!(e.layers_under(e.active, 50.0, 50.0), [top, bottom]);
         assert_eq!(e.hit(e.active, 50.0, 50.0), Some(bottom));
         assert!(e.layers_under(e.active, 300.0, 300.0).is_empty());
+    }
+
+    #[test]
+    fn a_file_written_elsewhere_is_noticed_before_saving_over_it() {
+        let folder = std::env::temp_dir().join(format!("tandem-outside-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("design.kinwell");
+        let mut e = editor();
+        rect(&mut e);
+        e.save_to(&file).unwrap();
+        assert!(!e.changed_outside());
+        // A colleague, or a synced folder.
+        std::fs::write(&file, "something else").unwrap();
+        assert!(e.changed_outside());
+        e.accept_outside_change();
+        assert!(!e.changed_outside());
+        // A file that was removed is simply written again.
+        std::fs::remove_file(&file).unwrap();
+        assert!(!e.changed_outside());
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

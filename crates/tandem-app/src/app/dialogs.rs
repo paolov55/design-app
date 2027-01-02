@@ -10,6 +10,57 @@ use super::*;
 use crate::panels;
 
 impl TandemApp {
+    fn changed_on_disk_dialog(&mut self, ctx: &egui::Context) {
+        let Some(then) = self.changed_on_disk.clone() else {
+            return;
+        };
+        // Some(true) replaces the file, Some(false) picks another name.
+        let mut choice = None;
+        let enter = entered(ctx, "changed-on-disk");
+        let modal = dialog::modal("changed-on-disk").show(ctx, |ui| {
+            ui.set_width(340.0);
+            dialog::title(ui, tr("This file changed on disk"));
+            let name = self.editor.title();
+            ui.label(trf!(
+                "Something else changed {name} since you opened or saved it. Saving over it loses those changes.",
+                name
+            ));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.add(dialog::primary(tr("Save as…"))).clicked() {
+                    choice = Some(Some(false));
+                }
+                if ui.add(dialog::secondary(tr("Replace"))).clicked() {
+                    choice = Some(Some(true));
+                }
+                if ui.add(dialog::secondary(tr("Cancel"))).clicked() {
+                    choice = Some(None);
+                }
+            });
+        });
+        if choice.is_none() && modal.should_close() {
+            choice = Some(None);
+        } else if choice.is_none() && enter {
+            // The answer that loses nothing.
+            choice = Some(Some(false));
+        }
+        let Some(choice) = choice else {
+            return;
+        };
+        self.changed_on_disk = None;
+        let Some(replace) = choice else {
+            return;
+        };
+        if replace {
+            self.editor.accept_outside_change();
+        }
+        if self.save(!replace)
+            && let Some(leaving) = then
+        {
+            self.leave(ctx, leaving);
+        }
+    }
+
     pub(super) fn dialogs(&mut self, ctx: &egui::Context) {
         if let Some(leaving) = self.leaving.clone() {
             let mut choice = None;
@@ -42,6 +93,8 @@ impl TandemApp {
                     self.leaving = None;
                     if self.save(false) {
                         self.leave(ctx, leaving);
+                    } else if let Some(then) = &mut self.changed_on_disk {
+                        *then = Some(leaving);
                     }
                 }
                 Some(Some(false)) => {
@@ -52,6 +105,8 @@ impl TandemApp {
                 None => {}
             }
         }
+
+        self.changed_on_disk_dialog(ctx);
 
         if let Some(custom) = &mut self.custom_format {
             let mut choice = None;
