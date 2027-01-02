@@ -112,6 +112,22 @@ pub fn describe(before: &Document, after: &Document) -> String {
         std::cmp::Ordering::Less => return tr("Ungroup").into(),
         std::cmp::Ordering::Equal => {}
     }
+    let looks = |doc: &Document| {
+        let look = |g: &crate::groups::Group| (g.look, g.own_look.clone());
+        doc.groups.iter().map(look).collect::<Vec<_>>()
+    };
+    if looks(before) != looks(after) {
+        let faded = (before.groups.iter().zip(&after.groups)).any(|(was, now)| {
+            (was.look.opacity != now.look.opacity)
+                || (after.formats.iter())
+                    .any(|f| was.look_in(f.id).opacity != now.look_in(f.id).opacity)
+        });
+        return if faded {
+            tr("Change group opacity").into()
+        } else {
+            tr("Change group blending").into()
+        };
+    }
     let stacks = |doc: &Document| {
         let auto = |g: &crate::groups::Group| g.auto.clone();
         doc.groups.iter().map(auto).collect::<Vec<_>>()
@@ -194,7 +210,7 @@ pub fn reach(before: &Document, after: &Document) -> Option<FormatId> {
         || before.formats.len() != after.formats.len()
         || before.layers.len() != after.layers.len()
         || before.background != after.background
-        || before.groups != after.groups
+        || !same_groups(before, after)
         || before.guides != after.guides
         || before.grid != after.grid
         || before.swatches != after.swatches
@@ -205,6 +221,10 @@ pub fn reach(before: &Document, after: &Document) -> Option<FormatId> {
         return None;
     }
     let mut touched = BTreeSet::new();
+    for (was, now) in before.groups.iter().zip(&after.groups) {
+        let formats = was.own_look.keys().chain(now.own_look.keys());
+        touched.extend(formats.filter(|f| was.own_look.get(f) != now.own_look.get(f)));
+    }
     for (was, now) in before.formats.iter().zip(&after.formats) {
         let mut same = was.clone();
         same.background = now.background;
@@ -243,6 +263,16 @@ pub fn reach(before: &Document, after: &Document) -> Option<FormatId> {
         1 => touched.first().copied(),
         _ => None,
     }
+}
+
+/// Whether the groups are the same but for what single formats change.
+fn same_groups(before: &Document, after: &Document) -> bool {
+    before.groups.len() == after.groups.len()
+        && (before.groups.iter().zip(&after.groups)).all(|(was, now)| {
+            let mut was = was.clone();
+            was.own_look.clone_from(&now.own_look);
+            was == *now
+        })
 }
 
 /// Whether all that happened to a layer is that formats with their own version

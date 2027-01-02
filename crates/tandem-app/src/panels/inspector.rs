@@ -8,8 +8,8 @@ use tandem_core::vector_tools::arrange::Axis;
 use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::{
     ArrowKind, ArtShape, Brush, Cap, Color, ColorPoint, FillStyle, Freeform, Gradient,
-    GradientKind, Join, LineProfile, LineStyle, PathOp, PatternFill, Props, StrokeAlign, TextWrap,
-    ThreeD, Tip,
+    GradientKind, GroupBlend, GroupId, Join, LineProfile, LineStyle, PathOp, PatternFill, Props,
+    StrokeAlign, TextWrap, ThreeD, Tip,
 };
 use tandem_core::{
     Blend, Command, LayerKind, Pattern, Prop, Rect as DocRect, Rgba, Scope, TextAlign, Value,
@@ -1018,6 +1018,133 @@ fn own_changes(
     }
 }
 
+/// The blend modes, with lines where Photoshop's menu has them.
+fn blend_choices<T: PartialEq>(ui: &mut egui::Ui, value: &mut T, of: impl Fn(Blend) -> T) {
+    for &mode in Blend::ALL {
+        if matches!(
+            mode,
+            Blend::Darken | Blend::Lighten | Blend::Overlay | Blend::Difference | Blend::Hue
+        ) {
+            ui.separator();
+        }
+        ui.selectable_value(value, of(mode), tr(blend_name(mode)));
+    }
+}
+
+/// The opacity and blending of a group as one object, in place of those of its
+/// layers.
+fn group_appearance(ui: &mut egui::Ui, editor: &mut Editor, id: GroupId) {
+    let format = editor.active;
+    let Some(group) = editor.doc.group(id) else {
+        return;
+    };
+    let (name, look) = (group.name.clone(), group.look_in(format));
+    let own = group.own_look.get(&format).copied();
+    ui.label(RichText::new(trf!("{name}, as one object", name)).color(theme::DIM));
+    let mut opacity = look.opacity * 100.0;
+    let changed = field(
+        ui,
+        "Opacity",
+        &mut opacity,
+        0.0..=100.0,
+        own.is_some_and(|o| o.opacity.is_some()),
+        "%",
+    );
+    if changed {
+        editor.change_opacity(opacity / 100.0);
+    }
+    let mut blend = look.blend;
+    ui.horizontal(|ui| {
+        let label = ui.label(tr("Blend##mode"));
+        dot(ui, &label, own.is_some_and(|o| o.blend.is_some()));
+        let shown = match blend {
+            GroupBlend::PassThrough => noop("Pass through"),
+            GroupBlend::Mode(mode) => blend_name(mode),
+        };
+        egui::ComboBox::from_id_salt("group-blend")
+            .selected_text(tr(shown))
+            .height(520.0)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut blend, GroupBlend::PassThrough, tr("Pass through"));
+                blend_choices(ui, &mut blend, GroupBlend::Mode);
+            });
+    });
+    if blend != look.blend {
+        editor.run(Command::SetGroupLook {
+            id,
+            opacity: None,
+            blend: Some(blend),
+        });
+    }
+    if own.is_some() {
+        let name = editor.format_name(format);
+        let tip = trf!(
+            "Reset own changes: {name} follows the other formats again",
+            name
+        );
+        if ui.button(tr("Link")).on_hover_text(tip).clicked() {
+            editor.run_step([Command::ResetGroupLook { id }]);
+        }
+    }
+}
+
+/// The opacity, corners and blending of the selected layers.
+fn layer_appearance(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    layer: &tandem_core::Layer,
+    props: &Props,
+    placement: &tandem_core::Placement,
+) {
+    let over = |p: Prop| placement.overrides.has(p);
+    let scale = placement.scale.max(0.001);
+    let mut opacity = props.opacity * 100.0;
+    let mut radius = props.corner_radius * scale;
+    let round = matches!(layer.kind, LayerKind::Rect | LayerKind::Image);
+    let (mut set_opacity, mut set_radius) = (false, false);
+    pair(ui, |a, b| {
+        set_opacity = field(
+            a,
+            "Opacity",
+            &mut opacity,
+            0.0..=100.0,
+            over(Prop::Opacity),
+            "%",
+        );
+        if round {
+            set_radius = field(
+                b,
+                "Radius",
+                &mut radius,
+                0.0..=4000.0,
+                over(Prop::CornerRadius),
+                "",
+            );
+        }
+    });
+    if set_opacity {
+        editor.set_selected(Value::Opacity(opacity / 100.0));
+    }
+    if set_radius {
+        editor.set_selected(Value::CornerRadius(radius / scale));
+    }
+    let mut blend = props.blend;
+    ui.horizontal(|ui| {
+        let label = ui.label(tr("Blend##mode"));
+        dot(ui, &label, over(Prop::BlendMode));
+        egui::ComboBox::from_id_salt("blend")
+            .selected_text(tr(blend_name(blend)))
+            // Room for most of the list: there are 27 of them.
+            .height(520.0)
+            .show_ui(ui, |ui| {
+                blend_choices(ui, &mut blend, |mode| mode);
+            });
+    });
+    if blend != props.blend {
+        editor.set_selected(Value::BlendMode(blend));
+    }
+}
+
 fn layer_inspector(
     ui: &mut egui::Ui,
     editor: &mut Editor,
@@ -1229,63 +1356,10 @@ fn layer_inspector(
 
     ui.separator();
     heading(ui, "Appearance");
-    let mut opacity = props.opacity * 100.0;
-    let mut radius = props.corner_radius * scale;
-    let round = matches!(layer.kind, LayerKind::Rect | LayerKind::Image);
-    let (mut set_opacity, mut set_radius) = (false, false);
-    pair(ui, |a, b| {
-        set_opacity = field(
-            a,
-            "Opacity",
-            &mut opacity,
-            0.0..=100.0,
-            over(Prop::Opacity),
-            "%",
-        );
-        if round {
-            set_radius = field(
-                b,
-                "Radius",
-                &mut radius,
-                0.0..=4000.0,
-                over(Prop::CornerRadius),
-                "",
-            );
-        }
-    });
-    if set_opacity {
-        editor.set_selected(Value::Opacity(opacity / 100.0));
-    }
-    if set_radius {
-        editor.set_selected(Value::CornerRadius(radius / scale));
-    }
-    let mut blend = props.blend;
-    ui.horizontal(|ui| {
-        let label = ui.label(tr("Blend##mode"));
-        dot(ui, &label, over(Prop::BlendMode));
-        egui::ComboBox::from_id_salt("blend")
-            .selected_text(tr(blend_name(blend)))
-            // Room for most of the list: there are 27 of them.
-            .height(520.0)
-            .show_ui(ui, |ui| {
-                for &mode in Blend::ALL {
-                    // Lines where Photoshop's menu has them.
-                    if matches!(
-                        mode,
-                        Blend::Darken
-                            | Blend::Lighten
-                            | Blend::Overlay
-                            | Blend::Difference
-                            | Blend::Hue
-                    ) {
-                        ui.separator();
-                    }
-                    ui.selectable_value(&mut blend, mode, tr(blend_name(mode)));
-                }
-            });
-    });
-    if blend != props.blend {
-        editor.set_selected(Value::BlendMode(blend));
+    if let Some(group) = editor.selected_group() {
+        group_appearance(ui, editor, group);
+    } else {
+        layer_appearance(ui, editor, &layer, &props, &placement);
     }
     if layer.kind == LayerKind::Adjustment {
         image::adjustment_layer_section(ui, editor, id, &props, over, actions);

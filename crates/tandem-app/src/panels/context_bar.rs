@@ -159,9 +159,11 @@ pub fn context_bar(
                 editor.set_selected(Value::CornerRadius(radius / scale));
             }
         }
-        let mut opacity = props.opacity * 100.0;
+        let group = editor.selected_group().and_then(|id| editor.doc.group(id));
+        let shown = group.map_or(props.opacity, |g| g.look_in(editor.active).opacity);
+        let mut opacity = shown * 100.0;
         if number(ui, tr("Opacity"), &mut opacity, 0.0..=100.0, 1.0, "%") {
-            editor.set_selected(Value::Opacity(opacity / 100.0));
+            editor.change_opacity(opacity / 100.0);
         }
     });
 }

@@ -2437,5 +2437,11 @@
   "Could not connect to the AI service. Check the internet connection, then send it again.": "AI পরিষেবার সাথে সংযোগ করা যায়নি। ইন্টারনেট সংযোগ যাচাই করে আবার পাঠান।",
   "The AI service took too long to answer. Send it again.": "AI পরিষেবা উত্তর দিতে বেশি সময় নিয়েছে। আবার পাঠান।",
   "This conversation is too long for the model. Start a new conversation.": "এই কথোপকথন মডেলের জন্য অনেক বড় হয়ে গেছে। নতুন কথোপকথন শুরু করুন।",
-  "Enter another key": "অন্য কী দিন"
+  "Enter another key": "অন্য কী দিন",
+  "Change group blending": "গ্রুপের ব্লেন্ডিং বদলান",
+  "Change group opacity": "গ্রুপের অস্বচ্ছতা বদলান",
+  "Pass through": "পাস থ্রু",
+  "blending inside the group may look a little different in PDF and SVG": "গ্রুপের ভেতরের ব্লেন্ডিং PDF ও SVG-তে কিছুটা আলাদা দেখাতে পারে",
+  "the group became one picture in PowerPoint": "PowerPoint-এ গ্রুপটি একটি ছবি হয়ে গেছে",
+  "{name}, as one object": "{name}, একটি বস্তু হিসেবে"
 }

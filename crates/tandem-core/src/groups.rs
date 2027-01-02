@@ -8,11 +8,12 @@
 use crate::model::numbered;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
-use tandem_i18n::{noop, tr};
+use tandem_i18n::{noop, tr, trf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Document, Layer, LayerId};
+use crate::model::{Document, FormatId, Layer, LayerId, Scope};
+use crate::props::Blend;
 
 pub type GroupId = u64;
 
@@ -31,6 +32,85 @@ pub struct Group {
     /// How the members stack themselves, if the group has auto layout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto: Option<Box<crate::autolayout::AutoLayout>>,
+    /// How the group as a whole lies over what is under it.
+    #[serde(default, skip_serializing_if = "GroupLook::is_plain")]
+    pub look: GroupLook,
+    /// The formats in which it differs from that.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub own_look: BTreeMap<FormatId, OwnLook>,
+}
+
+impl Group {
+    /// A group with nothing of its own but its name and place.
+    pub fn new(id: GroupId, name: String, parent: Option<GroupId>) -> Group {
+        Group {
+            id,
+            name,
+            parent,
+            chart: None,
+            table: None,
+            auto: None,
+            look: GroupLook::default(),
+            own_look: BTreeMap::new(),
+        }
+    }
+
+    /// How the group looks in `format`.
+    pub fn look_in(&self, format: FormatId) -> GroupLook {
+        let own = self.own_look.get(&format).copied().unwrap_or_default();
+        GroupLook {
+            opacity: own.opacity.unwrap_or(self.look.opacity),
+            blend: own.blend.unwrap_or(self.look.blend),
+        }
+    }
+}
+
+/// How the layers of a group mix with what is under the group.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum GroupBlend {
+    /// Each layer blends with what is under it, as if there were no group.
+    #[default]
+    PassThrough,
+    /// The layers are drawn together first, and the result is blended.
+    #[serde(untagged)]
+    Mode(Blend),
+}
+
+/// The opacity and blending of a group as one object.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(default)]
+pub struct GroupLook {
+    /// From 0 to 1.
+    pub opacity: f32,
+    pub blend: GroupBlend,
+}
+
+impl Default for GroupLook {
+    fn default() -> Self {
+        GroupLook {
+            opacity: 1.0,
+            blend: GroupBlend::PassThrough,
+        }
+    }
+}
+
+impl GroupLook {
+    /// Whether the group draws as its layers would without it.
+    pub fn is_plain(&self) -> bool {
+        self.opacity >= 1.0 && self.blend == GroupBlend::PassThrough
+    }
+}
+
+/// What one format changes of a group's look.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OwnLook {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blend: Option<GroupBlend>,
 }
 
 /// Something that moves as one among its neighbours: a layer or a whole group.
@@ -78,6 +158,59 @@ impl Document {
     /// The groups a layer is in, outermost first.
     pub fn group_path(&self, layer: LayerId) -> Vec<GroupId> {
         self.group_chain(self.layer(layer).and_then(|l| l.group))
+    }
+
+    /// Changes the opacity or blending of a group as a whole: in every format
+    /// that has not its own, or in `format` alone.
+    pub fn set_group_look(
+        &mut self,
+        id: GroupId,
+        format: FormatId,
+        scope: Scope,
+        opacity: Option<f32>,
+        blend: Option<GroupBlend>,
+    ) -> Result<(), String> {
+        let missing = || trf!("There is no group {id}.", id);
+        let group = self.groups.iter_mut().find(|g| g.id == id);
+        let group = group.ok_or_else(missing)?;
+        let opacity = opacity.filter(|o| o.is_finite()).map(|o| o.clamp(0.0, 1.0));
+        match scope {
+            Scope::All => {
+                group.look.opacity = opacity.unwrap_or(group.look.opacity);
+                group.look.blend = blend.unwrap_or(group.look.blend);
+            }
+            Scope::Format => {
+                let mut own = group.own_look.get(&format).copied().unwrap_or_default();
+                own.opacity = opacity.or(own.opacity);
+                own.blend = blend.or(own.blend);
+                if own != OwnLook::default() {
+                    group.own_look.insert(format, own);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The first group around the layer at `index`, from `depth` groups in,
+    /// that looks any different as a whole in `format`, and how deep it is.
+    pub fn looked_group(
+        &self,
+        index: usize,
+        depth: usize,
+        format: FormatId,
+    ) -> Option<(usize, GroupId)> {
+        let chain = self.group_chain(self.layers.get(index)?.group);
+        (chain.into_iter().enumerate().skip(depth)).find(|(_, id)| {
+            self.group(*id)
+                .is_some_and(|g| !g.look_in(format).is_plain())
+        })
+    }
+
+    /// One past the last layer of `group`, counting up from a member at `index`.
+    pub fn group_end(&self, group: GroupId, index: usize) -> usize {
+        (index + 1..self.layers.len())
+            .find(|&i| !self.group_chain(self.layers[i].group).contains(&group))
+            .unwrap_or(self.layers.len())
     }
 
     /// The layers of a group and of the groups inside it, bottom to top.
@@ -180,14 +313,7 @@ impl Document {
                 group.parent = Some(id);
             }
         }
-        self.groups.push(Group {
-            id,
-            name,
-            parent,
-            chart: None,
-            table: None,
-            auto: None,
-        });
+        self.groups.push(Group::new(id, name, parent));
         let loose: Vec<LayerId> = ids
             .iter()
             .copied()
@@ -228,14 +354,7 @@ impl Document {
             }
             let id = self.take_id();
             made.insert(id, self.groups.len());
-            self.groups.push(Group {
-                id,
-                name,
-                parent: None,
-                chart: None,
-                table: None,
-                auto: None,
-            });
+            self.groups.push(Group::new(id, name, None));
             for i in run {
                 let Some(mut inner) = self.layers[i].group else {
                     self.layers[i].group = Some(id);
@@ -369,10 +488,12 @@ impl Document {
     }
 
     /// For pasting: new copies of the groups a clip holds completely. Returns
-    /// which group each id in the clip stands for here.
+    /// which group each id in the clip stands for here. `keeps` says whether a
+    /// format's own look goes with them.
     pub(crate) fn adopt_groups(
         &mut self,
         groups: &[(Group, bool)],
+        keeps: impl Fn(FormatId) -> bool,
     ) -> BTreeMap<GroupId, Option<GroupId>> {
         let mut here = BTreeMap::new();
         for (group, whole) in groups {
@@ -396,6 +517,11 @@ impl Document {
                     chart: group.chart.clone(),
                     table: group.table.clone(),
                     auto: group.auto.clone(),
+                    look: group.look,
+                    own_look: (group.own_look.iter())
+                        .filter(|(format, _)| keeps(**format))
+                        .map(|(format, own)| (*format, *own))
+                        .collect(),
                 });
             }
         }
@@ -439,7 +565,7 @@ mod tests {
     use crate::command::{Command, Target};
     use crate::geom::Rect;
     use crate::model::{LayerKind, Scope};
-    use crate::props::Props;
+    use crate::props::{Blend, Props};
 
     fn doc(n: usize) -> (Document, Vec<LayerId>) {
         let mut doc = Document::new_social();
@@ -594,6 +720,181 @@ mod tests {
         assert_eq!(
             [of(0), of(1), of(2), of(3), of(4)],
             [outer, inner, inner, other, other].map(Some)
+        );
+    }
+
+    /// The colour of the Feed at `(x, y)`.
+    fn pixel(doc: &Document, format: FormatId, x: u32, y: u32) -> [u8; 3] {
+        let mut text = crate::text::TextEngine::bundled_only();
+        let picture = crate::render::render_format(doc, format, &mut text, 1.0).unwrap();
+        let p = picture.pixel(x, y).unwrap();
+        [p.red(), p.green(), p.blue()]
+    }
+
+    /// A red square and a blue one half over it, on white, as one group.
+    fn overlapping() -> (Document, FormatId, GroupId) {
+        let mut doc = Document::new_social();
+        doc.background = [255; 4];
+        let feed = doc.formats[0].id;
+        let ids: Vec<LayerId> = [(0.0, [255, 0, 0, 255]), (50.0, [0, 0, 255, 255])]
+            .into_iter()
+            .map(|(x, fill)| {
+                let props = Props {
+                    fill,
+                    ..Props::default()
+                };
+                let at = Rect::new(x, 0.0, 100.0, 100.0);
+                doc.add_layer(LayerKind::Rect, feed, at, props)
+            })
+            .collect();
+        let group = doc.group_layers(&ids).unwrap();
+        (doc, feed, group)
+    }
+
+    fn look(doc: &mut Document, target: Target, id: GroupId, opacity: f32, blend: GroupBlend) {
+        let command = Command::SetGroupLook {
+            id,
+            opacity: Some(opacity),
+            blend: Some(blend),
+        };
+        command.apply(doc, target).unwrap();
+    }
+
+    #[test]
+    fn a_faded_group_is_faded_as_one_object() {
+        let (mut doc, feed, group) = overlapping();
+        let target = Target {
+            format: feed,
+            scope: Scope::All,
+        };
+        look(&mut doc, target, group, 0.5, GroupBlend::PassThrough);
+        // Where they overlap only the top square shows through, not both.
+        assert_eq!(pixel(&doc, feed, 75, 50), [127, 127, 255]);
+        assert_eq!(pixel(&doc, feed, 25, 50), [255, 127, 127]);
+        look(
+            &mut doc,
+            target,
+            group,
+            0.5,
+            GroupBlend::Mode(Blend::Normal),
+        );
+        let [r, g, b] = pixel(&doc, feed, 75, 50);
+        assert!(r.abs_diff(127) <= 1 && g.abs_diff(127) <= 1 && b == 255);
+        look(&mut doc, target, group, 0.0, GroupBlend::PassThrough);
+        assert_eq!(pixel(&doc, feed, 75, 50), [255, 255, 255]);
+    }
+
+    #[test]
+    fn a_group_with_a_blend_mode_blends_as_one_object() {
+        let (mut doc, feed, group) = overlapping();
+        let target = Target {
+            format: feed,
+            scope: Scope::All,
+        };
+        doc.background = [255, 255, 0, 255];
+        look(
+            &mut doc,
+            target,
+            group,
+            1.0,
+            GroupBlend::Mode(Blend::Multiply),
+        );
+        // The blue square over yellow, the red one under it not counted.
+        assert_eq!(pixel(&doc, feed, 75, 50), [0, 0, 0]);
+        assert_eq!(pixel(&doc, feed, 25, 50), [255, 0, 0]);
+        look(
+            &mut doc,
+            target,
+            group,
+            1.0,
+            GroupBlend::Mode(Blend::Difference),
+        );
+        assert_eq!(pixel(&doc, feed, 25, 50), [0, 255, 0]);
+    }
+
+    #[test]
+    fn a_group_can_look_different_in_one_format() {
+        let (mut doc, feed, group) = overlapping();
+        let story = doc.formats[1].id;
+        let one = Target {
+            format: story,
+            scope: Scope::Format,
+        };
+        let all = Target {
+            format: feed,
+            scope: Scope::All,
+        };
+        look(&mut doc, one, group, 0.25, GroupBlend::PassThrough);
+        look(&mut doc, all, group, 0.5, GroupBlend::PassThrough);
+        let of = |doc: &Document, format| doc.group(group).unwrap().look_in(format).opacity;
+        assert_eq!((of(&doc, feed), of(&doc, story)), (0.5, 0.25));
+
+        // A copy of the format and a copy of the group keep it.
+        let copy = doc.duplicate_format(story).unwrap();
+        assert_eq!(of(&doc, copy), 0.25);
+        doc.remove_format(copy);
+        assert!(!doc.group(group).unwrap().own_look.contains_key(&copy));
+
+        Command::ResetGroupLook { id: group }
+            .apply(&mut doc, one)
+            .unwrap();
+        assert_eq!(of(&doc, story), 0.5);
+    }
+
+    #[test]
+    fn a_copied_group_keeps_its_look() {
+        let (mut doc, feed, group) = overlapping();
+        let story = doc.formats[1].id;
+        for (format, scope, opacity) in [(feed, Scope::All, 0.5), (story, Scope::Format, 0.25)] {
+            let target = Target { format, scope };
+            look(&mut doc, target, group, opacity, GroupBlend::PassThrough);
+        }
+        let members = doc.group_members(group);
+        let made = doc.duplicate_layers(&members, 10.0);
+        let copy = doc.layer(made[0]).unwrap().group.unwrap();
+        assert_ne!(copy, group);
+        assert_eq!(
+            doc.group(copy).unwrap().look,
+            doc.group(group).unwrap().look
+        );
+        assert_eq!(
+            doc.group(copy).unwrap().own_look,
+            doc.group(group).unwrap().own_look
+        );
+
+        // In a design whose formats are others, only the shared look goes.
+        let clip = doc.copy(&members);
+        let mut other = Document::default();
+        other.add_format("Square", 1000, 1000);
+        let made = other.paste(&clip, 0.0);
+        let there = other.layer(made[0]).unwrap().group.unwrap();
+        assert_eq!(other.group(there).unwrap().look.opacity, 0.5);
+        assert!(other.group(there).unwrap().own_look.is_empty());
+    }
+
+    #[test]
+    fn a_group_look_is_saved_and_older_files_open_as_before() {
+        let (mut doc, feed, group) = overlapping();
+        let plain = crate::io::to_json(&doc).unwrap();
+        assert!(!plain.contains("look") && !plain.contains("\"version\":13"));
+        let target = Target {
+            format: feed,
+            scope: Scope::All,
+        };
+        look(
+            &mut doc,
+            target,
+            group,
+            0.4,
+            GroupBlend::Mode(Blend::Screen),
+        );
+        let saved = crate::io::to_json(&doc).unwrap();
+        assert!(saved.contains("\"version\":13"));
+        let opened = crate::io::from_json(&saved).unwrap();
+        assert_eq!(opened.groups, doc.groups);
+        assert_eq!(
+            crate::io::from_json(&plain).unwrap().groups[0].look,
+            GroupLook::default()
         );
     }
 }

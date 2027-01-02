@@ -2437,5 +2437,11 @@
   "Could not connect to the AI service. Check the internet connection, then send it again.": "No se pudo conectar con el servicio de IA. Revisa la conexión a Internet y vuelve a enviarlo.",
   "The AI service took too long to answer. Send it again.": "El servicio de IA tardó demasiado en responder. Vuelve a enviarlo.",
   "This conversation is too long for the model. Start a new conversation.": "Esta conversación es demasiado larga para el modelo. Empieza una conversación nueva.",
-  "Enter another key": "Introducir otra clave"
+  "Enter another key": "Introducir otra clave",
+  "Change group blending": "Cambiar fusión del grupo",
+  "Change group opacity": "Cambiar opacidad del grupo",
+  "Pass through": "Pasar a través",
+  "blending inside the group may look a little different in PDF and SVG": "la fusión dentro del grupo puede verse un poco distinta en PDF y SVG",
+  "the group became one picture in PowerPoint": "el grupo se convirtió en una sola imagen en PowerPoint",
+  "{name}, as one object": "{name}, como un solo objeto"
 }

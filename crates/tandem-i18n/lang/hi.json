@@ -2437,5 +2437,11 @@
   "Could not connect to the AI service. Check the internet connection, then send it again.": "AI सेवा से कनेक्ट नहीं हो सका। इंटरनेट कनेक्शन जाँचें, फिर दोबारा भेजें।",
   "The AI service took too long to answer. Send it again.": "AI सेवा ने जवाब देने में बहुत देर कर दी। दोबारा भेजें।",
   "This conversation is too long for the model. Start a new conversation.": "यह बातचीत मॉडल के लिए बहुत लंबी हो गई है। नई बातचीत शुरू करें।",
-  "Enter another key": "दूसरी कुंजी डालें"
+  "Enter another key": "दूसरी कुंजी डालें",
+  "Change group blending": "समूह की ब्लेंडिंग बदलें",
+  "Change group opacity": "समूह की अपारदर्शिता बदलें",
+  "Pass through": "पास थ्रू",
+  "blending inside the group may look a little different in PDF and SVG": "समूह के अंदर की ब्लेंडिंग PDF और SVG में थोड़ी अलग दिख सकती है",
+  "the group became one picture in PowerPoint": "PowerPoint में समूह एक तस्वीर बन गया",
+  "{name}, as one object": "{name}, एक वस्तु के रूप में"
 }

@@ -2437,5 +2437,11 @@
   "Could not connect to the AI service. Check the internet connection, then send it again.": "تعذر الاتصال بخدمة الذكاء الاصطناعي. تحقق من اتصال الإنترنت ثم أرسل الطلب مجددًا.",
   "The AI service took too long to answer. Send it again.": "استغرقت خدمة الذكاء الاصطناعي وقتًا طويلًا للرد. أرسل الطلب مجددًا.",
   "This conversation is too long for the model. Start a new conversation.": "أصبحت هذه المحادثة أطول من أن يتسع لها النموذج. ابدأ محادثة جديدة.",
-  "Enter another key": "إدخال مفتاح آخر"
+  "Enter another key": "إدخال مفتاح آخر",
+  "Change group blending": "تغيير مزج المجموعة",
+  "Change group opacity": "تغيير عتامة المجموعة",
+  "Pass through": "تمرير",
+  "blending inside the group may look a little different in PDF and SVG": "قد يبدو المزج داخل المجموعة مختلفًا قليلًا في PDF وSVG",
+  "the group became one picture in PowerPoint": "أصبحت المجموعة صورة واحدة في PowerPoint",
+  "{name}, as one object": "{name}، ككائن واحد"
 }

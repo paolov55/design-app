@@ -2437,5 +2437,11 @@
   "Could not connect to the AI service. Check the internet connection, then send it again.": "Не удалось подключиться к сервису ИИ. Проверьте интернет и отправьте снова.",
   "The AI service took too long to answer. Send it again.": "Сервис ИИ слишком долго не отвечал. Отправьте снова.",
   "This conversation is too long for the model. Start a new conversation.": "Разговор стал слишком длинным для модели. Начните новый разговор.",
-  "Enter another key": "Ввести другой ключ"
+  "Enter another key": "Ввести другой ключ",
+  "Change group blending": "Изменить наложение группы",
+  "Change group opacity": "Изменить непрозрачность группы",
+  "Pass through": "Пропустить",
+  "blending inside the group may look a little different in PDF and SVG": "наложение внутри группы в PDF и SVG может выглядеть немного иначе",
+  "the group became one picture in PowerPoint": "группа стала одной картинкой в PowerPoint",
+  "{name}, as one object": "{name} как один объект"
 }

@@ -1067,6 +1067,7 @@ impl DesignHost for EditorHost<'_> {
         // Charts already told about.
         let mut charted = std::collections::HashSet::new();
         let mut stacked = std::collections::HashSet::new();
+        let mut looked = std::collections::HashSet::new();
         for layer in &editor.doc.layers {
             #[allow(unreachable_patterns)]
             let kind = match layer.kind {
@@ -1181,6 +1182,16 @@ impl DesignHost for EditorHost<'_> {
                             .as_ref()
                             .filter(|_| stacked.insert(g.id))
                             .and_then(|a| serde_json::to_value(a).ok()),
+                        look: (!g.look.is_plain() || !g.own_look.is_empty())
+                            .then(|| looked.insert(g.id))
+                            .filter(|first| *first)
+                            .and_then(|_| {
+                                Some(json!({
+                                    "opacity": g.look.opacity,
+                                    "blend": serde_json::to_value(g.look.blend).ok()?,
+                                    "formats": serde_json::to_value(&g.own_look).ok()?,
+                                }))
+                            }),
                     })
                     .collect(),
                 picture: layer
@@ -2529,6 +2540,20 @@ mod tests {
         let of = |id| snapshot.layer(id).unwrap().groups.clone();
         assert_eq!(of(ids[0]).len(), 1);
         assert_eq!(of(ids[0]), of(ids[1]));
+
+        let group = of(ids[0])[0].id;
+        let fade = json!({"command": "set_group_look", "id": group, "opacity": 0.5,
+            "blend": "Multiply"});
+        host.apply(&[app(feed, fade)], "AI: fade").unwrap();
+        let snapshot = host.snapshot();
+        let groups = &snapshot.layer(ids[0]).unwrap().groups;
+        let look = groups[0].look.clone().unwrap();
+        assert_eq!(
+            (&look["opacity"], &look["blend"]),
+            (&json!(0.5), &json!("Multiply"))
+        );
+        // Said once, on one layer of the group.
+        assert!(snapshot.layer(ids[1]).unwrap().groups[0].look.is_none());
     }
 
     #[test]

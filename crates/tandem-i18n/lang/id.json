@@ -2437,5 +2437,11 @@
   "Could not connect to the AI service. Check the internet connection, then send it again.": "Tidak dapat terhubung ke layanan AI. Periksa koneksi internet, lalu kirim lagi.",
   "The AI service took too long to answer. Send it again.": "Layanan AI terlalu lama menjawab. Kirim lagi.",
   "This conversation is too long for the model. Start a new conversation.": "Percakapan ini terlalu panjang untuk model. Mulai percakapan baru.",
-  "Enter another key": "Masukkan kunci lain"
+  "Enter another key": "Masukkan kunci lain",
+  "Change group blending": "Ubah pembauran grup",
+  "Change group opacity": "Ubah opasitas grup",
+  "Pass through": "Lewati",
+  "blending inside the group may look a little different in PDF and SVG": "pembauran di dalam grup mungkin terlihat sedikit berbeda di PDF dan SVG",
+  "the group became one picture in PowerPoint": "grup menjadi satu gambar di PowerPoint",
+  "{name}, as one object": "{name}, sebagai satu objek"
 }

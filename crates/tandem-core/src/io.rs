@@ -25,10 +25,16 @@ pub const EXTENSIONS: [&str; 2] = [EXTENSION, OLD_EXTENSION];
 // widths set by hand, 4 extra fills and lines, 5 text in a shape and 6 lists and type features,
 // which older builds would drop. A design is saved with the lowest version that holds what is in it, so
 // that older builds can still open the rest.
-// 12 added comments and saved versions.
-const VERSION: u32 = 12;
+// 12 added comments and saved versions, and 13 the opacity and blending of
+// groups.
+const VERSION: u32 = 13;
 
 fn version_of(doc: &Document) -> u32 {
+    let grouped_look =
+        |doc: &Document| (doc.groups.iter()).any(|g| !g.look.is_plain() || !g.own_look.is_empty());
+    if grouped_look(doc) || doc.versions.iter().any(|v| grouped_look(&v.document)) {
+        return 13;
+    }
     if !doc.comments.is_empty() || !doc.versions.is_empty() {
         return 12;
     }

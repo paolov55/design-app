@@ -2437,5 +2437,11 @@
   "Could not connect to the AI service. Check the internet connection, then send it again.": "无法连接到 AI 服务。请检查网络连接后重新发送。",
   "The AI service took too long to answer. Send it again.": "AI 服务响应超时。请重新发送。",
   "This conversation is too long for the model. Start a new conversation.": "此对话对模型来说太长了。请开始新对话。",
-  "Enter another key": "输入其他密钥"
+  "Enter another key": "输入其他密钥",
+  "Change group blending": "更改组的混合模式",
+  "Change group opacity": "更改组的不透明度",
+  "Pass through": "穿透",
+  "blending inside the group may look a little different in PDF and SVG": "组内的混合在 PDF 和 SVG 中可能略有不同",
+  "the group became one picture in PowerPoint": "该组在 PowerPoint 中变成了一张图片",
+  "{name}, as one object": "{name}（作为一个对象）"
 }

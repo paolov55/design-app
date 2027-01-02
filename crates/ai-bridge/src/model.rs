@@ -469,6 +469,11 @@ pub struct GroupInfo {
     /// placing members. Given on one layer of the group only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_layout: Option<serde_json::Value>,
+    /// The group's opacity and blend mode as one object, if it has any, with
+    /// what single formats change; set with `set_group_look`. Given on one
+    /// layer of the group only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -57,7 +57,7 @@ pub use case::LetterCase;
 pub use chart::{Chart, ChartData, ChartKind, Datum, MAX_ITEMS};
 pub use command::{Command, Target};
 pub use geom::{Rect, turn, wrap_degrees};
-pub use groups::{Group, GroupId};
+pub use groups::{Group, GroupBlend, GroupId, GroupLook, OwnLook};
 pub use guides::{Anchor, Grid, Guide, GuideId};
 pub use history::History;
 pub use model::{
