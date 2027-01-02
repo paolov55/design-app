@@ -15,6 +15,7 @@ schema = ["serde", "dep:schemars"]
 kurbo = "0.13"
 linesweeper = "0.5"
 schemars = { version = "1.2", optional = true }
+tandem-i18n = { path = "../tandem-i18n" }
 serde = { workspace = true, optional = true }
 
 [dev-dependencies]

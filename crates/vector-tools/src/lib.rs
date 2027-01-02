@@ -17,6 +17,7 @@
 
 pub use kurbo;
 pub use kurbo::{Affine, BezPath, PathEl, Point, Rect, Vec2};
+use tandem_i18n::noop;
 
 pub mod arrange;
 pub mod boolean;
@@ -58,10 +59,10 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::OutOfRange => f.write_str("index out of range"),
+            Error::OutOfRange => f.write_str(noop("index out of range")),
             Error::Invalid(why) => f.write_str(why),
-            Error::NotFinite => f.write_str("coordinates are not finite numbers"),
-            Error::Geometry(why) => write!(f, "geometry error: {why}"),
+            Error::NotFinite => f.write_str(noop("coordinates are not finite numbers")),
+            Error::Geometry(why) => f.write_str(why),
         }
     }
 }

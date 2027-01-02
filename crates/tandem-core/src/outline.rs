@@ -263,6 +263,15 @@ fn wide(corners: [[f32; 2]; 4]) -> [[f64; 2]; 4] {
     corners.map(|c| c.map(f64::from))
 }
 
+/// A vector operation's reason for failing, in the language in use.
+pub(crate) fn why(error: &vector_tools::Error) -> String {
+    match error {
+        vector_tools::Error::Invalid(text) => tr(text).to_string(),
+        vector_tools::Error::Geometry(text) => tr(text).to_string(),
+        other => tr(&other.to_string()).to_string(),
+    }
+}
+
 /// Joins the two closest ends of open subpaths until one open subpath is left,
 /// or closes that one when `close` is set.
 fn join_ends(path: &mut Path, close: bool) -> vector_tools::Result<()> {
@@ -409,7 +418,7 @@ impl Document {
             };
             let shape = op
                 .run(&path, &layer.props(f), p.scale)
-                .map_err(|e| trf!("That did not work on this shape: {error}", error = e))?;
+                .map_err(|e| trf!("That did not work on this shape: {error}", error = why(&e)))?;
             results.push((f, split(&shape)));
         }
         if results.iter().all(|r| r.1.is_none()) {
@@ -701,7 +710,12 @@ impl Document {
                 BooleanOp::Intersect => boolean::intersect(&paths),
                 BooleanOp::Exclude => boolean::exclude(&paths),
             }
-            .map_err(|e| trf!("Those shapes could not be combined: {error}", error = e))?;
+            .map_err(|e| {
+                trf!(
+                    "Those shapes could not be combined: {error}",
+                    error = why(&e)
+                )
+            })?;
             let custom = inputs.iter().any(|id| {
                 self.layer(*id)
                     .and_then(|l| l.placements.get(&format))
@@ -915,7 +929,7 @@ impl Document {
             let mut joined = Path::new(all);
             // One piece is only closed when it was all there was to join.
             join_ends(&mut joined, total == 1)
-                .map_err(|e| trf!("Those paths could not be joined: {error}", error = e))?;
+                .map_err(|e| trf!("Those paths could not be joined: {error}", error = why(&e)))?;
             let custom = inputs.iter().any(|id| {
                 self.layer(*id)
                     .and_then(|l| l.placements.get(&format))
