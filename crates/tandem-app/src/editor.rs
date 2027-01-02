@@ -2634,7 +2634,11 @@ impl Editor {
             .doc
             .layers
             .iter()
-            .filter(|l| inside.as_ref().is_none_or(|members| members.contains(&l.id)))
+            .filter(|l| {
+                inside
+                    .as_ref()
+                    .is_none_or(|members| members.contains(&l.id))
+            })
             .filter(|l| !l.locked && l.props(format).visible)
             .map(|l| l.id)
             .collect();
