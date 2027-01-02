@@ -10,6 +10,18 @@ use image::codecs::jpeg::JpegEncoder;
 
 const FILES: &[(&str, &[u8])] = &[
     (
+        "window-tulips",
+        include_bytes!("../assets/photos/window-tulips.jpg"),
+    ),
+    (
+        "blue-wall-door",
+        include_bytes!("../assets/photos/blue-wall-door.jpg"),
+    ),
+    (
+        "antique-coffee",
+        include_bytes!("../assets/photos/antique-coffee.jpg"),
+    ),
+    (
         "cheetah-cub",
         include_bytes!("../assets/photos/cheetah-cub.jpg"),
     ),

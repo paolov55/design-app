@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, RichText};
 use tandem_core::raster_tools::LiquifyMode;
-use tandem_core::{FillStyle, LayerKind, Props, TextAlign, Value};
+use tandem_core::{FillStyle, LayerId, LayerKind, Props, TextAlign, Value};
 use tandem_i18n::{noop, tr};
 
 use crate::editor::{Editor, Tool};
@@ -124,6 +124,11 @@ pub fn context_bar(
             ui.label(RichText::new(hint).color(theme::DIM));
             return;
         };
+        // Selecting part of a picture has its own row; the layer's radius here would
+        // read as the selection's.
+        if editor.tool == Tool::Area && layer.kind == LayerKind::Image {
+            return;
+        }
         // Cropping has nothing to set here, only how it is done.
         if editor.tool == Tool::Crop && layer.kind == LayerKind::Image {
             let hint = tr("Drag a handle, or draw a box on a picture, to keep only that part.");
@@ -325,8 +330,14 @@ fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
     let shapes = tool == Tool::BlobBrush
         || tool == Tool::Eraser && !editor.reshapable_selection().is_empty();
     let copies = editor.copies();
+    let masking = editor.painted_mask();
+    if let Some(id) = masking {
+        mask_mode(ui, editor, id);
+    }
     let brush = &mut editor.brush;
     let paint = match tool {
+        // A mask has no colour: the brush shows and the eraser hides.
+        Tool::Brush if masking.is_some() => None,
         Tool::Brush => Some(&mut brush.color),
         Tool::BlobBrush => Some(&mut brush.blob),
         _ => None,
@@ -361,6 +372,21 @@ fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
     }
     if copies {
         ui.label(RichText::new(tr("Alt+click sets what to copy")).color(theme::DIM));
+    }
+    ui.separator();
+}
+
+/// Says that the strokes go into a mask, not onto the picture, and for a picture
+/// how to get back.
+fn mask_mode(ui: &mut egui::Ui, editor: &mut Editor, id: LayerId) {
+    let hint = tr("Painting the mask: the brush shows, the eraser hides.");
+    ui.label(RichText::new(hint).color(theme::TEXT));
+    let picture = editor
+        .doc
+        .layer(id)
+        .is_some_and(|l| l.kind == LayerKind::Image);
+    if picture && ui.button(tr("Done")).clicked() {
+        editor.masking = None;
     }
     ui.separator();
 }

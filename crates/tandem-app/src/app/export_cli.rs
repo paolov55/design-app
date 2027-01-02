@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use design_export::{Control, Outcome};
-use tandem_core::Document;
+use design_export::{Control, ExportRequest, OnExisting, Outcome};
+use tandem_core::{Document, TextEngine, io};
 
 use super::ExportOptions;
 use super::export_presets::Presets;
@@ -55,6 +55,27 @@ fn export(
             "The preset \"{name}\" has no file type or size chosen."
         ));
     }
+    write(doc, request, folder)
+}
+
+/// The pictures `--export` writes without a preset: a PNG for each format, and
+/// for a carousel one for each slide, as the export window starts out.
+pub(crate) fn export_pictures(
+    doc: Document,
+    stem: &str,
+    folder: &Path,
+) -> Result<Vec<PathBuf>, String> {
+    let mut options = ExportOptions::default();
+    options.cut_carousels(&doc);
+    if options.cut_width().is_none() {
+        return io::export_png(&doc, &mut TextEngine::new(), folder, stem, 1.0);
+    }
+    // A run replaces what the last one wrote, as it does without a carousel.
+    options.on_existing = OnExisting::Replace;
+    write(doc, options.request(stem), folder)
+}
+
+fn write(doc: Document, request: ExportRequest, folder: &Path) -> Result<Vec<PathBuf>, String> {
     let finished = run_export(doc, request, folder.to_path_buf(), Control::default())?;
     let mut written = Vec::new();
     let mut failed = Vec::new();
@@ -122,6 +143,25 @@ mod tests {
                 .unwrap_err()
                 .starts_with("More than one")
         );
+    }
+
+    #[test]
+    fn a_carousel_comes_out_slide_by_slide_without_a_preset() {
+        let folder =
+            std::env::temp_dir().join(format!("kinwell-cli-slides-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        doc.add_slide(feed, tandem_core::Scope::All, None).unwrap();
+        let files = export_pictures(doc.clone(), "Post", &folder).unwrap();
+        // Two slides each for the feed and the story.
+        assert_eq!(files.len(), 4, "{files:?}");
+        assert!(files.iter().all(|f| f.is_file()));
+        // Run again, the same files are written over.
+        assert_eq!(export_pictures(doc, "Post", &folder).unwrap(), files);
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 4);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

@@ -28,6 +28,7 @@ pub mod blend;
 pub mod blur;
 pub mod catalog;
 pub mod color;
+mod defringe;
 pub mod edit;
 pub mod effects;
 pub mod filter;
@@ -46,6 +47,7 @@ pub use adjust::{
 };
 pub use blend::{BlendMode, composite};
 pub use catalog::{Kind, Level, Param, Tool, catalog, create_step};
+pub use defringe::defringe;
 pub use edit::{EditStack, FormatView, Op, Renderer, Step, apply_step, render};
 pub use effects::{Effect, LayerStyle, Rendered, apply_effects};
 pub use filter::Filter;

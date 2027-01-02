@@ -786,9 +786,14 @@ impl Editor {
         let Some(area) = self.area.take() else {
             return;
         };
+        let mut mask = area.mask;
+        // A cut-out round a subject is meant to be set on something else.
+        if mask.parts.iter().any(|p| p.shape == MaskShape::Subject) {
+            Arc::make_mut(&mut mask).clean_edges = true;
+        }
         self.run_step([Command::Set {
             id: area.layer,
-            value: Value::Mask(Some(area.mask)),
+            value: Value::Mask(Some(mask)),
         }]);
     }
 
@@ -917,11 +922,13 @@ impl Editor {
                     let shape = if plain {
                         MaskShape::NotBackground {
                             tolerance: BACKGROUND_TOLERANCE,
+                            keep_subject: true,
                         }
                     } else {
                         MaskShape::Subject
                     };
                     mask.parts.push(MaskPart { combine, shape });
+                    mask.clean_edges = true;
                     self.set_mask(id, Some(mask));
                 }
             }

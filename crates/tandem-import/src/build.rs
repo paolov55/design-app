@@ -7,6 +7,8 @@ use tandem_i18n::Lang;
 use tandem_i18n::tr;
 
 use tandem_core::FillStyle;
+use tandem_core::groups::{GroupBlend, GroupLook};
+use tandem_core::props::Blend;
 use tandem_core::textwrap;
 use tandem_core::vector_tools::{Path, Point};
 use tandem_core::{
@@ -210,6 +212,7 @@ struct SourceGroup {
     /// The ids of the groups from the outermost down to this one.
     path: Vec<u32>,
     name: String,
+    look: GroupLook,
     layers: Vec<LayerId>,
 }
 
@@ -332,12 +335,13 @@ impl Builder {
         }
         self.match_item(id, format, scope, item)?;
         for depth in 1..=item.groups.len() {
-            let path: Vec<u32> = item.groups[..depth].iter().map(|g| g.0).collect();
+            let path: Vec<u32> = item.groups[..depth].iter().map(|g| g.id).collect();
             match self.groups.iter_mut().find(|g| g.path == path) {
                 Some(group) => group.layers.push(id),
                 None => self.groups.push(SourceGroup {
                     path,
-                    name: item.groups[depth - 1].1.clone(),
+                    name: item.groups[depth - 1].name.clone(),
+                    look: item.groups[depth - 1].look,
                     layers: vec![id],
                 }),
             }
@@ -402,15 +406,48 @@ impl Builder {
             };
             let wrapper = !folders && (at.len() < 2 || !made.insert((low, high)));
             if wrapper || high - low + 1 != at.len() {
+                self.hand_down(&group);
                 continue;
             }
-            runs.push((group.name, low..high + 1));
+            runs.push((group, low..high + 1));
         }
         // Thousands of groups would make every later edit slow. The outer ones
         // are kept.
         let extra = runs.len().saturating_sub(MAX_GROUPS);
-        runs.drain(..extra);
-        self.doc.group_runs(runs);
+        for (group, _) in runs.drain(..extra) {
+            self.hand_down(&group);
+        }
+        let first = self.doc.groups.len();
+        let looks: Vec<GroupLook> = runs.iter().map(|(group, _)| group.look).collect();
+        let runs = runs.into_iter().map(|(group, run)| (group.name, run));
+        self.doc.group_runs(runs.collect());
+        for (group, look) in self.doc.groups[first..].iter_mut().zip(looks) {
+            group.look = look;
+        }
+    }
+
+    /// Gives a group's layers its opacity and blend mode, for a group the
+    /// design cannot have.
+    fn hand_down(&mut self, group: &SourceGroup) {
+        let GroupLook { opacity, blend } = group.look;
+        if group.look.is_plain() {
+            return;
+        }
+        for id in &group.layers {
+            let Some(layer) = self.doc.layer_mut(*id) else {
+                continue;
+            };
+            let overrides = layer.placements.values_mut().map(|p| &mut p.overrides);
+            for own in overrides.filter_map(|o| o.opacity.as_mut()) {
+                *own *= opacity;
+            }
+            layer.shared.opacity *= opacity;
+            if let GroupBlend::Mode(mode) = blend
+                && mode != Blend::Normal
+            {
+                layer.shared.blend = mode;
+            }
+        }
     }
 }
 

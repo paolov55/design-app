@@ -15,7 +15,7 @@ use hayro_interpret::{
     InterpreterCache, InterpreterSettings, SoftMask, interpret_page,
 };
 
-use super::layers;
+use super::{layers, widgets};
 
 /// Object numbers for the probe, above those a real file uses.
 const FIRST: u32 = 8_000_000;
@@ -31,11 +31,16 @@ pub(super) fn names(data: &[u8], pdf: &Pdf, pages: usize) -> HashMap<u128, Strin
     let mut seen = HashSet::new();
     for page in pdf.pages().iter().take(pages) {
         collect(page.resources(), 0, &mut seen, &mut fonts);
+        for field in widgets::appearances(page) {
+            if let Some(inner) = field.dict().get::<Dict<'_>>(&b"Resources"[..]) {
+                collect(&Resources::new(inner), 1, &mut seen, &mut fonts);
+            }
+        }
     }
     probe(data, pdf, &fonts).unwrap_or_default()
 }
 
-/// Fonts used by a page, or by the forms and patterns it draws.
+/// Fonts used by a page, or by the drawings it holds.
 fn collect(
     resources: &Resources<'_>,
     depth: usize,

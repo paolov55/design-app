@@ -142,6 +142,11 @@ pub fn convert_documents(
         .iter()
         .map(|(doc, name)| (fit::pdf_text(soft::resolve(doc, text), text), *name))
         .collect();
+    // Photoshop's folders are the designer's own; other formats wrap things in
+    // groups for reasons of their own.
+    let folders = files
+        .iter()
+        .all(|(doc, _)| doc.format == design_import::SourceFormat::Psd);
     let mut read = |keep_clips| {
         let mut notes = Notes::default();
         let mut boards: Vec<convert::Board> = Vec::new();
@@ -156,6 +161,7 @@ pub fn convert_documents(
                     doc.format,
                     design_import::SourceFormat::Pdf | design_import::SourceFormat::Ai
                 ),
+                folders,
             };
             for mut board in convert::boards(doc, name, &mut converter) {
                 // Two files of one size would otherwise look the same.
@@ -172,11 +178,6 @@ pub fn convert_documents(
     if !build::clips_hold(&boards) {
         (boards, notes) = read(false);
     }
-    // Photoshop's folders are the designer's own; other formats wrap things in
-    // groups for reasons of their own.
-    let folders = files
-        .iter()
-        .all(|(doc, _)| doc.format == design_import::SourceFormat::Psd);
     Ok(Opened {
         document: build::document(boards, folders)?,
         notes: notes.0,
