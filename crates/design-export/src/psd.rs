@@ -164,14 +164,18 @@ pub struct LayeredImage {
     pub folders: Vec<PsdFolder>,
 }
 
-/// A folder of layers. Blend modes work through it, as with "Pass Through".
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A folder of layers.
+#[derive(Clone, Debug, PartialEq)]
 pub struct PsdFolder {
     pub name: String,
     /// Which of the image's layers are in it. Those of a folder inside this one
     /// are among them.
     pub layers: Range<usize>,
     pub visible: bool,
+    pub opacity: f32,
+    /// `None` is "Pass Through": the layers blend with what is under the
+    /// folder, as if it were not there.
+    pub blend: Option<PsdBlend>,
 }
 
 /// A layer as the file lists it: folders are marked by records of their own.
@@ -219,9 +223,10 @@ fn divider(record: &mut Vec<u8>, pixels: &mut Vec<u8>, folder: Option<&PsdFolder
     match folder {
         // The kind: 3 ends a folder, 1 is an open one with its blend mode.
         None => u32_be(&mut data, 3),
-        Some(_) => {
+        Some(folder) => {
             u32_be(&mut data, 1);
-            data.extend_from_slice(b"8BIMpass");
+            data.extend_from_slice(b"8BIM");
+            data.extend_from_slice(folder.blend.map_or(&b"pass"[..], |mode| mode.key()));
         }
     }
     let marker = PsdLayer {
@@ -229,8 +234,8 @@ fn divider(record: &mut Vec<u8>, pixels: &mut Vec<u8>, folder: Option<&PsdFolder
         pixels: None,
         left: 0,
         top: 0,
-        opacity: 1.0,
-        blend: PsdBlend::Normal,
+        opacity: folder.map_or(1.0, |f| f.opacity),
+        blend: folder.and_then(|f| f.blend).unwrap_or(PsdBlend::Normal),
         visible: folder.is_none_or(|f| f.visible),
         clipped: false,
         text: None,

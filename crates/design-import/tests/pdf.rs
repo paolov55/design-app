@@ -294,3 +294,48 @@ fn a_long_heavy_document_stops_before_it_gets_too_big() {
         doc.warnings
     );
 }
+
+#[test]
+fn form_fields_are_drawn_and_comments_are_not() {
+    // The drawing of a field, which is stretched to the field's box.
+    let look = |content: &str| {
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 100 20] \
+             /Resources << {FONTS} >> /Length {} >>\nstream\n{content}\nendstream",
+            content.len() + 1
+        )
+    };
+    let field =
+        |rect: &str, more: &str| format!("<< /Type /Annot /Subtype /Widget /Rect {rect} {more} >>");
+    let page = "0 0 1 rg 0 0 400 500 re f";
+    let data = pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 500] /Contents 4 0 R \
+         /Annots [5 0 R 7 0 R 8 0 R 9 0 R] >>"
+            .into(),
+        stream(page),
+        field("[50 400 250 440]", "/FT /Tx /V (Ana) /AP << /N 6 0 R >>"),
+        look("1 g 0 0 100 20 re f BT /B 12 Tf 0 g 4 6 Td (Ana) Tj 300 0 Td (cut off) Tj ET"),
+        // Hidden.
+        field("[50 300 250 340]", "/F 2 /AP << /N 6 0 R >>"),
+        // A comment.
+        "<< /Type /Annot /Subtype /Square /Rect [50 200 250 240] /AP << /N 6 0 R >> >>".into(),
+        // Filled in, but left for the viewer to draw.
+        field("[50 100 250 140]", "/FT /Tx /V (Bia)"),
+    ]);
+    let doc = import(&data);
+    assert_eq!(doc.layers.len(), 3, "{:#?}", doc.layers);
+    let box_ = doc.layers[1].bounds.unwrap();
+    assert_eq!(
+        (box_.x, box_.y, box_.width, box_.height),
+        (50.0, 60.0, 200.0, 40.0)
+    );
+    // The part outside the field's box is not there to see.
+    let words = text(&doc.layers[2]);
+    assert_eq!(words.content, "Ana");
+    assert_eq!(words.runs[0].style.weight, 700);
+    let codes: Vec<&str> = doc.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert!(codes.contains(&"pdf.fields"), "{codes:?}");
+    assert!(codes.contains(&"pdf.annotations"), "{codes:?}");
+}
