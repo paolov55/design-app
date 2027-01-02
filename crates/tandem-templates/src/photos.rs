@@ -31,6 +31,26 @@ const FILES: &[(&str, &[u8])] = &[
         "leopard-cub",
         include_bytes!("../assets/photos/leopard-cub.jpg"),
     ),
+    (
+        "pottery-hands",
+        include_bytes!("../assets/photos/pottery-hands.jpg"),
+    ),
+    (
+        "daisy-tin",
+        include_bytes!("../assets/photos/daisy-tin.jpg"),
+    ),
+    (
+        "cafe-counter",
+        include_bytes!("../assets/photos/cafe-counter.jpg"),
+    ),
+    (
+        "microphone",
+        include_bytes!("../assets/photos/microphone.jpg"),
+    ),
+    (
+        "fireworks",
+        include_bytes!("../assets/photos/fireworks.jpg"),
+    ),
 ];
 
 pub struct Cropped {

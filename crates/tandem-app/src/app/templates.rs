@@ -116,7 +116,8 @@ impl TandemApp {
         let mut choice = None;
         let modal = dialog::modal("templates").show(ctx, |ui| {
             let gap = ui.spacing().item_spacing.x;
-            ui.set_width(PICTURE.x * COLUMNS as f32 + gap * (COLUMNS - 1) as f32);
+            // The extra width keeps the scroll bar off the last column.
+            ui.set_width(PICTURE.x * COLUMNS as f32 + gap * (COLUMNS - 1) as f32 + 12.0);
             dialog::title(ui, tr("New from template"));
             ui.label(
                 RichText::new(tr(
@@ -195,4 +196,25 @@ fn card_button(ui: &mut egui::Ui, card: &Card) -> bool {
         picture.clicked()
     })
     .inner
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tandem_i18n::Lang;
+
+    /// Template names come from another crate, so the translation check of the
+    /// app's own source does not see them.
+    #[test]
+    fn every_template_name_is_translated() {
+        let library = Library::new();
+        for lang in Lang::ALL.into_iter().filter(|l| *l != Lang::English) {
+            let texts = lang.texts();
+            for info in library.list() {
+                for text in [info.title, info.about] {
+                    assert!(texts.contains_key(text), "{}: no {text:?}", lang.code());
+                }
+            }
+        }
+    }
 }
