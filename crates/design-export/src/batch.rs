@@ -289,6 +289,19 @@ pub fn plan(
     plan_in(artboards, request, |_| false)
 }
 
+/// The files `export` would write into `folder`, under the names it would give
+/// them. In the same order as `plan`.
+pub fn plan_for(
+    artboards: &[Artboard<'_>],
+    request: &ExportRequest,
+    folder: &Path,
+) -> Result<Vec<PlannedFile>, ExportError> {
+    let keep_both = request.on_existing == OnExisting::KeepBoth;
+    plan_in(artboards, request, |name| {
+        keep_both && folder.join(name).exists()
+    })
+}
+
 fn plan_in(
     artboards: &[Artboard<'_>],
     request: &ExportRequest,
@@ -667,10 +680,7 @@ pub fn export(
     folder: &Path,
     control: Control<'_>,
 ) -> Result<ExportReport, ExportError> {
-    let keep_both = request.on_existing == OnExisting::KeepBoth;
-    let files = plan_in(artboards, request, |name| {
-        keep_both && folder.join(name).exists()
-    })?;
+    let files = plan_for(artboards, request, folder)?;
     let total = files.len();
     let next = AtomicUsize::new(0);
     let done = AtomicUsize::new(0);

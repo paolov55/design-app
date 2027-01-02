@@ -11,7 +11,7 @@ use tandem_i18n::{noop, tr, trf};
 use design_export::{
     Artboard, ColorProfile, Control, ExportReport, ExportRequest, ImageFormat, ImageSettings,
     OnExisting, Outcome, Output, OutputSpec, PdfSettings, Progress, PsdSettings, Raster, Scale,
-    Severity, SvgSettings, TextMode, export, human_size, naming, plan, slide_count,
+    Severity, SvgSettings, TextMode, export, human_size, naming, plan, plan_for, slide_count,
 };
 use eframe::egui::{self, Color32, RichText, vec2};
 use tandem_core::carousel::SLIDE_WIDTH;
@@ -153,7 +153,9 @@ impl Default for ExportOptions {
 /// The largest picture each place takes, in thousands of bytes, as its own help
 /// pages said on 2026-12-25. They do change, so the number can be typed over.
 /// LinkedIn is missing because its page could not be read.
-const PLATFORM_LIMITS: [(&str, u32); 5] = [
+const PLATFORM_LIMITS: [(&str, u32); 6] = [
+    // developers.facebook.com, Instagram "IG User Media", read 2027-01-02
+    (noop("Instagram post"), 8_000),
     // docs.x.com/x-api/media/quickstart/best-practices
     (noop("X post"), 5_000),
     // facebook.com/business/ads-guide/update/image
@@ -852,6 +854,10 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
         ui,
         "{name} {format} {w} {h} {at_scale} {n} {date}, and / for folders",
     );
+}
+
+/// What to do about files that are already there.
+fn if_exists(ui: &mut egui::Ui, o: &mut ExportOptions) {
     ui.horizontal(|ui| {
         ui.label(tr("If a file exists"));
         egui::ComboBox::from_id_salt("export-existing")
@@ -866,19 +872,48 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
                 ui.selectable_value(&mut o.on_existing, OnExisting::Skip, tr("Skip it"));
             });
     });
+}
 
-    section(ui, "SAVE TO");
+/// Where the files go, kept in sight beside the button that writes them.
+fn save_to(ui: &mut egui::Ui, o: &mut ExportOptions) {
     ui.horizontal(|ui| {
+        ui.label(tr("Save to"));
         if ui.button(tr("Choose folder…")).clicked()
             && let Some(folder) = pick_folder(o.folder.as_deref())
         {
             o.folder = Some(folder);
         }
         match &o.folder {
-            Some(folder) => dim(ui, folder.display().to_string()),
+            Some(folder) => {
+                let folder = folder.display().to_string();
+                let text = RichText::new(&folder).color(theme::DIM).size(11.0);
+                ui.add(egui::Label::new(text).truncate())
+                    .on_hover_text(folder);
+            }
             None => dim(ui, "Asked when you export"),
         }
     });
+}
+
+/// What happens to what is already in the folder, for the file that will be
+/// written as `name` where it was planned as `planned`.
+fn existing_note(
+    folder: &Path,
+    planned: &str,
+    name: &str,
+    on_existing: OnExisting,
+) -> Option<(&'static str, Color32)> {
+    if name != planned {
+        return Some((noop("new name, the old file is kept"), theme::LOCAL));
+    }
+    if !folder.join(name).exists() {
+        return None;
+    }
+    match on_existing {
+        OnExisting::Replace => Some((noop("replaces the old file"), DANGER)),
+        OnExisting::Skip => Some((noop("already there, skipped"), theme::LOCAL)),
+        OnExisting::KeepBoth => None,
+    }
 }
 
 fn pick_folder(start: Option<&Path>) -> Option<PathBuf> {
@@ -1096,6 +1131,10 @@ fn results(ui: &mut egui::Ui, finished: &Finished) {
     if cancelled > 0 {
         headline += &trf!(", {cancelled} cancelled", cancelled);
     }
+    let failed = report.failures().count();
+    if failed > 0 {
+        headline += &trf!(", {failed} not saved", failed);
+    }
     ui.label(RichText::new(headline).font(theme::semibold(13.0)));
     dim(ui, finished.folder.display().to_string());
 
@@ -1103,13 +1142,9 @@ fn results(ui: &mut egui::Ui, finished: &Finished) {
         .id_salt("export-results")
         .max_height((ui.ctx().content_rect().height() - 260.0).max(160.0))
         .show(ui, |ui| {
-            for file in report.failures() {
-                if let Outcome::Failed(why) = &file.outcome {
-                    ui.label(
-                        RichText::new(trf!("{path}: {why}", path = file.file.path, why))
-                            .color(DANGER),
-                    );
-                }
+            for (why, paths) in reasons(report) {
+                let path = tandem_i18n::join(&paths);
+                ui.label(RichText::new(trf!("{path}: {why}", path, why)).color(DANGER));
             }
             let summary = report.summary();
             if !summary.is_empty() || !finished.changed.is_empty() {
@@ -1145,6 +1180,21 @@ fn results(ui: &mut egui::Ui, finished: &Finished) {
                 });
             }
         });
+}
+
+/// Why files failed, each reason once with the files it stopped: a full disk
+/// stops them all.
+fn reasons(report: &ExportReport) -> Vec<(&str, Vec<&str>)> {
+    let mut reasons: Vec<(&str, Vec<&str>)> = Vec::new();
+    for file in report.failures() {
+        if let Outcome::Failed(why) = &file.outcome {
+            match reasons.iter_mut().find(|(said, _)| said == why) {
+                Some((_, paths)) => paths.push(&file.file.path),
+                None => reasons.push((why, vec![&file.file.path])),
+            }
+        }
+    }
+    reasons
 }
 
 /// Packs the files the export wrote into one ZIP beside them.
@@ -1284,6 +1334,7 @@ impl TandemApp {
 
         let mut close = false;
         let mut start = false;
+        let mut back = false;
         let stem = self.editor.stem();
         let doc = &self.editor.doc;
         let revision = self.editor.revision;
@@ -1307,7 +1358,7 @@ impl TandemApp {
             match &window.stage {
                 Stage::Choosing => {
                     ui.set_width(760.0);
-                    let height = (ctx.content_rect().height() - 200.0).max(200.0);
+                    let height = (ctx.content_rect().height() - 230.0).max(200.0);
                     let mut count = 0;
                     let mut problem = None;
                     ui.horizontal_top(|ui| {
@@ -1356,6 +1407,10 @@ impl TandemApp {
                                         request.on_existing = OnExisting::KeepBoth;
                                         (chosen_doc.clone(), request)
                                     });
+                                    // The names as they will be, past what is there.
+                                    let names = chosen.folder.as_ref().and_then(|folder| {
+                                        plan_for(&outlines_of(&chosen_doc), &request, folder).ok()
+                                    });
                                     let total = match window.sizes.total(count) {
                                         Some(bytes) => format!(", {}", human_size(bytes)),
                                         None => String::new(),
@@ -1368,23 +1423,31 @@ impl TandemApp {
                                             height - 130.0 - warning_height(&window.warnings),
                                         )
                                         .show(ui, |ui| {
-                                            for file in files {
+                                            for (at, file) in files.iter().enumerate() {
+                                                let name = (names.as_ref())
+                                                    .and_then(|n| n.get(at))
+                                                    .map_or(&file.path, |n| &n.path);
                                                 ui.horizontal_wrapped(|ui| {
-                                                    ui.label(&file.path);
+                                                    ui.label(name);
                                                     dim(
                                                         ui,
                                                         format!("{} × {}", file.width, file.height),
                                                     );
                                                     file_size(ui, &window.sizes, &file.path);
-                                                    let exists =
-                                                        chosen.folder.as_ref().is_some_and(|f| {
-                                                            f.join(&file.path).exists()
+                                                    let note =
+                                                        chosen.folder.as_ref().and_then(|folder| {
+                                                            existing_note(
+                                                                folder,
+                                                                &file.path,
+                                                                name,
+                                                                chosen.on_existing,
+                                                            )
                                                         });
-                                                    if exists {
+                                                    if let Some((note, color)) = note {
                                                         ui.label(
-                                                            RichText::new(tr("already there"))
+                                                            RichText::new(tr(note))
                                                                 .size(11.0)
-                                                                .color(theme::LOCAL),
+                                                                .color(color),
                                                         );
                                                     }
                                                 });
@@ -1401,6 +1464,7 @@ impl TandemApp {
                         ui.label(RichText::new(why).color(theme::LOCAL));
                     }
                     ui.add_space(8.0);
+                    save_to(ui, chosen);
                     ui.horizontal(|ui| {
                         let label = if count == 1 {
                             tr("Export 1 file").to_string()
@@ -1410,6 +1474,8 @@ impl TandemApp {
                         let button = dialog::primary(label).min_size(vec2(140.0, 32.0));
                         start = ui.add_enabled(count > 0, button).clicked() || (enter && count > 0);
                         close = ui.add(dialog::secondary(tr("Cancel"))).clicked();
+                        ui.add_space(16.0);
+                        if_exists(ui, chosen);
                     });
                 }
                 Stage::Running(job) => {
@@ -1467,6 +1533,12 @@ impl TandemApp {
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         close = ui.add(dialog::primary(tr("Done"))).clicked() || enter;
+                        let short = finished
+                            .as_ref()
+                            .map_or(true, |f| f.report.written() < f.report.files.len());
+                        if short {
+                            back = ui.add(dialog::secondary(tr("Back to export"))).clicked();
+                        }
                         if let Ok(finished) = finished {
                             if ui.add(dialog::secondary(tr("Show folder"))).clicked() {
                                 show_folder(&finished.folder);
@@ -1489,6 +1561,10 @@ impl TandemApp {
             close = true;
         }
 
+        if back {
+            window.stage = Stage::Choosing;
+            window.zipped = None;
+        }
         if start {
             if self.export_options.folder.is_none() {
                 self.export_options.folder = pick_folder(None);
