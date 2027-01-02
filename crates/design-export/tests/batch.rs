@@ -98,7 +98,7 @@ fn clashing_names_are_numbered_ignoring_case() {
         vec![OutputSpec::new(Output::Image(ImageSettings::png()))],
     );
     let files = plan(&boards, &request).unwrap();
-    assert_eq!(files[1].path, "Ad-FEED 2.png");
+    assert_eq!(files[1].path, "Ad-FEED (2).png");
 }
 
 #[test]
@@ -124,8 +124,16 @@ fn exports_everything_and_respects_existing_files() {
     let first = export(&boards(), &request, &dir, control).unwrap();
     assert_eq!((first.written(), calls.load(Ordering::Relaxed)), (6, 6));
 
+    // The names shown beforehand are the ones written.
+    let shown = plan_for(&boards(), &request, &dir).unwrap();
     let second = export(&boards(), &request, &dir, Control::default()).unwrap();
-    assert_eq!(second.files[0].file.path, "Ad-Feed 2.png");
+    assert_eq!(second.files[0].file.path, "Ad-Feed (2).png");
+    assert!(
+        shown
+            .iter()
+            .zip(&second.files)
+            .all(|(planned, made)| *planned == made.file)
+    );
 
     request.on_existing = OnExisting::Skip;
     let third = export(&boards(), &request, &dir, Control::default()).unwrap();

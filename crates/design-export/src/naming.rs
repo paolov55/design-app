@@ -158,15 +158,16 @@ pub fn expand(pattern: &str, values: &NameValues<'_>) -> Result<String, ExportEr
 pub(crate) struct Taken(HashSet<String>);
 
 impl Taken {
-    /// `stem.ext`, or `stem 2.ext`, `stem 3.ext`, … until neither this batch
-    /// nor `exists` has it.
+    /// `stem.ext`, or `stem (2).ext`, `stem (3).ext`, … until neither this
+    /// batch nor `exists` has it. The brackets keep a second copy from reading
+    /// as slide 2 of a carousel.
     pub fn claim(&mut self, stem: &str, extension: &str, exists: impl Fn(&str) -> bool) -> String {
         let mut n = 1u32;
         loop {
             let candidate = if n == 1 {
                 format!("{stem}.{extension}")
             } else {
-                format!("{stem} {n}.{extension}")
+                format!("{stem} ({n}).{extension}")
             };
             if !exists(&candidate) && self.0.insert(candidate.to_lowercase()) {
                 return candidate;
