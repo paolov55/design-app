@@ -13,7 +13,7 @@ use tandem_core::render::{Part, adjustment_reach, layer_rect, render_format, ren
 use tandem_core::vector_tools::FillRule;
 use tandem_core::{
     Blend, Brush, Cap, Document, FillStyle, Format, Join, Layer, LayerKind, LineProfile, ListStyle,
-    Prop, Props, StrokeAlign, TextAlign, TextEngine, TypeFeatures,
+    Prop, Props, StrokeAlign, TextAlign, TextEngine, TypeFeatures, Value,
 };
 use tandem_i18n::{tr, trf};
 
@@ -252,6 +252,43 @@ fn applied(name: &str, pixels: Option<(Raster, i32, i32)>) -> PsdLayer {
         effects: Vec::new(),
         shape: None,
     }
+}
+
+/// The mode of a layer's outer glows, when they share one other than Normal
+/// and every other effect stays inside the layer.
+fn glow_mode(props: &Props) -> Option<PsdBlend> {
+    // A layer that blends has its effects blend with it.
+    if props.blend != Blend::Normal {
+        return None;
+    }
+    let mut mode = None;
+    for effect in &props.effects {
+        match effect {
+            Effect::OuterGlow(glow) if glow.enabled => {
+                if mode.is_some_and(|m| m != glow.blend) {
+                    return None;
+                }
+                mode = Some(glow.blend);
+            }
+            Effect::OuterGlow(_)
+            | Effect::InnerShadow(_)
+            | Effect::InnerGlow(_)
+            | Effect::ColorOverlay(_)
+            | Effect::GradientOverlay(_) => {}
+            _ => return None,
+        }
+    }
+    mode.filter(|m| *m != BlendMode::Normal)
+        .and_then(step_blend)
+}
+
+/// `layer` with these effects in `format`.
+fn with_effects(layer: &Layer, format: &Format, effects: Vec<Effect>) -> Layer {
+    let mut layer = layer.clone();
+    if let Some(placement) = layer.placements.get_mut(&format.id) {
+        placement.overrides.set(Value::Effects(effects));
+    }
+    layer
 }
 
 /// Photoshop's mode for a photo edit's.
@@ -689,6 +726,9 @@ pub(super) fn layered(
                 .editable_effects
                 .then(|| styles(layer, format, scale, clipping))
                 .flatten();
+            // A glow mixes with what is under the layer by its own blend mode,
+            // which pixels shared with the layer would lose.
+            let glow = glow_mode(&props).filter(|_| effects.is_none() && i == index);
             // What is clipped to a layer would also show on its shadow or glow
             // if they shared its pixels, so those go in a layer below it.
             let behind = effects.is_none()
@@ -699,22 +739,40 @@ pub(super) fn layered(
                     .effects
                     .iter()
                     .all(|e| matches!(e, Effect::DropShadow(_) | Effect::OuterGlow(_)));
-            let parts: &[(Part, &str)] = if behind {
+            let parts: &[(Part, &str)] = if behind || glow.is_some() {
                 &[(Part::Effects, " effects"), (Part::Shape, "")]
             } else if effects.is_some() {
                 &[(Part::Shape, "")]
             } else {
                 &[(Part::Styled, "")]
             };
+            // The glows go below with their mode, the rest stays with the layer.
+            let (glows, others): (Vec<_>, Vec<_>) = props
+                .effects
+                .iter()
+                .cloned()
+                .partition(|e| matches!(e, Effect::OuterGlow(_)));
+            let inner = glow.is_some() && !others.is_empty();
+            let apart = glow.map(|_| {
+                (
+                    with_effects(&full, format, glows),
+                    with_effects(&full, format, others),
+                )
+            });
             for &(part, suffix) in parts {
+                let (source, drawn) = match &apart {
+                    Some((glows, _)) if part == Part::Effects => (glows, part),
+                    Some((_, others)) => (others, Part::Styled),
+                    None => (&full, part),
+                };
                 let pad = effects.as_deref().map_or(0, overhang);
                 let mut alone =
                     tiny_skia::Pixmap::new(width + 2 * pad, height + 2 * pad).ok_or(too_large)?;
                 render_layer(
                     doc,
-                    &full,
+                    source,
                     format.id,
-                    part,
+                    drawn,
                     text,
                     &mut alone.as_mut(),
                     tiny_skia::Transform::from_scale(scale, scale)
@@ -731,7 +789,9 @@ pub(super) fn layered(
                     left,
                     top,
                     opacity: props.opacity,
-                    blend: psd_blend(props.blend),
+                    blend: glow
+                        .filter(|_| part == Part::Effects)
+                        .unwrap_or_else(|| psd_blend(props.blend)),
                     visible: props.visible && (i == index || has_mask),
                     clipped: i > index,
                     text: match part {
@@ -745,6 +805,7 @@ pub(super) fn layered(
                     shape: match part {
                         Part::Effects => None,
                         Part::Styled if !props.effects.is_empty() => None,
+                        Part::Shape if inner => None,
                         _ if keep.editable_shapes => shape_layer(doc, layer, format, scale),
                         _ => None,
                     },
@@ -1339,6 +1400,34 @@ mod tests {
         doc.layers[0].shared.effects.clear();
         doc.layers[0].shared.fill = [10, 20, 30, 100];
         assert!(square(&doc, &keep).shape.is_none());
+    }
+
+    #[test]
+    fn an_outer_glow_keeps_its_blend_mode_in_a_layer_of_its_own() {
+        let mut doc = sample::document();
+        let layer = doc.layers.iter_mut().find(|l| l.name == "Coffee").unwrap();
+        layer.shared.effects = vec![Effect::OuterGlow(Default::default())];
+        let mut text = TextEngine::bundled_only();
+        let psd = |doc: &Document, text: &mut TextEngine, keep: &PsdSettings| {
+            layered(doc, &doc.formats[0], text, 0.5, keep).unwrap()
+        };
+        let image = psd(&doc, &mut text, &PsdSettings::default());
+        let at = image
+            .layers
+            .iter()
+            .position(|l| l.name == "Coffee effects")
+            .unwrap();
+        assert_eq!(image.layers[at].blend, PsdBlend::Screen);
+        assert_eq!(image.layers[at + 1].name, "Coffee");
+        assert_eq!(image.layers[at + 1].blend, PsdBlend::Normal);
+
+        // As a layer style Photoshop blends it itself.
+        let keep = PsdSettings {
+            editable_effects: true,
+            ..PsdSettings::default()
+        };
+        let image = psd(&doc, &mut text, &keep);
+        assert!(image.layers.iter().all(|l| l.name != "Coffee effects"));
     }
 
     #[test]
