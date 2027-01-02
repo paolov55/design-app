@@ -17,7 +17,6 @@ use ai_bridge::{
     Scope as AiScope, TemplateInfo, Versions,
 };
 use serde_json::json;
-use tandem_core::adapt::unit;
 use tandem_core::merge;
 use tandem_core::raster_tools::Effect;
 use tandem_core::render::{layer_rect, render, render_format};
@@ -475,11 +474,11 @@ impl Batch<'_> {
                 text,
                 style,
             } => {
-                let size = self
+                let k = self
                     .doc
                     .format(*format)
                     .ok_or(format!("There is no format {format}."))?
-                    .size();
+                    .unit();
                 let kind = match kind {
                     ai_bridge::commands::NewLayerKind::Rect => LayerKind::Rect,
                     ai_bridge::commands::NewLayerKind::Ellipse => LayerKind::Ellipse,
@@ -497,7 +496,6 @@ impl Batch<'_> {
                 }
                 // The command takes lengths in pixels of this format; the AI, like the
                 // rest of the document, gives them in design units.
-                let k = unit(size);
                 props.font_size *= k;
                 props.stroke_width *= k;
                 props.corner_radius *= k;
