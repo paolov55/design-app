@@ -2333,6 +2333,7 @@
   "{count} files": "{count} من الملفات",
   "{count} layers": "عدد الطبقات: {count}",
   "{done} of {total}": "{done} من {total}",
+  "{edit}: {what}": "{edit}: {what}",
   "{family} can't be embedded, so its text became shapes": "لا يمكن تضمين {family}، لذا تحول نصه إلى أشكال",
   "{family} has no glyph for \"{characters}\"; those characters show as boxes or blanks": "لا يحتوي {family} على رسم للأحرف \"{characters}\"؛ تظهر هذه الأحرف كمربعات أو فراغات",
   "{family}, on 1 text layer": "{family}، في طبقة نص واحدة",

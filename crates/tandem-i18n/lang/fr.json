@@ -2333,6 +2333,7 @@
   "{count} files": "{count} fichiers",
   "{count} layers": "{count} calques",
   "{done} of {total}": "{done} sur {total}",
+  "{edit}: {what}": "{edit} : {what}",
   "{family} can't be embedded, so its text became shapes": "impossible d’incorporer {family}, son texte est donc devenu des formes",
   "{family} has no glyph for \"{characters}\"; those characters show as boxes or blanks": "{family} n’a pas de glyphe pour « {characters} » ; ces caractères apparaissent sous forme de cases ou de blancs",
   "{family}, on 1 text layer": "{family}, sur 1 calque de texte",

@@ -2333,6 +2333,7 @@
   "{count} files": "{count} فائلیں",
   "{count} layers": "{count} لیئرز",
   "{done} of {total}": "{total} میں سے {done}",
+  "{edit}: {what}": "{edit}: {what}",
   "{family} can't be embedded, so its text became shapes": "‏{family} کو ایمبیڈ نہیں کیا جا سکتا، اس لیے اس کا متن شکلیں بن گیا",
   "{family} has no glyph for \"{characters}\"; those characters show as boxes or blanks": "‏{family} میں \"{characters}\" کے لیے کوئی گلف نہیں ہے؛ یہ حروف خانوں یا خالی جگہوں کی صورت میں نظر آتے ہیں",
   "{family}, on 1 text layer": "{family}، 1 ٹیکسٹ لیئر پر",

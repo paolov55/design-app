@@ -2333,6 +2333,7 @@
   "{count} files": "{count}টি ফাইল",
   "{count} layers": "{count}টি লেয়ার",
   "{done} of {total}": "{total}টির মধ্যে {done}টি",
+  "{edit}: {what}": "{edit}: {what}",
   "{family} can't be embedded, so its text became shapes": "{family} এমবেড করা যায় না, তাই এর টেক্সট শেপ হয়ে গেছে",
   "{family} has no glyph for \"{characters}\"; those characters show as boxes or blanks": "{family}-এ \"{characters}\"-এর কোনো গ্লিফ নেই; ওই অক্ষরগুলো বাক্স বা ফাঁকা হিসেবে দেখায়",
   "{family}, on 1 text layer": "{family}, 1টি টেক্সট লেয়ারে",
