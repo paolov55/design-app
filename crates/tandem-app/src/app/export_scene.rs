@@ -21,8 +21,8 @@ use tandem_core::textpath::{colour_letters_on_path, coloured_on_path, glyphs_on_
 use tandem_core::vector_tools::{BezPath, Path as VectorPath, PathEl, boolean};
 use tandem_core::{
     Asset, Blend, Brush, Cap, Document, FillStyle, Format, Freeform, Gradient, GradientKind,
-    GroupBlend, GroupId, Join, Layer, LayerKind, LineProfile, LineStyle, PatternFill, Props, Rect,
-    Rgba, StrokeAlign, TextAlign, TextEngine, outline, photo, turn,
+    GroupBlend, GroupId, GroupLook, Join, Layer, LayerKind, LineProfile, LineStyle, PatternFill,
+    Props, Rect, Rgba, StrokeAlign, TextAlign, TextEngine, outline, photo, turn,
 };
 
 /// Builds scenes, sharing fonts and images between formats.
@@ -34,6 +34,8 @@ pub(super) struct SceneBuilder {
     pub changed: Vec<String>,
     /// For PowerPoint, which has no blending and clips nothing but pictures.
     powerpoint: bool,
+    /// How many notes there were before the scene being made.
+    noted: usize,
 }
 
 /// The scene being built, as far as drawing a layer adds to it.
@@ -658,6 +660,12 @@ fn picture_node(name: &str, pixels: &tiny_skia::Pixmap) -> Option<Node> {
     Some(node)
 }
 
+/// Gives `node` a blend mode. A mode the file does not have never gets here:
+/// what uses it is in a picture with what is under it.
+fn set_blend(node: &mut Node, mode: Blend) {
+    node.blend = blend(mode).unwrap_or(SceneBlend::Normal);
+}
+
 /// The blend mode of a shadow or outer glow.
 fn effect_blend(effect: &Effect) -> Option<Blend> {
     let mode = match effect {
@@ -676,6 +684,84 @@ fn mixes_behind(effect: &Effect) -> bool {
         Some(Blend::Multiply) => !matches!(effect, Effect::DropShadow(s) if s.color == [0; 3]),
         Some(_) => true,
     }
+}
+
+/// Whether PDF, SVG or PowerPoint can only show `layer` as on screen by putting
+/// it into one picture with everything under it. An adjustment changes what is
+/// already there, and so does a way of blending the file does not have.
+fn needs_picture(layer: &Layer, format: &Format, powerpoint: bool) -> bool {
+    if layer.kind == LayerKind::Adjustment {
+        return true;
+    }
+    let props = layer.props(format.id);
+    if powerpoint {
+        return props.blend != Blend::Normal;
+    }
+    let missing = |mode: Blend| blend(mode).is_none();
+    missing(props.blend) || (props.effects.iter()).any(|e| effect_blend(e).is_some_and(missing))
+}
+
+/// The same for a group that shows `members` and looks like `look`.
+fn group_needs_picture(
+    format: &Format,
+    look: GroupLook,
+    members: &[&Layer],
+    powerpoint: bool,
+) -> bool {
+    let mode = match look.blend {
+        GroupBlend::Mode(mode) => mode,
+        GroupBlend::PassThrough => Blend::Normal,
+    };
+    // A faded group that lets its layers blend with what is under it is what
+    // no file has: theirs blend among themselves only.
+    let through = look.blend == GroupBlend::PassThrough
+        && look.opacity < 1.0
+        && (members.iter()).any(|l| l.props(format.id).blend != Blend::Normal);
+    if powerpoint {
+        // It draws any other group as a picture of its own.
+        return mode != Blend::Normal
+            || through
+            || members.iter().any(|l| l.kind == LayerKind::Adjustment);
+    }
+    through || blend(mode).is_none() || members.iter().any(|l| needs_picture(l, format, false))
+}
+
+/// The topmost layer or group of `format` that becomes one picture with
+/// everything under it in PDF and SVG, or in PowerPoint.
+pub(super) fn made_a_picture<'a>(
+    doc: &'a Document,
+    format: &Format,
+    powerpoint: bool,
+) -> Option<&'a str> {
+    // By how high up each one reaches; a group counts above its top layer.
+    let mut highest: Option<(usize, bool, &str)> = None;
+    let mut found = |at: usize, group: bool, name: &'a str| {
+        if highest.is_none_or(|(above, whole, _)| (at, group) > (above, whole)) {
+            highest = Some((at, group, name));
+        }
+    };
+    for (at, layer) in doc.layers.iter().enumerate() {
+        if shows(layer, format) && needs_picture(layer, format, powerpoint) {
+            found(at, false, &layer.name);
+        }
+    }
+    for group in &doc.groups {
+        let look = group.look_in(format.id);
+        if look.is_plain() || look.opacity <= 0.0 {
+            continue;
+        }
+        let ids = doc.group_members(group.id);
+        let members: Vec<&Layer> = (doc.layers.iter())
+            .filter(|l| ids.contains(&l.id) && shows(l, format))
+            .collect();
+        if !members.is_empty()
+            && group_needs_picture(format, look, &members, powerpoint)
+            && let Some(top) = doc.layers.iter().rposition(|l| ids.contains(&l.id))
+        {
+            found(top, true, &group.name);
+        }
+    }
+    highest.map(|(_, _, name)| name)
 }
 
 /// A picture of one part of a layer as it looks with only `effects`.
@@ -728,6 +814,7 @@ impl SceneBuilder {
             fonts: Vec::new(),
             nodes: Vec::new(),
         };
+        self.noted = self.changed.len();
         // Which entry of `scene.fonts` each font has.
         let mut used: HashMap<FontId, usize> = HashMap::new();
         let looked = doc.groups.iter().any(|g| !g.look_in(format.id).is_plain());
@@ -785,13 +872,9 @@ impl SceneBuilder {
             if !shows(base, format) {
                 continue;
             }
-            // An adjustment changes what is already there, so from here down
-            // the file holds one picture of it. So does a blend mode where the
-            // file has none.
-            let adjusts = |l: &Layer| {
-                let blends = self.powerpoint && l.props(format.id).blend != Blend::Normal;
-                (l.kind == LayerKind::Adjustment || blends) && shows(l, format)
-            };
+            // From here down the file may hold one picture of it all.
+            let powerpoint = self.powerpoint;
+            let adjusts = |l: &Layer| shows(l, format) && needs_picture(l, format, powerpoint);
             if adjusts(base) || run.iter().any(adjusts) {
                 self.flatten(doc, format, index, &base.name, text, drawing, &mut nodes);
                 continue;
@@ -897,15 +980,15 @@ impl SceneBuilder {
         if look.opacity <= 0.0 {
             return;
         }
-        let shown = || (doc.layers[members.clone()].iter()).filter(|l| shows(l, format));
-        let blending = shown().any(|l| l.props(format.id).blend != Blend::Normal);
+        let shown: Vec<&Layer> = (doc.layers[members.clone()].iter())
+            .filter(|l| shows(l, format))
+            .collect();
         let mode = match look.blend {
             GroupBlend::Mode(mode) => mode,
             GroupBlend::PassThrough => Blend::Normal,
         };
         // What changes the layers under the group needs them in its picture.
-        let adjusts = shown().any(|l| l.kind == LayerKind::Adjustment);
-        if adjusts || self.powerpoint && mode != Blend::Normal {
+        if group_needs_picture(format, look, &shown, self.powerpoint) {
             self.flatten(doc, format, members.end, &group.name, text, drawing, nodes);
             return;
         }
@@ -930,17 +1013,9 @@ impl SceneBuilder {
         if inside.is_empty() {
             return;
         }
-        // The files draw a faded group by itself before laying it down.
-        let alone = look.opacity < 1.0 || look.blend != GroupBlend::PassThrough;
-        if alone && blending && mode == Blend::Normal {
-            self.note(
-                &group.name,
-                tr("blending inside the group may look a little different in PDF and SVG"),
-            );
-        }
         let mut node = Node::new(group.name.clone(), Content::Group(inside));
         node.opacity = look.opacity;
-        self.set_blend(&mut node, &group.name, mode);
+        set_blend(&mut node, mode);
         nodes.push(node);
     }
 
@@ -960,6 +1035,8 @@ impl SceneBuilder {
         if let Some(picture) = flattened(doc, format, count, name, text) {
             drawing.scene.background = None;
             *nodes = vec![picture];
+            // Nothing said of what is now in the picture still holds.
+            self.changed.truncate(self.noted);
             self.note(
                 name,
                 tr("everything under it became one picture in PDF, SVG and PowerPoint"),
@@ -1028,10 +1105,10 @@ impl SceneBuilder {
             }
             node.transform = turn;
         }
+        set_blend(&mut node, props.blend);
         if !props.effects.is_empty() {
             node = self.with_effects(doc, format, layer, &props, Some(node), text)?;
         }
-        self.set_blend(&mut node, &layer.name, props.blend);
         Some(node)
     }
 
@@ -1075,7 +1152,7 @@ impl SceneBuilder {
             node = self.with_effects(doc, format, layer, props, node, text);
         }
         let mut node = node?;
-        self.set_blend(&mut node, &layer.name, props.blend);
+        set_blend(&mut node, props.blend);
         Some(node)
     }
 
@@ -1233,7 +1310,7 @@ impl SceneBuilder {
             &layer.name,
             tr("became a picture in PDF, SVG and PowerPoint, to clip it as on screen"),
         );
-        self.set_blend(&mut node, &layer.name, layer.props(format.id).blend);
+        set_blend(&mut node, layer.props(format.id).blend);
         Some(node)
     }
 
@@ -1252,10 +1329,12 @@ impl SceneBuilder {
         text: &mut TextEngine,
     ) -> Option<Node> {
         let behind = |e: &Effect| matches!(e, Effect::DropShadow(_) | Effect::OuterGlow(_));
-        // PowerPoint has no blending, so there is nothing to keep apart for it.
+        // A layer that blends mixes with what is under it and not with its own
+        // shadow, which has a mode of its own. PowerPoint has no blending, so
+        // there is nothing to keep apart for it.
         let apart = !self.powerpoint
-            && props.blend == Blend::Normal
-            && props.effects.iter().any(mixes_behind);
+            && (props.effects.iter().any(mixes_behind)
+                || props.blend != Blend::Normal && props.effects.iter().any(behind));
         let (under, on): (Vec<Effect>, Vec<Effect>) = if apart {
             props.effects.iter().cloned().partition(behind)
         } else if props.effects.iter().all(behind) {
@@ -1274,13 +1353,12 @@ impl SceneBuilder {
         };
         for effects in groups {
             let mode = effects.first().filter(|_| apart).and_then(effect_blend);
-            let Some(mut picture) =
-                effects_picture(doc, format, layer, effects, Part::Effects, text)
-            else {
+            let part = Part::effects(props.opacity, props.blend != Blend::Normal);
+            let Some(mut picture) = effects_picture(doc, format, layer, effects, part, text) else {
                 continue;
             };
             if let Some(mode) = mode {
-                self.set_blend(&mut picture, &layer.name, mode);
+                set_blend(&mut picture, mode);
             }
             pictures.push(picture);
         }
@@ -1294,9 +1372,11 @@ impl SceneBuilder {
             }
             node
         } else {
-            let Some(picture) = effects_picture(doc, format, layer, on, Part::Styled, text) else {
+            let Some(mut picture) = effects_picture(doc, format, layer, on, Part::Styled, text)
+            else {
                 return node;
             };
+            set_blend(&mut picture, props.blend);
             self.note(
                 &layer.name,
                 tr("its effects made it a picture in PDF, SVG and PowerPoint"),
@@ -1311,20 +1391,6 @@ impl SceneBuilder {
             return pictures.pop();
         }
         Some(Node::new(layer.name.clone(), Content::Group(pictures)))
-    }
-
-    /// Gives `node` the layer's blend mode, where PDF and SVG have it.
-    fn set_blend(&mut self, node: &mut Node, layer: &str, mode: Blend) {
-        match blend(mode) {
-            Some(mode) => node.blend = mode,
-            None => self.note(
-                layer,
-                &trf!(
-                    "PDF and SVG have no {label} blending, so it exports as Normal",
-                    label = mode.label()
-                ),
-            ),
-        }
     }
 
     fn note(&mut self, layer: &str, what: &str) {
@@ -1720,6 +1786,7 @@ mod tests {
 
     use super::*;
     use crate::sample;
+    use tandem_core::Scope;
 
     #[test]
     fn the_sample_design_loses_nothing_in_pdf_or_svg() {
@@ -1771,6 +1838,28 @@ mod tests {
         // With a line around it, the shape is a picture and the glow stays apart.
         doc.layer_mut(id).unwrap().shared.effects = vec![glow, stroke];
         assert_eq!(blends(&doc, &mut text), [Screen, Normal]);
+    }
+
+    #[test]
+    fn a_layer_that_blends_leaves_its_shadow_to_blend_on_its_own() {
+        let mut doc = Document::new_social();
+        let home = doc.formats[0].clone();
+        let mut text = TextEngine::bundled_only();
+        let shaped = Props {
+            blend: Blend::Difference,
+            effects: vec![Effect::DropShadow(Default::default())],
+            ..Props::default()
+        };
+        let area = Rect::new(100.0, 100.0, 300.0, 200.0);
+        doc.add_layer(LayerKind::Rect, home.id, area, shaped);
+        let scene = SceneBuilder::default().scene(&doc, &home, &mut text);
+        let Content::Group(parts) = &scene.nodes[0].content else {
+            panic!("the shadow and the shape are two objects");
+        };
+        // The two are not blended together as one object.
+        assert_eq!(scene.nodes[0].blend, SceneBlend::Normal);
+        let blends: Vec<SceneBlend> = parts.iter().map(|n| n.blend).collect();
+        assert_eq!(blends, [SceneBlend::Multiply, SceneBlend::Difference]);
     }
 
     #[test]
@@ -2076,5 +2165,73 @@ mod tests {
         };
         assert!(!has_text(&mut SceneBuilder::default(), &mut text));
         assert!(has_text(&mut SceneBuilder::for_powerpoint(), &mut text));
+    }
+
+    #[test]
+    fn a_blend_mode_the_files_lack_makes_a_picture_and_says_only_that() {
+        let mut doc = Document::new_social();
+        let home = doc.formats[0].clone();
+        let mut text = TextEngine::bundled_only();
+        let area = Rect::new(100.0, 100.0, 300.0, 200.0);
+        let boxed = Props {
+            effects: vec![Effect::Stroke(Default::default())],
+            ..Props::default()
+        };
+        doc.add_layer(LayerKind::Rect, home.id, area, boxed);
+        let over = doc.add_layer(LayerKind::Rect, home.id, area, Props::default());
+        doc.add_layer(LayerKind::Rect, home.id, area, Props::default());
+        assert_eq!(made_a_picture(&doc, &home, false), None);
+
+        // Multiply is a mode PDF has; Linear Burn is one it lacks.
+        doc.layer_mut(over).unwrap().shared.blend = Blend::Multiply;
+        assert_eq!(made_a_picture(&doc, &home, false), None);
+        let name = doc.layer_mut(over).unwrap().name.clone();
+        assert_eq!(made_a_picture(&doc, &home, true), Some(name.as_str()));
+        doc.layer_mut(over).unwrap().shared.blend = Blend::LinearBurn;
+        assert_eq!(made_a_picture(&doc, &home, false), Some(name.as_str()));
+
+        let mut builder = SceneBuilder::default();
+        let scene = builder.scene(&doc, &home, &mut text);
+        // One picture up to it, and the layer over it as it was.
+        assert_eq!(scene.nodes.len(), 2);
+        assert!(matches!(scene.nodes[0].content, Content::Image(_)));
+        // The line under it made a picture too, which no longer matters.
+        assert_eq!(
+            builder.changed,
+            [format!(
+                "{name}: everything under it became one picture in PDF, SVG and PowerPoint"
+            )]
+        );
+    }
+
+    #[test]
+    fn a_faded_group_that_lets_blending_through_makes_a_picture() {
+        let mut doc = Document::new_social();
+        let home = doc.formats[0].clone();
+        let mut text = TextEngine::bundled_only();
+        let area = Rect::new(100.0, 100.0, 300.0, 200.0);
+        let multiply = Props {
+            blend: Blend::Multiply,
+            ..Props::default()
+        };
+        let a = doc.add_layer(LayerKind::Rect, home.id, area, multiply);
+        let b = doc.add_layer(LayerKind::Rect, home.id, area, Props::default());
+        let group = doc.group_layers(&[a, b]).unwrap();
+        let mut look = |doc: &mut Document, mode| {
+            doc.set_group_look(group, home.id, Scope::All, Some(0.5), Some(mode))
+                .unwrap();
+            let name = made_a_picture(doc, &home, false).map(str::to_string);
+            let scene = SceneBuilder::default().scene(doc, &home, &mut text);
+            (
+                name.is_some(),
+                matches!(scene.nodes[0].content, Content::Image(_)),
+            )
+        };
+        assert_eq!(look(&mut doc, GroupBlend::PassThrough), (true, true));
+        // A group that blends as one keeps its layers to itself, as files do.
+        let normal = GroupBlend::Mode(Blend::Normal);
+        assert_eq!(look(&mut doc, normal), (false, false));
+        let lacked = GroupBlend::Mode(Blend::LinearBurn);
+        assert_eq!(look(&mut doc, lacked), (true, true));
     }
 }

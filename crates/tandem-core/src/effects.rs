@@ -70,7 +70,8 @@ pub(crate) fn draw_styled(
     text: &mut TextEngine,
     target: &mut PixmapMut<'_>,
     view: Transform,
-    fill: f32,
+    // Draw only the shadows and glows, of a layer that covers this much.
+    behind: Option<f32>,
 ) {
     // How much the view enlarges; a turned view keeps lengths.
     let zoom = view.sx.hypot(view.ky);
@@ -125,17 +126,16 @@ pub(crate) fn draw_styled(
     };
     let style = LayerStyle {
         effects: props.effects.clone(),
-        fill_opacity: fill,
+        fill_opacity: 1.0,
     };
-    style.draw(
-        &mut under,
-        &layer,
-        left - x0,
-        top - y0,
-        lengths,
-        props.blend.raster(),
-        props.opacity,
-    );
+    let (x, y, opacity) = (left - x0, top - y0, props.opacity);
+    match behind {
+        Some(covers) => style.draw_behind(&mut under, &layer, x, y, lengths, covers, opacity),
+        None => {
+            let mode = props.blend.raster();
+            style.draw(&mut under, &layer, x, y, lengths, mode, opacity);
+        }
+    }
     let drawn = under.to_premultiplied();
     let row = (area.2 * 4) as usize;
     for (y, pixels) in drawn.chunks_exact(row).enumerate() {

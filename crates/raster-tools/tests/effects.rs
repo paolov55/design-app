@@ -217,6 +217,79 @@ fn draw_blends_shadows_with_the_backdrop() {
 }
 
 #[test]
+fn a_faded_layer_does_not_show_the_shadow_it_hides() {
+    let style = LayerStyle {
+        effects: vec![parse(
+            r#"{"type":"drop_shadow","angle":180,"distance":10,"size":0,"opacity":1,"color":[0,0,0]}"#,
+        )],
+        fill_opacity: 1.0,
+    };
+    let mut base = Image::filled(100, 100, [255, 255, 255, 255]);
+    style.draw(&mut base, &square(), 20, 20, 1.0, BlendMode::Normal, 0.5);
+    assert_eq!(
+        base.pixel(55, 40),
+        [228, 128, 128, 255],
+        "no black under it"
+    );
+    assert_eq!(
+        base.pixel(65, 40),
+        [128, 128, 128, 255],
+        "the shadow fades too"
+    );
+    assert_eq!(base.pixel(5, 5), [255, 255, 255, 255]);
+    // The same on nothing: colour and alpha both come out right.
+    let mut clear = Image::new(100, 100);
+    style.draw(&mut clear, &square(), 20, 20, 1.0, BlendMode::Normal, 0.5);
+    assert_eq!(clear.pixel(55, 40), [200, 0, 0, 128]);
+    assert_eq!(clear.pixel(65, 40), [0, 0, 0, 128]);
+}
+
+#[test]
+fn a_layer_that_blends_mixes_with_what_is_under_its_shadow() {
+    let style = LayerStyle {
+        effects: vec![parse(
+            r#"{"type":"drop_shadow","angle":180,"distance":10,"size":0,"opacity":1,"color":[0,0,0]}"#,
+        )],
+        fill_opacity: 1.0,
+    };
+    let white = Image::filled(40, 40, [255, 255, 255, 255]);
+    let mut base = Image::filled(100, 100, [200, 100, 50, 255]);
+    style.draw(&mut base, &white, 20, 20, 1.0, BlendMode::Difference, 1.0);
+    // The shadow would turn black under the layer, and the layer white.
+    assert_eq!(base.pixel(55, 40), [55, 155, 205, 255]);
+    assert_eq!(base.pixel(65, 40), [0, 0, 0, 255], "the shadow beside it");
+}
+
+#[test]
+fn a_shadow_drawn_on_its_own_looks_the_same_under_its_layer() {
+    let shadow = parse(
+        r#"{"type":"drop_shadow","angle":180,"distance":10,"size":0,"opacity":0.8,"color":[0,0,0]}"#,
+    );
+    let style = LayerStyle {
+        effects: vec![shadow],
+        fill_opacity: 1.0,
+    };
+    let bare = LayerStyle {
+        effects: Vec::new(),
+        fill_opacity: 1.0,
+    };
+    // A see-through layer, drawn faded and not.
+    let glass = Image::filled(40, 40, [200, 0, 0, 100]);
+    for opacity in [1.0, 0.5] {
+        let mut whole = Image::filled(100, 100, [255, 255, 255, 255]);
+        style.draw(&mut whole, &glass, 20, 20, 1.0, BlendMode::Normal, opacity);
+        let mut parts = Image::filled(100, 100, [255, 255, 255, 255]);
+        style.draw_behind(&mut parts, &glass, 20, 20, 1.0, opacity, opacity);
+        bare.draw(&mut parts, &glass, 20, 20, 1.0, BlendMode::Normal, opacity);
+        for x in [25, 55, 65] {
+            let (a, b) = (whole.pixel(x, 40), parts.pixel(x, 40));
+            let near = a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 2);
+            assert!(near, "at {x}, opacity {opacity}: {a:?} and {b:?}");
+        }
+    }
+}
+
+#[test]
 fn hostile_values_do_not_panic_or_exhaust_memory() {
     let mut list = Vec::new();
     for t in [
