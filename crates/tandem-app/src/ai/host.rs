@@ -901,11 +901,13 @@ impl EditorHost<'_> {
         formats: &[FormatId],
         settings: Option<&serde_json::Value>,
     ) -> Result<ExportJob, HostError> {
-        let options: ExportOptions = match settings {
+        let mut options: ExportOptions = match settings {
             Some(settings) => serde_json::from_value(settings.clone())
                 .map_err(|e| HostError::Rejected(format!("those are not export settings: {e}")))?,
             None => ExportOptions::default(),
         };
+        let says = |name| settings.is_some_and(|s| s.get(name).is_some());
+        let cut_by_default = !says("slides") && !says("slide_width");
         let parent = self.shares.export_folder.clone().ok_or_else(|| {
             HostError::Rejected(
                 "the person has not chosen an export folder; ask them to pick one in Kinwell Design's \
@@ -919,6 +921,10 @@ impl EditorHost<'_> {
                 return Err(HostError::Rejected(format!("there is no format {id}")));
             }
             doc.formats.retain(|f| formats.contains(&f.id));
+        }
+        // Unasked, a carousel comes out slide by slide, as from the export window.
+        if cut_by_default {
+            options.cut_carousels(&doc);
         }
         Ok(ExportJob {
             doc,
@@ -1617,6 +1623,7 @@ impl DesignHost for EditorHost<'_> {
                 name: info.slug.into(),
                 title: info.title.into(),
                 about: info.about.into(),
+                slides: (info.slides > 1).then_some(info.slides),
             })
             .collect())
     }
@@ -2784,6 +2791,64 @@ mod tests {
         let too_much = json!({"quality": 200});
         assert!(host.export(&[], Some(&too_much)).is_err());
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_carousel_is_warned_about_cut_words_and_exported_slide_by_slide() {
+        let folder = std::env::temp_dir().join(format!("tandem-ai-slides-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let mut rest = Rest::default();
+        rest.shares.export_folder = Some(folder.clone());
+        let feed = editor.doc.formats[0].id;
+        let formats = editor.doc.formats.len();
+        let mut host = rest.host(&mut editor, &mut history);
+        let add_slide = EditCommand::App {
+            format: feed,
+            scope: S::All,
+            command: json!({"command": "add_slide"}),
+        };
+        host.apply(&[add_slide], "AI: a").unwrap();
+        let across = EditCommand::AddLayer {
+            kind: NewLayerKind::Text,
+            format: feed,
+            scope: S::All,
+            x: 800.0,
+            y: 500.0,
+            width: 600.0,
+            height: 100.0,
+            name: Some("Across".into()),
+            text: Some("Swipe to see more".into()),
+            style: None,
+        };
+        let notes = host.apply(&[across], "AI: b").unwrap().notes;
+        assert!(
+            notes.iter().any(|n| n.contains("cut between two slides")),
+            "{notes:?}"
+        );
+        let files = host.export(&[], None).unwrap().files;
+        assert_eq!(files.len(), formats * 2, "{files:?}");
+        let whole = json!({"slides": false});
+        let files = host.export(&[], Some(&whole)).unwrap().files;
+        assert_eq!(files.len(), formats, "{files:?}");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn no_carousel_template_has_words_on_a_cut() {
+        let library = Library::new();
+        let mut engine = TextEngine::bundled_only();
+        let carousels: Vec<_> = library.list().filter(|t| t.slides > 1).collect();
+        assert!(!carousels.is_empty());
+        for template in carousels {
+            let doc = library.document(template.slug).unwrap();
+            let cut: Vec<_> = crate::ai::checks::text_problems(&doc, &mut engine)
+                .into_iter()
+                .filter(|(_, said)| said.iter().any(|s| s == crate::ai::checks::CUT))
+                .collect();
+            assert!(cut.is_empty(), "{}: {cut:?}", template.slug);
+        }
     }
 
     #[test]

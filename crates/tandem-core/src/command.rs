@@ -97,6 +97,7 @@ pub enum Command {
     Delete {
         ids: Vec<LayerId>,
     },
+    /// Changes one of the `properties` of a layer.
     Set {
         id: LayerId,
         value: Value,
@@ -106,6 +107,8 @@ pub enum Command {
         id: LayerId,
         rect: Rect,
     },
+    /// Moves one layer by `dx`, `dy` pixels of the target format. This is not
+    /// translation into another language: for that, rewrite the texts.
     Translate {
         id: LayerId,
         dx: f32,
