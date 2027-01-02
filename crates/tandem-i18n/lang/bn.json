@@ -2482,5 +2482,7 @@
   "{written} files saved": "{written}টি ফাইল সেভ হয়েছে",
   "{w} × {h}": "{w} × {h}",
   "“{name}” is not on this computer, so nothing about it is sent.": "“{name}” এই কম্পিউটারে নেই, তাই এ সম্পর্কে কিছুই পাঠানো হয় না।",
-  "• {text}": "• {text}"
+  "• {text}": "• {text}",
+  "Emoji have no outlines. Remove them to outline this text.": "ইমোজির কোনো আউটলাইন নেই। এই টেক্সটের আউটলাইন করতে সেগুলো সরিয়ে দিন।",
+  "its right-to-left punctuation became shapes in PDF and SVG": "ডান-থেকে-বামের যতিচিহ্ন PDF ও SVG-তে আকৃতি হয়ে গেছে"
 }

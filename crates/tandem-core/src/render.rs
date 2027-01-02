@@ -840,6 +840,13 @@ fn draw_own(
 
     if kind == LayerKind::Text {
         let size = props.font_size * scale;
+        // Emoji are pictures, made as large as they will be on the target.
+        let zoom = view.sx.hypot(view.ky);
+        let mut letters = if props.is_on_path() {
+            crate::textpath::colour_letters_on_path(text, props, size, rect, zoom)
+        } else {
+            text.colour_letters(props, size, rect.w, zoom)
+        };
         // Text on a path is built in format pixels, other text from its box.
         let (mut paths, at) = if props.is_on_path() {
             (
@@ -869,6 +876,16 @@ fn draw_own(
                     *path = front;
                 }
             }
+            // A picture can't be slanted in depth: it keeps to the box that
+            // its place on the front of the letters fills.
+            for letter in &mut letters {
+                if let Some(flat) = letter.bounds() {
+                    let contours = threed::contours(&PathBuilder::from_rect(flat));
+                    if let Some(front) = threed::skia(&camera.front(&contours)) {
+                        letter.fit(flat, front.bounds());
+                    }
+                }
+            }
             draw_walls(walls, &painted, target, at);
         }
         // Outline behind the fill, so it does not eat into the letters.
@@ -887,6 +904,15 @@ fn draw_own(
             let own = colour.map(&painted);
             let paint = own.as_ref().unwrap_or(&fill_paint);
             target.fill_path(path, paint, FillRule::Winding, at, None);
+        }
+        let picture = PixmapPaint {
+            opacity: props.opacity,
+            blend_mode: mode,
+            quality: FilterQuality::Bilinear,
+        };
+        for letter in &letters {
+            let place = letter.place.post_concat(at);
+            target.draw_pixmap(0, 0, letter.pixels.as_ref(), &picture, place, None);
         }
         return;
     }

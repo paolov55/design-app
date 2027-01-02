@@ -2482,5 +2482,7 @@
   "{written} files saved": "{written} arquivos salvos",
   "{w} × {h}": "{w} × {h}",
   "“{name}” is not on this computer, so nothing about it is sent.": "“{name}” não está neste computador, então nada sobre essa marca é enviado.",
-  "• {text}": "• {text}"
+  "• {text}": "• {text}",
+  "Emoji have no outlines. Remove them to outline this text.": "Emojis não têm contornos. Remova-os para converter este texto em contornos.",
+  "its right-to-left punctuation became shapes in PDF and SVG": "a pontuação da direita para a esquerda virou formas em PDF e SVG"
 }

@@ -2482,5 +2482,7 @@
   "{written} files saved": "عدد الملفات المحفوظة: {written}",
   "{w} × {h}": "{w} × {h}",
   "“{name}” is not on this computer, so nothing about it is sent.": "«{name}» غير موجودة على هذا الكمبيوتر، لذا لا يرسل أي شيء عنها.",
-  "• {text}": "• {text}"
+  "• {text}": "• {text}",
+  "Emoji have no outlines. Remove them to outline this text.": "لا توجد مخططات تفصيلية للرموز التعبيرية. أزِلها لتحويل هذا النص إلى مخططات.",
+  "its right-to-left punctuation became shapes in PDF and SVG": "تحولت علامات الترقيم من اليمين إلى اليسار إلى أشكال في PDF وSVG"
 }

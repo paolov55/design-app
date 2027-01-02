@@ -2482,5 +2482,7 @@
   "{written} files saved": "{written} فائلیں محفوظ ہو گئیں",
   "{w} × {h}": "{w} × {h}",
   "“{name}” is not on this computer, so nothing about it is sent.": "“{name}” اس کمپیوٹر پر نہیں ہے، اس لیے اس کے بارے میں کچھ نہیں بھیجا جاتا۔",
-  "• {text}": "• {text}"
+  "• {text}": "• {text}",
+  "Emoji have no outlines. Remove them to outline this text.": "ایموجی کی آؤٹ لائن نہیں ہوتی۔ اس متن کی آؤٹ لائن بنانے کے لیے انہیں ہٹا دیں۔",
+  "its right-to-left punctuation became shapes in PDF and SVG": "دائیں سے بائیں رموزِ اوقاف PDF اور SVG میں شکلیں بن گئے"
 }

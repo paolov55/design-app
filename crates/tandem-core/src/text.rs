@@ -1,6 +1,7 @@
 //! Text layout and glyph outlines.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use cosmic_text::{
@@ -16,9 +17,11 @@ use crate::runs::{self, CharStyle};
 
 mod area;
 mod caret;
+mod emoji;
 mod list;
 mod pieces;
 pub use caret::{CaretLine, line_of, offset_at};
+pub use emoji::ColourLetter;
 pub use pieces::{FAKE_ITALIC_DEGREES, FontFile, FontId, TextPiece};
 
 /// Bundled with the app, so designs look the same on Windows and macOS.
@@ -129,6 +132,10 @@ pub struct TextEngine {
     fonts: FontSystem,
     swash: SwashCache,
     families: Vec<String>,
+    /// The font that emoji are set in, if the computer has one.
+    emoji: Option<&'static str>,
+    /// How each font looked at so far holds coloured letters, if it does.
+    colour_fonts: HashMap<fontdb::ID, Option<bool>>,
 }
 
 fn bundled() -> impl Iterator<Item = fontdb::Source> {
@@ -160,6 +167,8 @@ impl TextEngine {
             fonts,
             swash: SwashCache::new(),
             families: self.families.clone(),
+            emoji: self.emoji,
+            colour_fonts: HashMap::new(),
         }
     }
 
@@ -180,6 +189,8 @@ impl TextEngine {
         TextEngine {
             fonts,
             swash: SwashCache::new(),
+            emoji: emoji::emoji_family(&families),
+            colour_fonts: HashMap::new(),
             families,
         }
     }
@@ -290,9 +301,20 @@ impl TextEngine {
             })
             .collect();
         let sized = sized || parts.iter().any(|part| part.2);
+        // Emoji are asked of their own font, or a plain font that has a few
+        // of them would draw those without colour.
+        let emoji_font = self.emoji;
         let mut spans: Vec<(&str, Attrs)> = parts
             .iter()
-            .map(|(i, text, small)| {
+            .flat_map(|(i, text, small)| {
+                let cut = match emoji_font {
+                    Some(_) => emoji::split_emoji(text),
+                    None => vec![(text.as_ref(), false)],
+                };
+                cut.into_iter()
+                    .map(move |(text, emoji)| (i, text, small, emoji))
+            })
+            .map(|(i, text, small, emoji)| {
                 let (i, style) = (*i, &segments[*i].1);
                 let bold = style.bold.unwrap_or(props.bold);
                 let italic = style.italic.unwrap_or(props.italic);
@@ -317,7 +339,14 @@ impl TextEngine {
                     Some([r, g, b, a]) => attrs.color(Color::rgba(r, g, b, a)),
                     None => attrs,
                 };
-                (text.as_ref(), attrs)
+                let attrs = match emoji_font.filter(|_| emoji) {
+                    Some(font) => attrs
+                        .family(Family::Name(font))
+                        .weight(Weight::NORMAL)
+                        .style(Style::Normal),
+                    None => attrs,
+                };
+                (text, attrs)
             })
             .collect();
         let align = match props.align {
@@ -329,7 +358,11 @@ impl TextEngine {
         let lighter = self.nearest_weights(&buffer, &spans);
         if !lighter.is_empty() {
             for (i, weight) in lighter {
-                for span in spans.iter_mut().filter(|s| s.1.metadata == i) {
+                let emoji = self.emoji;
+                for span in spans
+                    .iter_mut()
+                    .filter(|s| s.1.metadata == i && !of_emoji(&s.1, emoji))
+                {
                     span.1 = span.1.clone().weight(weight);
                 }
             }
@@ -366,7 +399,10 @@ impl TextEngine {
         };
         // Several spans can share a style, which their metadata names.
         let styles = spans.iter().map(|s| s.1.metadata + 1).max().unwrap_or(0);
-        let wanted = |i: usize| spans.iter().find(|s| s.1.metadata == i).map(|s| &s.1);
+        let wanted = |i: usize| {
+            let own = |s: &&(&str, Attrs)| s.1.metadata == i && !of_emoji(&s.1, self.emoji);
+            spans.iter().find(own).map(|s| &s.1)
+        };
         let mut found = vec![false; styles];
         for glyph in buffer.layout_runs().flat_map(|run| run.glyphs) {
             if let Some(wanted) = wanted(glyph.metadata) {
@@ -487,10 +523,7 @@ impl TextEngine {
         props: &Props,
         size: f32,
     ) -> Vec<(f32, Option<Path>, Option<Rgba>)> {
-        let mut line = props.clone();
-        // One space for each line break keeps the runs on their characters.
-        line.text = props.text.replace(['\r', '\n'], " ");
-        line.align = TextAlign::Left;
+        let line = one_line(props);
         let buffer = self.layout(&line, size, 1.0e6);
         let k = stretch_of(props);
         let mut glyphs = Vec::new();
@@ -500,13 +533,37 @@ impl TextEngine {
                 let x = glyph.font_size * glyph.x_offset * k;
                 let y = glyph.y - glyph.font_size * glyph.y_offset;
                 let mut path = PathBuilder::new();
-                if let Some(commands) = self.swash.get_outline_commands(&mut self.fonts, key) {
+                if !self.is_picture(glyph)
+                    && let Some(commands) = self.swash.get_outline_commands(&mut self.fonts, key)
+                {
                     add_outline(&mut path, commands, (x, y), k);
                 }
                 glyphs.push((glyph.w * k, path.finish(), glyph.color_opt.map(rgba)));
             }
         }
         glyphs
+    }
+
+    /// The picture letters of the text as one line, in step with `glyphs`,
+    /// each placed from the left end of its baseline.
+    pub(crate) fn glyph_pictures(
+        &mut self,
+        props: &Props,
+        size: f32,
+        zoom: f32,
+    ) -> Vec<Option<ColourLetter>> {
+        let line = one_line(props);
+        let buffer = self.layout(&line, size, 1.0e6);
+        let k = stretch_of(props);
+        let mut letters = Vec::new();
+        for run in buffer.layout_runs() {
+            for glyph in run.glyphs {
+                let x = glyph.font_size * glyph.x_offset * k;
+                let y = glyph.y - glyph.font_size * glyph.y_offset;
+                letters.push(self.picture(glyph, (x, y), k, zoom));
+            }
+        }
+        letters
     }
 
     /// Outline of the text, warped if the layer asks, relative to the top left
@@ -520,6 +577,9 @@ impl TextEngine {
                 let key = glyph.physical((0.0, 0.0), 1.0).cache_key;
                 let x = glyph.x + glyph.font_size * glyph.x_offset * k;
                 let y = run.line_y + glyph.y - glyph.font_size * glyph.y_offset;
+                if self.is_picture(glyph) {
+                    continue;
+                }
                 let Some(commands) = self.swash.get_outline_commands(&mut self.fonts, key) else {
                     continue;
                 };
@@ -554,6 +614,9 @@ impl TextEngine {
                 let key = glyph.physical((0.0, 0.0), 1.0).cache_key;
                 let x = glyph.x + glyph.font_size * glyph.x_offset * k;
                 let y = run.line_y + glyph.y - glyph.font_size * glyph.y_offset;
+                if self.is_picture(glyph) {
+                    continue;
+                }
                 let Some(commands) = self.swash.get_outline_commands(&mut self.fonts, key) else {
                     continue;
                 };
@@ -669,6 +732,20 @@ impl TextEngine {
         })
         .unwrap_or_else(|| tiny_skia::Rect::from_xywh(0.0, 0.0, 1.0, 1.0).expect("a unit box"))
     }
+}
+
+/// `props` with its words on one line, as text on a path is set.
+fn one_line(props: &Props) -> Props {
+    let mut line = props.clone();
+    // One space for each line break keeps the runs on their characters.
+    line.text = props.text.replace(['\r', '\n'], " ");
+    line.align = TextAlign::Left;
+    line
+}
+
+/// Whether a span asks for the emoji font.
+fn of_emoji(attrs: &Attrs, emoji: Option<&str>) -> bool {
+    emoji.is_some_and(|font| attrs.family == Family::Name(font))
 }
 
 fn rgba(c: Color) -> Rgba {
@@ -820,6 +897,20 @@ fn narrowed(props: &Props, k: f32) -> Cow<'_, Props> {
     let mut set = props.clone();
     set.around = props.around.narrowed(k);
     Cow::Owned(set)
+}
+
+/// Typed, pasted or received text as a layer holds it: every kind of line
+/// break as `\n`, and without the control characters that other programs slip
+/// in, which no font draws.
+pub fn clean(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .chars()
+        .map(|c| match c {
+            '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}' => '\n',
+            c => c,
+        })
+        .filter(|&c| matches!(c, '\n' | '\t') || !c.is_control() && c != '\u{feff}')
+        .collect()
 }
 
 /// How wide the letters are set. Text in a shape is laid out by the shape, and
@@ -1141,5 +1232,55 @@ mod feature_tests {
             engine.glyphs(&p, 100.0).len()
         };
         assert_eq!(count(&mut engine, true), 2);
+    }
+
+    #[test]
+    fn received_text_keeps_its_lines_and_loses_what_no_font_draws() {
+        let received = "a\r\nb\u{2028}c\u{7}d\te\u{feff}\rf";
+        assert_eq!(clean(received), "a\nb\ncd\te\nf");
+
+        let mut doc = crate::Document::new_social();
+        let home = doc.formats[0].id;
+        let area = crate::Rect::new(0.0, 0.0, 400.0, 200.0);
+        let words = Props {
+            text: "um\r\ndois".into(),
+            ..Props::default()
+        };
+        let id = doc.add_layer(crate::LayerKind::Text, home, area, words);
+        assert_eq!(doc.layer(id).unwrap().props(home).text, "um\ndois");
+    }
+
+    #[test]
+    fn a_tab_is_room_between_pieces() {
+        let mut engine = TextEngine::bundled_only();
+        let words = Props {
+            text: "a\tb".into(),
+            ..Props::default()
+        };
+        let pieces = engine.pieces(&words, 100.0, 4000.0);
+        let said: Vec<&str> = pieces.iter().map(|p| p.text.as_str()).collect();
+        assert_eq!(said, ["a", "b"]);
+        assert!(pieces[1].x > pieces[0].x + pieces[0].width);
+    }
+
+    #[test]
+    fn right_to_left_punctuation_is_placed_by_itself() {
+        let mut engine = TextEngine::bundled_only();
+        let words = Props {
+            text: "مرحبا بكم!".into(),
+            font_family: "Vazirmatn".into(),
+            ..Props::default()
+        };
+        let mut pieces = engine.pieces(&words, 100.0, 4000.0);
+        pieces.sort_by_key(|p| p.start);
+        let said: Vec<(&str, bool, bool)> = pieces
+            .iter()
+            .map(|p| (p.text.as_str(), p.turned, p.outline.is_some()))
+            .collect();
+        let word = |text| (text, false, false);
+        assert_eq!(
+            said,
+            [word("مرحبا"), word(" "), word("بكم"), ("!", true, true)]
+        );
     }
 }

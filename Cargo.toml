@@ -17,6 +17,7 @@ cosmic-text = "0.19"
 unicode-normalization = "0.1"
 unicode-segmentation = "1.12"
 unicode-linebreak = "0.1"
+unicode-bidi = "0.3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 eframe = "0.38.1"
 # For the signs in the interface (✔ ✖ ⟲ ⟳), which Windows would otherwise draw

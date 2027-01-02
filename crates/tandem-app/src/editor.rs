@@ -3193,12 +3193,10 @@ fn covers(
         // Warped letters can stand outside the box too.
         if props.is_warped()
             && let Some(p) = layer.placements.get(&format)
-            && let Some(ink) = text.path(&props, props.font_size * p.scale, p.rect.w)
+            && let Some(b) = text.ink(&props, props.font_size * p.scale, p.rect.w)
+            && Rect::new(r.x + b.x(), r.y + b.y(), b.width(), b.height()).contains(x, y)
         {
-            let b = ink.bounds();
-            if Rect::new(r.x + b.x(), r.y + b.y(), b.width(), b.height()).contains(x, y) {
-                return true;
-            }
+            return true;
         }
     }
     if !r.contains(x, y) {

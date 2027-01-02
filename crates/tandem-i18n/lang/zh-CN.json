@@ -2482,5 +2482,7 @@
   "{written} files saved": "已存储 {written} 个文件",
   "{w} × {h}": "{w} × {h}",
   "“{name}” is not on this computer, so nothing about it is sent.": "本机上没有“{name}”，因此不会发送与它有关的任何内容。",
-  "• {text}": "• {text}"
+  "• {text}": "• {text}",
+  "Emoji have no outlines. Remove them to outline this text.": "表情符号没有轮廓。请先删除它们，再为此文字创建轮廓。",
+  "its right-to-left punctuation became shapes in PDF and SVG": "从右到左文字的标点在 PDF 和 SVG 中变成了形状"
 }

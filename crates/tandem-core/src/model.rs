@@ -635,8 +635,9 @@ impl Document {
         kind: LayerKind,
         home: FormatId,
         rect: Rect,
-        props: Props,
+        mut props: Props,
     ) -> LayerId {
+        props.text = crate::text::clean(&props.text);
         let id = self.add_layer_here(kind, home, rect, props);
         for format in self.formats.clone() {
             if format.id != home {
@@ -1149,6 +1150,10 @@ impl Document {
     }
 
     pub fn set_prop(&mut self, id: LayerId, format: FormatId, scope: Scope, value: Value) {
+        let value = match value {
+            Value::Text(words) => Value::Text(crate::text::clean(&words)),
+            value => value,
+        };
         if let Some(layer) = self.layer_mut(id) {
             keep_runs(layer, format, scope, &value);
         }

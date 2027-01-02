@@ -2482,5 +2482,7 @@
   "{written} files saved": "Сохранено файлов: {written}",
   "{w} × {h}": "{w} × {h}",
   "“{name}” is not on this computer, so nothing about it is sent.": "«{name}» нет на этом компьютере, поэтому сведения о нём не отправляются.",
-  "• {text}": "• {text}"
+  "• {text}": "• {text}",
+  "Emoji have no outlines. Remove them to outline this text.": "У эмодзи нет контуров. Уберите их, чтобы преобразовать этот текст в кривые.",
+  "its right-to-left punctuation became shapes in PDF and SVG": "пунктуация в письме справа налево стала фигурами в PDF и SVG"
 }

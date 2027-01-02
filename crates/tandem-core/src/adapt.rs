@@ -228,7 +228,7 @@ impl engine::TextMeasurer for Shaper {
             .into_iter()
             .filter_map(|word| {
                 let props = measured(spec, word);
-                with_text(|t| t.path(&props, font_size, 100_000.0)).map(|p| p.bounds().right())
+                with_text(|t| t.ink(&props, font_size, 100_000.0)).map(|ink| ink.right())
             })
             .fold(0.0, f32::max)
     }
