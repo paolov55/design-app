@@ -203,6 +203,7 @@ impl Ai {
                     .char_limit(brands::MAX_NAME_CHARS)
                     .hint_text(tr("New brand or client")),
             );
+            crate::panels::field_name(ui, &field, tr("New brand or client"));
             let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             if (ui.button(tr("Add")).clicked() || entered)
                 && let Some(name) = self.brands.add(&self.new_brand)
@@ -227,7 +228,13 @@ impl Ai {
             .hint_text(tr(
                 "Colours, fonts, tone, language. Our green is #173C36. Write in Portuguese.",
             ));
-        if ui.add(field).changed() {
+        let field = ui.add(field);
+        crate::panels::field_name(
+            ui,
+            &field,
+            tr("Colours, fonts, tone, language. Our green is #173C36. Write in Portuguese."),
+        );
+        if field.changed() {
             self.brands.set_notes(name, notes);
         }
         ui.horizontal(|ui| {
@@ -270,6 +277,7 @@ impl Ai {
                 .hint_text("sk-ant-…")
                 .desired_width(f32::INFINITY),
         );
+        crate::panels::field_name(ui, &field, tr("API key"));
         let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         let save = dialog::primary(tr("Save key"));
         if (dialog::alone(ui, save).clicked() || entered) && !self.key_field.trim().is_empty() {
@@ -361,13 +369,14 @@ impl Ai {
         }
         let send_key = ui.memory(|m| m.has_focus(id))
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
-        ui.add(
+        let field = ui.add(
             egui::TextEdit::multiline(&mut self.prompt)
                 .id(id)
                 .desired_rows(2)
                 .desired_width(f32::INFINITY)
                 .hint_text(tr("Describe a change")),
         );
+        crate::panels::field_name(ui, &field, tr("Describe a change"));
         ui.horizontal(|ui| {
             if busy {
                 ui.spinner();

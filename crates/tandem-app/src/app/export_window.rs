@@ -626,6 +626,7 @@ fn preset_row(
                 .hint_text(tr("Name these settings"))
                 .desired_width(220.0),
         );
+        crate::panels::field_name(ui, &field, tr("Name these settings"));
         let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let name = export_presets::clean(&row.name);
         let label = if presets.has(&name) {
@@ -853,7 +854,8 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
     }
 
     section(ui, "FILE NAMES");
-    ui.add(egui::TextEdit::singleline(&mut o.pattern).desired_width(f32::INFINITY));
+    let field = ui.add(egui::TextEdit::singleline(&mut o.pattern).desired_width(f32::INFINITY));
+    crate::panels::field_name(ui, &field, tr("FILE NAMES"));
     dim(
         ui,
         "{name} {format} {w} {h} {at_scale} {n} {date}, and / for folders",

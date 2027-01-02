@@ -38,6 +38,7 @@ mod thumbs;
 mod tone;
 mod tool_rail;
 mod widgets;
+pub(crate) use widgets::field_name;
 pub(crate) use widgets::{folded, was_shown};
 
 use formats::formats;

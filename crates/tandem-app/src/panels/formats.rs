@@ -24,7 +24,7 @@ pub(super) fn formats(
     ui.horizontal(|ui| {
         heading(ui, "Formats");
         ui.with_layout(crate::mirror::far(crate::mirror::rtl()), |ui| {
-            let plus = icons.button(ui, Icon::Plus, 22.0, false, tr("Add a format"));
+            let plus = icons.button(ui, Icon::Plus, 24.0, false, tr("Add a format"));
             egui::Popup::menu(&plus).show(|ui| {
                 crate::mirror::menu(ui, |ui| add_format_menu(ui, editor, canvas, actions))
             });

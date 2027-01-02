@@ -270,6 +270,7 @@ fn variants(ui: &mut egui::Ui, editor: &mut Editor, layer: LayerId, symbol: u64)
             .hint_text(tr("Variant name"))
             .desired_width(120.0);
         let typed = ui.add(field);
+        super::super::field_name(ui, &typed, tr("Variant name"));
         let entered = typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let ready = !name.trim().is_empty();
         let save = ui

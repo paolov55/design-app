@@ -99,13 +99,14 @@ impl TandemApp {
                 None => tr("QR code"),
             };
             dialog::title(ui, title);
-            ui.label(tr("Link or words"));
+            let label = ui.label(tr("Link or words"));
             let field = ui.add(
                 egui::TextEdit::singleline(&mut form.words)
                     .hint_text("https://example.com")
                     .char_limit(tandem_core::qr::MAX_TEXT)
                     .desired_width(f32::INFINITY),
             );
+            let field = field.labelled_by(label.id);
             if ui.memory(|m| m.focused().is_none()) && !field.lost_focus() {
                 field.request_focus();
             }

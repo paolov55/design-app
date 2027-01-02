@@ -55,6 +55,7 @@ impl Fonts {
                 let field = ui.add(
                     egui::TextEdit::singleline(&mut self.filter).hint_text(tr("Search fonts")),
                 );
+                crate::panels::field_name(ui, &field, tr("Search fonts"));
                 self.focus |= opened;
                 if self.focus && !ui.is_sizing_pass() {
                     field.request_focus();

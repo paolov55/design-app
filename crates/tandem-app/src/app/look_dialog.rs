@@ -23,6 +23,7 @@ impl TandemApp {
             ui.add_space(8.0);
             let field = egui::TextEdit::singleline(name).hint_text(tr("Name"));
             let field = ui.add(field);
+            crate::panels::field_name(ui, &field, tr("Name"));
             // Typing can start at once; Enter leaves the field, which saves.
             if ui.memory(|m| m.focused().is_none()) && !enter {
                 field.request_focus();

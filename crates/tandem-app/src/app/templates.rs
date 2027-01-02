@@ -180,6 +180,10 @@ fn card_button(ui: &mut egui::Ui, card: &Card) -> bool {
         let picture = ui
             .add(egui::Button::image(image).frame(false))
             .on_hover_cursor(egui::CursorIcon::PointingHand);
+        picture.widget_info(|| {
+            let role = egui::Role::Button;
+            egui::WidgetInfo::labeled(role, true, tr(card.info.title))
+        });
         if picture.hovered() || picture.has_focus() {
             ui.painter().rect_stroke(
                 picture.rect,
