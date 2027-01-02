@@ -177,6 +177,63 @@ fn holds_together(
 }
 
 /// Where the glyphs of a text end on the right, which may be well inside its box.
+/// A word is never broken in two, nor a short line of small type wrapped: where
+/// the type is already as small as it may be and its box went on shrinking,
+/// the box is widened to hold it, if that covers no other words.
+fn keep_words_whole(ctx: &Ctx<'_>, placements: &mut [Placement]) {
+    let canvas = ctx.target.width;
+    for i in 0..placements.len() {
+        let e = &ctx.design.elements[i];
+        let p = &placements[i];
+        let (ElementKind::Text(spec), Some(font)) = (&e.kind, p.font_size) else {
+            continue;
+        };
+        if !p.visible || p.overridden || p.rotation != 0.0 {
+            continue;
+        }
+        let longest = ctx.measurer.longest_word_width(spec, font);
+        // Words the source itself breaks are left broken.
+        let broken = ctx.measurer.longest_word_width(spec, spec.font_size) > e.rect.w * 1.02;
+        let mut need = longest * 1.02 + 1.0;
+        // A byline or the words on a button stay on their one line.
+        let source = &ctx.design.format;
+        let small = spec.font_size < 0.05 * source.width.min(source.height);
+        let line = small
+            && spec.content.chars().count() <= 24
+            && flow::source_lines(spec, e.rect.h) == 1
+            && p.lines.is_some_and(|n| n > 1)
+            && font / spec.font_size > 1.02 * p.rect.w / e.rect.w;
+        if line {
+            need = need.max(e.rect.w * font / spec.font_size + 1.0);
+        }
+        if broken || need <= p.rect.w + 1.0 || (!line && longest <= p.rect.w) || need > canvas {
+            continue;
+        }
+        let r = p.rect;
+        let x = match spec.align {
+            TextAlign::Left => r.x,
+            TextAlign::Right => r.right() - need,
+            _ => r.cx() - need / 2.0,
+        };
+        let wide = Rect::new(x.clamp(0.0, canvas - need), r.y, need, r.h);
+        let covers = placements.iter().enumerate().any(|(j, o)| {
+            j != i
+                && o.visible
+                && ctx.design.elements[j].kind.is_words()
+                && wide.intersection_area(&o.rect) > r.intersection_area(&o.rect) + 1.0
+        });
+        if covers {
+            continue;
+        }
+        let lines = ctx.measurer.line_count(spec, font, wide.w) as u32;
+        let p = &mut placements[i];
+        let before = p.lines.unwrap_or(lines).max(1);
+        p.rect = Rect::new(wide.x, wide.y, wide.w, r.h * lines as f32 / before as f32);
+        p.auto_rect = p.rect;
+        p.lines = Some(lines);
+    }
+}
+
 fn ink_right(spec: &TextSpec, size: f32, r: Rect, measurer: &dyn TextMeasurer) -> f32 {
     let lines = measurer.line_count(spec, size, r.w);
     // The narrowest box that breaks into no more lines.
@@ -456,6 +513,7 @@ pub fn adapt_with(design: &Design, target: &Format, opts: Options<'_>) -> Adapta
     }
 
     if !original {
+        keep_words_whole(&ctx, &mut placements);
         check(&ctx, &placements, &mut warnings);
     }
 
@@ -1047,9 +1105,40 @@ fn place_in_panel(
     children: &[usize],
     slots: &mut [Option<Slot>],
 ) {
-    let from = overlap_rect(source_panel, ctx.design.format.safe_rect());
-    let to = overlap_rect(target_panel, ctx.target.safe_rect());
-    for cluster in classify::cluster(ctx.design, children) {
+    let mut from = overlap_rect(source_panel, ctx.design.format.safe_rect());
+    let mut to = overlap_rect(target_panel, ctx.target.safe_rect());
+    // The room the content keeps to the panel's edges is kept in the target.
+    // Measured from the panel itself: a platform's margin that gave the room
+    // in the source may not be there to give it in the target.
+    let inside = children
+        .iter()
+        .map(|&i| ctx.bounds(i))
+        .reduce(|a, b| a.union(&b));
+    if let Some(all) = inside
+        && ctx.design.format.safe != Insets::ZERO
+    {
+        let panel = source_panel;
+        let room = |gap: f32, side: f32| gap.clamp(0.0, 0.1 * side);
+        let (l, r) = (
+            room(all.x - panel.x, panel.w),
+            room(panel.right() - all.right(), panel.w),
+        );
+        let (t, b) = (
+            room(all.y - panel.y, panel.h),
+            room(panel.bottom() - all.bottom(), panel.h),
+        );
+        let k = ctx.base;
+        from = Rect::new(panel.x + l, panel.y + t, panel.w - l - r, panel.h - t - b);
+        let kept = Rect::new(
+            target_panel.x + l * k,
+            target_panel.y + t * k,
+            (target_panel.w - (l + r) * k).max(1.0),
+            (target_panel.h - (t + b) * k).max(1.0),
+        );
+        to = overlap_rect(kept, to);
+    }
+    let clusters = classify::cluster(ctx.design, children);
+    for cluster in &clusters {
         let b = cluster
             .iter()
             .map(|&i| ctx.bounds(i))
@@ -1058,10 +1147,21 @@ fn place_in_panel(
         let k = ctx.base.min(to.w / b.w.max(1.0)).min(to.h / b.h.max(1.0));
         let mut cx = to.x + (b.cx() - from.x) / from.w * to.w;
         let mut cy = to.y + (b.cy() - from.y) / from.h * to.h;
+        // Things that started or ended on one line still do in a panel of
+        // another shape.
+        if let Some(all) = inside {
+            let (left, right) = (b.x - from.x, from.right() - b.right());
+            let lopsided = (left - right).abs() > 0.05 * from.w;
+            if lopsided && left < right && b.x - all.x <= 0.01 * from.w {
+                cx = to.x + left / from.w * to.w + b.w * k / 2.0;
+            } else if lopsided && right < left && all.right() - b.right() <= 0.01 * from.w {
+                cx = to.right() - right / from.w * to.w - b.w * k / 2.0;
+            }
+        }
         let (hw, hh) = (b.w * k / 2.0, b.h * k / 2.0);
         cx = cx.clamp(to.x + hw, (to.right() - hw).max(to.x + hw));
         cy = cy.clamp(to.y + hh, (to.bottom() - hh).max(to.y + hh));
-        for i in cluster {
+        for &i in cluster {
             let e = ctx.el(i).rect;
             slots[i] = Some(ctx.uniform_slot(
                 i,
@@ -1069,6 +1169,50 @@ fn place_in_panel(
                 cy + (e.cy() - b.cy()) * k,
                 k,
             ));
+        }
+    }
+    follow_headlines(ctx, &clusters, slots);
+}
+
+/// A line right under a headline stays with it where a taller panel spread the
+/// two apart.
+fn follow_headlines(ctx: &Ctx<'_>, clusters: &[Vec<usize>], slots: &mut [Option<Slot>]) {
+    let source = &ctx.design.format;
+    let short = source.width.min(source.height);
+    for (n, head) in clusters.iter().enumerate() {
+        for &i in head {
+            let ElementKind::Text(title) = &ctx.el(i).kind else {
+                continue;
+            };
+            if title.font_size < 0.06 * short {
+                continue;
+            }
+            let a = ctx.bounds(i);
+            for (m, under) in clusters.iter().enumerate() {
+                let next = under.iter().find(|&&j| {
+                    let b = ctx.bounds(j);
+                    ctx.el(j).kind.is_words()
+                        && b.x < a.right()
+                        && a.x < b.right()
+                        && (0.0..=0.8 * title.font_size).contains(&(b.y - a.bottom()))
+                });
+                let Some(&j) = next.filter(|_| m != n) else {
+                    continue;
+                };
+                let (Some(over), Some(line)) = (slots[i], slots[j]) else {
+                    continue;
+                };
+                let gap = (ctx.bounds(j).y - a.bottom()) * over.rect.h / a.h.max(1.0);
+                let up = line.rect.y - (over.rect.bottom() + gap);
+                if up <= 0.0 {
+                    continue;
+                }
+                for &k in under {
+                    if let Some(slot) = &mut slots[k] {
+                        slot.rect.y -= up;
+                    }
+                }
+            }
         }
     }
 }
@@ -1202,7 +1346,14 @@ fn restack_in_panel(
     slots: &mut [Option<Slot>],
     warnings: &mut Vec<Warning>,
 ) {
-    let from = overlap_rect(panel.source, ctx.design.format.safe_rect());
+    // As in `place_in_panel`, room is measured from the panel where a
+    // platform's margin gave it in the source.
+    let guarded = ctx.design.format.safe != Insets::ZERO;
+    let from = if guarded {
+        panel.source
+    } else {
+        overlap_rect(panel.source, ctx.design.format.safe_rect())
+    };
     let to = overlap_rect(panel.placed, ctx.target.safe_rect());
     let Some(used) = children
         .iter()
@@ -1211,10 +1362,13 @@ fn restack_in_panel(
     else {
         return;
     };
-    let side = (used.x - from.x).min(from.right() - used.right()).max(0.0);
-    let end = (used.y - from.y)
+    let mut side = (used.x - from.x).min(from.right() - used.right()).max(0.0);
+    let mut end = (used.y - from.y)
         .min(from.bottom() - used.bottom())
         .max(0.0);
+    if guarded {
+        (side, end) = (side.min(0.1 * from.w), end.min(0.1 * from.h));
+    }
     // The same margin above and below centers the column.
     let src = Rect::new(
         from.x + side,
@@ -1258,9 +1412,11 @@ fn anchored(
 ) -> f32 {
     let (s0, sl) = src;
     let (d0, dl) = dst;
+    // Nothing goes beyond the target's frame for having been beyond the
+    // source's, as a mark in a platform's margin is.
     match a {
-        0 => d0 + (pos - s0) * k,
-        2 => d0 + dl - (s0 + sl - (pos + len)) * k - new_len,
+        0 => d0 + (pos - s0).max(0.0) * k,
+        2 => d0 + dl - (s0 + sl - (pos + len)).max(0.0) * k - new_len,
         _ => d0 + dl / 2.0 + (pos + len / 2.0 - (s0 + sl / 2.0)) * k - new_len / 2.0,
     }
 }

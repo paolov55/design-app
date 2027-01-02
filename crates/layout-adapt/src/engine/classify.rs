@@ -93,7 +93,75 @@ fn belong_together(design: &Design, i: usize, j: usize) -> bool {
             && gap <= 0.05 * design.format.width
             && level > 0.5 * rr.h.min(ro.h)
     };
-    beside(i, ra, b, rb) || beside(j, rb, a, ra)
+    // A bullet or small mark just before a line of words stays with it.
+    let bullet = |dot: &Element, d: Rect, words: &Element, w: Rect| {
+        let size = d.w.max(d.h);
+        matches!(dot.kind, ElementKind::Shape)
+            && words.kind.is_words()
+            && size <= 2.0 * d.w.min(d.h)
+            && size <= 1.2 * w.h
+            && (0.0..=1.5 * size).contains(&(w.x - d.right()))
+            && d.cy() >= w.y
+            && d.cy() <= w.y + w.h.min(3.0 * size)
+    };
+    // A big figure and the small words right under it ("38" over "gardens").
+    let captioned = |figure: &Element, f: Rect, caption: &Element, c: Rect| {
+        let (ElementKind::Text(big), ElementKind::Text(small)) = (&figure.kind, &caption.kind)
+        else {
+            return false;
+        };
+        let tol = 0.01 * design.format.width;
+        // Centred figures are already kept in their rows and columns.
+        big.align == TextAlign::Left
+            && big.content.chars().count() <= 8
+            && big.content.chars().any(char::is_numeric)
+            && big.font_size >= 1.8 * small.font_size
+            && c.y > f.cy()
+            && c.y - f.bottom() <= small.font_size
+            && (f.x - c.x).abs() <= tol
+    };
+    // Lines set tight under one another are one headline, or one paragraph,
+    // even when each is a layer of its own (as text from a PDF arrives). A
+    // list of short entries is not.
+    let headline = |first: &Element, f: Rect, next: &Element, n: Rect| {
+        let (ElementKind::Text(one), ElementKind::Text(two)) = (&first.kind, &next.kind) else {
+            return false;
+        };
+        let size = one.font_size;
+        let big = size >= 0.05 * design.format.width.min(design.format.height);
+        let running = one.content.chars().count() >= 30;
+        let tol = 0.01 * design.format.width;
+        (big || running)
+            && (size - two.font_size).abs() <= 0.02 * size
+            && n.y > f.cy()
+            && (-0.3 * size..=0.3 * size).contains(&(n.y - f.bottom()))
+            && ((f.x - n.x).abs() <= tol || (f.cx() - n.cx()).abs() <= tol)
+    };
+    // A figure and a smaller one set close on one line (a price and the price
+    // it was) are read together.
+    let pair = || {
+        let (ElementKind::Text(one), ElementKind::Text(two)) = (&a.kind, &b.kind) else {
+            return false;
+        };
+        let size = one.font_size.max(two.font_size);
+        let short = |s: &str| s.chars().count() <= 10 && s.chars().any(char::is_numeric);
+        let gap = (rb.x - ra.right()).max(ra.x - rb.right());
+        // Figures of one size are a row of their own.
+        one.font_size.min(two.font_size) <= 0.8 * size
+            && short(&one.content)
+            && short(&two.content)
+            && (-0.2 * size..=0.4 * size).contains(&gap)
+            && ra.bottom().min(rb.bottom()) - ra.y.max(rb.y) >= 0.6 * ra.h.min(rb.h)
+    };
+    pair()
+        || beside(i, ra, b, rb)
+        || beside(j, rb, a, ra)
+        || headline(a, ra, b, rb)
+        || headline(b, rb, a, ra)
+        || bullet(a, ra, b, rb)
+        || bullet(b, rb, a, ra)
+        || captioned(a, ra, b, rb)
+        || captioned(b, rb, a, ra)
 }
 
 /// Outlined text often arrives one shape a line. Lines of much the same size,
