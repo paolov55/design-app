@@ -23,6 +23,10 @@ pub struct Group {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<GroupId>,
+    /// One object drawn in parts, such as an imported chart: laid out as a
+    /// whole in every format.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub solid: bool,
     /// The numbers of a chart, if the group is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chart: Option<Box<crate::chart::ChartData>>,
@@ -47,6 +51,7 @@ impl Group {
             id,
             name,
             parent,
+            solid: false,
             chart: None,
             table: None,
             auto: None,
@@ -564,6 +569,7 @@ impl Document {
                     id,
                     name: group.name.clone(),
                     parent,
+                    solid: group.solid,
                     chart: group.chart.clone(),
                     table: group.table.clone(),
                     auto: group.auto.clone(),

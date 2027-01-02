@@ -652,6 +652,7 @@ impl Reader<'_, '_> {
                 background,
             }),
             pass_through: false,
+            solid: false,
         });
         let mut board = self.layer(format!("Slide {number}"), Transform::IDENTITY, group)?;
         board.bounds = Some(Rect::new(x, 0.0, width, height));
@@ -768,6 +769,7 @@ impl Reader<'_, '_> {
             children,
             artboard: None,
             pass_through: true,
+            solid: false,
         });
         let mut layer = self.layer(name, Transform::IDENTITY, group)?;
         layer.bounds = bounds;
@@ -954,6 +956,21 @@ impl Reader<'_, '_> {
         };
         layer.visible = !hidden;
         out.push(layer);
+        Ok(())
+    }
+
+    /// [`Self::finish`] for a drawing that is one object, as a chart is.
+    fn whole(
+        &mut self,
+        name: String,
+        hidden: bool,
+        layers: Vec<Layer>,
+        out: &mut Vec<Layer>,
+    ) -> Result<()> {
+        self.finish(name, hidden, layers, out)?;
+        if let Some(LayerKind::Group(group)) = out.last_mut().map(|l| &mut l.kind) {
+            group.solid = true;
+        }
         Ok(())
     }
 
@@ -1719,12 +1736,12 @@ impl Reader<'_, '_> {
         if let (Some(ids), Some(own)) = (data.and_then(|d| xml::child(d, "relIds")), &own)
             && let Some(layers) = self.diagram(ids, own, space, page)?
         {
-            return self.finish(name, hidden, layers, out);
+            return self.whole(name, hidden, layers, out);
         }
         if let (Some(reference), Some(own)) = (data.and_then(|d| xml::child(d, "chart")), &own)
             && let Some(layers) = self.chart(reference, own, space, page, &name)?
         {
-            return self.finish(name, hidden, layers, out);
+            return self.whole(name, hidden, layers, out);
         }
         let (Some(table), Some(own)) = (table, own) else {
             self.report.dropped(

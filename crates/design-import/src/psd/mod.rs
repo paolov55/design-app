@@ -547,6 +547,7 @@ fn blank_layer(id: u32, name: String) -> Layer {
             children: Vec::new(),
             artboard: None,
             pass_through: false,
+            solid: false,
         }),
     }
 }
@@ -1303,6 +1304,7 @@ impl Decoder<'_> {
             children,
             artboard,
             pass_through: blend == *b"pass",
+            solid: false,
         });
         Ok(layer)
     }

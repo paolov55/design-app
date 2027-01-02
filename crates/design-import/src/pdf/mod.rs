@@ -265,6 +265,7 @@ fn read(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument> {
                         background: None,
                     }),
                     pass_through: false,
+                    solid: false,
                 }),
             })
             .collect()

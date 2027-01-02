@@ -270,6 +270,7 @@ pub(super) fn blank_layer(id: u32, name: String) -> Layer {
             children: Vec::new(),
             artboard: None,
             pass_through: false,
+            solid: false,
         }),
     }
 }
@@ -459,6 +460,7 @@ fn import_here(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument>
             children: layers,
             artboard: None,
             pass_through: false,
+            solid: false,
         });
         layers = vec![wrapper];
     }
@@ -768,6 +770,7 @@ impl<'a> Importer<'a> {
                     children,
                     artboard: None,
                     pass_through: false,
+                    solid: false,
                 });
                 out.push(layer);
             }
@@ -977,6 +980,7 @@ impl<'a> Importer<'a> {
             children,
             artboard: None,
             pass_through: false,
+            solid: false,
         });
         Ok(vec![group])
     }
@@ -1552,6 +1556,7 @@ impl<'a> Importer<'a> {
                 children,
                 artboard: None,
                 pass_through: false,
+                solid: false,
             });
         }
         out.push(layer);

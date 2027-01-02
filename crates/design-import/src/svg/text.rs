@@ -131,6 +131,7 @@ impl<'a> Importer<'a> {
             children,
             artboard: None,
             pass_through: false,
+            solid: false,
         });
         Some(layer)
     }
