@@ -235,7 +235,8 @@ fn write(
     note(&copy.with_extension("words"), words.as_deref())
 }
 
-/// The first line of the text set largest, cut short.
+/// The first line of the text set largest, cut short. Numbers alone, such as
+/// those of a list of steps, tell little.
 fn headline(doc: &Document) -> Option<String> {
     const LONGEST: usize = 24;
     let (_, text) = doc
@@ -245,7 +246,7 @@ fn headline(doc: &Document) -> Option<String> {
         .filter_map(|layer| {
             let props = layer.props(layer.home);
             let scale = layer.placements.get(&layer.home)?.scale;
-            let line = props.text.lines().find(|line| !line.trim().is_empty())?;
+            let line = (props.text.lines()).find(|line| line.chars().any(char::is_alphabetic))?;
             let words: Vec<&str> = line.split_whitespace().collect();
             Some((props.font_size * scale, words.join(" ")))
         })
@@ -527,15 +528,22 @@ impl TandemApp {
                         // stay on "Recover" or "Delete" of the next one once
                         // this one has gone.
                         ui.push_id(&orphan.copy, |ui| {
+                            let rtl = crate::mirror::rtl();
                             ui.horizontal(|ui| {
-                                ui.label(format!("{}, {}", orphan.name(), age(orphan.saved)));
-                                ui.with_layout(crate::mirror::far(crate::mirror::rtl()), |ui| {
+                                // The buttons take their room first, and the
+                                // name wraps in what is left.
+                                ui.with_layout(crate::mirror::far(rtl), |ui| {
                                     if ui.button(tr("Delete")).clicked() {
                                         delete = Some(i);
                                     }
                                     if ui.button(tr("Recover")).clicked() {
                                         recover = Some(i);
                                     }
+                                    ui.with_layout(crate::mirror::near(rtl), |ui| {
+                                        let row =
+                                            format!("{}, {}", orphan.name(), age(orphan.saved));
+                                        ui.add(egui::Label::new(row).wrap());
+                                    });
                                 });
                             });
                         });
@@ -596,6 +604,7 @@ mod tests {
         let dir = folder("headline");
         let mut editor = edited();
         for (text, size) in [
+            ("3", 300.0),
             ("Small print", 20.0),
             ("Summer sale starts on Friday\nmore", 90.0),
         ] {
