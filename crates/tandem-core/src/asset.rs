@@ -217,6 +217,16 @@ impl Asset {
         self.level(level.unwrap_or(self.levels() - 1))
     }
 
+    /// The picture with straight alpha, about `side` pixels across or fewer
+    /// where a smaller copy allows: enough to count its tones, without reading
+    /// the full size again.
+    pub fn sample(&self, side: u32) -> Image {
+        let level = self.within(side);
+        let (width, height) = (level.width(), level.height());
+        Image::from_premultiplied(width, height, level.data().into())
+            .expect("a pixmap holds width x height pixels")
+    }
+
     /// The premultiplied pixels at full size, read from the file again if they
     /// have been let go.
     pub fn full(&self) -> Arc<Pixmap> {
@@ -542,6 +552,10 @@ mod tests {
         let first = large.full();
         assert_eq!(large.straight().data.len(), first.data().len());
         large.release();
+        // Counting tones does not bring the full size back.
+        let sample = large.sample(800);
+        assert_eq!((sample.width, sample.height), (800, 700));
+        assert!(lock(&large.full).pixels.is_none());
         let again = large.full();
         assert!(!Arc::ptr_eq(&first, &again));
         assert_eq!(first.data(), again.data());

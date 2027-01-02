@@ -48,7 +48,14 @@ get_design's `brand_notes`, when there, are what the person wants kept to, such 
 fonts, tone and language: follow them unless the request says otherwise. \
 get_design also lists ruler guides and the layout grid; change them with app commands such as \
 add_guide and set_grid. \
-For tables, QR codes, charts, carousel slides, auto layout, another layout for a format, gradients, shapes and \
+To make a carousel, start from a carousel template, or send the app command \
+{\"command\": \"add_slide\"} (in the same envelope as align above) once for each slide to add; \
+{\"command\": \"remove_slide\", \"index\": n} takes one away, and with scope \"all\" the other \
+formats follow. Keep each text inside one slide. \
+To fade or blend several layers as one, group them with {\"command\": \"group\", \"ids\": [..]}, \
+then send {\"command\": \"set_group_look\", \"id\": group, \"opacity\": 0.5, \"blend\": \"Multiply\"}. \
+When a format cuts a picture badly, use adjust_photo with \"focus_on_subject\": true, or `focus`. \
+For tables, QR codes, charts, auto layout, another layout for a format, gradients, shapes and \
 anything else edit_design has no operation for, read the index from list_app_commands, then the forms \
 of the names you need, and send those with the \"app\" operation. Pictures can only come \
 from the `pictures` list; if the one needed is not there, ask the person to add it in Kinwell Design's \
@@ -173,7 +180,8 @@ struct ExportInput {
     /// Format ids. Leave out to export every format.
     #[serde(default)]
     formats: Vec<u64>,
-    /// File types, sizes and quality, as list_app_commands describes under the
+    /// File types, sizes and quality, such as {"jpg": true, "png": false} or
+    /// {"pdf": true, "png": false}; list_app_commands describes the rest under the
     /// name "export_settings". Leave out for PNG at full size.
     #[serde(default)]
     settings: Option<Value>,
@@ -208,9 +216,12 @@ pub fn catalogue() -> Vec<ToolSpec> {
             title: "Read the design",
             description: "The open design as JSON: formats, layers from bottom to top with their \
                           placement in each format, what the person has selected, and undo state. \
-                          A setting that is left out has its usual value: no stroke, opacity 1, \
-                          normal blending, not bold or italic, no rotation, aligned left, line \
-                          height 1.2.",
+                          A setting that is left out has its usual value: shown, not locked, \
+                          scale 1, no stroke, opacity 1, normal blending, not bold or italic, no \
+                          rotation, aligned left, line height 1.2. Font size, stroke width and \
+                          corner radius are multiplied by the placement's `scale` to give pixels. \
+                          A format with `slides` is a carousel, all its slides side by side in one \
+                          strip: slide n, counted from 0, starts at x = 1080 × n.",
             input_schema: schema::<NoInput>(),
             read_only: true,
         },
@@ -274,8 +285,8 @@ pub fn catalogue() -> Vec<ToolSpec> {
             name: "export_design",
             title: "Export the design",
             description: "Saves formats as files (PNG, JPG, WebP, TIFF, GIF, AVIF, PDF, SVG, layered PSD or PowerPoint) in a new folder \
-                          inside the one the person chose for the AI. Only when the person \
-                          asks for files.",
+                          inside the one the person chose for the AI. A carousel comes out as one \
+                          file a slide. Only when the person asks for files.",
             input_schema: schema::<ExportInput>(),
             read_only: false,
         },
@@ -294,15 +305,18 @@ pub fn catalogue() -> Vec<ToolSpec> {
         ToolSpec {
             name: "list_templates",
             title: "List the templates",
-            description: "Ready-made designs to start from.",
+            description: "Ready-made designs to start from, each laid out as a feed post, a \
+                          story, a square, a link preview and a pin. One with `slides` is a \
+                          carousel in the first three.",
             input_schema: schema::<NoInput>(),
             read_only: true,
         },
         ToolSpec {
             name: "start_from_template",
             title: "Start from a template",
-            description: "Fills an empty design with a template, as one undo step. All ids change, \
-                          so read the design again afterwards.",
+            description: "Fills an empty design with a template, as one undo step, replacing \
+                          its formats with the template's. Returns the new design as get_design \
+                          does; all ids are new.",
             input_schema: schema::<TemplateInput>(),
             read_only: false,
         },
@@ -321,10 +335,77 @@ fn parse<T: for<'de> Deserialize<'de>>(arguments: Value) -> Result<T, ToolOutput
 
 fn get_design(host: &mut dyn DesignHost) -> ToolOutput {
     host.design_read();
-    match serde_json::to_string(&host.snapshot()) {
-        Ok(json) => ToolOutput::text(json),
+    match serde_json::to_value(host.snapshot()) {
+        Ok(mut design) => {
+            compact(&mut design);
+            ToolOutput::text(design.to_string())
+        }
         Err(e) => ToolOutput::error(e),
     }
+}
+
+/// Settings of a style that only text has.
+const OF_TEXT: [&str; 10] = [
+    "font_family",
+    "font_size",
+    "bold",
+    "weight",
+    "width",
+    "italic",
+    "underline",
+    "strikethrough",
+    "align",
+    "line_height",
+];
+
+/// Leaves out of the design what means nothing for a layer or has its usual value,
+/// and the digits of numbers that no one can see: a model reads all of it every time.
+fn compact(design: &mut Value) {
+    let layers = design.get_mut("layers").and_then(Value::as_array_mut);
+    for layer in layers.into_iter().flatten() {
+        let kind = layer["kind"]["type"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        if let Some(style) = layer.get_mut("style").and_then(Value::as_object_mut) {
+            if matches!(kind.as_str(), "rect" | "ellipse" | "image") {
+                for name in OF_TEXT {
+                    style.remove(name);
+                }
+            }
+            if kind == "image" {
+                style.remove("fill");
+            }
+            style.values_mut().for_each(round);
+        }
+        if layer.get("style") == Some(&json!({})) {
+            layer.as_object_mut().map(|l| l.remove("style"));
+        }
+        let placements = layer.get_mut("placements").and_then(Value::as_array_mut);
+        for placement in placements.into_iter().flatten() {
+            let values = placement
+                .as_object_mut()
+                .into_iter()
+                .flat_map(|p| p.values_mut());
+            values.for_each(round);
+        }
+    }
+}
+
+/// Two decimals are plenty for a pixel or a factor.
+fn round(value: &mut Value) {
+    if !value.is_f64() {
+        return;
+    }
+    let Some(number) = value.as_f64() else {
+        return;
+    };
+    let short = (number * 100.0).round() / 100.0;
+    *value = if short.fract() == 0.0 && short.abs() < 1e12 {
+        json!(short as i64)
+    } else {
+        json!(short)
+    };
 }
 
 fn render_design(host: &mut dyn DesignHost, input: RenderInput) -> ToolOutput {
@@ -520,7 +601,8 @@ impl ToolRunner for HostHandle {
                 Box::new(move |h: &mut dyn DesignHost| {
                     let label = format!("{AI_LABEL_PREFIX}new from template");
                     match h.start_from_template(&input.template, &label) {
-                        Ok(()) => ToolOutput::text("Done. Read the design again."),
+                        // The new design comes with the answer, to save a call.
+                        Ok(()) => get_design(h),
                         Err(e) => ToolOutput::error(e),
                     }
                 }) as Work
@@ -534,5 +616,33 @@ impl ToolRunner for HostHandle {
                 .unwrap_or_else(|e: HostError| ToolOutput::error(e)),
             Err(output) => output,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_design_is_read_without_what_says_nothing() {
+        let mut design = json!({"layers": [
+            {"kind": {"type": "image"},
+             "style": {"fill": "#D9D9D9", "font_size": 51.2},
+             "placements": [{"format": 1, "x": 0.0, "height": 1066.6666259765625}]},
+            {"kind": {"type": "text", "text": "a"},
+             "style": {"font_size": 51.20000076293945},
+             "placements": [{"format": 1, "scale": 0.5814814567565918, "visible": false}]},
+        ]});
+        compact(&mut design);
+        assert_eq!(
+            design,
+            json!({"layers": [
+                {"kind": {"type": "image"},
+                 "placements": [{"format": 1, "x": 0, "height": 1066.67}]},
+                {"kind": {"type": "text", "text": "a"},
+                 "style": {"font_size": 51.2},
+                 "placements": [{"format": 1, "scale": 0.58, "visible": false}]},
+            ]})
+        );
     }
 }

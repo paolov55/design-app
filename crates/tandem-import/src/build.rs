@@ -2,7 +2,7 @@
 //! that one edit reaches every format.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use tandem_i18n::Lang;
 use tandem_i18n::tr;
 
@@ -18,16 +18,15 @@ use crate::styles;
 
 /// One app layer, with its version on each artboard that has it.
 struct Shared {
+    /// The first artboard that has it. Kept, as it is asked for very often.
+    home: usize,
     boards: Vec<Option<Item>>,
 }
 
 impl Shared {
     fn first(&self) -> (usize, &Item) {
-        self.boards
-            .iter()
-            .enumerate()
-            .find_map(|(i, item)| item.as_ref().map(|item| (i, item)))
-            .expect("made with one item")
+        let item = self.boards[self.home].as_ref();
+        (self.home, item.expect("made with one item"))
     }
 
     fn count(&self) -> usize {
@@ -78,50 +77,56 @@ fn generic(name: &str) -> bool {
 
 /// Whether `base` is what this app calls a new layer in one of its languages.
 fn translated_name(base: &str) -> bool {
-    [
-        "Rectangle",
-        "Rectangle {number}",
-        "Ellipse",
-        "Ellipse {number}",
-        "Line",
-        "Polygon",
-        "Path",
-        "Path {number}",
-        "Image",
-        "Image {number}",
-        "Text",
-        "Text {number}",
-        "Group##layer",
-        "Group {number}",
-        "Frame",
-    ]
-    .iter()
-    .any(|key| {
-        Lang::ALL.into_iter().any(|lang| {
-            lang.texts().get(*key).is_some_and(|name| {
+    static NAMES: LazyLock<HashSet<String>> = LazyLock::new(|| {
+        let keys = [
+            "Rectangle",
+            "Rectangle {number}",
+            "Ellipse",
+            "Ellipse {number}",
+            "Line",
+            "Polygon",
+            "Path",
+            "Path {number}",
+            "Image",
+            "Image {number}",
+            "Text",
+            "Text {number}",
+            "Group##layer",
+            "Group {number}",
+            "Frame",
+        ];
+        let texts = keys.iter().flat_map(|key| {
+            Lang::ALL
+                .into_iter()
+                .filter_map(|lang| lang.texts().get(*key))
+        });
+        texts
+            .map(|name| {
                 let name = name.replace("{number}", "");
                 let name = name.trim_matches(|c: char| !c.is_alphabetic());
-                name.to_lowercase() == base
+                name.to_lowercase()
             })
-        })
-    })
+            .collect()
+    });
+    NAMES.contains(base)
 }
 
 fn same_layer(a: &Item, b: &Item) -> bool {
     if a.kind != b.kind || a.clipped != b.clipped {
         return false;
     }
-    let named = a.name.eq_ignore_ascii_case(&b.name) && !generic(&a.name);
+    // Asked last: a long document has very many pairs to compare.
+    let named = || a.name.eq_ignore_ascii_case(&b.name) && !generic(&a.name);
     match a.kind {
         LayerKind::Text => a.props.text.trim() == b.props.text.trim(),
-        LayerKind::Image => named || a.image == b.image,
+        LayerKind::Image => a.image == b.image || named(),
         // Most exports leave shapes unnamed, so their looks have to tell.
         LayerKind::Rect | LayerKind::Ellipse => {
-            (named || (generic(&a.name) && generic(&b.name) && alike(a, b))) && a.image == b.image
+            a.image == b.image && ((alike(a, b) && generic(&a.name) && generic(&b.name)) || named())
         }
-        LayerKind::Adjustment => named || a.props.edits == b.props.edits,
+        LayerKind::Adjustment => a.props.edits == b.props.edits || named(),
         LayerKind::Path => {
-            (named || same_outline(&a.props.outline, &b.props.outline)) && a.image == b.image
+            a.image == b.image && (same_outline(&a.props.outline, &b.props.outline) || named())
         }
     }
 }
@@ -129,12 +134,15 @@ fn same_layer(a: &Item, b: &Item) -> bool {
 /// Whether two shapes differ at most in where they are.
 fn alike(a: &Item, b: &Item) -> bool {
     let near = |a: f32, b: f32| (a - b).abs() < 0.5;
-    let mut looks = b.props.clone();
-    looks.visible = a.props.visible;
+    let same_looks = || {
+        let mut looks = b.props.clone();
+        looks.visible = a.props.visible;
+        a.props == looks
+    };
     near(a.rect.w, b.rect.w)
         && near(a.rect.h, b.rect.h)
         && near(a.rotation, b.rotation)
-        && a.props == looks
+        && same_looks()
 }
 
 /// Puts the artboards' layers in one stack without changing the order any
@@ -149,6 +157,7 @@ fn merge(boards: &mut [Board]) -> Vec<Shared> {
                 .find(|&i| stack[i].boards[b].is_none() && same_layer(stack[i].first().1, &item));
             let at = found.unwrap_or_else(|| {
                 let empty = Shared {
+                    home: b,
                     boards: vec![None; count],
                 };
                 stack.insert(next, empty);
@@ -164,6 +173,14 @@ fn merge(boards: &mut [Board]) -> Vec<Shared> {
 /// Whether every clipped layer still has its own mask below it, on every board,
 /// once the boards share one stack.
 pub(crate) fn clips_hold(boards: &[Board]) -> bool {
+    // Stacking them is slow for a long document, and only clips need it.
+    if !boards
+        .iter()
+        .flat_map(|b| &b.items)
+        .any(|item| item.clipped)
+    {
+        return true;
+    }
     let stack = merge(&mut boards.to_vec());
     let mut mask: Option<&Shared> = None;
     stack.iter().all(|layer| {

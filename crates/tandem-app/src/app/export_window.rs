@@ -273,7 +273,7 @@ impl ExportOptions {
     /// Ticks the cutting for a design with a carousel, so that its slides come
     /// out one by one without being asked for. Not when some tall format, such
     /// as one to print, would be cut along with it.
-    pub(super) fn cut_carousels(&mut self, doc: &Document) {
+    pub(crate) fn cut_carousels(&mut self, doc: &Document) {
         let carousel = doc.formats.iter().any(|f| f.slides() > 1);
         let caught = doc
             .formats
@@ -660,7 +660,7 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
             "{}  \u{200E}{} × {}",
             format.name, format.width, format.height
         );
-        if ui.checkbox(&mut on, label).changed() {
+        if crate::mirror::checkbox(ui, &mut on, label).changed() {
             if on {
                 skipped.retain(|id| *id != format.id);
             } else {
@@ -671,28 +671,28 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
 
     section(ui, "FILE TYPES");
     ui.horizontal_wrapped(|ui| {
-        ui.checkbox(&mut o.png, "PNG");
-        ui.checkbox(&mut o.jpg, "JPG");
-        ui.checkbox(&mut o.webp, tr("WebP"));
-        ui.checkbox(&mut o.tiff, "TIFF");
-        ui.checkbox(&mut o.gif, "GIF");
-        ui.checkbox(&mut o.avif, "AVIF");
-        ui.checkbox(&mut o.pdf, "PDF");
-        ui.checkbox(&mut o.svg, "SVG");
-        ui.checkbox(&mut o.psd, "PSD");
-        ui.checkbox(&mut o.pptx, "PowerPoint");
+        crate::mirror::checkbox(ui, &mut o.png, "PNG");
+        crate::mirror::checkbox(ui, &mut o.jpg, "JPG");
+        crate::mirror::checkbox(ui, &mut o.webp, tr("WebP"));
+        crate::mirror::checkbox(ui, &mut o.tiff, "TIFF");
+        crate::mirror::checkbox(ui, &mut o.gif, "GIF");
+        crate::mirror::checkbox(ui, &mut o.avif, "AVIF");
+        crate::mirror::checkbox(ui, &mut o.pdf, "PDF");
+        crate::mirror::checkbox(ui, &mut o.svg, "SVG");
+        crate::mirror::checkbox(ui, &mut o.psd, "PSD");
+        crate::mirror::checkbox(ui, &mut o.pptx, "PowerPoint");
     });
 
     if o.images() || o.psd {
         section(ui, "IMAGES");
         ui.horizontal(|ui| {
             ui.label(tr("Size"));
-            ui.checkbox(&mut o.half_size, "0.5x");
-            ui.checkbox(&mut o.full_size, "1x");
-            ui.checkbox(&mut o.double_size, "2x");
+            crate::mirror::checkbox(ui, &mut o.half_size, "0.5x");
+            crate::mirror::checkbox(ui, &mut o.full_size, "1x");
+            crate::mirror::checkbox(ui, &mut o.double_size, "2x");
         });
         if o.webp {
-            ui.checkbox(&mut o.webp_lossless, tr("Lossless WebP"));
+            crate::mirror::checkbox(ui, &mut o.webp_lossless, tr("Lossless WebP"));
         }
         if o.jpg || (o.webp && !o.webp_lossless) {
             ui.add(egui::Slider::new(&mut o.quality, 1..=100).text(tr("Quality")));
@@ -708,8 +708,9 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
             });
         }
         if o.psd {
-            ui.checkbox(&mut o.psd_editable_text, tr("Editable text in PSD"));
-            ui.checkbox(
+            crate::mirror::checkbox(ui, &mut o.psd_editable_text, tr("Editable text in PSD"));
+            crate::mirror::checkbox(
+                ui,
                 &mut o.psd_editable_adjustments,
                 tr("Editable adjustment layers in PSD"),
             )
@@ -717,7 +718,8 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
                 "Photoshop computes some adjustments its own way, so colors can differ a little. \
                  Ones it doesn't have become pictures.",
             ));
-            ui.checkbox(
+            crate::mirror::checkbox(
+                ui,
                 &mut o.psd_editable_effects,
                 tr("Editable layer effects in PSD"),
             )
@@ -725,7 +727,7 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
                 "Shadows, glows, strokes and overlays become Photoshop layer styles. It \
                      draws them its own way, so they can look a little different.",
             ));
-            ui.checkbox(&mut o.psd_editable_shapes, tr("Editable shapes in PSD"))
+            crate::mirror::checkbox(ui, &mut o.psd_editable_shapes, tr("Editable shapes in PSD"))
                 .on_hover_text(tr(
                     "Rectangles, ellipses and paths with a plain color become shape layers. \
                      Gradients, patterns, arrows and see-through fills stay pixels.",
@@ -734,7 +736,7 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
         // A size limit is for pictures; a PSD keeps every layer as it is.
         if o.images() {
             ui.horizontal(|ui| {
-                ui.checkbox(&mut o.limit_size, tr("Keep each file under"));
+                crate::mirror::checkbox(ui, &mut o.limit_size, tr("Keep each file under"));
                 ui.add_enabled(
                     o.limit_size,
                     crate::sums::drag(&mut o.limit_kb)
@@ -760,7 +762,8 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
                     }
                 });
             if o.limit_size {
-                ui.checkbox(
+                crate::mirror::checkbox(
+                    ui,
                     &mut o.allow_smaller,
                     tr("Make the picture smaller if needed"),
                 );
@@ -815,11 +818,12 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
 
     if o.pdf {
         section(ui, "PDF");
-        ui.checkbox(
+        crate::mirror::checkbox(
+            ui,
             &mut o.pdf_single_file,
             tr("One file with a page per format"),
         );
-        ui.checkbox(&mut o.pdf_outlines, tr("Turn text into shapes"));
+        crate::mirror::checkbox(ui, &mut o.pdf_outlines, tr("Turn text into shapes"));
         ui.horizontal(|ui| {
             ui.label(tr("Resolution"));
             ui.add(
@@ -837,15 +841,15 @@ fn options(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &m
                     .suffix(" mm"),
             );
         });
-        ui.checkbox(&mut o.pdf_crop_marks, tr("Crop marks"));
+        crate::mirror::checkbox(ui, &mut o.pdf_crop_marks, tr("Crop marks"));
     }
     if o.svg {
         section(ui, "SVG");
-        ui.checkbox(&mut o.svg_outlines, tr("Turn text into shapes"));
-        ui.add_enabled(
-            !o.svg_outlines,
-            egui::Checkbox::new(&mut o.svg_embed_fonts, tr("Put the fonts inside the file")),
-        );
+        crate::mirror::checkbox(ui, &mut o.svg_outlines, tr("Turn text into shapes"));
+        ui.add_enabled_ui(!o.svg_outlines, |ui| {
+            let label = tr("Put the fonts inside the file");
+            crate::mirror::checkbox(ui, &mut o.svg_embed_fonts, label);
+        });
     }
 
     section(ui, "FILE NAMES");
@@ -1006,7 +1010,7 @@ fn limits(ui: &mut egui::Ui, doc: &Document, o: &ExportOptions) {
 /// The choice to cut wide formats into slides, and which ones that cuts.
 fn carousel(ui: &mut egui::Ui, doc: &Document, o: &mut ExportOptions, skipped: &[FormatId]) {
     ui.horizontal(|ui| {
-        ui.checkbox(&mut o.slides, tr("Cut into carousel slides"));
+        crate::mirror::checkbox(ui, &mut o.slides, tr("Cut into carousel slides"));
         ui.add_enabled(
             o.slides,
             crate::sums::drag(&mut o.slide_width)

@@ -184,10 +184,7 @@ fn question(ui: &mut egui::Ui, step: &str) {
 impl Ai {
     pub(super) fn connections(&mut self, ui: &mut egui::Ui) {
         let mut allow = self.connection.is_some();
-        if ui
-            .checkbox(&mut allow, tr("Allow AI connections"))
-            .changed()
-        {
+        if crate::mirror::checkbox(ui, &mut allow, tr("Allow AI connections")).changed() {
             self.allow_connections(allow);
             // Turned off means off, next time as well.
             if !allow {
@@ -209,8 +206,7 @@ impl Ai {
             return;
         };
         let keep = &mut self.prefs.saved.keep_connections;
-        if ui
-            .checkbox(keep, tr("Keep this on when Kinwell Design starts"))
+        if crate::mirror::checkbox(ui, keep, tr("Keep this on when Kinwell Design starts"))
             .changed()
         {
             self.prefs.save();
@@ -282,7 +278,8 @@ impl Ai {
             line(ui, tone, text);
         }
         let mut new_token = false;
-        egui::CollapsingHeader::new(tr("If it still does not work")).show(ui, |ui| {
+        let title = tr("If it still does not work");
+        crate::mirror::folding(ui, title, title, (false, None, true), |ui| {
             small(ui, tr("Kinwell Design has to stay open."));
             match self.guide.assistant {
                 Assistant::ClaudeDesktop => {

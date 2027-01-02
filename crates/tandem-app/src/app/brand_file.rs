@@ -448,10 +448,9 @@ impl TandemApp {
                         && !design_brand.as_ref().is_some_and(|d| same_name(d, name))
                     {
                         ui.add_space(6.0);
-                        ui.add_enabled(
-                            !busy,
-                            egui::Checkbox::new(use_it, tr("Use it in this design")),
-                        );
+                        ui.add_enabled_ui(!busy, |ui| {
+                            crate::mirror::checkbox(ui, use_it, tr("Use it in this design"));
+                        });
                     }
                     tr("Add to this computer")
                 }

@@ -6,7 +6,7 @@ use tandem_core::{FormatId, Scope};
 use crate::canvas::Canvas;
 use crate::editor::Editor;
 use crate::icons::{Icon, Icons};
-use crate::theme;
+use crate::{mirror, theme};
 use tandem_i18n::{tr, trf};
 
 use super::formats::{add_format_menu, custom_count, format_menu};
@@ -99,8 +99,12 @@ pub fn scope_bar(
     }
     let width = total(&widths);
 
+    // Laid out from left to right and turned where reading starts at the
+    // right, where a bar too long for its room is shown from that end.
+    let rtl = mirror::rtl();
     egui::ScrollArea::horizontal()
         .id_salt("scope")
+        .stick_to_right(rtl)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
@@ -115,10 +119,12 @@ pub fn scope_bar(
                     Stroke::new(1.0, theme::BORDER),
                     StrokeKind::Inside,
                 );
+                let turned = |part: Rect| mirror::flipped(rtl, pill, part);
                 let mut left = pill.left() + PAD;
                 let only = editor.doc.formats.len() == 1;
                 for ((segment, width), named) in segments.iter().zip(widths).zip(named) {
                     let at = Rect::from_min_size(pos2(left, pill.top() + PAD), vec2(width, HEIGHT));
+                    let at = turned(at);
                     left += width;
                     let key = segment.format.map(|f| f.0);
                     let id = ui.scope_id().with(("scope", key));
@@ -173,9 +179,10 @@ pub fn scope_bar(
                 }
                 let line =
                     Rect::from_center_size(pos2(left + 4.5, pill.center().y), vec2(1.0, 20.0));
-                ui.painter().rect_filled(line, 0.0, theme::OUTLINE);
+                ui.painter().rect_filled(turned(line), 0.0, theme::OUTLINE);
                 let at =
                     Rect::from_min_size(pos2(left + 9.0, pill.top() + PAD), vec2(HEIGHT, HEIGHT));
+                let at = turned(at);
                 let plus = ui.interact(at, ui.scope_id().with("add-format"), Sense::click());
                 if plus.hovered() {
                     ui.painter().rect_filled(at, 99.0, theme::ROW_ACTIVE);
@@ -216,13 +223,16 @@ fn paint(
     } else {
         theme::TEXT
     };
+    // The parts of a segment keep their reading order too.
+    let rtl = mirror::rtl();
+    let turned = |part: Rect| mirror::flipped(rtl, at, part);
     let mut x = at.left() + side;
     let middle = at.center().y;
     match segment.format {
         // Three of the logo's slanted strokes: all of them at once.
         None => {
             let area = Rect::from_min_size(pos2(x, middle - 8.0), vec2(BARS, 16.0));
-            icons.paint(painter, area, Icon::ScopeAll, 18.0, ink);
+            icons.paint(painter, turned(area), Icon::ScopeAll, 18.0, ink);
             x += BARS;
         }
         Some((_, w, h)) => {
@@ -231,24 +241,27 @@ fn paint(
                 pos2(x + SHAPE / 2.0, middle),
                 vec2((w as f32 * unit).max(5.0), (h as f32 * unit).max(5.0)),
             );
-            painter.rect_stroke(shape, 2.5, Stroke::new(1.6, ink), StrokeKind::Inside);
+            let stroke = Stroke::new(1.6, ink);
+            painter.rect_stroke(turned(shape), 2.5, stroke, StrokeKind::Inside);
             x += SHAPE;
         }
     }
     if named {
         let galley = painter.layout_no_wrap(segment.name.clone(), theme::semibold(13.0), ink);
         x += GAP;
-        painter.galley(pos2(x, middle - galley.size().y / 2.0), galley.clone(), ink);
+        let corner = pos2(x, middle - galley.size().y / 2.0);
+        let words = turned(Rect::from_min_size(corner, galley.size()));
+        painter.galley(words.min, galley.clone(), ink);
         x += galley.size().x;
     }
     if segment.custom > 0 {
         let mark: Color32 = if segment.on { ink } else { theme::LOCAL };
         x += GAP;
         let bar = Rect::from_center_size(pos2(x + 2.0, middle), vec2(4.0, 12.0));
-        painter.rect_filled(bar, 2.0, mark);
+        painter.rect_filled(turned(bar), 2.0, mark);
         painter.text(
-            pos2(x + 8.0, middle),
-            egui::Align2::LEFT_CENTER,
+            pos2(mirror::flip_x(rtl, at, x + 8.0), middle),
+            mirror::align(rtl, egui::Align2::LEFT_CENTER),
             segment.custom,
             egui::FontId::monospace(11.0),
             mark,

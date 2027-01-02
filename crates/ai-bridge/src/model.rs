@@ -195,6 +195,18 @@ fn is_one(n: &f32) -> bool {
     *n == 1.0
 }
 
+fn one() -> f32 {
+    1.0
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
 fn is_normal(blend: &BlendMode) -> bool {
     *blend == BlendMode::Normal
 }
@@ -436,7 +448,9 @@ pub struct PlacementInfo {
     pub width: f32,
     pub height: f32,
     /// Multiplies the style's lengths to give pixels of this format.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
     pub scale: f32,
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub visible: bool,
     /// Position or size was set for this format alone, so all-format edits leave it.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -481,11 +495,13 @@ pub struct LayerInfo {
     pub id: LayerId,
     pub name: String,
     pub kind: LayerKind,
+    #[serde(default, skip_serializing_if = "is_false")]
     pub locked: bool,
     /// The colour the layer is marked with in the list, such as "red". It is
     /// no part of the design.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    #[serde(default)]
     pub style: Style,
     /// One entry per format the layer exists in.
     pub placements: Vec<PlacementInfo>,

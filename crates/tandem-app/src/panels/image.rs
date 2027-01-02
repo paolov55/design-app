@@ -74,10 +74,7 @@ pub(super) fn adjustment_layer_section(
         .small(),
     );
     let mut clipped = editor.doc.layer(id).is_some_and(|l| l.clipped);
-    if ui
-        .checkbox(&mut clipped, tr("Only the layer below"))
-        .changed()
-    {
+    if crate::mirror::checkbox(ui, &mut clipped, tr("Only the layer below")).changed() {
         actions.push(if clipped {
             Action::ClipMask
         } else {
@@ -419,7 +416,7 @@ fn tones(ui: &egui::Ui, id: LayerId, asset: &Arc<Asset>, edits: &EditStack) -> A
     {
         return counts;
     }
-    let source = tandem_core::photo::source(asset);
+    let source = asset.sample(960);
     let every = source.width.max(source.height).div_ceil(480).max(1);
     let mut small = Image::new(source.width.div_ceil(every), source.height.div_ceil(every));
     let wide = small.width;
@@ -428,7 +425,7 @@ fn tones(ui: &egui::Ui, id: LayerId, asset: &Arc<Asset>, edits: &EditStack) -> A
         let from = (y * source.width + x) as usize * 4;
         to.copy_from_slice(&source.data[from..from + 4]);
     }
-    let scale = small.width as f32 / source.width.max(1) as f32;
+    let scale = small.width as f32 / asset.width().max(1) as f32;
     let counts = Arc::new(histogram(&raster_tools::render(&small, edits, scale)));
     let cached = (Arc::downgrade(asset), edits.clone(), counts.clone());
     ui.data_mut(|d| d.insert_temp::<Cached>(key, cached));
@@ -502,7 +499,7 @@ pub(super) fn edit_list(
                 n => format!(" × {n}"),
             };
             let name = format!("{}{count}{part}", edit_name(&step.op));
-            if ui.checkbox(&mut enabled, name).changed() {
+            if crate::mirror::checkbox(ui, &mut enabled, name).changed() {
                 let commands: Vec<_> = row
                     .iter()
                     .map(|step| {
@@ -531,11 +528,9 @@ pub(super) fn edit_list(
                 editor.reveal = None;
                 ui.data_mut(|d| d.insert_temp(scrolling, true));
             }
-            let section = egui::CollapsingHeader::new(tr("Settings"))
-                .id_salt(("edit", step.id))
-                .default_open(open)
-                .open(reveal.then_some(true))
-                .show(ui, |ui| {
+            let how = (open, reveal.then_some(true), true);
+            let (header, openness) =
+                crate::mirror::folding(ui, tr("Settings"), ("edit", step.id), how, |ui| {
                     // Short sliders leave room for long names without widening the panel.
                     ui.spacing_mut().slider_width = 80.0;
                     if let Some(changed) = edit_settings(ui, histogram, step) {
@@ -548,10 +543,10 @@ pub(super) fn edit_list(
             // Followed until the section has opened, when the panel knows its full height.
             if ui.data(|d| d.get_temp(scrolling)) == Some(true) {
                 ui.scroll_to_rect(
-                    named.response.rect.union(section.header_response.rect),
+                    named.response.rect.union(header.rect),
                     Some(egui::Align::Min),
                 );
-                if section.openness >= 1.0 {
+                if openness >= 1.0 {
                     ui.data_mut(|d| d.remove::<bool>(scrolling));
                 }
             }
@@ -771,7 +766,7 @@ fn selection_section(
         changed = Some(with);
     }
     let mut invert = mask.invert;
-    if ui.checkbox(&mut invert, tr("Invert mask")).changed() {
+    if crate::mirror::checkbox(ui, &mut invert, tr("Invert mask")).changed() {
         changed = Some(MaskSpec {
             invert,
             ..mask.clone()
@@ -815,7 +810,7 @@ fn edit_settings(
             }
             Kind::Toggle { default } => {
                 let mut on = value.as_bool().unwrap_or(default);
-                ui.checkbox(&mut on, tr(param.label))
+                crate::mirror::checkbox(ui, &mut on, tr(param.label))
                     .changed()
                     .then(|| json!(on))
             }

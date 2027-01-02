@@ -29,6 +29,8 @@ pub struct Info {
     pub slug: &'static str,
     pub title: &'static str,
     pub about: &'static str,
+    /// How many slides it has; 1 for all but carousels.
+    pub slides: u32,
 }
 
 pub struct Library {
@@ -55,6 +57,7 @@ impl Library {
             slug: t.slug,
             title: t.title,
             about: t.about,
+            slides: t.slides.max(1),
         })
     }
 
