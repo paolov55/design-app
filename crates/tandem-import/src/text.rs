@@ -563,11 +563,23 @@ pub(crate) fn family(engine: &TextEngine, wanted: &str) -> String {
 
 /// Families drawn to the same widths, so text set in one keeps its lines in
 /// another. PDF files often name the first of each, which not every computer
-/// has.
+/// has. The first three also stand for the kinds web drawings ask for.
 const TWINS: [&[&str]; 5] = [
-    &["helvetica", "arial", "liberationsans", "arimo"],
-    &["times", "timesnewroman", "liberationserif", "tinos"],
-    &["courier", "couriernew", "liberationmono", "cousine"],
+    &["helvetica", "arial", "liberationsans", "arimo", "sansserif"],
+    &[
+        "times",
+        "timesnewroman",
+        "liberationserif",
+        "tinos",
+        "serif",
+    ],
+    &[
+        "courier",
+        "couriernew",
+        "liberationmono",
+        "cousine",
+        "monospace",
+    ],
     &["calibri", "carlito"],
     &["cambria", "caladea"],
 ];
