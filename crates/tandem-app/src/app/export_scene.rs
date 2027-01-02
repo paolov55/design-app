@@ -289,6 +289,11 @@ fn fill_of(props: &Props, area: Rect) -> Option<Fill> {
     })
 }
 
+/// Whether the fill is a radial gradient that the shape of its box makes oval.
+fn oval_gradient(props: &Props, area: Rect) -> bool {
+    matches!(fill_of(props, area), Some(Fill::Unit(Paint::Radial { .. })))
+}
+
 /// A linear gradient as seen from inside fake italic text, which is slanted
 /// around its baseline after it is painted.
 fn unslant(paint: Paint, slant: f32, baseline: f32) -> Paint {
@@ -998,19 +1003,16 @@ impl SceneBuilder {
         } else if props.is_on_path() {
             self.path_text_node(&layer.name, &props, placement.rect, placement.scale, text)
         } else {
-            let rect = layer_rect(text, layer, format.id)?;
-            let pieces = text.pieces(&props, props.font_size * placement.scale, placement.rect.w);
-            self.text_node(
-                &layer.name,
-                &props,
-                rect,
-                placement.rect,
-                placement.scale,
-                pieces,
-                text,
-                fonts,
-                used,
-            )
+            // A gradient covers the box the words fill, which the layer's own
+            // box may be taller or shorter than.
+            let drawn = layer_rect(text, layer, format.id)?;
+            let scale = placement.scale;
+            if !self.powerpoint && oval_gradient(&props, drawn) {
+                self.oval_text_node(&layer.name, &props, drawn, scale, text)
+            } else {
+                let pieces = text.pieces(&props, props.font_size * scale, drawn.w);
+                self.text_node(&layer.name, &props, drawn, scale, pieces, text, fonts, used)
+            }
         };
         let extras = appearance::extras(kind, &props, placement.rect, placement.scale, text);
         let mut node = with_extras(&layer.name, node, extras, props.opacity)?;
@@ -1096,6 +1098,49 @@ impl SceneBuilder {
             name,
             tr("its text on a path became shapes in PDF, SVG and PowerPoint"),
         );
+        self.letter_shapes(name, props, rect, scale, groups, letters)
+    }
+
+    /// Text whose radial gradient is oval, as the shapes of its letters: a
+    /// circle is all that PDF and SVG can be told to lay over text.
+    fn oval_text_node(
+        &mut self,
+        name: &str,
+        props: &Props,
+        drawn: Rect,
+        scale: f32,
+        text: &mut TextEngine,
+    ) -> Option<Node> {
+        let size = props.font_size * scale;
+        let place = tiny_skia::Transform::from_translate(drawn.x, drawn.y);
+        let groups: Vec<_> = (text.coloured_paths(props, size, drawn.w).into_iter())
+            .filter_map(|(colour, path)| Some((colour, path.transform(place)?)))
+            .collect();
+        let mut letters = text.colour_letters(props, size, drawn.w, PICTURE_SCALE);
+        for letter in &mut letters {
+            letter.place = letter.place.post_concat(place);
+        }
+        if groups.is_empty() && letters.is_empty() {
+            return None;
+        }
+        self.note(
+            name,
+            tr("its radial gradient made its text shapes in PDF and SVG"),
+        );
+        self.letter_shapes(name, props, drawn, scale, groups, letters)
+    }
+
+    /// Letters given as shapes and pictures, in page coordinates, painted as
+    /// the text of a layer is. `area` is what its gradient covers.
+    fn letter_shapes(
+        &mut self,
+        name: &str,
+        props: &Props,
+        area: Rect,
+        scale: f32,
+        groups: Vec<(Option<Rgba>, tiny_skia::Path)>,
+        letters: Vec<ColourLetter>,
+    ) -> Option<Node> {
         let mut nodes = Vec::new();
         // The outline goes behind the fill, twice as wide, as for other text.
         let width = props.stroke_width * scale;
@@ -1122,10 +1167,10 @@ impl SceneBuilder {
         for (colour, shape) in shapes {
             let fill = match colour {
                 Some(c) => Some(Fill::Page(Paint::Solid(with_opacity(c, props.opacity)))),
-                None => fill_of(props, rect),
+                None => fill_of(props, area),
             };
             if let Some(fill) = fill {
-                nodes.push(filled(name, shape, false, fill, rect));
+                nodes.push(filled(name, shape, false, fill, area));
             }
         }
         nodes.extend(picture_letters(name, letters, (0.0, 0.0), props.opacity));
@@ -1525,14 +1570,13 @@ impl SceneBuilder {
         name: &str,
         props: &Props,
         rect: Rect,
-        area: Rect,
         scale: f32,
         pieces: Vec<TextPiece>,
         text: &mut TextEngine,
         fonts: &mut Vec<FontFace>,
         used: &mut HashMap<FontId, usize>,
     ) -> Option<Node> {
-        let fill = match fill_of(props, area) {
+        let fill = match fill_of(props, rect) {
             Some(Fill::Page(paint)) => paint,
             // Text can't be stretched into the box's space, so the circle is
             // sized to the box as a whole.
@@ -1541,13 +1585,10 @@ impl SceneBuilder {
                 radius,
                 stops,
             })) => {
-                self.note(
-                    name,
-                    tr("its radial gradient is round in PDF, SVG and PowerPoint"),
-                );
+                self.note(name, tr("its radial gradient is round in PowerPoint"));
                 Paint::Radial {
-                    center: (area.x + center.0 * area.w, area.y + center.1 * area.h),
-                    radius: radius * (area.w * area.h).sqrt(),
+                    center: (rect.x + center.0 * rect.w, rect.y + center.1 * rect.h),
+                    radius: radius * (rect.w * rect.h).sqrt(),
                     stops,
                 }
             }
@@ -1654,7 +1695,7 @@ impl SceneBuilder {
         let whole = props.is_warped() || lined && pieces.iter().all(|p| p.outline.is_some());
         if whole || !self.powerpoint && pieces.iter().any(|p| p.picture) {
             let size = props.font_size * scale;
-            let letters = text.colour_letters(props, size, area.w, PICTURE_SCALE);
+            let letters = text.colour_letters(props, size, rect.w, PICTURE_SCALE);
             nodes.extend(picture_letters(
                 name,
                 letters,
@@ -1994,5 +2035,46 @@ mod tests {
                 "Button label: became a picture in PDF, SVG and PowerPoint, to clip it as on screen",
             ]
         );
+    }
+
+    #[test]
+    fn an_oval_gradient_on_text_goes_out_as_shapes_but_not_to_powerpoint() {
+        use tandem_core::vector_tools::paint::{Color, Stop};
+
+        let mut doc = Document::new_social();
+        let home = doc.formats[0].clone();
+        let stop = |offset, red| Stop {
+            offset,
+            color: Color([red, 0, 0, 255]),
+        };
+        let words = Props {
+            text: "Oval".into(),
+            font_size: 100.0,
+            fill_style: FillStyle::Gradient(Gradient {
+                kind: GradientKind::Radial {
+                    center: tandem_core::vector_tools::Point::new(0.5, 0.5),
+                    radius: 0.5,
+                },
+                stops: vec![stop(0.0, 255), stop(1.0, 0)],
+                spread: Default::default(),
+            }),
+            ..Props::default()
+        };
+        // A square box of one line of words: the words' box is what counts.
+        let area = Rect::new(0.0, 0.0, 600.0, 600.0);
+        doc.add_layer(LayerKind::Text, home.id, area, words);
+        let mut text = TextEngine::bundled_only();
+        let has_text = |builder: &mut SceneBuilder, text: &mut TextEngine| {
+            fn any(nodes: &[Node]) -> bool {
+                nodes.iter().any(|node| match &node.content {
+                    Content::Text(_) => true,
+                    Content::Group(inside) => any(inside),
+                    _ => false,
+                })
+            }
+            any(&builder.scene(&doc, &home, text).nodes)
+        };
+        assert!(!has_text(&mut SceneBuilder::default(), &mut text));
+        assert!(has_text(&mut SceneBuilder::for_powerpoint(), &mut text));
     }
 }

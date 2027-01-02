@@ -2216,7 +2216,6 @@
   "its outline may not show outside PowerPoint": "garis luarnya mungkin tidak tampil di luar PowerPoint",
   "its pattern fill made it a picture in PDF, SVG and PowerPoint": "isian polanya membuatnya menjadi gambar di PDF, SVG dan PowerPoint",
   "its pictures are too large": "gambarnya terlalu besar",
-  "its radial gradient is round in PDF, SVG and PowerPoint": "gradien radialnya berbentuk bulat di PDF, SVG dan PowerPoint",
   "its shadow or glow is a picture in PDF, SVG and PowerPoint": "bayangan atau glow-nya menjadi gambar di PDF, SVG dan PowerPoint",
   "its text on a path became shapes in PDF, SVG and PowerPoint": "teks pada path-nya menjadi bentuk di PDF, SVG dan PowerPoint",
   "its variable font became shapes in PDF, SVG and PowerPoint": "font variabelnya menjadi bentuk di PDF, SVG dan PowerPoint",
@@ -2482,5 +2481,7 @@
   "“{name}” is not on this computer, so nothing about it is sent.": "“{name}” tidak ada di komputer ini, jadi tidak ada info tentangnya yang dikirim.",
   "• {text}": "• {text}",
   "Emoji have no outlines. Remove them to outline this text.": "Emoji tidak punya outline. Hapus dulu untuk menjadikan teks ini outline.",
-  "its right-to-left punctuation became shapes in PDF and SVG": "tanda baca kanan-ke-kiri menjadi bentuk di PDF dan SVG"
+  "its right-to-left punctuation became shapes in PDF and SVG": "tanda baca kanan-ke-kiri menjadi bentuk di PDF dan SVG",
+  "its radial gradient is round in PowerPoint": "gradien radialnya bulat di PowerPoint",
+  "its radial gradient made its text shapes in PDF and SVG": "gradien radialnya membuat teks menjadi bentuk di PDF dan SVG"
 }

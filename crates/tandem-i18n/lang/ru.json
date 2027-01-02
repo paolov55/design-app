@@ -2216,7 +2216,6 @@
   "its outline may not show outside PowerPoint": "обводка может не отображаться вне PowerPoint",
   "its pattern fill made it a picture in PDF, SVG and PowerPoint": "из-за заливки узором стал картинкой в PDF, SVG и PowerPoint",
   "its pictures are too large": "рисунки в нём слишком большие",
-  "its radial gradient is round in PDF, SVG and PowerPoint": "его радиальный градиент в PDF, SVG и PowerPoint круглый",
   "its shadow or glow is a picture in PDF, SVG and PowerPoint": "его тень или свечение — картинка в PDF, SVG и PowerPoint",
   "its text on a path became shapes in PDF, SVG and PowerPoint": "его текст по контуру стал фигурами в PDF, SVG и PowerPoint",
   "its variable font became shapes in PDF, SVG and PowerPoint": "его вариативный шрифт стал фигурами в PDF, SVG и PowerPoint",
@@ -2482,5 +2481,7 @@
   "“{name}” is not on this computer, so nothing about it is sent.": "«{name}» нет на этом компьютере, поэтому сведения о нём не отправляются.",
   "• {text}": "• {text}",
   "Emoji have no outlines. Remove them to outline this text.": "У эмодзи нет контуров. Уберите их, чтобы преобразовать этот текст в кривые.",
-  "its right-to-left punctuation became shapes in PDF and SVG": "пунктуация в письме справа налево стала фигурами в PDF и SVG"
+  "its right-to-left punctuation became shapes in PDF and SVG": "пунктуация в письме справа налево стала фигурами в PDF и SVG",
+  "its radial gradient is round in PowerPoint": "в PowerPoint радиальный градиент круглый",
+  "its radial gradient made its text shapes in PDF and SVG": "из-за радиального градиента текст стал фигурами в PDF и SVG"
 }

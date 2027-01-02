@@ -2216,7 +2216,6 @@
   "its outline may not show outside PowerPoint": "其轮廓在 PowerPoint 以外可能不显示",
   "its pattern fill made it a picture in PDF, SVG and PowerPoint": "因使用图案填充，在 PDF、SVG 和 PowerPoint 中变为图片",
   "its pictures are too large": "其中的图片过大",
-  "its radial gradient is round in PDF, SVG and PowerPoint": "其径向渐变在 PDF、SVG 和 PowerPoint 中为正圆形",
   "its shadow or glow is a picture in PDF, SVG and PowerPoint": "其投影或发光在 PDF、SVG 和 PowerPoint 中为图片",
   "its text on a path became shapes in PDF, SVG and PowerPoint": "其路径文字在 PDF、SVG 和 PowerPoint 中变为形状",
   "its variable font became shapes in PDF, SVG and PowerPoint": "其可变字体在 PDF、SVG 和 PowerPoint 中变为形状",
@@ -2482,5 +2481,7 @@
   "“{name}” is not on this computer, so nothing about it is sent.": "本机上没有“{name}”，因此不会发送与它有关的任何内容。",
   "• {text}": "• {text}",
   "Emoji have no outlines. Remove them to outline this text.": "表情符号没有轮廓。请先删除它们，再为此文字创建轮廓。",
-  "its right-to-left punctuation became shapes in PDF and SVG": "从右到左文字的标点在 PDF 和 SVG 中变成了形状"
+  "its right-to-left punctuation became shapes in PDF and SVG": "从右到左文字的标点在 PDF 和 SVG 中变成了形状",
+  "its radial gradient is round in PowerPoint": "其径向渐变在 PowerPoint 中为圆形",
+  "its radial gradient made its text shapes in PDF and SVG": "因径向渐变，文字在 PDF 和 SVG 中变成了形状"
 }
