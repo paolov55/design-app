@@ -324,6 +324,17 @@ mod tests {
     }
 
     #[test]
+    fn a_logo_does_not_land_on_the_face_in_a_photo() {
+        let rect = laid_out("new-arrival", "YouTube banner", 2560, 1440);
+        let (logo, badge) = (rect("Wordmark"), rect("Badge"));
+        // The cub's face fills the left two thirds: the logo goes beside the
+        // badge, clear of it and of the card below.
+        assert!(logo.x > 0.66 * 2560.0, "{logo:?}");
+        assert!(logo.x < badge.x, "{logo:?} {badge:?}");
+        assert!(logo.bottom() < rect("Card").y, "{logo:?}");
+    }
+
+    #[test]
     fn a_menu_header_goes_beside_the_list_on_a_banner() {
         let rect = laid_out("brunch-menu", "YouTube banner", 2560, 1440);
         let (header, dish) = (rect("Header"), rect("Dish 1"));
