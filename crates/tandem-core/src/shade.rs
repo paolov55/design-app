@@ -4,7 +4,7 @@
 //! the person sets for the format comes on top.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 use raster_tools::effects::GradientOverlay;
@@ -13,10 +13,10 @@ use raster_tools::subject::subject;
 use raster_tools::suggest_focus;
 use raster_tools::{BlendMode, Effect};
 
-use crate::adapt::{LayoutOption, with_text};
+use crate::adapt::{self, LayoutOption, with_text};
 use crate::asset::Asset;
 use crate::geom::Rect;
-use crate::model::{Document, FormatId, LayerKind, Placement};
+use crate::model::{Document, Format, FormatId, LayerId, LayerKind, Placement};
 use crate::photo;
 use crate::props::{FillStyle, Overrides, Props, Rgba};
 use raster_tools::Framing;
@@ -35,6 +35,7 @@ impl Document {
                 p.styled = Overrides::default();
             }
         }
+        self.hide_later_slides(format);
         self.keep_in_view(format);
         let Some(f) = self.format(format) else {
             return;
@@ -42,21 +43,78 @@ impl Document {
         if f.arrangement != LayoutOption::PictureBehind {
             return;
         }
-        let (w, h) = (f.width as f32, f.height as f32);
-        let covers = |r: Rect| r.w >= 0.98 * w && r.h >= 0.98 * h;
+        // Each slide of a carousel has its own photo and words, though one
+        // photo may run behind several.
+        let mut shaded: BTreeMap<usize, Rect> = BTreeMap::new();
+        for window in self.windows(format) {
+            if let Some((picture, words)) = self.behind_words(format, window) {
+                shaded
+                    .entry(picture)
+                    .and_modify(|all| *all = all.union(&words))
+                    .or_insert(words);
+            }
+        }
+        for (picture, words) in shaded {
+            self.shade_picture(format, picture, words);
+        }
+    }
+
+    /// The slides of `format`, or the whole of one that is no carousel.
+    fn windows(&self, format: FormatId) -> Vec<Rect> {
+        let Some(f) = self.format(format) else {
+            return Vec::new();
+        };
+        let (slides, (w, h)) = (f.slides(), f.size());
+        let one = w / slides as f32;
+        (0..slides)
+            .map(|k| Rect::new(k as f32 * one, 0.0, one, h))
+            .collect()
+    }
+
+    /// Hides what is on the slides of a carousel that `format` has no room
+    /// for: a story made from one shows its cover.
+    fn hide_later_slides(&mut self, format: FormatId) {
+        let Some(slides) = self.format(format).map(Format::slides) else {
+            return;
+        };
+        let mut beyond: BTreeMap<FormatId, BTreeSet<LayerId>> = BTreeMap::new();
+        for i in 0..self.layers.len() {
+            let Some(source) = self.source_of(i, Some(format)) else {
+                continue;
+            };
+            let id = self.layers[i].id;
+            if self.layers[i].home == format
+                || !beyond
+                    .entry(source)
+                    .or_insert_with(|| adapt::beyond(self, source, slides))
+                    .contains(&id)
+            {
+                continue;
+            }
+            if let Some(p) = self.layers[i].placements.get_mut(&format) {
+                p.styled.visible = Some(false);
+            }
+        }
+    }
+
+    /// The picture that fills `window` and what is written straight on it,
+    /// with that writing turned light.
+    fn behind_words(&mut self, format: FormatId, window: Rect) -> Option<(usize, Rect)> {
+        let fills = |r: Rect| {
+            r.right().min(window.right()) - r.x.max(window.x) >= 0.98 * window.w
+                && r.h >= 0.98 * window.h
+        };
         let picture = self.layers.iter().rposition(|l| {
             l.kind == LayerKind::Image
                 && l.props(format).visible
-                && l.placements.get(&format).is_some_and(|p| covers(p.rect))
-        });
-        let Some(picture) = picture else {
-            return;
-        };
+                && l.placements.get(&format).is_some_and(|p| fills(p.rect))
+        })?;
 
         self.look_at_subject(format, picture);
-        self.lift_buttons(format, picture);
+        self.lift_buttons(format, picture, window);
 
         // What is drawn over the photo, and the opaque things some of it sits on.
+        let alone = self.format(format).is_none_or(|f| f.slides() == 1);
         let mut panels: Vec<Rect> = Vec::new();
         let mut bare: Vec<Rect> = Vec::new();
         let mut light: Vec<usize> = Vec::new();
@@ -65,15 +123,15 @@ impl Document {
                 continue;
             };
             let props = layer.props(format);
-            if !props.visible {
+            let (cx, cy) = p.rect.center();
+            if !props.visible || !(alone || window.contains(cx, window.y)) {
                 continue;
             }
-            let (cx, cy) = p.rect.center();
             let on_panel = panels.iter().any(|r| r.contains(cx, cy));
             match layer.kind {
                 LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path => {
                     let opaque = f32::from(props.fill[3]) * props.opacity >= 190.0;
-                    if opaque && !covers(p.rect) {
+                    if opaque && !fills(p.rect) {
                         panels.push(p.rect);
                     }
                 }
@@ -86,9 +144,7 @@ impl Document {
                 _ => {}
             }
         }
-        let Some(words) = bare.into_iter().reduce(|a, b| a.union(&b)) else {
-            return;
-        };
+        let words = bare.into_iter().reduce(|a, b| a.union(&b))?;
 
         for i in light {
             let layer = &mut self.layers[i];
@@ -111,6 +167,23 @@ impl Document {
                 p.styled.runs = Some(runs);
             }
         }
+        Some((picture, words))
+    }
+
+    /// Darkens `picture` behind `words`, and lets them run over it.
+    fn shade_picture(&mut self, format: FormatId, picture: usize, words: Rect) {
+        let Some(f) = self.format(format) else {
+            return;
+        };
+        // On one canvas the picture stands for the canvas.
+        let (words, w, h) = match self.layers[picture].placements.get(&format) {
+            Some(p) if f.slides() > 1 => {
+                let r = p.rect;
+                let at = Rect::new(words.x - r.x, words.y - r.y, words.w, words.h);
+                (at, r.w, r.h)
+            }
+            _ => (words, f.width as f32, f.height as f32),
+        };
 
         // Words are meant to run over the photo now, not round it.
         let mut wrap = self.layers[picture].props(format).wrap;
@@ -179,23 +252,22 @@ impl Document {
 
     /// A small dark button would be lost on the shade: it turns white, and the
     /// words on it take its colour.
-    fn lift_buttons(&mut self, format: FormatId, picture: usize) {
-        let Some((w, h)) = self.format(format).map(|f| f.size()) else {
-            return;
-        };
+    fn lift_buttons(&mut self, format: FormatId, picture: usize, window: Rect) {
+        let alone = self.format(format).is_none_or(|f| f.slides() == 1);
         let mut buttons: Vec<(Rect, Rgba)> = Vec::new();
         for layer in self.layers.iter_mut().skip(picture + 1) {
             let props = layer.props(format);
             let Some(p) = layer.placements.get_mut(&format) else {
                 continue;
             };
-            if !props.visible || props.fill_style != FillStyle::Solid {
+            let (cx, cy) = p.rect.center();
+            let here = alone || window.contains(cx, window.y);
+            if !here || !props.visible || props.fill_style != FillStyle::Solid {
                 continue;
             }
-            let (cx, cy) = p.rect.center();
             match layer.kind {
                 LayerKind::Rect | LayerKind::Ellipse => {
-                    let small = p.rect.w * p.rect.h <= 0.08 * w * h;
+                    let small = p.rect.w * p.rect.h <= 0.08 * window.w * window.h;
                     if small && props.fill[3] >= 190 && luminance(props.fill) < 0.06 {
                         p.styled.fill = Some([255, 255, 255, props.fill[3]]);
                         buttons.push((p.rect, props.fill));
@@ -244,16 +316,25 @@ impl Document {
     }
 
     pub(crate) fn covers_subject(&self, format: FormatId) -> bool {
-        let Some((w, h)) = self.format(format).map(|f| f.size()) else {
-            return false;
+        self.windows(format)
+            .into_iter()
+            .any(|window| self.covers_subject_in(format, window))
+    }
+
+    fn covers_subject_in(&self, format: FormatId, window: Rect) -> bool {
+        let fills = |r: Rect| {
+            r.right().min(window.right()) - r.x.max(window.x) >= 0.98 * window.w
+                && r.h >= 0.98 * window.h
         };
-        let covers = |r: Rect| r.w >= 0.98 * w && r.h >= 0.98 * h;
         let found = self.layers.iter().enumerate().rev().find(|(_, l)| {
             l.kind == LayerKind::Image
                 && l.props(format).visible
-                && l.placements.get(&format).is_some_and(|p| covers(p.rect))
+                && l.placements.get(&format).is_some_and(|p| fills(p.rect))
         });
         let Some((picture, layer)) = found else {
+            return false;
+        };
+        let Some(at) = layer.placements.get(&format).map(|p| p.rect) else {
             return false;
         };
         let props = layer.props(format);
@@ -267,12 +348,12 @@ impl Document {
             asset.height(),
             &props.framing,
             props.focus,
-            w / h,
+            at.w / at.h,
         );
         let crop = shown.crop_or_full(asset.width(), asset.height());
         let (pw, ph) = (asset.width() as f32, asset.height() as f32);
-        let across = |x: f32| (x * pw - crop.x) / crop.w * w;
-        let down = |y: f32| (y * ph - crop.y) / crop.h * h;
+        let across = |x: f32| at.x + (x * pw - crop.x) / crop.w * at.w;
+        let down = |y: f32| at.y + (y * ph - crop.y) / crop.h * at.h;
         let over: Vec<Rect> = self.layers[picture + 1..]
             .iter()
             .filter(|l| l.props(format).visible)
@@ -289,8 +370,8 @@ impl Document {
         let head = Rect::new(
             across(subject.head.x),
             down(subject.head.y),
-            subject.head.w * pw / crop.w * w,
-            subject.head.h * ph / crop.h * h,
+            subject.head.w * pw / crop.w * at.w,
+            subject.head.h * ph / crop.h * at.h,
         );
         let hidden: f32 = over
             .iter()
