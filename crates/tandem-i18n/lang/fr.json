@@ -2216,7 +2216,6 @@
   "its outline may not show outside PowerPoint": "son contour peut ne pas apparaître hors de PowerPoint",
   "its pattern fill made it a picture in PDF, SVG and PowerPoint": "son fond à motif en a fait une image en PDF, SVG et PowerPoint",
   "its pictures are too large": "ses images sont trop grandes",
-  "its radial gradient is round in PDF, SVG and PowerPoint": "son dégradé radial est circulaire en PDF, SVG et PowerPoint",
   "its shadow or glow is a picture in PDF, SVG and PowerPoint": "son ombre ou sa lueur est une image en PDF, SVG et PowerPoint",
   "its text on a path became shapes in PDF, SVG and PowerPoint": "son texte curviligne est devenu des formes en PDF, SVG et PowerPoint",
   "its variable font became shapes in PDF, SVG and PowerPoint": "sa police variable est devenue des formes en PDF, SVG et PowerPoint",
@@ -2482,5 +2481,7 @@
   "“{name}” is not on this computer, so nothing about it is sent.": "« {name} » n’est pas sur cet ordinateur, aucune information à son sujet n’est donc envoyée.",
   "• {text}": "• {text}",
   "Emoji have no outlines. Remove them to outline this text.": "Les émojis n’ont pas de contours. Retirez-les pour vectoriser ce texte.",
-  "its right-to-left punctuation became shapes in PDF and SVG": "sa ponctuation de droite à gauche est devenue des formes en PDF et SVG"
+  "its right-to-left punctuation became shapes in PDF and SVG": "sa ponctuation de droite à gauche est devenue des formes en PDF et SVG",
+  "its radial gradient is round in PowerPoint": "son dégradé radial est rond dans PowerPoint",
+  "its radial gradient made its text shapes in PDF and SVG": "son dégradé radial a transformé le texte en formes en PDF et SVG"
 }
