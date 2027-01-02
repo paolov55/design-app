@@ -1182,6 +1182,7 @@ fn layer_inspector(
     }
     // A picture is adjusted more than it is laid out, so that comes first.
     if layer.kind == LayerKind::Image {
+        image::selection_first(ui, editor, &props, over);
         image::adjust_section(ui, editor, &props, over, actions);
     }
 

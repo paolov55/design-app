@@ -319,8 +319,67 @@ pub fn close(mask: &mut Mask, gap: usize, spread: usize) {
     }
 }
 
-/// Gives `value` to every pixel within `radius` across and down of one that has it.
+/// Adds to `mask` what is at least `margin` pixels inside `found`, whose outline is
+/// too rough to be used as it is.
+pub(crate) fn add_inside(mask: &mut Mask, found: &Mask, margin: usize) {
+    if (found.width, found.height) != (mask.width, mask.height) {
+        return;
+    }
+    let mut inside: Vec<u8> = found
+        .data
+        .iter()
+        .map(|&v| if v >= 128 { 255 } else { 0 })
+        .collect();
+    let (w, h) = (mask.width as usize, mask.height as usize);
+    reach(&mut inside, w, h, 0, margin);
+    for (v, &i) in mask.data.iter_mut().zip(&inside) {
+        *v = (*v).max(i);
+    }
+}
+
+/// Gives `value` to every pixel within `radius` of one that has it, measured as an
+/// eight-sided shape: a square one alone leaves stair steps along an outline.
 fn reach(data: &mut [u8], w: usize, h: usize, value: u8, radius: usize) {
+    let across = (radius as f32 * 0.414).round() as usize;
+    square(data, w, h, value, across);
+    diamond(data, w, h, value, radius - across);
+}
+
+/// Gives `value` to every pixel within `radius` steps, across or down, of one that has it.
+fn diamond(data: &mut [u8], w: usize, h: usize, value: u8, radius: usize) {
+    if radius == 0 {
+        return;
+    }
+    let mut steps: Vec<u16> = data
+        .iter()
+        .map(|&v| if v == value { 0 } else { u16::MAX })
+        .collect();
+    // Twice over: from the top left, then from the bottom right.
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            let left = if x > 0 { steps[i - 1] } else { u16::MAX };
+            let up = if y > 0 { steps[i - w] } else { u16::MAX };
+            steps[i] = steps[i].min(left.min(up).saturating_add(1));
+        }
+    }
+    for y in (0..h).rev() {
+        for x in (0..w).rev() {
+            let i = y * w + x;
+            let right = if x + 1 < w { steps[i + 1] } else { u16::MAX };
+            let down = if y + 1 < h { steps[i + w] } else { u16::MAX };
+            steps[i] = steps[i].min(right.min(down).saturating_add(1));
+        }
+    }
+    for (v, &n) in data.iter_mut().zip(&steps) {
+        if usize::from(n) <= radius {
+            *v = value;
+        }
+    }
+}
+
+/// Gives `value` to every pixel within `radius` across and down of one that has it.
+fn square(data: &mut [u8], w: usize, h: usize, value: u8, radius: usize) {
     let before = data.to_vec();
     for (row, from) in data.chunks_exact_mut(w).zip(before.chunks_exact(w)) {
         let mut since = usize::MAX;
@@ -773,4 +832,36 @@ pub fn outline(mask: &Mask) -> Vec<[u32; 4]> {
         }
     }
     edges
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_found_fills_the_mask_only_well_inside_its_outline() {
+        let mut found = Mask::new(40, 40);
+        found.for_each(|x, y, v| {
+            *v = if (10..30).contains(&x) && (10..30).contains(&y) {
+                255
+            } else {
+                0
+            }
+        });
+        let mut mask = Mask::new(40, 40);
+        add_inside(&mut mask, &found, 4);
+        let at = |x: usize, y: usize| mask.data[y * 40 + x];
+        assert_eq!((at(20, 20), at(14, 20)), (255, 255));
+        assert_eq!((at(13, 20), at(10, 10), at(5, 20)), (0, 0, 0));
+    }
+
+    #[test]
+    fn a_grown_dot_has_no_square_corners() {
+        let mut data = vec![0u8; 41 * 41];
+        data[20 * 41 + 20] = 255;
+        reach(&mut data, 41, 41, 255, 10);
+        let at = |x: usize, y: usize| data[y * 41 + x];
+        assert_eq!((at(30, 20), at(20, 10), at(27, 27)), (255, 255, 255));
+        assert_eq!((at(31, 20), at(30, 30)), (0, 0));
+    }
 }
