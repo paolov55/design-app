@@ -27,6 +27,12 @@ STOCKSNAP = {
     "cafe-counter":    "cafe-window_NDIQFBYIHR",
     "microphone":      "microphone-equipment_UOVOJOP3UK",
     "fireworks":       "fireworks-celebration_WLMBCCBJEQ",
+    "house-plant":     "house-plant_WB8KRMA9GW",
+    "kiln-shelves":    "ceramics-pottery_SWDR6XR7YS",
+    "mug-shelf":       "art-craft_FRRB2WV88A",
+    "bud-vases":       "jars-blur_JKJS3BCD7N",
+    "bowls":           "stacked-bowls_GAMHRIGNDW",
+    "plate":           "tomatoes-plate_1ILTCEU3TP",
 }
 STOCKSNAP_BASE = "https://cdn.stocksnap.io/img-thumbs/960w/"
 

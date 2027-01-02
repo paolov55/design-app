@@ -91,15 +91,18 @@ impl Picker {
     }
 }
 
-/// The first format of a document, at twice the card size for sharp screens.
+/// The first format of a document, or the cover of a carousel, at twice the card
+/// size for sharp screens.
 fn picture(document: &Document, text: &mut TextEngine) -> Option<egui::ColorImage> {
     let format = document.formats.first()?;
     let factor = PICTURE.y * 2.0 / format.height as f32;
     let pixmap = render_format(document, format.id, text, factor)?;
-    Some(egui::ColorImage::from_rgba_premultiplied(
+    let image = egui::ColorImage::from_rgba_premultiplied(
         [pixmap.width() as usize, pixmap.height() as usize],
         pixmap.data(),
-    ))
+    );
+    let cover = image.width() / format.slides() as usize;
+    Some(image.region_by_pixels([0, 0], [cover, image.height()]))
 }
 
 enum Choice {
@@ -217,5 +220,13 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_carousel_shows_its_cover() {
+        let document = Library::new().document("product-range").unwrap();
+        let image = picture(&document, &mut TextEngine::bundled_only()).unwrap();
+        let shape = image.width() as f32 / image.height() as f32;
+        assert!((shape - PICTURE.x / PICTURE.y).abs() < 0.01, "{shape}");
     }
 }
