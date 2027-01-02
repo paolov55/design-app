@@ -53,17 +53,115 @@ fn field(
     overridden: bool,
     suffix: &str,
 ) -> bool {
-    let response = ui.add_sized(
-        vec2((ui.available_width()).min(120.0), 26.0),
-        crate::sums::drag(value)
+    field_showing(ui, label, value, range, overridden, suffix, false).changed()
+}
+
+/// A number field that says "Mixed" where the selection holds different
+/// numbers; typing one gives it to all of them.
+fn field_showing(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    overridden: bool,
+    suffix: &str,
+    mixed: bool,
+) -> egui::Response {
+    let response = crate::sums::tens(ui, value, 1.0, range.clone(), |ui, value| {
+        let mut field = crate::sums::drag(value)
             .range(range)
             .speed(1.0)
             .max_decimals(1)
             .prefix(format!("{}  ", tr(label)))
-            .suffix(suffix),
-    );
+            .suffix(suffix);
+        if mixed {
+            field = field.custom_formatter(|_, _| tr("Mixed").to_string());
+        }
+        ui.add_sized(vec2((ui.available_width()).min(120.0), 26.0), field)
+    });
     dot(ui, &response, overridden);
-    response.changed()
+    response
+}
+
+/// Whether the selected texts differ in size, as they are drawn in the format
+/// showing.
+pub(crate) fn mixed_sizes(editor: &Editor) -> bool {
+    let format = editor.active;
+    let mut sizes = (editor.selection.iter())
+        .filter_map(|id| editor.doc.layer(*id))
+        .filter(|layer| layer.kind == LayerKind::Text)
+        .map(|layer| {
+            let scale = layer.placements.get(&format).map_or(1.0, |p| p.scale);
+            (layer.props(format).font_size * scale).round()
+        });
+    let first = sizes.next();
+    sizes.any(|size| Some(size) != first)
+}
+
+/// The box around several layers. Moving or resizing it takes them all, as in
+/// Photoshop, Illustrator and Figma.
+fn several_layout(ui: &mut egui::Ui, editor: &mut Editor, sizing: &mut Option<Sizing>) {
+    let format = editor.active;
+    let ids: Vec<LayerId> = (editor.selection.iter())
+        .copied()
+        .filter(|id| {
+            let layer = editor.doc.layer(*id);
+            layer.is_some_and(|l| !l.locked && l.props(format).visible)
+        })
+        .collect();
+    let bounds = (ids.iter())
+        .filter_map(|id| editor.bounds(*id, format))
+        .reduce(|a, b| a.union(&b));
+    let Some(old) = bounds else {
+        return;
+    };
+    let (mut x, mut y, mut w, mut h) = (old.x, old.y, old.w, old.h);
+    let (mut moved, mut sized, mut held) = (false, false, false);
+    pair(ui, |a, b| {
+        moved |= field(a, "X", &mut x, -20000.0..=20000.0, false, "");
+        moved |= field(b, "Y", &mut y, -20000.0..=20000.0, false, "");
+    });
+    pair(ui, |a, b| {
+        let sides = [
+            (a, noop("W##width"), &mut w),
+            (b, noop("H##height"), &mut h),
+        ];
+        for (ui, label, value) in sides {
+            let response = field_showing(ui, label, value, 1.0..=20000.0, false, "", false);
+            sized |= response.changed();
+            held |= response.has_focus() || response.dragged();
+        }
+    });
+    if moved {
+        let (dx, dy) = (x - old.x, y - old.y);
+        editor.run(Command::MoveBy {
+            ids: ids.clone(),
+            dx,
+            dy,
+        });
+    }
+    if sized {
+        // Each size typed is taken from the layers as they were before the
+        // first, or "500" would go by way of a selection 5 wide.
+        if sizing.as_ref().is_none_or(|s| s.ids != ids) {
+            *sizing = Some(Sizing {
+                ids: ids.clone(),
+                base: Box::new(editor.doc.clone()),
+                from: old,
+            });
+        }
+        if let Some(start) = sizing {
+            editor.replace((*start.base).clone());
+            let factor = (w / start.from.w.max(1.0), h / start.from.h.max(1.0));
+            editor.run(Command::Scale {
+                ids,
+                anchor: (0.0, 0.0),
+                factor,
+            });
+        }
+    } else if !held {
+        *sizing = None;
+    }
 }
 
 /// The text a blend mode is listed under: `Color` the mode is told apart from
@@ -573,6 +671,13 @@ fn color_row(ui: &mut egui::Ui, label: &str, color: Rgba, overridden: bool) -> O
 
 /// Room kept for the panel's scroll bar while it is showing.
 const SCROLL_BAR: f32 = 10.0;
+
+/// The selection a size is being typed for, as it was before the first of it.
+pub(crate) struct Sizing {
+    ids: Vec<LayerId>,
+    base: Box<Document>,
+    from: DocRect,
+}
 
 /// Where the panel notes what it is showing, for `color_row`.
 const SHOWING: &str = "inspector_showing";
@@ -1180,438 +1285,445 @@ fn layer_inspector(
     if count == 1 {
         own_changes(ui, editor, &layer, actions);
     }
-    // A picture is adjusted more than it is laid out, so that comes first.
-    // With other things selected beside it, lining them up does.
-    let picture = layer.kind == LayerKind::Image;
-    let is_picture = |id: &LayerId| {
-        let layer = editor.doc.layer(*id);
-        layer.is_some_and(|l| l.kind == LayerKind::Image)
-    };
-    let only_pictures = picture && editor.selection.iter().all(is_picture);
-    if only_pictures {
-        image::adjust_section(ui, editor, &props, over, actions);
-    }
-
-    ui.separator();
-    heading(ui, "Align");
-    ui.horizontal(|ui| {
-        let buttons = [
-            (AlignTo::Left, Icon::AlignLeft, tr("Align left")),
-            (
-                AlignTo::HCenter,
-                Icon::AlignHcenter,
-                tr("Centre horizontally"),
-            ),
-            (AlignTo::Right, Icon::AlignRight, tr("Align right")),
-            (AlignTo::Top, Icon::AlignTop, tr("Align top")),
-            (
-                AlignTo::VCenter,
-                Icon::AlignVcenter,
-                tr("Centre vertically"),
-            ),
-            (AlignTo::Bottom, Icon::AlignBottom, tr("Align bottom")),
-        ];
-        for (how, icon, tip) in crate::mirror::as_placed(crate::mirror::rtl(), buttons) {
-            if icons.button(ui, icon, 30.0, false, tip).clicked() {
-                actions.push(Action::Align(how));
-            }
+    // Under an id of its own: the first thing typed for one format adds the
+    // rows above, which must not take the keyboard from the field.
+    let apart = egui::UiBuilder::new().scope_id(egui::Id::unique("layer-properties"));
+    ui.scope_builder(apart, |ui| {
+        // A picture is adjusted more than it is laid out, so that comes first.
+        // With other things selected beside it, lining them up does.
+        let picture = layer.kind == LayerKind::Image;
+        let is_picture = |id: &LayerId| {
+            let layer = editor.doc.layer(*id);
+            layer.is_some_and(|l| l.kind == LayerKind::Image)
+        };
+        let only_pictures = picture && editor.selection.iter().all(is_picture);
+        if only_pictures {
+            image::adjust_section(ui, editor, &props, over, actions);
         }
-    });
 
-    if count > 2 {
+        ui.separator();
+        heading(ui, "Align");
         ui.horizontal(|ui| {
-            for (axis, icon, tip) in [
+            let buttons = [
+                (AlignTo::Left, Icon::AlignLeft, tr("Align left")),
                 (
-                    Axis::Horizontal,
-                    Icon::DistributeH,
-                    tr("Distribute horizontally"),
+                    AlignTo::HCenter,
+                    Icon::AlignHcenter,
+                    tr("Centre horizontally"),
                 ),
+                (AlignTo::Right, Icon::AlignRight, tr("Align right")),
+                (AlignTo::Top, Icon::AlignTop, tr("Align top")),
                 (
-                    Axis::Vertical,
-                    Icon::DistributeV,
-                    tr("Distribute vertically"),
+                    AlignTo::VCenter,
+                    Icon::AlignVcenter,
+                    tr("Centre vertically"),
                 ),
-            ] {
+                (AlignTo::Bottom, Icon::AlignBottom, tr("Align bottom")),
+            ];
+            for (how, icon, tip) in crate::mirror::as_placed(crate::mirror::rtl(), buttons) {
                 if icons.button(ui, icon, 30.0, false, tip).clicked() {
-                    actions.push(Action::Distribute(axis));
+                    actions.push(Action::Align(how));
                 }
             }
         });
-    }
-    if editor.can_combine() {
-        heading(ui, "Pathfinder");
-        ui.horizontal(|ui| {
-            for (op, icon, tip) in [
-                (BooleanOp::Unite, Icon::PathUnite, tr("Unite")),
-                (
-                    BooleanOp::Subtract,
-                    Icon::PathSubtract,
-                    tr("Subtract front"),
-                ),
-                (BooleanOp::Intersect, Icon::PathIntersect, tr("Intersect")),
-                (BooleanOp::Exclude, Icon::PathExclude, tr("Exclude overlap")),
-            ] {
-                if icons.button(ui, icon, 30.0, false, tip).clicked() {
-                    actions.push(Action::Combine(op));
-                }
-            }
-        });
-    }
 
-    if editor.selected_qr().is_some() && ui.button(tr("Edit QR code…")).clicked() {
-        actions.push(Action::EditQr);
-    }
-    auto_layout_section(ui, editor, actions);
-
-    if editor.text_and_path().is_some() {
-        if ui.button(tr("Put text on path")).clicked() {
-            actions.push(Action::TextOnPath);
-        }
-        if ui.button(tr("Flow text inside shape")).clicked() {
-            actions.push(Action::TextInShape);
-        }
-    }
-    if editor.blend_ends().is_some() {
-        ui.horizontal(|ui| {
-            ui.add(
-                crate::sums::drag(&mut editor.blend_steps)
-                    .range(1..=tandem_core::cut::MAX_BLEND_STEPS)
-                    .speed(0.2)
-                    .prefix(tr("Steps  ")),
-            );
-            if ui.button(tr("Blend")).clicked() {
-                actions.push(Action::Blend);
-            }
-        });
-    }
-
-    if picture && !only_pictures {
-        image::adjust_section(ui, editor, &props, over, actions);
-    }
-
-    ui.separator();
-    ui.horizontal(|ui| {
-        heading(ui, "Layout");
-        ui.with_layout(crate::mirror::far(crate::mirror::rtl()), |ui| {
-            let name = editor.format_name(format);
-            ui.label(RichText::new(name).small().color(accent(editor.scope)));
-        });
-    });
-    if let Some(shown) = editor.rect(id, format) {
-        let placed = placement.rect;
-        let (mut x, mut y, mut w, mut h) = (shown.x, shown.y, shown.w, shown.h);
-        let mut moved = false;
-        pair(ui, |a, b| {
-            moved |= field(a, "X", &mut x, -20000.0..=20000.0, placement.custom, "");
-            moved |= field(b, "Y", &mut y, -20000.0..=20000.0, placement.custom, "");
-        });
-        pair(ui, |a, b| {
-            moved |= field(a, "W##width", &mut w, 1.0..=20000.0, false, "");
-            // Words and shapes bend as a live effect, which can be changed or taken off.
-            let bends = match layer.kind {
-                LayerKind::Text => !props.is_on_path() && !props.is_in_area(),
-                LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path => true,
-                LayerKind::Image | LayerKind::Adjustment => false,
-            };
-            if bends {
-                b.add_enabled_ui(false, |b| {
-                    field(b, "H##height", &mut h, 1.0..=20000.0, false, "")
-                });
-            } else {
-                moved |= field(b, "H##height", &mut h, 1.0..=20000.0, false, "");
-            }
-        });
-        let mut degrees = placement.rotation;
-        let mut rotated = false;
-        pair(ui, |a, _| {
-            rotated = field(a, "R", &mut degrees, -180.0..=180.0, placement.custom, "°");
-        });
-        if rotated {
-            editor.run(Command::SetRotation { id, degrees });
-        }
-        if moved {
-            let lines = !props.is_on_path() && !props.is_in_area();
-            let height = if layer.kind == LayerKind::Text && lines {
-                placed.h
-            } else {
-                h
-            };
-            editor.run(Command::SetRect {
-                id,
-                rect: DocRect::new(placed.x + x - shown.x, placed.y + y - shown.y, w, height),
-            });
-        }
-        let unit = editor.doc.format(format).map_or(1.0, |f| f.unit());
-        let mut percent = scale / unit * 100.0;
-        let before = percent;
-        if field(ui, "Scale", &mut percent, 5.0..=2000.0, false, "%") && before > 0.0 {
-            scale_layer(editor, id, percent / before);
-        }
-    }
-
-    if props.is_in_area() {
-        ui.separator();
-        heading(ui, tr("In shape"));
-        let mut inset = props.area.inset;
-        let mut top = props.area.top;
-        let mut changed = field(ui, tr("Padding"), &mut inset, 0.0..=1000.0, false, "");
-        changed |= crate::mirror::checkbox(ui, &mut top, tr("Start at the top")).changed();
-        if changed {
-            editor.run(Command::TextShapeOptions { id, inset, top });
-        }
-        if editor.text_overflows(id, format) {
-            let note = noop("Some words do not fit. Enlarge the shape or shrink the text.");
-            ui.colored_label(theme::LOCAL, tr(note));
-        }
-        if ui.button(tr("Release from shape")).clicked() {
-            actions.push(Action::ReleaseTextShape);
-        }
-    }
-
-    ui.separator();
-    heading(ui, "Appearance");
-    if let Some(group) = editor.selected_group() {
-        group_appearance(ui, editor, group);
-    } else {
-        layer_appearance(ui, editor, &layer, &props, &placement);
-    }
-    if layer.kind == LayerKind::Adjustment {
-        image::adjustment_layer_section(ui, editor, id, &props, over, actions);
-        return;
-    }
-    if !layer.shared.qr.is_empty() {
-        ui.add(egui::Label::new(egui::RichText::new(&props.qr).weak()).truncate());
-        if ui.button(tr("Edit QR code…")).clicked() {
-            actions.push(Action::EditQr);
-        }
-    }
-    if layer.kind != LayerKind::Image {
-        let (colour, style) = (over(Prop::Fill), over(Prop::FillStyle));
-        fill_section(ui, editor, &props, colour, style, actions);
-    }
-    let stroke_shown = if props.stroke_width > 0.0 {
-        props.stroke
-    } else {
-        [props.stroke[0], props.stroke[1], props.stroke[2], 0]
-    };
-    let picked = color_row(ui, "Stroke", stroke_shown, over(Prop::Stroke));
-    if let Some(c) = picked {
-        editor.set_selected(Value::Stroke(c));
-        if c[3] > 0 && props.stroke_width <= 0.0 {
-            editor.set_selected(Value::StrokeWidth(4.0));
-        }
-        if c[3] == 0 {
-            editor.set_selected(Value::StrokeWidth(0.0));
-        }
-    }
-    let used = editor.design_colors();
-    let hint = tr("Click for the fill, Shift+click for the line");
-    let clicked = swatches(ui, "In this design", &used, hint);
-    if let Some(c) = saved::picker(ui, editor, hint).or(clicked) {
-        if ui.input(|i| i.modifiers.shift) || layer.kind == LayerKind::Image {
-            editor.set_line_color(c);
-        } else {
-            editor.set_selected(Value::FillStyle(FillStyle::Solid));
-            editor.set_selected(Value::Fill(c));
-        }
-    }
-    if props.stroke_width > 0.0 {
-        let mut width = props.stroke_width * scale;
-        if field(
-            ui,
-            "Width",
-            &mut width,
-            0.0..=500.0,
-            over(Prop::StrokeWidth),
-            "",
-        ) {
-            editor.set_selected(Value::StrokeWidth(width / scale));
-        }
-        if layer.kind != LayerKind::Text {
-            let open = props
-                .outline
-                .as_ref()
-                .is_some_and(|p| p.subpaths.iter().any(|s| !s.closed));
-            let mut line = props.line;
-            let used = line != LineStyle::default();
-            fold(ui, "Stroke options", used, |ui| {
-                line_section(ui, &mut line, scale, open, over(Prop::Line));
-            });
-            if line != props.line {
-                editor.set_selected(Value::Line(line));
-            }
-        }
-    }
-
-    if !matches!(layer.kind, LayerKind::Text | LayerKind::Image) {
-        ui.separator();
-        fold(ui, "Path", false, |ui| {
+        if count > 2 {
             ui.horizontal(|ui| {
-                ui.add(
-                    crate::sums::drag(&mut editor.offset)
-                        .range(1.0..=500.0)
-                        .prefix(tr("Offset  ")),
-                );
-                let outward = PathOp::Offset {
-                    distance: editor.offset,
-                };
-                if ui.button(tr("Offset")).clicked() {
-                    actions.push(Action::Reshape(outward));
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                for (label, op) in [
-                    (tr("Outline stroke"), PathOp::OutlineStroke),
-                    (tr("Simplify"), PathOp::Simplify { tolerance: 2.0 }),
-                    (tr("Smooth"), PathOp::Smooth),
+                for (axis, icon, tip) in [
+                    (
+                        Axis::Horizontal,
+                        Icon::DistributeH,
+                        tr("Distribute horizontally"),
+                    ),
+                    (
+                        Axis::Vertical,
+                        Icon::DistributeV,
+                        tr("Distribute vertically"),
+                    ),
                 ] {
-                    if ui.button(label).clicked() {
-                        actions.push(Action::Reshape(op));
+                    if icons.button(ui, icon, 30.0, false, tip).clicked() {
+                        actions.push(Action::Distribute(axis));
                     }
                 }
             });
+        }
+        if editor.can_combine() {
+            heading(ui, "Pathfinder");
             ui.horizontal(|ui| {
-                ui.add(
-                    crate::sums::drag(&mut editor.round)
-                        .range(1.0..=500.0)
-                        .prefix(tr("Radius  ")),
-                );
-                if ui.button(tr("Round corners")).clicked() {
-                    let radius = editor.round;
-                    actions.push(Action::Reshape(PathOp::RoundCorners { radius }));
+                for (op, icon, tip) in [
+                    (BooleanOp::Unite, Icon::PathUnite, tr("Unite")),
+                    (
+                        BooleanOp::Subtract,
+                        Icon::PathSubtract,
+                        tr("Subtract front"),
+                    ),
+                    (BooleanOp::Intersect, Icon::PathIntersect, tr("Intersect")),
+                    (BooleanOp::Exclude, Icon::PathExclude, tr("Exclude overlap")),
+                ] {
+                    if icons.button(ui, icon, 30.0, false, tip).clicked() {
+                        actions.push(Action::Combine(op));
+                    }
                 }
             });
-        });
-    }
+        }
 
-    appearance::section(ui, editor, &props, scale, over(Prop::Appearance));
+        if editor.selected_qr().is_some() && ui.button(tr("Edit QR code…")).clicked() {
+            actions.push(Action::EditQr);
+        }
+        auto_layout_section(ui, editor, actions);
 
-    effects_section(ui, editor, &props, over(Prop::Effects));
-
-    if tandem_core::threed::shows(ThreeD::START, layer.kind) {
-        three_d_section(ui, editor, &props, over(Prop::ThreeD));
-    }
-
-    if layer.kind != LayerKind::Text {
-        wrap_section(ui, editor, props.wrap, over(Prop::Wrap));
-    }
-
-    // Words and shapes bend as a live effect, which can be changed or taken off.
-    let bends = match layer.kind {
-        LayerKind::Text => !props.is_on_path() && !props.is_in_area(),
-        LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path => true,
-        LayerKind::Image | LayerKind::Adjustment => false,
-    };
-    if bends {
-        ui.separator();
-        fold(ui, "Warp", props.is_warped(), |ui| {
-            let mut warp = props.warp;
-            let mut percent = warp.bend * 100.0;
-            let mut changed = false;
-            ui.horizontal(|ui| {
-                choice(ui, "warp", &mut warp.shape, &WARPS);
-            });
-            // Picking a shape while straight bends it, so that it shows.
-            if warp.shape != props.warp.shape && warp.bend == 0.0 {
-                warp.bend = editor.warp.1;
-                changed = true;
-            } else if warp.shape != props.warp.shape {
-                changed = true;
+        if editor.text_and_path().is_some() {
+            if ui.button(tr("Put text on path")).clicked() {
+                actions.push(Action::TextOnPath);
             }
+            if ui.button(tr("Flow text inside shape")).clicked() {
+                actions.push(Action::TextInShape);
+            }
+        }
+        if editor.blend_ends().is_some() {
+            ui.horizontal(|ui| {
+                ui.add(
+                    crate::sums::drag(&mut editor.blend_steps)
+                        .range(1..=tandem_core::cut::MAX_BLEND_STEPS)
+                        .speed(0.2)
+                        .prefix(tr("Steps  ")),
+                );
+                if ui.button(tr("Blend")).clicked() {
+                    actions.push(Action::Blend);
+                }
+            });
+        }
+
+        if picture && !only_pictures {
+            image::adjust_section(ui, editor, &props, over, actions);
+        }
+
+        ui.separator();
+        ui.horizontal(|ui| {
+            heading(ui, "Layout");
+            ui.with_layout(crate::mirror::far(crate::mirror::rtl()), |ui| {
+                let name = editor.format_name(format);
+                ui.label(RichText::new(name).small().color(accent(editor.scope)));
+            });
+        });
+        if count > 1 {
+            several_layout(ui, editor, &mut state.sizing);
+        } else if let Some(shown) = editor.rect(id, format) {
+            let placed = placement.rect;
+            let (mut x, mut y, mut w, mut h) = (shown.x, shown.y, shown.w, shown.h);
+            let mut moved = false;
+            pair(ui, |a, b| {
+                moved |= field(a, "X", &mut x, -20000.0..=20000.0, placement.custom, "");
+                moved |= field(b, "Y", &mut y, -20000.0..=20000.0, placement.custom, "");
+            });
+            pair(ui, |a, b| {
+                moved |= field(a, "W##width", &mut w, 1.0..=20000.0, false, "");
+                // Words and shapes bend as a live effect, which can be changed or taken off.
+                let bends = match layer.kind {
+                    LayerKind::Text => !props.is_on_path() && !props.is_in_area(),
+                    LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path => true,
+                    LayerKind::Image | LayerKind::Adjustment => false,
+                };
+                if bends {
+                    b.add_enabled_ui(false, |b| {
+                        field(b, "H##height", &mut h, 1.0..=20000.0, false, "")
+                    });
+                } else {
+                    moved |= field(b, "H##height", &mut h, 1.0..=20000.0, false, "");
+                }
+            });
+            let mut degrees = placement.rotation;
+            let mut rotated = false;
+            pair(ui, |a, _| {
+                rotated = field(a, "R", &mut degrees, -180.0..=180.0, placement.custom, "°");
+            });
+            if rotated {
+                editor.run(Command::SetRotation { id, degrees });
+            }
+            if moved {
+                let lines = !props.is_on_path() && !props.is_in_area();
+                let height = if layer.kind == LayerKind::Text && lines {
+                    placed.h
+                } else {
+                    h
+                };
+                editor.run(Command::SetRect {
+                    id,
+                    rect: DocRect::new(placed.x + x - shown.x, placed.y + y - shown.y, w, height),
+                });
+            }
+            let unit = editor.doc.format(format).map_or(1.0, |f| f.unit());
+            let mut percent = scale / unit * 100.0;
+            let before = percent;
+            if field(ui, "Scale", &mut percent, 5.0..=2000.0, false, "%") && before > 0.0 {
+                scale_layer(editor, id, percent / before);
+            }
+        }
+
+        if props.is_in_area() {
+            ui.separator();
+            heading(ui, tr("In shape"));
+            let mut inset = props.area.inset;
+            let mut top = props.area.top;
+            let mut changed = field(ui, tr("Padding"), &mut inset, 0.0..=1000.0, false, "");
+            changed |= crate::mirror::checkbox(ui, &mut top, tr("Start at the top")).changed();
+            if changed {
+                editor.run(Command::TextShapeOptions { id, inset, top });
+            }
+            if editor.text_overflows(id, format) {
+                let note = noop("Some words do not fit. Enlarge the shape or shrink the text.");
+                ui.colored_label(theme::LOCAL, tr(note));
+            }
+            if ui.button(tr("Release from shape")).clicked() {
+                actions.push(Action::ReleaseTextShape);
+            }
+        }
+
+        ui.separator();
+        heading(ui, "Appearance");
+        if let Some(group) = editor.selected_group() {
+            group_appearance(ui, editor, group);
+        } else {
+            layer_appearance(ui, editor, &layer, &props, &placement);
+        }
+        if layer.kind == LayerKind::Adjustment {
+            image::adjustment_layer_section(ui, editor, id, &props, over, actions);
+            return;
+        }
+        if !layer.shared.qr.is_empty() {
+            ui.add(egui::Label::new(egui::RichText::new(&props.qr).weak()).truncate());
+            if ui.button(tr("Edit QR code…")).clicked() {
+                actions.push(Action::EditQr);
+            }
+        }
+        if layer.kind != LayerKind::Image {
+            let (colour, style) = (over(Prop::Fill), over(Prop::FillStyle));
+            fill_section(ui, editor, &props, colour, style, actions);
+        }
+        let stroke_shown = if props.stroke_width > 0.0 {
+            props.stroke
+        } else {
+            [props.stroke[0], props.stroke[1], props.stroke[2], 0]
+        };
+        let picked = color_row(ui, "Stroke", stroke_shown, over(Prop::Stroke));
+        if let Some(c) = picked {
+            editor.set_selected(Value::Stroke(c));
+            if c[3] > 0 && props.stroke_width <= 0.0 {
+                editor.set_selected(Value::StrokeWidth(4.0));
+            }
+            if c[3] == 0 {
+                editor.set_selected(Value::StrokeWidth(0.0));
+            }
+        }
+        let used = editor.design_colors();
+        let hint = tr("Click for the fill, Shift+click for the line");
+        let clicked = swatches(ui, "In this design", &used, hint);
+        if let Some(c) = saved::picker(ui, editor, hint).or(clicked) {
+            if ui.input(|i| i.modifiers.shift) || layer.kind == LayerKind::Image {
+                editor.set_line_color(c);
+            } else {
+                editor.set_selected(Value::FillStyle(FillStyle::Solid));
+                editor.set_selected(Value::Fill(c));
+            }
+        }
+        if props.stroke_width > 0.0 {
+            let mut width = props.stroke_width * scale;
             if field(
                 ui,
-                "Bend",
-                &mut percent,
-                -100.0..=100.0,
-                over(Prop::Warp),
-                "%",
+                "Width",
+                &mut width,
+                0.0..=500.0,
+                over(Prop::StrokeWidth),
+                "",
             ) {
-                warp.bend = percent / 100.0;
-                changed = true;
+                editor.set_selected(Value::StrokeWidth(width / scale));
             }
-            if props.is_warped() && ui.button(tr("Remove warp")).clicked() {
-                warp.bend = 0.0;
-                changed = true;
+            if layer.kind != LayerKind::Text {
+                let open = props
+                    .outline
+                    .as_ref()
+                    .is_some_and(|p| p.subpaths.iter().any(|s| !s.closed));
+                let mut line = props.line;
+                let used = line != LineStyle::default();
+                fold(ui, "Stroke options", used, |ui| {
+                    line_section(ui, &mut line, scale, open, over(Prop::Line));
+                });
+                if line != props.line {
+                    editor.set_selected(Value::Line(line));
+                }
             }
-            if changed {
-                editor.set_selected(Value::Warp(warp));
-            }
-        });
-    }
+        }
 
-    if props.is_on_path() {
-        ui.separator();
-        heading(ui, "On path");
-        let mut on_path = props.on_path.clone();
-        let mut offset = on_path.offset * 100.0;
-        if field(
-            ui,
-            "Position",
-            &mut offset,
-            -100.0..=100.0,
-            over(Prop::OnPath),
-            "%",
-        ) {
-            on_path.offset = offset / 100.0;
+        if !matches!(layer.kind, LayerKind::Text | LayerKind::Image) {
+            ui.separator();
+            fold(ui, "Path", false, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add(
+                        crate::sums::drag(&mut editor.offset)
+                            .range(1.0..=500.0)
+                            .prefix(tr("Offset  ")),
+                    );
+                    let outward = PathOp::Offset {
+                        distance: editor.offset,
+                    };
+                    if ui.button(tr("Offset")).clicked() {
+                        actions.push(Action::Reshape(outward));
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    for (label, op) in [
+                        (tr("Outline stroke"), PathOp::OutlineStroke),
+                        (tr("Simplify"), PathOp::Simplify { tolerance: 2.0 }),
+                        (tr("Smooth"), PathOp::Smooth),
+                    ] {
+                        if ui.button(label).clicked() {
+                            actions.push(Action::Reshape(op));
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.add(
+                        crate::sums::drag(&mut editor.round)
+                            .range(1.0..=500.0)
+                            .prefix(tr("Radius  ")),
+                    );
+                    if ui.button(tr("Round corners")).clicked() {
+                        let radius = editor.round;
+                        actions.push(Action::Reshape(PathOp::RoundCorners { radius }));
+                    }
+                });
+            });
         }
-        crate::mirror::checkbox(ui, &mut on_path.flip, tr("Flip to the other side"));
-        if on_path != props.on_path {
-            editor.set_selected(Value::OnPath(on_path));
-        }
-        if ui.button(tr("Release from path")).clicked() {
-            actions.push(Action::ReleaseTextPath);
-        }
-    }
 
-    if layer.kind == LayerKind::Text {
-        saved::style_row(ui, editor, id, &props);
-        text_section(
-            ui,
-            editor,
-            icons,
-            state,
-            &props,
-            scale,
-            &placement.overrides,
-        );
-    }
-    if layer.kind == LayerKind::Image {
-        ui.separator();
-        heading(ui, "Image");
-        if let Some(asset) = props.asset.and_then(|a| editor.doc.asset(a)) {
-            ui.label(format!(
-                "{}  {}×{}",
-                asset.name,
-                asset.width(),
-                asset.height()
-            ));
+        appearance::section(ui, editor, &props, scale, over(Prop::Appearance));
+
+        effects_section(ui, editor, &props, over(Prop::Effects));
+
+        if tandem_core::threed::shows(ThreeD::START, layer.kind) {
+            three_d_section(ui, editor, &props, over(Prop::ThreeD));
         }
-        let button = ui.button(tr("Replace image…"));
-        dot(ui, &button, over(Prop::Asset));
-        if button.clicked() {
-            actions.push(Action::ReplaceImage);
+
+        if layer.kind != LayerKind::Text {
+            wrap_section(ui, editor, props.wrap, over(Prop::Wrap));
         }
-        fold(ui, "Image trace", false, |ui| {
-            ui.horizontal(|ui| {
-                ui.add(
-                    crate::sums::drag(&mut editor.trace_colors)
-                        .range(2..=tandem_core::trace::MAX_COLORS)
-                        .speed(0.1)
-                        .prefix(tr("Colours  ")),
-                );
-                if ui.button(tr("Image trace")).clicked() {
-                    let count = editor.trace_colors;
-                    actions.push(Action::Trace(Trace::Colors { count }));
+
+        // Words and shapes bend as a live effect, which can be changed or taken off.
+        let bends = match layer.kind {
+            LayerKind::Text => !props.is_on_path() && !props.is_in_area(),
+            LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path => true,
+            LayerKind::Image | LayerKind::Adjustment => false,
+        };
+        if bends {
+            ui.separator();
+            fold(ui, "Warp", props.is_warped(), |ui| {
+                let mut warp = props.warp;
+                let mut percent = warp.bend * 100.0;
+                let mut changed = false;
+                ui.horizontal(|ui| {
+                    choice(ui, "warp", &mut warp.shape, &WARPS);
+                });
+                // Picking a shape while straight bends it, so that it shows.
+                if warp.shape != props.warp.shape && warp.bend == 0.0 {
+                    warp.bend = editor.warp.1;
+                    changed = true;
+                } else if warp.shape != props.warp.shape {
+                    changed = true;
+                }
+                if field(
+                    ui,
+                    "Bend",
+                    &mut percent,
+                    -100.0..=100.0,
+                    over(Prop::Warp),
+                    "%",
+                ) {
+                    warp.bend = percent / 100.0;
+                    changed = true;
+                }
+                if props.is_warped() && ui.button(tr("Remove warp")).clicked() {
+                    warp.bend = 0.0;
+                    changed = true;
+                }
+                if changed {
+                    editor.set_selected(Value::Warp(warp));
                 }
             });
-            if ui.button(tr("Trace black and white")).clicked() {
-                let trace = Trace::BlackAndWhite { threshold: 128 };
-                actions.push(Action::Trace(trace));
+        }
+
+        if props.is_on_path() {
+            ui.separator();
+            heading(ui, "On path");
+            let mut on_path = props.on_path.clone();
+            let mut offset = on_path.offset * 100.0;
+            if field(
+                ui,
+                "Position",
+                &mut offset,
+                -100.0..=100.0,
+                over(Prop::OnPath),
+                "%",
+            ) {
+                on_path.offset = offset / 100.0;
             }
-        });
-        image::image_section(ui, editor, &props, over, actions);
-    }
-    repeat_section(ui, editor, actions);
+            crate::mirror::checkbox(ui, &mut on_path.flip, tr("Flip to the other side"));
+            if on_path != props.on_path {
+                editor.set_selected(Value::OnPath(on_path));
+            }
+            if ui.button(tr("Release from path")).clicked() {
+                actions.push(Action::ReleaseTextPath);
+            }
+        }
+
+        if layer.kind == LayerKind::Text {
+            saved::style_row(ui, editor, id, &props);
+            text_section(
+                ui,
+                editor,
+                icons,
+                state,
+                &props,
+                scale,
+                &placement.overrides,
+            );
+        }
+        if layer.kind == LayerKind::Image {
+            ui.separator();
+            heading(ui, "Image");
+            if let Some(asset) = props.asset.and_then(|a| editor.doc.asset(a)) {
+                ui.label(format!(
+                    "{}  {}×{}",
+                    asset.name,
+                    asset.width(),
+                    asset.height()
+                ));
+            }
+            let button = ui.button(tr("Replace image…"));
+            dot(ui, &button, over(Prop::Asset));
+            if button.clicked() {
+                actions.push(Action::ReplaceImage);
+            }
+            fold(ui, "Image trace", false, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add(
+                        crate::sums::drag(&mut editor.trace_colors)
+                            .range(2..=tandem_core::trace::MAX_COLORS)
+                            .speed(0.1)
+                            .prefix(tr("Colours  ")),
+                    );
+                    if ui.button(tr("Image trace")).clicked() {
+                        let count = editor.trace_colors;
+                        actions.push(Action::Trace(Trace::Colors { count }));
+                    }
+                });
+                if ui.button(tr("Trace black and white")).clicked() {
+                    let trace = Trace::BlackAndWhite { threshold: 128 };
+                    actions.push(Action::Trace(trace));
+                }
+            });
+            image::image_section(ui, editor, &props, over, actions);
+        }
+        repeat_section(ui, editor, actions);
+    });
 }
 
 /// Copies of the selection in a grid or around a circle.
@@ -1703,15 +1815,20 @@ fn text_section(
     let mut leading = props.line_height;
     let (mut set_size, mut set_leading) = (false, false);
     pair(ui, |a, b| {
-        set_size = field(a, "Size", &mut size, 1.0..=2000.0, over(Prop::FontSize), "");
-        let response = b.add_sized(
-            vec2(b.available_width().min(120.0), 26.0),
-            crate::sums::drag(&mut leading)
-                .range(0.5..=4.0)
-                .speed(0.01)
-                .max_decimals(2)
-                .prefix(tr("Line  ")),
-        );
+        let mixed = mixed_sizes(editor);
+        let own = over(Prop::FontSize);
+        set_size =
+            field_showing(a, noop("Size"), &mut size, 1.0..=2000.0, own, "", mixed).changed();
+        let response = crate::sums::tens(b, &mut leading, 0.01, 0.5..=4.0, |ui, leading| {
+            ui.add_sized(
+                vec2(ui.available_width().min(120.0), 26.0),
+                crate::sums::drag(leading)
+                    .range(0.5..=4.0)
+                    .speed(0.01)
+                    .max_decimals(2)
+                    .prefix(tr("Line  ")),
+            )
+        });
         dot(b, &response, over(Prop::LineHeight));
         set_leading = response.changed();
     });
@@ -2287,5 +2404,140 @@ mod tests {
         assert_eq!(parse_hex("fff"), Some([255, 255, 255]));
         assert_eq!(parse_hex("nope"), None);
         assert_eq!(parse_hex("ação12"), None);
+    }
+}
+
+#[cfg(test)]
+mod typing_tests {
+    use super::*;
+    use eframe::egui::{Event, Modifiers, PointerButton, Pos2, accesskit};
+    use tandem_core::{LayerKind, Props, Rect, TextEngine};
+
+    /// The panel on its own, with what a screen reader would be told of it.
+    struct Shown {
+        ctx: egui::Context,
+        editor: Editor,
+        canvas: Canvas,
+        icons: Icons,
+        state: PanelState,
+        nodes: Vec<(accesskit::NodeId, accesskit::Node)>,
+    }
+
+    impl Shown {
+        fn frame(&mut self, events: Vec<Event>) {
+            let screen = egui::Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 1400.0));
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let Shown {
+                ctx,
+                editor,
+                canvas,
+                icons,
+                state,
+                nodes,
+            } = self;
+            let mut output = ctx.run_ui(input, |ui| {
+                egui::Panel::right("inspector")
+                    .default_size(280.0)
+                    .show(ui, |ui| {
+                        inspector(ui, editor, canvas, icons, state, &mut Vec::new());
+                    });
+            });
+            output.textures_delta.clear();
+            if let Some(update) = output.platform_output.accesskit_update {
+                *nodes = update.nodes;
+            }
+        }
+
+        /// Clicks the number field that holds `number`.
+        fn click_field(&mut self, number: f64) {
+            let bounds = (self.nodes.iter())
+                .find(|(_, n)| {
+                    n.role() == accesskit::Role::SpinButton && n.numeric_value() == Some(number)
+                })
+                .and_then(|(_, n)| n.bounds())
+                .expect("a field with that number");
+            let pos = Pos2::new(
+                ((bounds.x0 + bounds.x1) / 2.0) as f32,
+                ((bounds.y0 + bounds.y1) / 2.0) as f32,
+            );
+            let button = |pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            self.frame(vec![Event::PointerMoved(pos)]);
+            self.frame(vec![button(true)]);
+            self.frame(vec![button(false)]);
+            self.frame(Vec::new());
+        }
+    }
+
+    fn shown(editor: Editor) -> Shown {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        ctx.enable_accesskit();
+        let mut shown = Shown {
+            ctx,
+            editor,
+            canvas: Canvas::default(),
+            icons: Icons::default(),
+            state: PanelState::default(),
+            nodes: Vec::new(),
+        };
+        shown.frame(Vec::new());
+        shown.frame(Vec::new());
+        shown
+    }
+
+    /// Types figures into the field that was clicked, one frame apart.
+    fn type_in(shown: &mut Shown, figures: &str) {
+        for figure in figures.chars() {
+            shown.frame(vec![Event::Text(figure.into())]);
+            shown.frame(Vec::new());
+        }
+    }
+
+    #[test]
+    fn the_first_change_for_one_format_keeps_the_keyboard_in_the_field() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let rect = Rect::new(40.0, 50.0, 90.0, 80.0);
+        let id = editor.add_layer(LayerKind::Rect, rect, Props::default());
+        editor.commit();
+        editor.selection = vec![id.unwrap()];
+        editor.scope = Scope::Format;
+        let mut shown = shown(editor);
+        shown.click_field(40.0);
+        // The first figure gives the format a change of its own.
+        type_in(&mut shown, "123");
+        let format = shown.editor.active;
+        let x = shown.editor.rect(id.unwrap(), format).unwrap().x;
+        assert_eq!(x, 123.0);
+    }
+
+    #[test]
+    fn a_size_typed_for_several_layers_sizes_the_box_around_them() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let ids: Vec<LayerId> = [100.0, 500.0]
+            .into_iter()
+            .map(|x| {
+                let rect = Rect::new(x, 100.0, 200.0, 100.0);
+                editor.add_layer(LayerKind::Rect, rect, Props::default())
+            })
+            .map(Option::unwrap)
+            .collect();
+        editor.commit();
+        editor.selection = ids;
+        let mut shown = shown(editor);
+        shown.click_field(600.0);
+        type_in(&mut shown, "900");
+        let format = shown.editor.active;
+        let around = shown.editor.selection_bounds(format).unwrap();
+        // 600 wide before; one layer beside the other, half as wide again.
+        assert_eq!((around.x, around.w, around.h), (100.0, 900.0, 100.0));
     }
 }

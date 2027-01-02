@@ -149,6 +149,29 @@ mod tests {
     }
 
     #[test]
+    fn spacing_keys_step_each_text_from_where_it_is() {
+        let mut e = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let ids: Vec<LayerId> = [1.0, 2.0]
+            .into_iter()
+            .map(|line_height| {
+                let at = Rect::new(0.0, 0.0, 300.0, 80.0);
+                let props = Props {
+                    line_height,
+                    ..Props::default()
+                };
+                e.add_layer(LayerKind::Text, at, props).unwrap()
+            })
+            .collect();
+        e.selection = ids.clone();
+        e.step_spacing(0.0, 0.1);
+        let format = e.active;
+        let lines: Vec<f32> = (ids.iter())
+            .map(|id| e.doc.layer(*id).unwrap().props(format).line_height)
+            .collect();
+        assert_eq!(lines, [1.1, 2.1]);
+    }
+
+    #[test]
     fn select_all_inside_a_group_takes_the_group() {
         let mut e = Editor::new(Document::new_social(), TextEngine::bundled_only());
         let ids: Vec<LayerId> = (0..3)

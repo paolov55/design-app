@@ -156,7 +156,8 @@ pub fn context_bar(
                 editor.set_selected(Value::FontFamily(family));
             }
             let mut size = props.font_size * scale;
-            if number(ui, tr("Size"), &mut size, 1.0..=2000.0, 1.0, "") {
+            let mixed = crate::panels::inspector::mixed_sizes(editor);
+            if number_showing(ui, tr("Size"), &mut size, 1.0..=2000.0, 1.0, "", mixed) {
                 editor.set_selected(Value::FontSize(size / scale));
             }
             text_style(ui, editor, icons, &props);
@@ -432,13 +433,30 @@ fn number(
     speed: f64,
     suffix: &str,
 ) -> bool {
-    ui.add(
-        crate::sums::drag(value)
+    number_showing(ui, label, value, range, speed, suffix, false)
+}
+
+/// The same, saying "Mixed" where the selection holds different numbers.
+fn number_showing(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    speed: f64,
+    suffix: &str,
+    mixed: bool,
+) -> bool {
+    crate::sums::tens(ui, value, speed as f32, range.clone(), |ui, value| {
+        let mut field = crate::sums::drag(value)
             .range(range)
             .speed(speed)
             .max_decimals(1)
             .prefix(format!("{label}  "))
-            .suffix(suffix),
-    )
+            .suffix(suffix);
+        if mixed {
+            field = field.custom_formatter(|_, _| tr("Mixed").to_string());
+        }
+        ui.add(field)
+    })
     .changed()
 }

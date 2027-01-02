@@ -106,6 +106,9 @@ impl TandemApp {
         if ctx.input(|i| i.key_pressed(Key::Escape)) && self.canvas.drop_comment_card() {
             return;
         }
+        if self.focus.leaves_field(ctx) {
+            return;
+        }
         if closes_a_menu(ctx) {
             return;
         }

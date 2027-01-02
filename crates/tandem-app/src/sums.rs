@@ -1,11 +1,49 @@
 //! Sums typed into number fields, as in Photoshop and Illustrator: `1080/2`,
 //! `90+15*3`. A comma works as the decimal point.
 
-use eframe::egui::{DragValue, emath::Numeric};
+use std::ops::RangeInclusive;
+
+use eframe::egui::{DragValue, Event, Key, Response, Ui, emath::Numeric};
 
 /// A number field that also takes a sum.
 pub fn drag<Num: Numeric>(value: &mut Num) -> DragValue<'_> {
     DragValue::new(value).custom_parser(parse)
+}
+
+/// Shift with an arrow steps a focused number field by ten steps, as in
+/// Photoshop, Illustrator and Figma. egui takes one step for it, so the other
+/// nine are added here. `add` draws the field.
+pub fn tens(
+    ui: &mut Ui,
+    value: &mut f32,
+    step: f32,
+    range: RangeInclusive<f32>,
+    add: impl FnOnce(&mut Ui, &mut f32) -> Response,
+) -> Response {
+    let taps: f32 = ui.input(|i| i.events.iter().map(shifted_arrow).sum());
+    let mut response = add(ui, value);
+    if taps != 0.0 && response.has_focus() {
+        *value = (*value + 9.0 * step * taps).clamp(*range.start(), *range.end());
+        response.mark_changed();
+    }
+    response
+}
+
+/// One up or down for a Shift+arrow press.
+fn shifted_arrow(event: &Event) -> f32 {
+    match event {
+        Event::Key {
+            key,
+            pressed: true,
+            modifiers,
+            ..
+        } if modifiers.shift && !modifiers.command => match key {
+            Key::ArrowUp => 1.0,
+            Key::ArrowDown => -1.0,
+            _ => 0.0,
+        },
+        _ => 0.0,
+    }
 }
 
 /// The value of `text`, or nothing while it is not a whole sum.
@@ -93,6 +131,50 @@ fn term(chars: &[char], at: &mut usize) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui::{self, Modifiers};
+
+    #[test]
+    fn shift_and_an_arrow_step_by_ten() {
+        let ctx = egui::Context::default();
+        let mut value = 100.0_f32;
+        let mut run = |events: Vec<Event>, focus: bool| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let response = tens(ui, &mut value, 1.0, 0.0..=1000.0, |ui, value| {
+                    ui.add(drag(value).speed(1.0))
+                });
+                if focus {
+                    response.request_focus();
+                }
+            });
+            output.textures_delta.clear();
+            value
+        };
+        let arrow = |key, modifiers| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        run(Vec::new(), true);
+        run(Vec::new(), false);
+        assert_eq!(
+            run(vec![arrow(Key::ArrowUp, Modifiers::NONE)], false),
+            101.0
+        );
+        assert_eq!(
+            run(vec![arrow(Key::ArrowUp, Modifiers::SHIFT)], false),
+            111.0
+        );
+        assert_eq!(
+            run(vec![arrow(Key::ArrowDown, Modifiers::SHIFT)], false),
+            101.0
+        );
+    }
 
     #[test]
     fn number_fields_take_sums() {
