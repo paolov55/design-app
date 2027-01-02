@@ -1,0 +1,57 @@
+# Temporary: runs packaging/stability.py against an already built installer.
+# Removed before the pull request.
+name: Stability probe
+on:
+  push:
+    branches: [claude/platform-stability]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 53225310438 -n kinwell-design-windows-unsigned -D dist
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force | Out-Null
+          Start-Process (Get-Item dist/*-setup.exe).FullName -ArgumentList '/S' -Wait
+          "APP=$env:LOCALAPPDATA/Programs/Kinwell Design/kinwell-design.exe" >> $env:GITHUB_ENV
+          "PY=python" >> $env:GITHUB_ENV
+      - name: Install on macOS
+        if: runner.os == 'macOS'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 53225310438 -n kinwell-design-macos-unsigned -D dist
+          mount=$(mktemp -d)
+          hdiutil attach dist/*.dmg -nobrowse -quiet -mountpoint "$mount"
+          ditto "$mount/Kinwell Design.app" "/Applications/Kinwell Design.app"
+          hdiutil detach "$mount" -quiet
+          echo "APP=/Applications/Kinwell Design.app/Contents/MacOS/kinwell-design" >> "$GITHUB_ENV"
+          echo "PY=python3" >> "$GITHUB_ENV"
+      - name: Smoke
+        shell: bash
+        run: $PY packaging/smoke.py "$APP" dist/screenshots
+      - name: Stability
+        shell: bash
+        timeout-minutes: 20
+        run: $PY -X utf8 -u packaging/stability.py "$APP" dist/screenshots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: probe-${{ matrix.runner }}
+          path: dist/screenshots
+          retention-days: 7
