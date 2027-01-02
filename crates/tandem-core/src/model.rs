@@ -639,9 +639,18 @@ impl Document {
     ) -> LayerId {
         props.text = crate::text::clean(&props.text);
         let id = self.add_layer_here(kind, home, rect, props);
+        // Until a carousel has words on a later slide it is laid out as one
+        // wide picture, which would shrink what is put on its first slide. A
+        // format of one slide keeps that as large as it is there.
+        let slides = self.format(home).map_or(1, Format::slides);
+        let cover = slides > 1
+            && crate::carousel::slide_of(rect, slides) == Some(0)
+            && !crate::adapt::is_carousel(self, home);
         for format in self.formats.clone() {
             if format.id != home {
-                self.make_room(&[id], home, &format);
+                if !(cover && format.slides() == 1) {
+                    self.make_room(&[id], home, &format);
+                }
                 self.dress(format.id);
             }
         }
@@ -767,7 +776,7 @@ impl Document {
             .max()
             .map_or(1, |n| n.saturating_add(1));
         let size = self.format(home).map_or((1080.0, 1080.0), Format::size);
-        let scale = unit(size);
+        let scale = self.format(home).map_or(1.0, Format::unit);
         // New lengths are given in pixels of the home format.
         props.font_size /= scale;
         props.stroke_width /= scale;

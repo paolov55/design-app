@@ -14,8 +14,10 @@ use crate::props::Prop;
 
 /// What changed going from `before` to `after`.
 pub fn describe(before: &Document, after: &Document) -> String {
-    // A comment changes nothing else, so it is looked for first.
-    if before.comments != after.comments && before.formats == after.formats {
+    // A step that only touched the comments. An assistant marks one done in the
+    // same step as the change it asked for, which is what gets the name.
+    let only_comments = before.formats == after.formats && before.layers == after.layers;
+    if before.comments != after.comments && only_comments {
         let (was, is) = (before.comments.len(), after.comments.len());
         return match is.cmp(&was) {
             std::cmp::Ordering::Greater => tr("Add comment").into(),
@@ -452,6 +454,36 @@ mod tests {
         };
         command.apply(doc, target).unwrap();
         describe(&before, doc)
+    }
+
+    #[test]
+    fn a_change_made_for_a_comment_is_named_after_the_change() {
+        let mut doc = Document::new_social();
+        let format = doc.formats[0].id;
+        let comment = Command::AddComment {
+            format,
+            x: 1.0,
+            y: 1.0,
+            text: "A box".into(),
+        };
+        assert_eq!(step(&mut doc, comment), "Add comment");
+        let id = doc.comments[0].id;
+        let before = doc.clone();
+        let target = Target {
+            format,
+            scope: Scope::All,
+        };
+        let add = Command::AddLayer {
+            kind: LayerKind::Rect,
+            rect: Rect::new(0.0, 0.0, 10.0, 10.0),
+            props: Default::default(),
+            name: Some("Box".into()),
+        };
+        add.apply(&mut doc, target).unwrap();
+        Command::ResolveComment { id, done: true }
+            .apply(&mut doc, target)
+            .unwrap();
+        assert_eq!(describe(&before, &doc), "Add Box");
     }
 
     #[test]

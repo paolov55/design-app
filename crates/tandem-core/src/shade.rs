@@ -13,11 +13,12 @@ use raster_tools::subject::subject;
 use raster_tools::suggest_focus;
 use raster_tools::{BlendMode, Effect};
 
-use crate::adapt::{self, LayoutOption, with_text};
+use crate::adapt::{self, Laid, LayoutOption, with_text};
 use crate::asset::Asset;
 use crate::geom::Rect;
 use crate::model::{Document, Format, FormatId, LayerId, LayerKind, Placement};
 use crate::photo;
+use crate::presets::safe_insets;
 use crate::props::{FillStyle, Overrides, Props, Rgba};
 use raster_tools::Framing;
 
@@ -215,35 +216,13 @@ impl Document {
             let Some(area) = layer.placements.get(&format).map(|p| p.rect) else {
                 continue;
             };
-            if !props.visible || props.framing != Framing::default() {
-                continue;
-            }
             let Some(asset) = props.asset.and_then(|a| self.asset(a)) else {
                 continue;
             };
-            let (w, h) = (asset.width() as f32, asset.height() as f32);
-            let (frame, picture) = (area.w / area.h.max(1.0), w / h.max(1.0));
-            let lost = 1.0 - (frame / picture).min(picture / frame);
-            if lost.is_nan() || lost < 0.12 {
+            let frame = area.w / area.h.max(1.0);
+            let Some([x, y]) = moved_to_subject(asset, &props, frame) else {
                 continue;
-            }
-            let subject = subject_of(asset, CENTRE);
-            // Nothing stood out: the middle is as good a guess as any.
-            if subject.points.is_empty() {
-                continue;
-            }
-            let shown = photo::shown(asset.width(), asset.height(), &props.framing, CENTRE, frame);
-            let crop = shown.crop_or_full(asset.width(), asset.height());
-            let head = subject.head;
-            let kept = |from: f32, len: f32, start: f32, part: f32| {
-                ((from + len).min(start + part) - from.max(start)).max(0.0) / len.max(1.0)
             };
-            let across = kept(head.x * w, head.w * w, crop.x, crop.w);
-            let down = kept(head.y * h, head.h * h, crop.y, crop.h);
-            if across * down >= 0.9 {
-                continue;
-            }
-            let (x, y) = head.center();
             if let Some(p) = self.layers[i].placements.get_mut(&format) {
                 p.styled.focus = Some([x, y]);
             }
@@ -343,17 +322,7 @@ impl Document {
         };
         let subject = subject_of(asset, self.chosen_focus(picture, format));
         // Where the parts of the picture land in the format.
-        let shown = photo::shown(
-            asset.width(),
-            asset.height(),
-            &props.framing,
-            props.focus,
-            at.w / at.h,
-        );
-        let crop = shown.crop_or_full(asset.width(), asset.height());
-        let (pw, ph) = (asset.width() as f32, asset.height() as f32);
-        let across = |x: f32| at.x + (x * pw - crop.x) / crop.w * at.w;
-        let down = |y: f32| at.y + (y * ph - crop.y) / crop.h * at.h;
+        let map = Mapping::new(asset, &props, props.focus, at);
         let over: Vec<Rect> = self.layers[picture + 1..]
             .iter()
             .filter(|l| l.props(format).visible)
@@ -367,28 +336,278 @@ impl Document {
             })
             .collect();
 
-        let head = Rect::new(
-            across(subject.head.x),
-            down(subject.head.y),
-            subject.head.w * pw / crop.w * at.w,
-            subject.head.h * ph / crop.h * at.h,
-        );
-        let hidden: f32 = over
-            .iter()
-            .map(|r| {
-                let wide = r.right().min(head.right()) - r.x.max(head.x);
-                let tall = r.bottom().min(head.bottom()) - r.y.max(head.y);
-                wide.max(0.0) * tall.max(0.0)
-            })
-            .sum();
+        let head = map.rect(subject.head);
+        let hidden: f32 = over.iter().map(|&r| shared(r, head)).sum();
         // A head is not always at the top, so the rest of the subject counts
         // as well.
         let under = subject
             .points
             .iter()
-            .filter(|&&(x, y)| over.iter().any(|r| r.contains(across(x), down(y))))
+            .filter(|&&(x, y)| over.iter().any(|r| r.contains(map.x(x), map.y(y))))
             .count();
         hidden > 0.17 * head.w * head.h || under as f32 > 0.25 * subject.points.len() as f32
+    }
+}
+
+/// Where to aim a picture's crop instead of its middle, when the frame would
+/// cut much off it, including its face or other subject, and nobody said which
+/// part to keep.
+fn moved_to_subject(asset: &Asset, props: &Props, frame: f32) -> Option<[f32; 2]> {
+    if !props.visible || props.focus != CENTRE || props.framing != Framing::default() {
+        return None;
+    }
+    let (w, h) = (asset.width() as f32, asset.height() as f32);
+    let picture = w / h.max(1.0);
+    let lost = 1.0 - (frame / picture).min(picture / frame);
+    if lost.is_nan() || lost < 0.12 {
+        return None;
+    }
+    let subject = subject_of(asset, CENTRE);
+    // Nothing stood out: the middle is as good a guess as any.
+    if subject.points.is_empty() {
+        return None;
+    }
+    let shown = photo::shown(asset.width(), asset.height(), &props.framing, CENTRE, frame);
+    let crop = shown.crop_or_full(asset.width(), asset.height());
+    let head = subject.head;
+    let kept = |from: f32, len: f32, start: f32, part: f32| {
+        ((from + len).min(start + part) - from.max(start)).max(0.0) / len.max(1.0)
+    };
+    let across = kept(head.x * w, head.w * w, crop.x, crop.w);
+    let down = kept(head.y * h, head.h * h, crop.y, crop.h);
+    if across * down >= 0.9 {
+        return None;
+    }
+    let (x, y) = head.center();
+    Some([x, y])
+}
+
+/// Takes fractions of a picture to the format it is shown in, filling `at`.
+struct Mapping {
+    at: Rect,
+    picture: (f32, f32),
+    crop: Rect,
+}
+
+impl Mapping {
+    fn new(asset: &Asset, props: &Props, focus: [f32; 2], at: Rect) -> Mapping {
+        let (w, h) = (asset.width(), asset.height());
+        let shown = photo::shown(w, h, &props.framing, focus, at.w / at.h);
+        let crop = shown.crop_or_full(w, h);
+        Mapping {
+            at,
+            picture: (w as f32, h as f32),
+            crop: Rect::new(crop.x, crop.y, crop.w, crop.h),
+        }
+    }
+
+    fn x(&self, x: f32) -> f32 {
+        self.at.x + (x * self.picture.0 - self.crop.x) / self.crop.w * self.at.w
+    }
+
+    fn y(&self, y: f32) -> f32 {
+        self.at.y + (y * self.picture.1 - self.crop.y) / self.crop.h * self.at.h
+    }
+
+    fn rect(&self, part: Rect) -> Rect {
+        Rect::new(
+            self.x(part.x),
+            self.y(part.y),
+            part.w * self.picture.0 / self.crop.w * self.at.w,
+            part.h * self.picture.1 / self.crop.h * self.at.h,
+        )
+    }
+}
+
+/// The subject of a photo as a format shows it.
+struct InSight {
+    head: Rect,
+    points: Vec<(f32, f32)>,
+    /// About how far apart the points are.
+    apart: f32,
+}
+
+impl InSight {
+    fn new(map: &Mapping, subject: &Subject) -> InSight {
+        let all = map.rect(Rect::new(0.0, 0.0, 1.0, 1.0));
+        let count = subject.points.len().max(1) as f32;
+        InSight {
+            head: map.rect(subject.head),
+            points: (subject.points.iter())
+                .map(|&(x, y)| (map.x(x), map.y(y)))
+                .collect(),
+            apart: (subject.share * all.w * all.h / count).sqrt(),
+        }
+    }
+
+    /// How much of `area` is over the subject.
+    fn under(&self, area: Rect) -> f32 {
+        const ACROSS: u32 = 8;
+        const DOWN: u32 = 3;
+        let on = |(x, y): (f32, f32)| {
+            let near = |p: &(f32, f32)| (p.0 - x).abs().max((p.1 - y).abs()) <= self.apart;
+            self.points.iter().any(near)
+        };
+        let samples = (0..ACROSS).flat_map(|i| (0..DOWN).map(move |j| (i, j)));
+        let found = samples
+            .filter(|&(i, j)| {
+                on((
+                    area.x + area.w * (i as f32 + 0.5) / ACROSS as f32,
+                    area.y + area.h * (j as f32 + 0.5) / DOWN as f32,
+                ))
+            })
+            .count();
+        found as f32 / (ACROSS * DOWN) as f32
+    }
+}
+
+/// The area two rectangles have in common.
+fn shared(a: Rect, b: Rect) -> f32 {
+    let wide = a.right().min(b.right()) - a.x.max(b.x);
+    let tall = a.bottom().min(b.bottom()) - a.y.max(b.y);
+    wide.max(0.0) * tall.max(0.0)
+}
+
+/// A logo or short line standing alone on a photo should not land on the face
+/// or other subject of it. Where `laid` puts one there, moves it to the
+/// nearest clear spot beside the rest of the design or in a corner.
+pub(crate) fn keep_off_the_face(
+    doc: &Document,
+    source: FormatId,
+    target: &Format,
+    laid: &mut BTreeMap<LayerId, Laid>,
+) {
+    let (w, h) = target.size();
+    let there: Vec<(LayerId, LayerKind, Props, Laid)> = (doc.layers.iter())
+        .filter(|l| l.kind != LayerKind::Adjustment)
+        .filter_map(|l| {
+            let props = l.props(source);
+            let at = *laid.get(&l.id)?;
+            props.visible.then_some((l.id, l.kind, props, at))
+        })
+        .collect();
+    let fills = |r: Rect| {
+        r.x <= 0.02 * w && r.y <= 0.02 * h && r.right() >= 0.98 * w && r.bottom() >= 0.98 * h
+    };
+    let photo = |(_, kind, _, at): &(LayerId, LayerKind, Props, Laid)| {
+        *kind == LayerKind::Image && fills(at.rect)
+    };
+    let Some(below) = there.iter().rposition(photo) else {
+        return;
+    };
+    let (_, _, picture, at) = &there[below];
+    let Some(asset) = picture.asset.and_then(|a| doc.asset(a)) else {
+        return;
+    };
+    let above = &there[below + 1..];
+    let short = w.min(h);
+    let safe = safe_insets(&target.name, target.width, target.height);
+    let margin = |inset: f32| (inset + 0.02 * short).max(0.05 * short);
+    let room = Rect::new(
+        margin(safe.left),
+        margin(safe.top),
+        w - margin(safe.left) - margin(safe.right),
+        h - margin(safe.top) - margin(safe.bottom),
+    );
+    let mut seen = None;
+    for (id, kind, props, own) in above {
+        if !matches!(kind, LayerKind::Text | LayerKind::Image) || own.rotation != 0.0 {
+            continue;
+        }
+        let mark = match kind {
+            LayerKind::Text => inked(props, &own.placement()),
+            _ => own.rect,
+        };
+        let one_line = *kind != LayerKind::Text || mark.h <= 1.6 * props.font_size * own.scale;
+        if !one_line || mark.w * mark.h > 0.015 * w * h {
+            continue;
+        }
+        // One of a row or a column of words keeps its place in it.
+        let home = |id: LayerId| doc.layer(id)?.placements.get(&source).map(|p| p.rect);
+        let Some(was) = home(*id) else {
+            continue;
+        };
+        let near = 0.005 * doc.format(source).map_or(w, |f| f.size().0);
+        let lined_up = above.iter().any(|o| {
+            o.0 != *id
+                && o.1 == LayerKind::Text
+                && home(o.0).is_some_and(|r| {
+                    (r.center().1 - was.center().1).abs() < 0.5 * r.h.min(was.h)
+                        || (r.x - was.x).abs() <= near
+                        || (r.right() - was.right()).abs() <= near
+                        || (r.center().0 - was.center().0).abs() <= near
+                })
+        });
+        if lined_up {
+            continue;
+        }
+        // On a panel or button, or part of a group of things: it stays put.
+        let others = || above.iter().filter(|o| o.0 != *id).map(|o| o.3.rect);
+        if others().any(|r| shared(r, mark) > 0.0) {
+            continue;
+        }
+        // Looked for only once something small is found, as it takes a moment.
+        let seen = seen.get_or_insert_with(|| {
+            let frame = at.rect.w / at.rect.h.max(1.0);
+            let focus = moved_to_subject(asset, picture, frame).unwrap_or(picture.focus);
+            let subject = subject_of(asset, picture.focus);
+            let found = !subject.points.is_empty() || picture.focus != CENTRE;
+            found.then(|| InSight::new(&Mapping::new(asset, picture, focus, at.rect), &subject))
+        });
+        let Some(seen) = seen else {
+            return;
+        };
+        if shared(mark, seen.head) <= 0.4 * mark.w * mark.h && seen.under(mark) < 0.7 {
+            continue;
+        }
+        let (mw, mh) = (mark.w, mark.h);
+        let gap = mh.max(0.02 * short);
+        let mut spots = vec![
+            (room.x, room.y),
+            (room.right() - mw, room.y),
+            (room.x, room.bottom() - mh),
+            (room.right() - mw, room.bottom() - mh),
+        ];
+        for r in others() {
+            let cy = r.y + (r.h - mh) / 2.0;
+            spots.extend([
+                (r.x - gap - mw, cy),
+                (r.right() + gap, cy),
+                (r.x, r.y - gap - mh),
+                (r.right() - mw, r.y - gap - mh),
+                (r.x, r.bottom() + gap),
+                (r.right() - mw, r.bottom() + gap),
+            ]);
+        }
+        // The whole box stays out of the platform's margins, not the ink alone.
+        let inside = |b: Rect| {
+            b.x >= safe.left - 0.5
+                && b.y >= safe.top - 0.5
+                && b.right() <= w - safe.right + 0.5
+                && b.bottom() <= h - safe.bottom + 0.5
+        };
+        let clear = |&(x, y): &(f32, f32)| {
+            let spot = Rect::new(x, y, mw, mh);
+            let spaced = Rect::new(x - gap * 0.9, y - gap * 0.9, mw + gap * 1.8, mh + gap * 1.8);
+            inside(own.rect.translated(x - mark.x, y - mark.y))
+                && x >= room.x - 0.5
+                && y >= room.y - 0.5
+                && spot.right() <= room.right() + 0.5
+                && spot.bottom() <= room.bottom() + 0.5
+                && shared(spot, seen.head) == 0.0
+                && seen.under(spot) <= 0.2
+                && others().all(|r| shared(r, spaced) == 0.0)
+        };
+        let far = |&(x, y): &(f32, f32)| (x - mark.x).hypot(y - mark.y);
+        let best = spots
+            .into_iter()
+            .filter(clear)
+            .min_by(|a, b| far(a).total_cmp(&far(b)));
+        if let Some((x, y)) = best
+            && let Some(to) = laid.get_mut(id)
+        {
+            to.rect = to.rect.translated(x - mark.x, y - mark.y);
+        }
     }
 }
 
@@ -411,6 +630,8 @@ pub(crate) struct Subject {
     pub(crate) head: Rect,
     /// Points spread over the whole of it. Empty where it was not found.
     points: Vec<(f32, f32)>,
+    /// How much of the picture it is.
+    share: f32,
 }
 
 thread_local! {
@@ -426,6 +647,7 @@ pub(crate) fn subject_of(asset: &Asset, focus: [f32; 2]) -> Rc<Subject> {
         return Rc::new(Subject {
             head: Rect::new(focus[0] - 0.18, focus[1] - 0.18, 0.36, 0.36),
             points: Vec::new(),
+            share: 0.0,
         });
     }
     let key = (asset.id, asset.data.len());
@@ -435,6 +657,7 @@ pub(crate) fn subject_of(asset: &Asset, focus: [f32; 2]) -> Rc<Subject> {
     let found = Rc::new(stands_out(asset).unwrap_or(Subject {
         head: Rect::new(0.32, 0.25, 0.36, 0.38),
         points: Vec::new(),
+        share: 0.0,
     }));
     SUBJECTS.with(|s| s.borrow_mut().insert(key, found.clone()));
     found
@@ -469,6 +692,7 @@ fn stands_out(asset: &Asset) -> Option<Subject> {
             .step_by(step)
             .map(|&(x, y)| ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32))
             .collect(),
+        share,
     })
 }
 

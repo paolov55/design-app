@@ -454,28 +454,33 @@ impl Canvas {
         }
 
         if editor.doc.layers.is_empty() {
-            let text = if cfg!(target_os = "macos") {
-                tr(
-                    "Press R, O or T to draw, drop an image on a format, or press Cmd+K to find anything.",
-                )
-            } else {
-                tr(
-                    "Press R, O or T to draw, drop an image on a format, or press Ctrl+K to find anything.",
-                )
-            };
-            // Longer in some languages than a narrow window, so it wraps.
-            let mut job = egui::text::LayoutJob::simple(
-                text.to_string(),
-                FontId::proportional(12.0),
-                theme::DIM,
-                (self.area.width() - 32.0).max(1.0),
-            );
-            job.halign = egui::Align::Center;
-            let words = painter.layout_job(job);
-            let bottom = self.area.bottom() - 16.0;
-            let at = pos2(self.area.center().x, bottom - words.size().y);
+            let (at, words) = self.start_hint(painter.ctx());
             painter.galley(at, words, theme::DIM);
         }
+    }
+
+    /// The line under an empty design that says how to begin, and where it goes.
+    pub(crate) fn start_hint(&self, ctx: &egui::Context) -> (Pos2, std::sync::Arc<egui::Galley>) {
+        let text = if cfg!(target_os = "macos") {
+            tr(
+                "Press R, O or T to draw, drop an image on a format, or press Cmd+K to find anything.",
+            )
+        } else {
+            tr(
+                "Press R, O or T to draw, drop an image on a format, or press Ctrl+K to find anything.",
+            )
+        };
+        // Longer in some languages than a narrow window, so it wraps.
+        let mut job = egui::text::LayoutJob::simple(
+            text.to_string(),
+            FontId::proportional(12.0),
+            theme::DIM,
+            (self.area.width() - 32.0).max(1.0),
+        );
+        job.halign = egui::Align::Center;
+        let words = ctx.fonts_mut(|fonts| fonts.layout_job(job));
+        let bottom = self.area.bottom() - 16.0;
+        (pos2(self.area.center().x, bottom - words.size().y), words)
     }
 
     /// While a member of an auto layout is dragged, where letting go puts it.

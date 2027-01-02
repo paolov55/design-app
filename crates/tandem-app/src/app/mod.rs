@@ -622,7 +622,8 @@ impl eframe::App for TandemApp {
                 });
                 let busy = self.canvas.is_dragging() || self.canvas.is_editing_text();
                 if self.editor.doc.layers.is_empty() && !busy {
-                    start_buttons(ui.ctx(), canvas.rect, &mut actions);
+                    let hint = self.canvas.start_hint(ui.ctx()).0;
+                    start_buttons(ui.ctx(), hint, &mut actions);
                 }
             });
 
@@ -701,13 +702,14 @@ impl TandemApp {
     }
 }
 
-/// Ways to begin, offered under an empty design. They sit on their own
-/// layer so that a press on them never starts a drag on the canvas.
-fn start_buttons(ctx: &egui::Context, canvas: egui::Rect, actions: &mut Vec<panels::Action>) {
+/// Ways to begin, offered under an empty design, just over the line that says
+/// how to draw. They sit on their own layer so that a press on them never
+/// starts a drag on the canvas.
+fn start_buttons(ctx: &egui::Context, hint: egui::Pos2, actions: &mut Vec<panels::Action>) {
     egui::Area::new(egui::Id::unique("start-buttons"))
         .order(egui::Order::Background)
-        .pivot(egui::Align2::CENTER_CENTER)
-        .fixed_pos(egui::pos2(canvas.center().x, canvas.bottom() - 54.0))
+        .pivot(egui::Align2::CENTER_BOTTOM)
+        .fixed_pos(hint - egui::vec2(0.0, 8.0))
         .show(ctx, |ui| {
             mirror::inside(ui, |ui| {
                 ui.horizontal(|ui| {

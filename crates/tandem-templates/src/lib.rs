@@ -111,7 +111,7 @@ impl Default for Library {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tandem_core::{LayerKind, io, render::layer_rect};
+    use tandem_core::{LayerKind, io, presets::safe_insets, render::layer_rect};
 
     #[test]
     fn documents_keep_the_positions_the_template_was_laid_out_at() {
@@ -314,6 +314,46 @@ mod tests {
         assert!(problems.is_empty(), "{problems:#?}");
     }
 
+    /// The same rule the app and its assistant use for the letters themselves.
+    #[test]
+    fn no_text_sits_under_the_platforms_buttons() {
+        let mut engine = tandem_core::TextEngine::bundled_only();
+        for (code, info) in ["en"]
+            .into_iter()
+            .chain(words::codes())
+            .flat_map(|code| Library::new().list().map(move |info| (code, info)))
+        {
+            let library = Library::in_language(code);
+            let doc = library.document(info.slug).unwrap();
+            for f in &doc.formats {
+                let safe = safe_insets(&f.name, f.width, f.height);
+                let (width, height) = f.size();
+                for l in doc.layers.iter().filter(|l| l.kind == LayerKind::Text) {
+                    let props = l.props(f.id);
+                    if !props.visible {
+                        continue;
+                    }
+                    let area = layer_rect(&mut engine, l, f.id).unwrap();
+                    let size = props.font_size * l.placements[&f.id].scale;
+                    let ink = engine.ink(&props, size, area.w).unwrap();
+                    let (x, y) = (area.x + ink.left(), area.y + ink.top());
+                    assert!(
+                        x >= safe.left - 1.0
+                            && y >= safe.top - 1.0
+                            && x + ink.width() <= width - safe.right + 1.0
+                            && y + ink.height() <= height - safe.bottom + 1.0,
+                        "{code} {} / {}: {} is covered ({x}, {y}, {} x {})",
+                        info.slug,
+                        f.name,
+                        l.name,
+                        ink.width(),
+                        ink.height()
+                    );
+                }
+            }
+        }
+    }
+
     /// A renamed layer or format would silently drop a hand correction.
     #[test]
     fn corrections_name_things_that_exist() {
@@ -438,6 +478,17 @@ mod tests {
             let (a, b) = (more.center().1, page.center().1);
             assert!((a - b).abs() < more.h / 2.0, "{preset}: {more:?} {page:?}");
         }
+    }
+
+    #[test]
+    fn a_logo_does_not_land_on_the_face_in_a_photo() {
+        let rect = laid_out("new-arrival", "YouTube banner", 2560, 1440);
+        let (logo, badge) = (rect("Wordmark"), rect("Badge"));
+        // The cub's face fills the left two thirds: the logo goes beside the
+        // badge, clear of it and of the card below.
+        assert!(logo.x > 0.66 * 2560.0, "{logo:?}");
+        assert!(logo.x < badge.x, "{logo:?} {badge:?}");
+        assert!(logo.bottom() < rect("Card").y, "{logo:?}");
     }
 
     #[test]

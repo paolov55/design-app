@@ -14,7 +14,8 @@ pub fn formats() -> Vec<Format> {
     vec![
         format("feed", "Feed", 1080.0, 1350.0),
         // The app draws story guides at 14% from the top and 20% from the bottom.
-        format("story", "Story", 1080.0, 1920.0).with_safe(Insets::new(269.0, 65.0, 384.0, 65.0)),
+        // A few pixels more, for descenders that hang below their line.
+        format("story", "Story", 1080.0, 1920.0).with_safe(Insets::new(269.0, 65.0, 390.0, 65.0)),
         format("square", "Square", 1080.0, 1080.0),
         format("link", "Link preview", 1200.0, 628.0),
         format("pin", "Pin", 1000.0, 1500.0),

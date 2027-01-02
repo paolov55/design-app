@@ -10,7 +10,7 @@ use super::heading;
 use crate::editor::Editor;
 use crate::theme;
 
-/// Pictures to a row.
+/// Pictures to a row, where their names fit under them.
 const COLUMNS: usize = 3;
 /// The most a picture may stand, so that a story does not fill the panel.
 const TALLEST: f32 = 112.0;
@@ -44,11 +44,45 @@ fn name(option: LayoutOption) -> &'static str {
     }
 }
 
+/// Every layout there is a name for.
+const OPTIONS: [LayoutOption; 8] = [
+    LayoutOption::Automatic,
+    LayoutOption::Swapped,
+    LayoutOption::OneColumn,
+    LayoutOption::PictureFirst,
+    LayoutOption::PictureLast,
+    LayoutOption::PictureBehind,
+    LayoutOption::Larger,
+    LayoutOption::Airy,
+];
+
+/// How wide a picture's place is with this many to a row.
+fn cell(ui: &egui::Ui, columns: usize) -> f32 {
+    (ui.available_width() / columns as f32 - ui.spacing().item_spacing.x).floor()
+}
+
+/// One picture fewer to a row where a name has a word too long to go under one,
+/// which would break the word. All names count, so that the row does not change
+/// from one format to the next.
+fn columns(ui: &egui::Ui, names: impl IntoIterator<Item = &'static str>) -> usize {
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let widest = cell(ui, COLUMNS);
+    let fits = (names.into_iter().flat_map(str::split_whitespace)).all(|word| {
+        let word = word.to_owned();
+        let laid = ui
+            .painter()
+            .layout_no_wrap(word, font.clone(), Color32::WHITE);
+        laid.size().x <= widest
+    });
+    if fits { COLUMNS } else { COLUMNS - 1 }
+}
+
 /// The "Layout" part of the format's properties. Nothing is shown where there
 /// is nothing to choose from, as in the format the design was made in.
 pub(super) fn section(ui: &mut egui::Ui, editor: &mut Editor, state: &mut Layouts) {
     let id = editor.active;
-    let cell = (ui.available_width() / COLUMNS as f32 - ui.spacing().item_spacing.x).floor();
+    let columns = columns(ui, OPTIONS.map(|o| tr(name(o))));
+    let cell = cell(ui, columns);
     let key = Key {
         design: (editor.generation, editor.revision),
         format: id,
@@ -74,7 +108,7 @@ pub(super) fn section(ui: &mut egui::Ui, editor: &mut Editor, state: &mut Layout
     ui.separator();
     heading(ui, "Layout");
     let mut picked = None;
-    for row in state.made.chunks(COLUMNS) {
+    for row in state.made.chunks(columns) {
         ui.horizontal_top(|ui| {
             for (option, texture) in row {
                 if tile(ui, cell, *option, texture, *option == current) {
@@ -265,6 +299,34 @@ mod tests {
             let size = texture.resolution();
             assert!(size[0] <= 80 && size[1] <= TALLEST as usize, "{size:?}");
         }
+    }
+
+    #[test]
+    fn no_language_breaks_a_word_of_a_layout_s_name() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let mut broken = Vec::new();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_max_width(236.0);
+            let font = egui::TextStyle::Small.resolve(ui.style());
+            for lang in tandem_i18n::Lang::ALL {
+                let names = OPTIONS.map(|o| lang.translate(name(o)));
+                let width = cell(ui, columns(ui, names));
+                for word in names.into_iter().flat_map(str::split_whitespace) {
+                    let laid =
+                        ui.painter()
+                            .layout_no_wrap(word.into(), font.clone(), Color32::WHITE);
+                    if laid.size().x > width {
+                        broken.push((lang.code(), word));
+                    }
+                }
+            }
+            assert_eq!(columns(ui, ["Photo behind"]), COLUMNS);
+            let russian = OPTIONS.map(|o| tandem_i18n::Lang::Russian.translate(name(o)));
+            assert_eq!(columns(ui, russian), 2);
+        });
+        output.textures_delta.clear();
+        assert!(broken.is_empty(), "{broken:?}");
     }
 
     #[test]

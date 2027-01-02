@@ -80,6 +80,8 @@ pub(crate) struct Converter<'a> {
     pub notes: &'a mut Notes,
     /// Use the app's clipping masks instead of cutting clipped layers out.
     pub keep_clips: bool,
+    /// Give single lines of text room for other words.
+    pub roomy: bool,
     /// Adjustment layers that reach the current artboard's background.
     pub background: Vec<Step>,
 }
@@ -845,6 +847,19 @@ impl Converter<'_> {
         let height = self.text.height(&block.props, block.size, block.width);
         let (x, y) = (f64::from(block.x), f64::from(block.y));
         let (w, h) = (f64::from(block.width), f64::from(height));
+        // The box the layer gets, which may have room to spare.
+        let (box_x, box_w) = if self.roomy
+            && matches!(text.frame, di::TextFrame::Point)
+            && text.path.is_none()
+            && !block.props.text.contains('\n')
+        {
+            let ink = di::Rect::new(x, y, w, h).transformed(t);
+            let left = (ink.x - area.x).max(0.0) / scale;
+            let right = (area.x + area.width - ink.x - ink.width).max(0.0) / scale;
+            widened(x, w, block.props.align, (left, right))
+        } else {
+            (x, w)
+        };
         // Text on a line takes the line's box, and needs no turn of its own.
         let followed = text
             .path
@@ -869,7 +884,7 @@ impl Converter<'_> {
                 ((line, 0.0), bounds)
             }
             None => (
-                turned_box(di::Rect::new(x, y, w, h), t, &frame),
+                turned_box(di::Rect::new(box_x, y, box_w, h), t, &frame),
                 di::Rect::new(x, y, w, h).transformed(t),
             ),
         };
@@ -1342,6 +1357,24 @@ pub(crate) fn trim(pixmap: &sk::Pixmap, origin: (f64, f64)) -> Option<(Vec<u8>, 
 
 /// Where a local box lands: its unturned size about the same centre, and the
 /// angle to turn it by.
+/// A single line's box, from `x` and `w` wide, grown by up to a third so that
+/// other words fit without wrapping. It grows the way the line is aligned and
+/// no further than the `(left, right)` room the page has.
+fn widened(x: f64, w: f64, align: tandem_core::TextAlign, (left, right): (f64, f64)) -> (f64, f64) {
+    let wanted = 0.35 * w;
+    let extra = match align {
+        tandem_core::TextAlign::Left => wanted.min(right),
+        tandem_core::TextAlign::Right => wanted.min(left),
+        _ => wanted.min(2.0 * left.min(right)),
+    };
+    let before = match align {
+        tandem_core::TextAlign::Left => 0.0,
+        tandem_core::TextAlign::Right => extra,
+        _ => extra / 2.0,
+    };
+    (x - before, w + extra)
+}
+
 fn turned_box(r: di::Rect, t: &di::Transform, frame: &Frame) -> (di::Rect, f32) {
     let (cx, cy) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
     let x = t.a * cx + t.c * cy + t.e;

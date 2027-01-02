@@ -7,6 +7,7 @@
 mod adjust;
 mod build;
 mod convert;
+mod fit;
 mod paint;
 mod shapes;
 mod soft;
@@ -139,7 +140,7 @@ pub fn convert_documents(
 ) -> Result<Opened, String> {
     let files: Vec<_> = files
         .iter()
-        .map(|(doc, name)| (soft::resolve(doc, text), *name))
+        .map(|(doc, name)| (fit::pdf_text(soft::resolve(doc, text), text), *name))
         .collect();
     let mut read = |keep_clips| {
         let mut notes = Notes::default();
@@ -151,6 +152,10 @@ pub fn convert_documents(
                 text: &mut *text,
                 notes: &mut notes,
                 keep_clips,
+                roomy: matches!(
+                    doc.format,
+                    design_import::SourceFormat::Pdf | design_import::SourceFormat::Ai
+                ),
             };
             for mut board in convert::boards(doc, name, &mut converter) {
                 // Two files of one size would otherwise look the same.
@@ -231,7 +236,7 @@ pub fn flatten_document(
     const MAX_SIDE: f64 = 8192.0;
     /// Small ones are painted a whole number of times larger, up to this side.
     const SHARP_SIDE: f64 = 2048.0;
-    let doc = &*soft::resolve(doc, text);
+    let doc = &*fit::pdf_text(soft::resolve(doc, text), text);
     // A flattened copy saved by the source program is exact, so nothing is lost.
     if let Some(composite) = &doc.composite
         && let Some(pixmap) = paint::pixmap_of(composite)

@@ -88,7 +88,7 @@ impl Canvas {
         if curve.points.len() < 2 {
             return;
         }
-        let Some(size) = editor.doc.format(curve.format).map(|f| f.size()) else {
+        let Some(size) = editor.doc.format(curve.format).map(|f| f.slide_size()) else {
             return;
         };
         editor.active = curve.format;

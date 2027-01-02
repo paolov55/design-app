@@ -1,21 +1,22 @@
 //! Lets the AI bridge read and edit the open document, through the same commands
 //! as the rest of the app.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tandem_i18n::trf;
 
 use ai_bridge::model::{
-    BlendMode, FormatInfo, GridInfo, GroupInfo, GuideInfo, GuidePosition, LayerInfo,
-    LayerKind as AiKind, Paint, PhotoPatch, PictureInfo, PictureSource, PlacementInfo, Snapshot,
-    Style, StylePatch, SwatchInfo, SymbolInfo, TextAlign as AiAlign, TextStyleInfo,
+    BlendMode, BrandKit, FormatInfo, GridInfo, GroupInfo, GuideInfo, GuidePosition, KeptColor,
+    KeptStyle, LayerInfo, LayerKind as AiKind, Paint, PhotoPatch, PictureInfo, PictureSource,
+    PlacementInfo, Snapshot, Style, StylePatch, SwatchInfo, SymbolInfo, TextAlign as AiAlign,
+    TextStyleInfo,
 };
 use ai_bridge::{
     ApplyReport, Color, CommentInfo, DesignHost, EditCommand, Exported, HostError, Rendered,
     Scope as AiScope, TemplateInfo, Versions,
 };
 use serde_json::json;
-use tandem_core::adapt::unit;
 use tandem_core::merge;
 use tandem_core::raster_tools::Effect;
 use tandem_core::render::{layer_rect, render, render_format};
@@ -25,6 +26,7 @@ use tandem_core::{
 };
 use tandem_templates::Library;
 
+use crate::app::library::Library as KeptAcrossDesigns;
 use crate::app::{ExportOptions, export_for_ai, versions_for_ai};
 use crate::editor::Editor;
 use crate::looks::Looks;
@@ -105,8 +107,62 @@ pub struct EditorHost<'a> {
     pub templates: &'a mut Option<Library>,
     /// What the person wrote about their brand, if anything.
     pub brand_notes: Option<&'a str>,
+    /// Where colours and text styles are kept across designs.
+    pub kept: Option<&'a Path>,
     /// Set when the canvas should show the whole design again.
     pub fit: &'a mut bool,
+}
+
+/// The app command in `asked`, taking colours written as get_design shows them.
+fn app_command(asked: &serde_json::Value) -> Result<Command, String> {
+    serde_json::from_value(asked.clone())
+        .or_else(|first| {
+            let mut listed = asked.clone();
+            colors_as_lists(&mut listed);
+            serde_json::from_value(listed).map_err(|_| first)
+        })
+        .map_err(|e| format!("That is not one of the app's commands: {e}."))
+}
+
+/// Turns every "#RRGGBB" or "#RRGGBBAA" into [r, g, b, a].
+fn colors_as_lists(value: &mut serde_json::Value) {
+    use serde_json::Value;
+    match value {
+        Value::String(text) => {
+            let color = text
+                .starts_with('#')
+                .then(|| serde_json::from_value::<ai_bridge::Color>(Value::String(text.clone())))
+                .and_then(Result::ok);
+            if let Some(ai_bridge::Color(channels)) = color {
+                *value = json!(channels);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(colors_as_lists),
+        Value::Object(map) => map.values_mut().for_each(colors_as_lists),
+        _ => {}
+    }
+}
+
+/// The fonts `after` uses that `before` did not and this computer does not have.
+fn missing_fonts(before: &Document, after: &Document, here: &[String]) -> Vec<String> {
+    fn used(doc: &Document) -> BTreeSet<&str> {
+        doc.layers
+            .iter()
+            .filter(|layer| layer.kind == LayerKind::Text)
+            .flat_map(|layer| {
+                let own = layer.placements.values();
+                own.filter_map(|p| p.overrides.font_family.as_deref())
+                    .chain([layer.shared.font_family.as_str()])
+            })
+            .collect()
+    }
+    let before = used(before);
+    used(after)
+        .into_iter()
+        .filter(|name| !before.contains(name))
+        .filter(|name| !here.iter().any(|f| f.eq_ignore_ascii_case(name)))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// One of every layer effect with its starting settings, so the assistant knows
@@ -418,11 +474,11 @@ impl Batch<'_> {
                 text,
                 style,
             } => {
-                let size = self
+                let k = self
                     .doc
                     .format(*format)
                     .ok_or(format!("There is no format {format}."))?
-                    .size();
+                    .unit();
                 let kind = match kind {
                     ai_bridge::commands::NewLayerKind::Rect => LayerKind::Rect,
                     ai_bridge::commands::NewLayerKind::Ellipse => LayerKind::Ellipse,
@@ -440,7 +496,6 @@ impl Batch<'_> {
                 }
                 // The command takes lengths in pixels of this format; the AI, like the
                 // rest of the document, gives them in design units.
-                let k = unit(size);
                 props.font_size *= k;
                 props.stroke_width *= k;
                 props.corner_radius *= k;
@@ -643,8 +698,7 @@ impl Batch<'_> {
                 command,
             } => {
                 self.check_unlocked(command)?;
-                let command: Command = serde_json::from_value(command.clone())
-                    .map_err(|e| format!("That is not one of the app's commands: {e}."))?;
+                let command = app_command(command)?;
                 let adds_formats = matches!(
                     command,
                     Command::AddFormat { .. } | Command::DuplicateFormat { .. }
@@ -896,6 +950,35 @@ struct ExportJob {
 }
 
 impl EditorHost<'_> {
+    /// What the person keeps for the design's brand, or for every design.
+    fn brand_kit(&self) -> Option<BrandKit> {
+        let folder = self.kept?.to_path_buf();
+        let kit = KeptAcrossDesigns::load(Some(folder)).kit(self.editor.doc.brand.as_deref());
+        let colors: Vec<_> = kit
+            .swatches
+            .into_iter()
+            .map(|s| KeptColor {
+                name: s.name,
+                color: Color(s.color),
+            })
+            .collect();
+        let text_styles: Vec<_> = kit
+            .text_styles
+            .into_iter()
+            .map(|s| KeptStyle {
+                name: s.name,
+                font_family: s.font_family,
+                font_size: s.font_size,
+                bold: s.bold,
+                color: Color(s.color),
+            })
+            .collect();
+        (!colors.is_empty() || !text_styles.is_empty()).then_some(BrandKit {
+            colors,
+            text_styles,
+        })
+    }
+
     fn export_job(
         &self,
         formats: &[FormatId],
@@ -1315,6 +1398,7 @@ impl DesignHost for EditorHost<'_> {
                 })
                 .collect(),
             brand_notes: self.brand_notes.map(str::to_owned),
+            brand_kit: self.brand_kit(),
             comments,
         }
     }
@@ -1377,16 +1461,50 @@ impl DesignHost for EditorHost<'_> {
         };
         // Commands run on a copy first, so even a fault in one leaves the design alone.
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            commands.iter().try_for_each(|command| batch.add(command))?;
+            commands
+                .iter()
+                .enumerate()
+                .try_for_each(|(index, command)| {
+                    // A command that finds nothing to work on succeeds without a word.
+                    let was = match command {
+                        EditCommand::App { command, .. } => {
+                            let name = command["command"].as_str().unwrap_or_default().to_owned();
+                            Some((name, batch.doc.clone()))
+                        }
+                        _ => None,
+                    };
+                    batch.add(command)?;
+                    if let Some((name, was)) = was
+                        && was == batch.doc
+                    {
+                        batch.note(format!(
+                            "Command {index}, {name}, changed nothing: check its names, colours \
+                         and ids against get_design."
+                        ));
+                    }
+                    Ok::<(), String>(())
+                })?;
             guard::check_result(&self.editor.doc, &batch.doc)
         }))
         .unwrap_or_else(|_| Err("Kinwell Design could not carry that out.".into()))
         .map_err(HostError::Rejected)?;
         let before = checks::text_problems(&self.editor.doc, &mut self.editor.text);
         let was = only_words(&batch.commands).then(|| self.editor.doc.clone());
+        // A step that changed nothing would only make undo seem broken.
+        let changed = !batch.commands.is_empty() && batch.doc != self.editor.doc;
+        if !changed {
+            batch.note("Nothing in the design changed, so there is nothing to undo.".into());
+        }
+        let missing = missing_fonts(&self.editor.doc, &batch.doc, self.editor.text.families());
+        for name in missing {
+            batch.note(format!(
+                "The font \"{name}\" is not on this computer, so its text is drawn in another. \
+                 Bundled with the app: Inter, Poppins, Anton, DM Serif Display."
+            ));
+        }
         // The copy already holds the result. Running the commands again on the
         // design would double the wait on a large one.
-        if !batch.commands.is_empty() {
+        if changed {
             self.editor.replace_in_one_step(batch.doc);
         }
         // Rewriting, a translation say, leaves the arranging to the app.
@@ -1403,7 +1521,7 @@ impl DesignHost for EditorHost<'_> {
         {
             batch.report.notes.push(CHANGED_BY_HAND.into());
         }
-        if !batch.commands.is_empty() {
+        if changed {
             self.history.undo.push(label.to_string());
             self.history.redo.clear();
             self.history.revision = self.editor.revision;
@@ -1461,7 +1579,7 @@ impl DesignHost for EditorHost<'_> {
             .collect();
         Some(json!({
             "how": "Send as edit_design's operation {\"op\": \"app\", \"format\": id, \
-                    \"scope\": \"all\" or \"one\", \"command\": ...}. Colours are [r, g, b, a]. \
+                    \"scope\": \"all\" or \"one\", \"command\": ...}. Colours are [r, g, b, a] or \"#RRGGBB\". \
                     add_image, replace_image and paste are not sent this way.",
             "command": tandem_core::command::schema(),
             "export_settings": schemars::schema_for!(ExportOptions).to_value(),
@@ -1674,6 +1792,7 @@ mod tests {
         shares: Shares,
         templates: Option<Library>,
         read: Option<LastRead>,
+        kept: Option<PathBuf>,
         fit: bool,
     }
 
@@ -1690,6 +1809,7 @@ mod tests {
                 shares: &self.shares,
                 templates: &mut self.templates,
                 brand_notes: None,
+                kept: self.kept.as_deref(),
                 fit: &mut self.fit,
             }
         }
@@ -2855,6 +2975,75 @@ mod tests {
                 .collect();
             assert!(cut.is_empty(), "{}: {cut:?}", template.slug);
         }
+    }
+
+    #[test]
+    fn a_change_that_changes_nothing_is_said_and_is_no_step() {
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let mut rest = Rest::default();
+        let feed = editor.doc.formats[0].id;
+        let app = |command| EditCommand::App {
+            format: feed,
+            scope: S::All,
+            command,
+        };
+        let mut host = rest.host(&mut editor, &mut history);
+        host.apply(&[headline(feed)], "AI: a").unwrap();
+        // Colours are taken as the design shows them.
+        let recolor = json!({"command": "replace_color", "from": "#141414", "to": "#0B7A75"});
+        let report = host.apply(&[app(recolor)], "AI: b").unwrap();
+        assert!(report.notes.is_empty(), "{:?}", report.notes);
+
+        let nothing = json!({"command": "replace_font", "from": "Nobody", "to": "Anton"});
+        let report = host.apply(&[app(nothing)], "AI: c").unwrap();
+        assert!(
+            report.notes[0].starts_with("Command 0, replace_font, changed nothing"),
+            "{:?}",
+            report.notes
+        );
+        assert_eq!(host.snapshot().undo_label.as_deref(), Some("AI: b"));
+
+        let font = json!({"command": "replace_font", "from": "Poppins", "to": "Nobody Sans"});
+        let report = host.apply(&[app(font)], "AI: d").unwrap();
+        assert!(
+            report
+                .notes
+                .iter()
+                .any(|n| n.contains("\"Nobody Sans\" is not on this computer")),
+            "{:?}",
+            report.notes
+        );
+    }
+
+    #[test]
+    fn the_assistant_reads_what_is_kept_for_the_brand() {
+        let folder = std::env::temp_dir().join(format!("tandem-ai-kit-{}", std::process::id()));
+        let mut kept = KeptAcrossDesigns::load(Some(folder.clone()));
+        let navy = tandem_core::swatches::Swatch {
+            id: 1,
+            name: "Navy".into(),
+            color: [31, 58, 95, 255],
+        };
+        kept.keep(Some("Acme"), &[navy], &[]);
+        let mut editor = editor();
+        let mut history = AiHistory::default();
+        let mut rest = Rest {
+            kept: Some(folder.clone()),
+            ..Rest::default()
+        };
+        // One client's colours are not offered to another's design.
+        assert_eq!(
+            rest.host(&mut editor, &mut history).snapshot().brand_kit,
+            None
+        );
+        editor.run_step([Command::SetBrand {
+            brand: Some("Acme".into()),
+        }]);
+        let kit = rest.host(&mut editor, &mut history).snapshot().brand_kit;
+        let colors = kit.expect("the brand has a colour").colors;
+        assert_eq!(colors[0].name, "Navy");
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

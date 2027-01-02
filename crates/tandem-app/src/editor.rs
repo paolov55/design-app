@@ -582,10 +582,14 @@ impl Editor {
     pub fn restore_version(&mut self, index: usize) -> bool {
         self.commit();
         let before = self.doc.clone();
+        let Some(version) = self.doc.versions.get(index) else {
+            return false;
+        };
+        let name = trf!("Restore version {name}", name = version.name);
         if !self.doc.restore_version(index) {
             return false;
         }
-        self.history.push(before);
+        self.history.push_named(before, name);
         self.touched();
         self.validate();
         true
@@ -766,10 +770,14 @@ impl Editor {
     pub fn history_steps(&self) -> Vec<(String, Option<FormatId>)> {
         let current = self.pending.as_ref().unwrap_or(&self.doc);
         let states: Vec<_> = self.history.states(current).collect();
-        let named = states.windows(2).map(|w| {
-            let only = steps::reach(w[0], w[1]);
-            (steps::describe(w[0], w[1]), only)
-        });
+        let named = states
+            .windows(2)
+            .zip(self.history.names())
+            .map(|(w, name)| {
+                let only = steps::reach(w[0], w[1]).or_else(|| lived_in(w[0], w[1]));
+                let what = name.map_or_else(|| steps::describe(w[0], w[1]), String::from);
+                (what, only)
+            });
         std::iter::once((tr("Start").into(), None))
             .chain(named)
             .collect()
@@ -4408,6 +4416,25 @@ mod tests {
     }
 
     #[test]
+    fn restoring_a_version_is_named_as_that_in_the_history() {
+        let mut e = editor();
+        let a = rect(&mut e);
+        e.commit();
+        e.save_version("First", 1);
+        e.selection = vec![a];
+        e.set_selected(Value::Opacity(0.5));
+        e.commit();
+        assert!(e.restore_version(0));
+        let last = |e: &Editor| e.history_steps().pop().unwrap().0;
+        assert_eq!(last(&e), "Restore version First");
+        // The name stays with the step through undo and redo.
+        e.undo();
+        assert_eq!(last(&e), "Restore version First");
+        e.redo();
+        assert_eq!(last(&e), "Restore version First");
+    }
+
+    #[test]
     fn undo_and_redo_show_the_format_and_layer_that_changed() {
         let mut e = editor();
         let [a, b] = [(); 2].map(|()| rect(&mut e));
@@ -4452,5 +4479,8 @@ mod tests {
         e.active = feed;
         e.redo();
         assert_eq!(e.active, story);
+        // The history marks the step with that format too.
+        e.commit();
+        assert_eq!(e.history_steps().pop().unwrap().1, Some(story));
     }
 }

@@ -45,7 +45,10 @@ To centre layers or put them against an edge, do not work out coordinates: send 
 \"horizontal\": \"left\"|\"center\"|\"right\", \"vertical\": \"top\"|\"middle\"|\"bottom\"}}, which places \
 them in every format at once; list_app_commands shows its margin, safe area and other options. \
 get_design's `brand_notes`, when there, are what the person wants kept to, such as colours, \
-fonts, tone and language: follow them unless the request says otherwise. \
+fonts, tone and language: follow them unless the request says otherwise. `brand_kit` is \
+the colours and text styles they keep for this brand: to bring a design into the brand, use \
+those with the app commands {\"command\": \"replace_color\", \"from\": \"#RRGGBB\", \"to\": \
+\"#RRGGBB\"} and {\"command\": \"replace_font\", \"from\": family, \"to\": family}. \
 get_design also lists ruler guides and the layout grid; change them with app commands such as \
 add_guide and set_grid. \
 To make a carousel, start from a carousel template, or send the app command \

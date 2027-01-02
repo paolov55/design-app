@@ -206,7 +206,9 @@ impl Review {
                         ui.label(egui::RichText::new(tr("New##version")).color(theme::DIM));
                     }
                 }
-                ui.label(egui::RichText::new("→").color(theme::DIM));
+                // From the one before to the one after, whichever way they read.
+                let to = if crate::mirror::rtl() { "←" } else { "→" };
+                ui.label(egui::RichText::new(to).color(theme::DIM));
                 larger(ui.add(scaled(&textures.1)), tr("After"), &textures.1);
             });
             if !shot.layers.is_empty() {
