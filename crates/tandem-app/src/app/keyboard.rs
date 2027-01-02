@@ -661,9 +661,10 @@ impl TandemApp {
             }
         }
         // Enter is done cropping.
-        if self.editor.tool == Tool::Crop && pressed(Key::Enter) {
+        let enter = design_enter(ctx);
+        if enter && self.editor.tool == Tool::Crop {
             self.editor.tool = Tool::Move;
-        } else if pressed(Key::Enter)
+        } else if enter
             && let [id] = self.editor.selection[..]
             && self
                 .editor
@@ -794,6 +795,12 @@ fn is_svg(text: &str) -> bool {
     starts && text.contains("<svg") && text.trim_end().ends_with("</svg>")
 }
 
+/// Takes an Enter that is meant for the design. With the keyboard on a button
+/// or a menu, Enter is left there, which is what presses it.
+fn design_enter(ctx: &egui::Context) -> bool {
+    !super::focus::walking(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
+}
+
 /// Distort corners is a mode of its own: Enter or Esc leaves it and does
 /// nothing else.
 fn ends_distort(ctx: &egui::Context, distorting: &mut Option<LayerId>) {
@@ -844,6 +851,39 @@ mod tests {
                 assert_eq!(left, distorting.is_none(), "{key:?}");
             }
         }
+    }
+
+    #[test]
+    fn enter_presses_the_button_that_has_the_keyboard() {
+        let ctx = egui::Context::default();
+        let enter = Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        // A frame with one button, where the design reads its keys first.
+        let frame = |events: Vec<Event>, focus: bool| {
+            let mut seen = (false, false);
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                seen.0 = design_enter(ui.ctx());
+                let button = ui.button("Add");
+                if focus {
+                    button.request_focus();
+                }
+                seen.1 = button.clicked();
+            });
+            output.textures_delta.clear();
+            seen
+        };
+        assert_eq!(frame(vec![enter.clone()], false), (true, false));
+        frame(Vec::new(), true);
+        assert_eq!(frame(vec![enter], false), (false, true));
     }
 
     #[test]
