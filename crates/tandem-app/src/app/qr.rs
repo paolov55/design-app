@@ -2,7 +2,7 @@
 
 use super::dialog;
 use eframe::egui;
-use tandem_core::{Command, LayerId, Rect, Value};
+use tandem_core::{Command, LayerId, Value};
 use tandem_i18n::tr;
 
 use super::*;
@@ -23,9 +23,9 @@ impl crate::editor::Editor {
         let Some(format) = self.doc.format(self.active) else {
             return Err(tr("There is no format to draw in.").into());
         };
-        let (width, height) = format.size();
+        let (width, height) = format.slide_size();
         let side = width.min(height) * 0.4;
-        let rect = Rect::new((width - side) / 2.0, (height - side) / 2.0, side, side);
+        let rect = format.in_middle(side, side);
         let command = Command::AddQr {
             text: text.to_string(),
             rect,

@@ -319,7 +319,7 @@ fn keep_lockups(
 
 /// Whether `source` is a carousel of separate slides: words on a later slide
 /// and none running across them. A wide poster or banner is one canvas.
-fn is_carousel(doc: &Document, source: FormatId) -> bool {
+pub(crate) fn is_carousel(doc: &Document, source: FormatId) -> bool {
     if doc.format(source).map_or(1, Format::slides) < 2 {
         return false;
     }
