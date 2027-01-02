@@ -2437,5 +2437,7 @@
   "Could not connect to the AI service. Check the internet connection, then send it again.": "无法连接到 AI 服务。请检查网络连接后重新发送。",
   "The AI service took too long to answer. Send it again.": "AI 服务响应超时。请重新发送。",
   "This conversation is too long for the model. Start a new conversation.": "此对话对模型来说太长了。请开始新对话。",
-  "Enter another key": "输入其他密钥"
+  "Enter another key": "输入其他密钥",
+  "Emoji have no outlines. Remove them to outline this text.": "表情符号没有轮廓。请先删除它们，再为此文字创建轮廓。",
+  "its right-to-left punctuation became shapes in PDF and SVG": "从右到左文字的标点在 PDF 和 SVG 中变成了形状"
 }

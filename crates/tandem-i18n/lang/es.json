@@ -2437,5 +2437,7 @@
   "Could not connect to the AI service. Check the internet connection, then send it again.": "No se pudo conectar con el servicio de IA. Revisa la conexión a Internet y vuelve a enviarlo.",
   "The AI service took too long to answer. Send it again.": "El servicio de IA tardó demasiado en responder. Vuelve a enviarlo.",
   "This conversation is too long for the model. Start a new conversation.": "Esta conversación es demasiado larga para el modelo. Empieza una conversación nueva.",
-  "Enter another key": "Introducir otra clave"
+  "Enter another key": "Introducir otra clave",
+  "Emoji have no outlines. Remove them to outline this text.": "Los emojis no tienen contornos. Quítalos para convertir este texto en contornos.",
+  "its right-to-left punctuation became shapes in PDF and SVG": "su puntuación de derecha a izquierda se convirtió en formas en PDF y SVG"
 }

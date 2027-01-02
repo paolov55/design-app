@@ -2437,5 +2437,7 @@
   "Could not connect to the AI service. Check the internet connection, then send it again.": "AI পরিষেবার সাথে সংযোগ করা যায়নি। ইন্টারনেট সংযোগ যাচাই করে আবার পাঠান।",
   "The AI service took too long to answer. Send it again.": "AI পরিষেবা উত্তর দিতে বেশি সময় নিয়েছে। আবার পাঠান।",
   "This conversation is too long for the model. Start a new conversation.": "এই কথোপকথন মডেলের জন্য অনেক বড় হয়ে গেছে। নতুন কথোপকথন শুরু করুন।",
-  "Enter another key": "অন্য কী দিন"
+  "Enter another key": "অন্য কী দিন",
+  "Emoji have no outlines. Remove them to outline this text.": "ইমোজির কোনো আউটলাইন নেই। এই টেক্সটের আউটলাইন করতে সেগুলো সরিয়ে দিন।",
+  "its right-to-left punctuation became shapes in PDF and SVG": "ডান-থেকে-বামের যতিচিহ্ন PDF ও SVG-তে আকৃতি হয়ে গেছে"
 }

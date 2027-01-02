@@ -26,6 +26,9 @@ JPG, {} bytes
 underline line-through
 Times New Roman
 Courier New
+Apple Color Emoji
+Segoe UI Emoji
+Noto Color Emoji
 Adobe Illustrator
 {number} {generation} obj\n{body}\nendobj\n
 BT /F{i} 10 Tf 1 0 0 1 {x} 50 Tm (Aa) Tj ET

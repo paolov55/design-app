@@ -29,7 +29,7 @@ pub(crate) fn text_ink(engine: &mut TextEngine, layer: &Layer, format: FormatId)
     }
     let area = layer_rect(engine, layer, format)?;
     let size = props.font_size * placement.scale;
-    let ink = engine.path(&props, size, area.w)?.bounds();
+    let ink = engine.ink(&props, size, area.w)?;
     Some(if placement.rotation == 0.0 {
         Rect::new(
             area.x + ink.left(),

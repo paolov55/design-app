@@ -2437,5 +2437,7 @@
   "Could not connect to the AI service. Check the internet connection, then send it again.": "Tidak dapat terhubung ke layanan AI. Periksa koneksi internet, lalu kirim lagi.",
   "The AI service took too long to answer. Send it again.": "Layanan AI terlalu lama menjawab. Kirim lagi.",
   "This conversation is too long for the model. Start a new conversation.": "Percakapan ini terlalu panjang untuk model. Mulai percakapan baru.",
-  "Enter another key": "Masukkan kunci lain"
+  "Enter another key": "Masukkan kunci lain",
+  "Emoji have no outlines. Remove them to outline this text.": "Emoji tidak punya outline. Hapus dulu untuk menjadikan teks ini outline.",
+  "its right-to-left punctuation became shapes in PDF and SVG": "tanda baca kanan-ke-kiri menjadi bentuk di PDF dan SVG"
 }

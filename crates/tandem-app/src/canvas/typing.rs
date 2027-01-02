@@ -153,12 +153,7 @@ impl Typing {
 
     /// Typed or pasted text takes the place of the selection.
     pub(super) fn insert(&mut self, text: &mut String, with: &str) {
-        let with: String = with
-            .replace("\r\n", "\n")
-            .replace('\r', "\n")
-            .chars()
-            .filter(|c| *c == '\n' || !c.is_control())
-            .collect();
+        let with = tandem_core::text::clean(with);
         if with.is_empty() {
             return;
         }

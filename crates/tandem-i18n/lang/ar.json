@@ -2437,5 +2437,7 @@
   "Could not connect to the AI service. Check the internet connection, then send it again.": "تعذر الاتصال بخدمة الذكاء الاصطناعي. تحقق من اتصال الإنترنت ثم أرسل الطلب مجددًا.",
   "The AI service took too long to answer. Send it again.": "استغرقت خدمة الذكاء الاصطناعي وقتًا طويلًا للرد. أرسل الطلب مجددًا.",
   "This conversation is too long for the model. Start a new conversation.": "أصبحت هذه المحادثة أطول من أن يتسع لها النموذج. ابدأ محادثة جديدة.",
-  "Enter another key": "إدخال مفتاح آخر"
+  "Enter another key": "إدخال مفتاح آخر",
+  "Emoji have no outlines. Remove them to outline this text.": "لا توجد مخططات تفصيلية للرموز التعبيرية. أزِلها لتحويل هذا النص إلى مخططات.",
+  "its right-to-left punctuation became shapes in PDF and SVG": "تحولت علامات الترقيم من اليمين إلى اليسار إلى أشكال في PDF وSVG"
 }

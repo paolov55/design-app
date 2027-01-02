@@ -15,7 +15,7 @@ use crate::model::{Document, FormatId, Layer, LayerId, LayerKind};
 use crate::outline::{differs, place, split};
 use crate::props::{FillStyle, LineStyle, OnPath, Prop, Props, Rgba, TextAlign, Value, WarpStyle};
 use crate::render::layer_rect;
-use crate::text::TextEngine;
+use crate::text::{ColourLetter, TextEngine};
 
 /// The outlines of the text laid along its path, in format pixels.
 pub fn glyphs_on_path(
@@ -31,20 +31,38 @@ pub fn glyphs_on_path(
     whole.finish()
 }
 
-/// `glyphs_on_path` cut by colour, as `TextEngine::coloured_paths` cuts text in
-/// a box.
-pub fn coloured_on_path(
+/// The picture letters of text on a path, in format pixels, which
+/// `coloured_on_path` leaves out.
+pub fn colour_letters_on_path(
     text: &mut TextEngine,
     props: &Props,
     size: f32,
     rect: Rect,
-) -> Vec<(Option<Rgba>, SkPath)> {
+    zoom: f32,
+) -> Vec<ColourLetter> {
+    if !text.may_have_pictures(props) {
+        return Vec::new();
+    }
+    let advances: Vec<f64> = (text.coloured_glyphs(props, size).iter())
+        .map(|g| f64::from(g.0))
+        .collect();
+    let mut letters = text.glyph_pictures(props, size, zoom);
+    (placements(props, rect, &advances).into_iter())
+        .filter_map(|(index, along)| {
+            let mut letter = letters.get_mut(index)?.take()?;
+            letter.place = letter.place.post_concat(along);
+            Some(letter)
+        })
+        .collect()
+}
+
+/// Where each glyph of text on a path goes: its number and what takes it from
+/// the left end of its baseline to there.
+fn placements(props: &Props, rect: Rect, advances: &[f64]) -> Vec<(usize, Transform)> {
     let placed = place(&props.on_path.path, rect);
     let Some(line) = placed.subpaths.first() else {
         return Vec::new();
     };
-    let glyphs = text.coloured_glyphs(props, size);
-    let advances: Vec<f64> = glyphs.iter().map(|g| f64::from(g.0)).collect();
 
     let flip = props.on_path.flip;
     let length = Path::new(vec![line.clone()]).length();
@@ -66,16 +84,30 @@ pub fn coloured_on_path(
         ..TextPathOptions::default()
     };
 
+    (layout(line, advances, options).into_iter())
+        .map(|glyph| {
+            let [a, b, c, d, e, f] = glyph.transform.as_coeffs().map(|v| v as f32);
+            (glyph.index, Transform::from_row(a, b, c, d, e, f))
+        })
+        .collect()
+}
+
+/// `glyphs_on_path` cut by colour, as `TextEngine::coloured_paths` cuts text in
+/// a box.
+pub fn coloured_on_path(
+    text: &mut TextEngine,
+    props: &Props,
+    size: f32,
+    rect: Rect,
+) -> Vec<(Option<Rgba>, SkPath)> {
+    let glyphs = text.coloured_glyphs(props, size);
+    let advances: Vec<f64> = glyphs.iter().map(|g| f64::from(g.0)).collect();
     let mut groups: Vec<(Option<Rgba>, PathBuilder)> = Vec::new();
-    for glyph in layout(line, &advances, options) {
-        let Some((_, Some(outline), colour)) = glyphs.get(glyph.index) else {
+    for (index, along) in placements(props, rect, &advances) {
+        let Some((_, Some(outline), colour)) = glyphs.get(index) else {
             continue;
         };
-        let [a, b, c, d, e, f] = glyph.transform.as_coeffs().map(|v| v as f32);
-        let Some(moved) = outline
-            .clone()
-            .transform(Transform::from_row(a, b, c, d, e, f))
-        else {
+        let Some(moved) = outline.clone().transform(along) else {
             continue;
         };
         let i = groups
@@ -174,6 +206,10 @@ impl Document {
             return Err(trf!("{name} is locked.", name = layer.name));
         }
         let looks: Vec<Props> = layer.placements.keys().map(|&f| layer.props(f)).collect();
+        // Outlining would leave the emoji out of the design without a word.
+        if looks.iter().any(|props| text.has_pictures(props)) {
+            return Err(tr("Emoji have no outlines. Remove them to outline this text.").into());
+        }
         let mut colours: Vec<Rgba> = Vec::new();
         for colour in looks.iter().flat_map(|p| &p.runs).filter_map(|r| r.fill) {
             if !colours.contains(&colour) {

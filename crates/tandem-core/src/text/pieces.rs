@@ -1,6 +1,8 @@
 //! The same layout the canvas draws, as lines of text with their fonts, for
 //! file types that keep text editable.
 
+use unicode_bidi::{BidiClass, bidi_class};
+
 use cosmic_text::{CacheKeyFlags, Command, LayoutGlyph, fontdb};
 use tiny_skia::{Path, PathBuilder};
 
@@ -32,6 +34,38 @@ pub struct TextPiece {
     /// The glyph shapes, for variable fonts, whose weight a plain copy of the
     /// font file would not carry.
     pub outline: Option<Path>,
+    /// Where the piece starts in its paragraph. Pieces of a line are in the
+    /// order they are seen, which for right-to-left writing is not this one.
+    pub start: usize,
+    /// Punctuation that reads right to left. A program given only the
+    /// characters would set them the other way round, so its shapes are here
+    /// too, for files that can't take the whole line and order it themselves.
+    pub turned: bool,
+}
+
+/// What of a right-to-left line must be placed by itself. A program that reads
+/// a piece as left-to-right text still sets letters of a right-to-left script
+/// correctly, but not what has no direction of its own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Direction {
+    LeftToRight,
+    Letters,
+    Spaces,
+    Punctuation,
+}
+
+fn direction(glyph: &LayoutGlyph, line: &str) -> Direction {
+    if !glyph.level.is_rtl() {
+        return Direction::LeftToRight;
+    }
+    let cluster = line.get(glyph.start..glyph.end).unwrap_or_default();
+    if cluster.chars().all(char::is_whitespace) {
+        Direction::Spaces
+    } else if (cluster.chars()).any(|c| matches!(bidi_class(c), BidiClass::R | BidiClass::AL)) {
+        Direction::Letters
+    } else {
+        Direction::Punctuation
+    }
 }
 
 pub const FAKE_ITALIC_DEGREES: f32 = 14.0;
@@ -96,13 +130,18 @@ impl TextEngine {
         let marked = |g: &LayoutGlyph| marks.get(g.metadata).copied().unwrap_or_default();
         let mut pieces = Vec::new();
         for run in &lines {
+            // A tab is only room: no font draws it, and what follows it is
+            // placed on its own.
+            let tab = |g: &LayoutGlyph| run.text.get(g.start..g.end) == Some("\t");
             let alike = |a: &LayoutGlyph, b: &LayoutGlyph| {
-                a.font_id == b.font_id
+                tab(a) == tab(b)
+                    && direction(a, &run.text) == direction(b, &run.text)
+                    && a.font_id == b.font_id
                     && a.font_size == b.font_size
                     && a.color_opt == b.color_opt
                     && marked(a) == marked(b)
             };
-            for glyphs in run.glyphs.chunk_by(alike) {
+            for glyphs in run.glyphs.chunk_by(alike).filter(|g| !tab(&g[0])) {
                 // Right-to-left glyphs come in visual order, so take the extremes.
                 let start = glyphs.iter().map(|g| g.start).min().unwrap_or(0);
                 let end = glyphs.iter().map(|g| g.end).max().unwrap_or(0);
@@ -118,7 +157,9 @@ impl TextEngine {
                 let mut outline = PathBuilder::new();
                 // Another program would not choose the same letters by itself.
                 let shaped = props.features.small_caps || props.features.alternates;
-                if variable || shaped {
+                // A picture letter has no outline: it goes out as text.
+                let turned = direction(first, &run.text) == Direction::Punctuation;
+                if (variable || shaped || turned) && !self.is_picture(first) {
                     for glyph in glyphs {
                         let key = glyph.physical((0.0, 0.0), 1.0).cache_key;
                         let x = glyph.x + glyph.font_size * glyph.x_offset;
@@ -160,6 +201,8 @@ impl TextEngine {
                     underline: marked(first).0,
                     strikethrough: marked(first).1,
                     outline: outline.finish(),
+                    start,
+                    turned,
                 });
             }
         }

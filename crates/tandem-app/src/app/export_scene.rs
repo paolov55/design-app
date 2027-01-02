@@ -15,8 +15,8 @@ use tandem_core::raster_tools::Effect;
 use tandem_core::render::{
     Part, freeform_picture, layer_rect, pattern_tiles, render_format, render_layer,
 };
-use tandem_core::text::{FAKE_ITALIC_DEGREES, FontId, TextPiece};
-use tandem_core::textpath::{coloured_on_path, glyphs_on_path};
+use tandem_core::text::{ColourLetter, FAKE_ITALIC_DEGREES, FontId, TextPiece};
+use tandem_core::textpath::{colour_letters_on_path, coloured_on_path, glyphs_on_path};
 use tandem_core::vector_tools::{BezPath, Path as VectorPath, PathEl, boolean};
 use tandem_core::{
     Asset, Blend, Brush, Cap, Document, FillStyle, Format, Freeform, Gradient, GradientKind, Join,
@@ -131,6 +131,10 @@ fn mask_of(doc: &Document, format: &Format, layer: &Layer, text: &mut TextEngine
     }
     // Words of another colour may be seen through by another amount.
     if kind == LayerKind::Text && props.runs.iter().any(|r| r.fill.is_some()) {
+        return Mask::Pixels;
+    }
+    // Emoji have no outline to cut with.
+    if kind == LayerKind::Text && text.has_pictures(&props) {
         return Mask::Pixels;
     }
     let asset = props.asset.and_then(|id| doc.asset(id));
@@ -580,6 +584,34 @@ fn flattened(
 
 /// The painted part of `pixels`, which are `PICTURE_SCALE` times the format's
 /// size, as a picture in its place.
+/// Emoji and other picture letters, placed from `(x, y)`.
+fn picture_letters(
+    name: &str,
+    letters: Vec<ColourLetter>,
+    (x, y): (f32, f32),
+    opacity: f32,
+) -> impl Iterator<Item = Node> {
+    letters.into_iter().filter_map(move |letter| {
+        let (w, h) = (letter.pixels.width(), letter.pixels.height());
+        let data = letter.pixels.data().to_vec();
+        let raster = Raster::from_premultiplied_rgba8(w, h, data).ok()?;
+        let mut node = Node::new(
+            name,
+            Content::Image(ImageBox {
+                data: ImageData::Pixels(Arc::new(raster)),
+                x: 0.0,
+                y: 0.0,
+                w: w as f32,
+                h: h as f32,
+            }),
+        );
+        let t = letter.place;
+        node.transform = Transform([t.sx, t.ky, t.kx, t.sy, t.tx + x, t.ty + y]);
+        node.opacity = opacity.clamp(0.0, 1.0);
+        Some(node)
+    })
+}
+
 fn picture_node(name: &str, pixels: &tiny_skia::Pixmap) -> Option<Node> {
     let (w, h) = (pixels.width(), pixels.height());
     let (mut left, mut top, mut right, mut bottom) = (w, h, 0, 0);
@@ -903,8 +935,10 @@ impl SceneBuilder {
         scale: f32,
         text: &mut TextEngine,
     ) -> Option<Node> {
-        let groups = coloured_on_path(text, props, props.font_size * scale, rect);
-        if groups.is_empty() {
+        let size = props.font_size * scale;
+        let groups = coloured_on_path(text, props, size, rect);
+        let letters = colour_letters_on_path(text, props, size, rect, PICTURE_SCALE);
+        if groups.is_empty() && letters.is_empty() {
             return None;
         }
         self.note(
@@ -943,6 +977,7 @@ impl SceneBuilder {
                 nodes.push(filled(name, shape, false, fill, rect));
             }
         }
+        nodes.extend(picture_letters(name, letters, (0.0, 0.0), props.opacity));
         match nodes.len() {
             0 => None,
             1 => nodes.pop().map(|mut node| {
@@ -1342,7 +1377,7 @@ impl SceneBuilder {
         area: Rect,
         scale: f32,
         pieces: Vec<TextPiece>,
-        text: &TextEngine,
+        text: &mut TextEngine,
         fonts: &mut Vec<FontFace>,
         used: &mut HashMap<FontId, usize>,
     ) -> Option<Node> {
@@ -1397,9 +1432,13 @@ impl SceneBuilder {
                     Some(c) if stroke.is_none() => Paint::Solid(with_opacity(c, props.opacity)),
                     _ => pass.clone(),
                 };
-                if let Some(path) = &piece.outline {
+                // PowerPoint is given whole lines and orders them itself.
+                let shapes = piece.outline.as_ref();
+                if let Some(path) = shapes.filter(|_| !(piece.turned && self.powerpoint)) {
                     let why = if props.is_warped() {
                         tr("its warped text became shapes in PDF, SVG and PowerPoint")
+                    } else if piece.turned {
+                        tr("its right-to-left punctuation became shapes in PDF and SVG")
                     } else {
                         tr("its variable font became shapes in PDF, SVG and PowerPoint")
                     };
@@ -1454,6 +1493,19 @@ impl SceneBuilder {
             if !runs.is_empty() {
                 nodes.push(Node::new(label, Content::Text(Text { align, runs })));
             }
+        }
+        // Where the whole text went out as shapes, its emoji have none and
+        // follow as pictures.
+        let lined = pieces.iter().any(|p| p.underline || p.strikethrough);
+        if props.is_warped() || lined && pieces.iter().all(|p| p.outline.is_some()) {
+            let size = props.font_size * scale;
+            let letters = text.colour_letters(props, size, area.w, PICTURE_SCALE);
+            nodes.extend(picture_letters(
+                name,
+                letters,
+                (rect.x, rect.y),
+                props.opacity,
+            ));
         }
         match nodes.len() {
             0 => None,

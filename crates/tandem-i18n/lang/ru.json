@@ -2437,5 +2437,7 @@
   "Could not connect to the AI service. Check the internet connection, then send it again.": "Не удалось подключиться к сервису ИИ. Проверьте интернет и отправьте снова.",
   "The AI service took too long to answer. Send it again.": "Сервис ИИ слишком долго не отвечал. Отправьте снова.",
   "This conversation is too long for the model. Start a new conversation.": "Разговор стал слишком длинным для модели. Начните новый разговор.",
-  "Enter another key": "Ввести другой ключ"
+  "Enter another key": "Ввести другой ключ",
+  "Emoji have no outlines. Remove them to outline this text.": "У эмодзи нет контуров. Уберите их, чтобы преобразовать этот текст в кривые.",
+  "its right-to-left punctuation became shapes in PDF and SVG": "пунктуация в письме справа налево стала фигурами в PDF и SVG"
 }

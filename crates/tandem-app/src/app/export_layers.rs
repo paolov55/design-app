@@ -101,7 +101,7 @@ fn editable_text(
     // PSD text here has one size, so words of another size stay as pixels.
     if pieces
         .iter()
-        .any(|p| p.size != first.size || p.fake_italic || p.outline.is_some())
+        .any(|p| p.size != first.size || p.fake_italic || p.outline.is_some() && !p.turned)
     {
         return None;
     }
@@ -125,7 +125,10 @@ fn editable_text(
         .fold(f32::INFINITY, f32::min);
     // Each line as its characters, with the font and color of each.
     let mut lines: Vec<Vec<(char, String, [u8; 3])>> = Vec::new();
-    for piece in &pieces {
+    // In the order they are read, which the pieces of a line may not be in.
+    let mut ordered: Vec<_> = pieces.iter().collect();
+    ordered.sort_by(|a, b| (a.baseline.total_cmp(&b.baseline)).then_with(|| a.start.cmp(&b.start)));
+    for piece in ordered {
         // Blank lines have no pieces, so each piece says which line it is on.
         let line = ((piece.baseline - top) / leading).round() as usize;
         if line >= lines.len() {

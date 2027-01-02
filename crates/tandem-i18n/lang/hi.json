@@ -2437,5 +2437,7 @@
   "Could not connect to the AI service. Check the internet connection, then send it again.": "AI सेवा से कनेक्ट नहीं हो सका। इंटरनेट कनेक्शन जाँचें, फिर दोबारा भेजें।",
   "The AI service took too long to answer. Send it again.": "AI सेवा ने जवाब देने में बहुत देर कर दी। दोबारा भेजें।",
   "This conversation is too long for the model. Start a new conversation.": "यह बातचीत मॉडल के लिए बहुत लंबी हो गई है। नई बातचीत शुरू करें।",
-  "Enter another key": "दूसरी कुंजी डालें"
+  "Enter another key": "दूसरी कुंजी डालें",
+  "Emoji have no outlines. Remove them to outline this text.": "इमोजी की आउटलाइन नहीं होती। इस टेक्स्ट की आउटलाइन बनाने के लिए उन्हें हटाएँ।",
+  "its right-to-left punctuation became shapes in PDF and SVG": "दाएँ-से-बाएँ विराम-चिह्न PDF और SVG में आकृतियाँ बन गए"
 }
