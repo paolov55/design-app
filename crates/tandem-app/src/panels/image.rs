@@ -419,7 +419,7 @@ fn tones(ui: &egui::Ui, id: LayerId, asset: &Arc<Asset>, edits: &EditStack) -> A
     {
         return counts;
     }
-    let source = tandem_core::photo::source(asset);
+    let source = asset.sample(960);
     let every = source.width.max(source.height).div_ceil(480).max(1);
     let mut small = Image::new(source.width.div_ceil(every), source.height.div_ceil(every));
     let wide = small.width;
@@ -428,7 +428,7 @@ fn tones(ui: &egui::Ui, id: LayerId, asset: &Arc<Asset>, edits: &EditStack) -> A
         let from = (y * source.width + x) as usize * 4;
         to.copy_from_slice(&source.data[from..from + 4]);
     }
-    let scale = small.width as f32 / source.width.max(1) as f32;
+    let scale = small.width as f32 / asset.width().max(1) as f32;
     let counts = Arc::new(histogram(&raster_tools::render(&small, edits, scale)));
     let cached = (Arc::downgrade(asset), edits.clone(), counts.clone());
     ui.data_mut(|d| d.insert_temp::<Cached>(key, cached));

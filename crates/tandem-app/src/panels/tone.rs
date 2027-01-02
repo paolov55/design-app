@@ -229,6 +229,9 @@ fn tabs(ui: &mut egui::Ui, id: egui::Id, names: &[&str]) -> usize {
     tab.min(names.len() - 1)
 }
 
+/// How large a copy of a picture its tones are counted on.
+const SAMPLE: u32 = 1600;
+
 /// The histogram of the untouched picture, counted once per picture.
 pub(super) fn histogram_of(ui: &egui::Ui, asset: &Arc<Asset>) -> Arc<Histogram> {
     type Cached = (Weak<Asset>, Arc<Histogram>);
@@ -238,7 +241,9 @@ pub(super) fn histogram_of(ui: &egui::Ui, asset: &Arc<Asset>) -> Arc<Histogram> 
     {
         return counts;
     }
-    let counts = Arc::new(histogram(&tandem_core::photo::source(asset)));
+    // A smaller copy has the same spread of tones, and counting it does not
+    // hold up the click that selected the picture.
+    let counts = Arc::new(histogram(&asset.sample(SAMPLE)));
     ui.data_mut(|d| d.insert_temp::<Cached>(key, (Arc::downgrade(asset), counts.clone())));
     counts
 }
