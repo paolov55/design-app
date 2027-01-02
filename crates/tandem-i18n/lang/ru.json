@@ -356,6 +356,8 @@
   "Chart line": "Линия диаграммы",
   "Chart numbers cannot be negative.": "Числа диаграммы не могут быть отрицательными.",
   "Chart {number}": "Диаграмма {number}",
+  "Chart Title": "Название диаграммы",
+  "Charts were drawn as shapes and text. Their numbers cannot be edited.": "Диаграммы нарисованы фигурами и текстом. Их числа изменить нельзя.",
   "Charts, diagrams and embedded files were not opened.": "Диаграммы, схемы и внедрённые файлы не открыты.",
   "Charts, tables and QR codes": "Диаграммы, таблицы и QR-коды",
   "Chart…": "Диаграмма…",

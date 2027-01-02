@@ -6,7 +6,7 @@ use super::EMU_PER_PX;
 use super::xml::{self, Node};
 use crate::types::*;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Theme {
     colors: HashMap<String, Color>,
     pub major_font: String,
@@ -17,14 +17,29 @@ pub(super) struct Theme {
     pub shadows: Vec<Option<LayerStyle>>,
 }
 
+/// The theme with the colors and fonts a part brings of its own, as charts
+/// do.
+pub(super) fn overridden(base: &Theme, root: Node<'_>) -> Theme {
+    let own = theme_from(root);
+    let mut theme = base.clone();
+    theme.colors.extend(own.colors);
+    if xml::child(root, "fontScheme").is_some() {
+        theme.major_font = own.major_font;
+        theme.minor_font = own.minor_font;
+    }
+    theme
+}
+
 /// Which theme color each of a slide's color names stands for.
 pub(super) type ColorMap = HashMap<String, String>;
 
 pub(super) fn theme(root: Node<'_>) -> Theme {
+    xml::child(root, "themeElements").map_or_else(Theme::default, theme_from)
+}
+
+/// The schemes written among the children of `elements`.
+fn theme_from(elements: Node<'_>) -> Theme {
     let mut theme = Theme::default();
-    let Some(elements) = xml::child(root, "themeElements") else {
-        return theme;
-    };
     let bare = Palette {
         theme: &Theme::default(),
         map: &ColorMap::new(),

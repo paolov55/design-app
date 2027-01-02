@@ -356,6 +356,8 @@
   "Chart line": "Línea del gráfico",
   "Chart numbers cannot be negative.": "Los números del gráfico no pueden ser negativos.",
   "Chart {number}": "Gráfico {number}",
+  "Chart Title": "Título del gráfico",
+  "Charts were drawn as shapes and text. Their numbers cannot be edited.": "Los gráficos se dibujaron como formas y texto. Sus números no se pueden editar.",
   "Charts, diagrams and embedded files were not opened.": "No se abrieron los gráficos, diagramas ni archivos incrustados.",
   "Charts, tables and QR codes": "Gráficos, tablas y códigos QR",
   "Chart…": "Gráfico…",
