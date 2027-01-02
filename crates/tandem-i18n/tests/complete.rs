@@ -283,8 +283,9 @@ const OTHER_CRATES: [&str; 10] = [
     "tandem-app",
     // The translations themselves.
     "tandem-i18n",
-    // Names of filters and blend modes, checked by `NAMES`; its errors are
-    // answers to AI tools.
+    // Names of filters and blend modes, checked by the app's
+    // `every_name_from_the_other_crates_is_translated`; its errors are answers
+    // to AI tools.
     "raster-tools",
     // Template names are checked by the app's `every_template_name_is_translated`;
     // the rest is the sample words of the templates.
@@ -297,13 +298,6 @@ const OTHER_CRATES: [&str; 10] = [
     "tandem-cursor",
     "tandem-icons",
     "tandem-macos-open",
-];
-
-/// Files that name things the app lists in its menus and panels without having
-/// the names written in its own source: each name must be in every language.
-const NAMES: [&str; 2] = [
-    "crates/raster-tools/src/blend.rs",
-    "crates/raster-tools/src/catalog.rs",
 ];
 
 /// The files of those crates where every text counts, sentence or not.
@@ -419,16 +413,8 @@ fn placeholders(text: &str) -> BTreeSet<&str> {
 #[test]
 fn every_language_has_every_text() {
     // Files in `pending.txt` too: what is marked there is translated.
-    let as_is = list("untranslated.txt");
-    let names = NAMES.iter().flat_map(|n| {
-        let mut found = literals_of(&root().join(n));
-        found.retain(|f| !as_is.contains(&f.text));
-        assert!(!found.is_empty(), "no names in {n}");
-        found.into_iter().map(|f| Found { key: true, ..f })
-    });
     let keys: BTreeMap<String, String> = literals()
         .into_iter()
-        .chain(names)
         .filter(|f| f.key)
         .map(|f| (f.text, format!("{}:{}", f.file.display(), f.line)))
         .collect();
