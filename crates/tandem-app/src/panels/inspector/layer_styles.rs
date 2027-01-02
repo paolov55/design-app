@@ -121,7 +121,7 @@ pub(super) fn more_effects(ui: &mut egui::Ui, effects: &mut Vec<Effect>) {
     for (which, label) in EFFECTS.into_iter().enumerate().skip(2) {
         let found = effects.iter().position(|e| kind(e) == which);
         let mut on = found.is_some();
-        if ui.checkbox(&mut on, tr(label)).changed() {
+        if crate::mirror::checkbox(ui, &mut on, tr(label)).changed() {
             match found {
                 Some(i) => {
                     effects.remove(i);
@@ -221,7 +221,7 @@ fn settings(ui: &mut egui::Ui, effect: &mut Effect) {
                     (GradientStyle::Radial, tr("Radial")),
                 ],
             );
-            ui.checkbox(&mut g.reverse, tr("Reverse"));
+            crate::mirror::checkbox(ui, &mut g.reverse, tr("Reverse"));
         }
         Effect::BevelEmboss(b) => {
             choice(

@@ -326,7 +326,7 @@ impl TandemApp {
             });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                ui.checkbox(&mut form.covered, tr("Shade what the app covers"));
+                crate::mirror::checkbox(ui, &mut form.covered, tr("Shade what the app covers"));
                 ui.with_layout(crate::mirror::far(crate::mirror::rtl()), |ui| {
                     close = ui.button(tr("Close")).clicked();
                 });

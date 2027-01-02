@@ -62,7 +62,7 @@ pub(super) fn section(
                         PaintKind::Line => tr("Line##stroke"),
                         PaintKind::Fill => tr("Fill"),
                     });
-                    ui.checkbox(&mut extra.behind, tr("Behind"));
+                    crate::mirror::checkbox(ui, &mut extra.behind, tr("Behind"));
                     let cross = called(ui.button("✖"), tr("Remove"));
                     if cross.on_hover_text(tr("Remove")).clicked() {
                         removed = Some(i);

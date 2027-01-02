@@ -22,12 +22,9 @@ pub(super) fn fold(ui: &mut egui::Ui, title: &str, used: bool, add: impl FnOnce(
     let text = RichText::new(tr(title))
         .font(theme::semibold(13.0))
         .color(theme::TEXT);
-    egui::CollapsingHeader::new(text)
-        // Kept apart, so that closing it on one layer does not hide what
-        // another one has.
-        .id_salt((title, used))
-        .default_open(used)
-        .show_unindented(ui, add);
+    // Kept apart, so that closing it on one layer does not hide what another
+    // one has.
+    crate::mirror::folding(ui, text, (title, used), (used, None, false), add);
 }
 
 /// How tall a row of the formats and layers lists is.
