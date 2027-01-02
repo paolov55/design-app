@@ -339,6 +339,11 @@ pub struct MaskSpec {
     /// [`crate::defringe`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clean_edges: bool,
+    /// For the mask of an adjustment layer: its coordinates are the pixels of the
+    /// picture under the layer, of this width and height, so what was brushed stays
+    /// on the same thing however a format frames the picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_photo: Option<[u32; 2]>,
 }
 
 impl Default for MaskSpec {
@@ -351,6 +356,7 @@ impl Default for MaskSpec {
             density: 1.0,
             refine: 0.0,
             clean_edges: false,
+            on_photo: None,
         }
     }
 }

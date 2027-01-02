@@ -1,7 +1,55 @@
+<p align="center">
+  <img src="docs/images/logo.svg" alt="Kinwell" width="300">
+</p>
+
 # Kinwell Design
 
-A desktop design app for Windows and macOS, written in Rust, where one design is
-edited in several formats (feed, story, square and others) at the same time.
+**One post, every format.** A desktop design app for Windows and macOS, written in Rust,
+where one design is edited in several formats (feed, story, square and others) at the
+same time.
+
+![The editor, with one event poster laid out as feed, story, square, link preview and pin](docs/images/editor.png)
+
+Version 1.0 is not released yet. A draft of its notes is in
+[docs/releases/1.0.md](docs/releases/1.0.md)
+([português](docs/releases/1.0.pt-BR.md)).
+
+## What it does today
+
+* **Every format at once.** Add, move or restyle a layer and it changes in all formats.
+  A format can keep its own version of anything, marked in orange.
+* **A place to start.** Pick where the post will be published, or take one of 19
+  templates, three of them carousels.
+* **Photo tools.** Crop, colour and light, levels and curves, filters, looks, selections,
+  background removal, retouching and layer effects.
+* **Drawing and type.** Pen and shape tools, Pathfinder, gradients, text on a path,
+  symbols, tables, charts and QR codes.
+* **Files from other programs.** Opens Photoshop, Illustrator, PDF, SVG, PowerPoint and
+  picture files.
+* **Export.** All formats in one step as PNG, JPG, WebP, TIFF, GIF, AVIF, PDF, SVG, PSD or
+  PowerPoint, or one set of files for each row of a spreadsheet.
+* **AI.** Connect an assistant such as Claude over MCP, or type requests with your own
+  Anthropic API key. Each change it makes can be undone.
+* **Eleven languages**, right-to-left ones included.
+
+![A change kept to the story: the other formats are dimmed and the story is marked in orange](docs/images/one-format.png)
+
+| New design | Export |
+|---|---|
+| ![The first screen, where the formats are picked](docs/images/start.png) | ![The export window, listing every file it will write](docs/images/export.png) |
+
+## Install
+
+Until 1.0 is published there is no download page. Installers are built by GitHub Actions:
+open a run of *Actions → Installers* and take one from *Artifacts* (you need to be signed
+in to GitHub, and they are kept for 7 days).
+
+* **Windows** 10 or 11, 64-bit: a per-user installer that needs no administrator rights, or
+  a portable zip.
+* **macOS** 11 or newer: one disk image for Apple silicon and Intel Macs.
+
+The builds are not signed yet, so each system warns before the first start:
+[how to open an unsigned build](docs/BUILDING.md#opening-an-unsigned-build).
 
 ## Run it
 
@@ -15,12 +63,12 @@ designs in `crates/tandem-templates`.
 
 ## How editing works
 
-Every format shows the same layers. The switch at the top left (or **Q**) sets the scope:
+Every format shows the same layers. The bar above the canvas (or **Q**) sets the scope:
 
 * **All formats**: changes apply everywhere. Moving something also moves it in the
   formats you have not adjusted by hand.
-* **This format**: changes stay in the format you are working on. An orange dot
-  marks what differs, and can be reset or applied to all.
+* **One format**, picked by its name: changes stay in the format you are working on. An
+  orange mark shows what differs, and it can be linked again or applied to all.
 
 Tools and shortcuts follow common design software: V move, T text, R rectangle,
 O ellipse, H or Space pan, Z zoom, Ctrl (Cmd on macOS) + Z, C, V, D, Alt+drag to copy.
@@ -30,8 +78,8 @@ Alt-click its colour stops, and click the line to add one.
 
 Moving a layer snaps to edges, centres and equal gaps; hold Alt over another layer to
 measure to it. Rulers (Ctrl+R) give draggable guides: one pulled out in "All formats"
-keeps its distance to the same edge in every format. **View > Layout grid** adds columns
-and rows that scale with each format.
+keeps its distance to the same edge in every format. **View > Guides and grid > Layout grid**
+adds columns and rows that scale with each format.
 
 Ctrl+G groups layers. A click takes the whole group, a double-click (or Enter) goes into
 it and Ctrl+click reaches a layer directly. A group aligns and distributes as one. Grouping
@@ -163,6 +211,8 @@ Each change made by the AI is one undo step.
 | `vendor/epaint` | egui's text layout with right-to-left added (see its README-PATCH) |
 | `crates/layout-adapt` | Lays a design out in another format (no UI, no app types) |
 | `crates/design-export` | PNG, JPG, WebP, TIFF, GIF, AVIF, PDF, SVG and layered PSD (optionally with editable text and adjustment layers) export of every format at once, with ready-made and saved presets (File > Export with preset, or `kinwell-design --export FOLDER design.kinwell --preset NAME`), the last export repeated in one step, wide formats cut into carousel slides, one ZIP of the results, and the selection alone as a transparent PNG or an SVG (File > Export selection) |
+| `crates/vector-tools` | Paths: editing, Pathfinder, offsets and shape effects |
+| `crates/subject-model`, `crates/inpaint-model` | The on-device AI that finds a subject and fills in a removed object |
 | `crates/raster-tools` | Photo editing: framing, adjustments, filters, masks, retouching, layer effects |
 | `crates/design-import` | Reads SVG, PSD, PDF, Illustrator and image files made in other software |
 | `crates/tandem-import` | Turns those files into Tandem designs, with artboards as formats |
@@ -173,7 +223,7 @@ Each change made by the AI is one undo step.
 
 The interface speaks English, Chinese, Hindi, Spanish, Arabic, French,
 Bengali, Portuguese (Brazil), Indonesian, Urdu and Russian. It follows the
-computer's language; View > Language chooses another. Import and export notes,
+computer's language; Edit > Preferences > Language chooses another. Import and export notes,
 error messages and the Windows installer are translated too (the installer has
 no Bengali or Urdu). New layers are named in the language in use; names saved in
 a design never change. What AI tools are told and answer stays in English.
