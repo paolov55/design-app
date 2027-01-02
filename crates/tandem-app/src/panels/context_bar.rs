@@ -97,7 +97,9 @@ pub fn context_bar(
                 Tool::Spiral => tr("Drag out from the centre. Up and down change the turns."),
                 Tool::Grid => tr("Drag to draw a grid. Arrow keys change rows and columns."),
                 Tool::PolarGrid => tr("Drag to draw rings and spokes. Arrow keys change them."),
-                Tool::Crop => tr("Drag over a picture to keep only that part."),
+                Tool::Crop => {
+                    tr("Drag a handle, or draw a box on a picture, to keep only that part.")
+                }
                 Tool::Area => tr("Drag on a picture to select part of it."),
                 Tool::Brush => tr("Drag on a picture. [ and ] change the size."),
                 Tool::Eraser => tr("Drag on a picture or across shapes. [ and ] change the size."),
@@ -122,6 +124,12 @@ pub fn context_bar(
             ui.label(RichText::new(hint).color(theme::DIM));
             return;
         };
+        // Cropping has nothing to set here, only how it is done.
+        if editor.tool == Tool::Crop && layer.kind == LayerKind::Image {
+            let hint = tr("Drag a handle, or draw a box on a picture, to keep only that part.");
+            ui.label(RichText::new(hint).color(theme::DIM));
+            return;
+        }
         let props = layer.props(format);
         let scale = layer.placements.get(&format).map_or(1.0, |p| p.scale);
         let kind = layer.kind;

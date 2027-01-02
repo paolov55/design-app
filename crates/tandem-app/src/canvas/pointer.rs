@@ -745,7 +745,12 @@ impl Canvas {
             Drag::Turn(turning) => self.end_turn(editor, *turning),
             Drag::Vector => self.end_vector(editor, pos, modifiers),
             Drag::Guide(guide) => self.end_guide(editor, &guide),
-            Drag::Crop { format, id, start } => self.end_crop(editor, format, id, start, pos),
+            Drag::Crop {
+                format,
+                id,
+                start,
+                handle,
+            } => self.end_crop(editor, format, id, start, pos, handle),
             Drag::Area {
                 format,
                 id,
