@@ -469,6 +469,8 @@ fn layer_effects_are_written_as_layer_styles() {
 #[test]
 fn folders_are_written_around_their_layers() {
     let folder = |name: &str, layers, visible| PsdFolder {
+        opacity: 1.0,
+        blend: None,
         name: name.into(),
         layers,
         visible,

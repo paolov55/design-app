@@ -4,6 +4,7 @@ use layout_adapt::Role;
 
 use crate::carousels;
 use crate::model::*;
+use crate::occasions;
 use crate::posts;
 use crate::text::Shaper;
 
@@ -32,6 +33,11 @@ pub fn all(shaper: &Shaper) -> Vec<Template> {
         posts::this_or_that(),
         posts::new_episode(),
         posts::holiday(),
+        occasions::countdown(),
+        occasions::mothers_day(),
+        occasions::moved(),
+        occasions::milestone(),
+        occasions::fundraiser(),
         carousels::step_by_step(),
         carousels::before_after(),
         carousels::product_range(),

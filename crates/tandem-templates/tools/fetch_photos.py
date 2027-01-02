@@ -33,6 +33,9 @@ STOCKSNAP = {
     "bud-vases":       "jars-blur_JKJS3BCD7N",
     "bowls":           "stacked-bowls_GAMHRIGNDW",
     "plate":           "tomatoes-plate_1ILTCEU3TP",
+    "window-tulips":   "flower-vase_UT63XAL8CX",
+    "blue-wall-door":  "old-door_GQVQESD35N",
+    "antique-coffee":  "antique-coffee_UKPXEXD4TT",
 }
 STOCKSNAP_BASE = "https://cdn.stocksnap.io/img-thumbs/960w/"
 

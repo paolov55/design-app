@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use raster_tools::transform::render_framing;
 use raster_tools::{
-    EditStack, Filter, FormatView, Framing, Image, MaskSpec, Op, Point, Rect, Renderer,
+    EditStack, Filter, FormatView, Framing, Image, MaskSpec, Op, Point, Rect, Renderer, defringe,
     straighten_crop,
 };
 use tiny_skia::{IntSize, Pixmap};
@@ -209,6 +209,13 @@ impl Cache {
         if let Some(mask) = &want.mask {
             let alpha =
                 self.framed_mask(source_id, &source, &want.edits, mask, &want.framing, (w, h));
+            if mask.clean_edges {
+                // The spill is as wide as a part of the photo, however large it is shown.
+                let crop = want.framing.crop_or_full(source.width, source.height);
+                let shown = ((w as f32 * h as f32) / (crop.w * crop.h).max(1.0)).sqrt();
+                let spill = source.width.min(source.height) as f32 / 150.0 * shown;
+                defringe(&mut image, &alpha, spill);
+            }
             for (pixel, a) in image.data.chunks_exact_mut(4).zip(alpha) {
                 pixel[3] = ((u32::from(pixel[3]) * u32::from(a) + 127) / 255) as u8;
             }

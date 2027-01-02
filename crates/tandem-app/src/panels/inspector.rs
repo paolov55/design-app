@@ -1188,6 +1188,10 @@ fn layer_inspector(
         layer.is_some_and(|l| l.kind == LayerKind::Image)
     };
     let only_pictures = picture && editor.selection.iter().all(is_picture);
+    // What is picked out inside a picture is what is being worked on.
+    if picture {
+        image::selection_first(ui, editor, &props, over);
+    }
     if only_pictures {
         image::adjust_section(ui, editor, &props, over, actions);
     }
