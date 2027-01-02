@@ -1091,7 +1091,16 @@ fn solve(ctx: &Ctx<'_>, region: &Region<'_>, slots: &mut [Option<Slot>]) -> bool
         }
     }
 
-    let mut y = dst.y + (dst.h - total).max(0.0) * top_share;
+    // Far more room than the source leaves empty must not all end up on one
+    // side of the content: half of the excess goes above it. A lone block,
+    // such as a handle, keeps its place by the edge.
+    let spare = (dst.h - total).max(0.0);
+    let excess = if blocks.len() > 1 {
+        (spare - src_free * s - 0.2 * dst.h).max(0.0)
+    } else {
+        0.0
+    };
+    let mut y = dst.y + (spare - excess) * top_share + excess / 2.0;
     let anchors = anchors(ctx, region);
     let align = |b: Rect, anchor: TextAlign, w: f32| {
         match region.align {
