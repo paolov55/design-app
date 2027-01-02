@@ -2218,7 +2218,6 @@
   "its outline may not show outside PowerPoint": "PowerPoint के बाहर इसकी आउटलाइन शायद न दिखे",
   "its pattern fill made it a picture in PDF, SVG and PowerPoint": "पैटर्न फ़िल के कारण यह PDF, SVG और PowerPoint में तस्वीर बन गया",
   "its pictures are too large": "इसकी तस्वीरें बहुत बड़ी हैं",
-  "its radial gradient is round in PDF, SVG and PowerPoint": "इसका रेडियल ग्रेडिएंट PDF, SVG और PowerPoint में गोल है",
   "its shadow or glow is a picture in PDF, SVG and PowerPoint": "इसकी शैडो या ग्लो PDF, SVG और PowerPoint में तस्वीर है",
   "its text on a path became shapes in PDF, SVG and PowerPoint": "पाथ पर लिखा इसका टेक्स्ट PDF, SVG और PowerPoint में आकृतियाँ बन गया",
   "its variable font became shapes in PDF, SVG and PowerPoint": "इसका वेरिएबल फ़ॉन्ट PDF, SVG और PowerPoint में आकृतियाँ बन गया",
@@ -2484,5 +2483,7 @@
   "“{name}” is not on this computer, so nothing about it is sent.": "“{name}” इस कंप्यूटर पर नहीं है, इसलिए उसके बारे में कुछ नहीं भेजा जाता।",
   "• {text}": "• {text}",
   "Emoji have no outlines. Remove them to outline this text.": "इमोजी की आउटलाइन नहीं होती। इस टेक्स्ट की आउटलाइन बनाने के लिए उन्हें हटाएँ।",
-  "its right-to-left punctuation became shapes in PDF and SVG": "दाएँ-से-बाएँ विराम-चिह्न PDF और SVG में आकृतियाँ बन गए"
+  "its right-to-left punctuation became shapes in PDF and SVG": "दाएँ-से-बाएँ विराम-चिह्न PDF और SVG में आकृतियाँ बन गए",
+  "its radial gradient is round in PowerPoint": "PowerPoint में रेडियल ग्रेडिएंट गोल है",
+  "its radial gradient made its text shapes in PDF and SVG": "रेडियल ग्रेडिएंट के कारण PDF और SVG में टेक्स्ट आकृतियाँ बन गया"
 }
