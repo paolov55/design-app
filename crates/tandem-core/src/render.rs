@@ -561,7 +561,7 @@ fn paint_layer(
         return;
     }
     if !props.effects.is_empty() {
-        draw_styled(doc, kind, props, rect, scale, text, target, view, 1.0);
+        draw_styled(doc, kind, props, rect, scale, text, target, view, None);
         return;
     }
     let own = blend_mode(props.blend)
@@ -622,8 +622,25 @@ pub enum Part {
     Styled,
     /// The layer alone, as a clipping mask sees it.
     Shape,
-    /// Its shadows and glows without the layer.
-    Effects,
+    /// Its shadows and glows without the layer, to lie under it. `covers` is
+    /// how much the layer over them takes away of what is under its opaque
+    /// pixels, out of 255: its opacity, or 0 when it blends in a way of its
+    /// own.
+    Effects { covers: u8 },
+}
+
+impl Part {
+    /// The shadows and glows of a layer drawn with `opacity` that mixes as
+    /// usual, or not.
+    pub fn effects(opacity: f32, blends: bool) -> Part {
+        let covers = match blends {
+            true => 0.0,
+            false => opacity.clamp(0.0, 1.0) * 255.0,
+        };
+        Part::Effects {
+            covers: covers.round() as u8,
+        }
+    }
 }
 
 /// Draws one layer by itself, placed as `format` has it and without its blend
@@ -646,15 +663,18 @@ pub fn render_layer(
         ..props
     };
     let (rect, scale) = (placement.rect, placement.scale);
+    let behind = match part {
+        Part::Effects { covers } => Some(f32::from(covers) / 255.0),
+        _ => None,
+    };
     if part == Part::Shape || plain.effects.is_empty() {
-        if part != Part::Effects {
+        if behind.is_none() {
             draw_layer(doc, layer.kind, &plain, rect, scale, text, target, view);
         }
         return;
     }
-    let fill = if part == Part::Effects { 0.0 } else { 1.0 };
     draw_styled(
-        doc, layer.kind, &plain, rect, scale, text, target, view, fill,
+        doc, layer.kind, &plain, rect, scale, text, target, view, behind,
     );
 }
 

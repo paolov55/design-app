@@ -1155,6 +1155,28 @@ impl Document {
     }
 
     /// Moves a layer to a given position in the stack.
+    /// Moves the layer `id` to just above the layer `below`, into its group and
+    /// clipping run.
+    pub fn put_above(&mut self, id: LayerId, below: LayerId) {
+        let (Some(from), Some(_)) = (self.layer_index(id), self.layer_index(below)) else {
+            return;
+        };
+        if id == below {
+            return;
+        }
+        let mut layer = self.layers.remove(from);
+        let Some(mut at) = self.layer_index(below) else {
+            return;
+        };
+        layer.group = self.layers[at].group;
+        layer.clipped = self.layers[at].clipped;
+        // Above what is clipped to it, which would otherwise clip to the new one.
+        if !layer.clipped {
+            at += self.clipped_above(at);
+        }
+        self.layers.insert(at + 1, layer);
+    }
+
     pub fn move_layer(&mut self, id: LayerId, to: usize) {
         if let Some(from) = self.layer_index(id) {
             let layer = self.layers.remove(from);
@@ -1314,6 +1336,7 @@ impl Document {
         let Some(layer) = self.layer_mut(id) else {
             return;
         };
+        drop_placed_edits(layer, format, scope);
         let plain = Props::default();
         match scope {
             Scope::All => {
@@ -1791,6 +1814,39 @@ impl Document {
             p.overrides = Overrides::default();
         }
         self.dress(format);
+    }
+}
+
+/// Takes out the edits that were made at places in a layer's picture, such as a
+/// clone stroke or an adjustment inside a selection, as another picture is about
+/// to take its place. Adjustments and filters over all of it stay.
+fn drop_placed_edits(layer: &mut Layer, format: FormatId, scope: Scope) {
+    let keep = |edits: &EditStack| EditStack {
+        steps: (edits.steps.iter())
+            .filter(|s| !s.tied_to_picture())
+            .cloned()
+            .collect(),
+    };
+    match scope {
+        Scope::All => {
+            layer.shared.edits = keep(&layer.shared.edits);
+            for (at, p) in &mut layer.placements {
+                if (*at == format || p.overrides.asset.is_none())
+                    && let Some(own) = &mut p.overrides.edits
+                {
+                    *own = keep(own);
+                }
+            }
+        }
+        Scope::Format => {
+            let edits = layer.props(format).edits;
+            let kept = keep(&edits);
+            if kept != edits
+                && let Some(p) = layer.placements.get_mut(&format)
+            {
+                p.overrides.edits = Some(kept);
+            }
+        }
     }
 }
 

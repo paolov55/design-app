@@ -1755,7 +1755,9 @@ impl DesignHost for EditorHost<'_> {
     }
 
     fn templates(&mut self) -> Result<Vec<TemplateInfo>, HostError> {
-        let library = self.templates.get_or_insert_with(Library::new);
+        let library = self
+            .templates
+            .get_or_insert_with(|| Library::in_language(tandem_i18n::current().code()));
         Ok(library
             .list()
             .map(|info| TemplateInfo {
@@ -1774,7 +1776,9 @@ impl DesignHost for EditorHost<'_> {
                 "the design already has layers; ask the person to start a new one first".into(),
             ));
         }
-        let library = self.templates.get_or_insert_with(Library::new);
+        let library = self
+            .templates
+            .get_or_insert_with(|| Library::in_language(tandem_i18n::current().code()));
         let mut doc = library
             .document(template)
             .ok_or_else(|| HostError::Rejected(format!("there is no template {template:?}")))?;

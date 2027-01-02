@@ -22,7 +22,7 @@ use super::export_again::LastExport;
 use super::export_checks;
 use super::export_layers;
 use super::export_presets::{self, Presets};
-use super::export_scene::SceneBuilder;
+use super::export_scene::{SceneBuilder, made_a_picture};
 use super::export_sizes::{Sizes, Wanted};
 use super::export_zip::zip_files;
 use super::*;
@@ -315,7 +315,7 @@ fn today() -> String {
 
 pub(super) struct Finished {
     pub(super) report: ExportReport,
-    /// Text layers that went into PDF or SVG as shapes.
+    /// What PDF, SVG and PowerPoint draw differently, layer by layer.
     pub(super) changed: Vec<String>,
     pub(super) folder: PathBuf,
 }
@@ -560,7 +560,7 @@ pub(crate) fn export_for_ai(
     }
     if !finished.changed.is_empty() {
         exported.notes.push(trf!(
-            "Text saved as shapes in PDF, SVG or PowerPoint: {join}.",
+            "Drawn differently in PDF, SVG or PowerPoint: {join}.",
             join = tandem_i18n::join(&finished.changed)
         ));
     }
@@ -995,6 +995,27 @@ fn limits(ui: &mut egui::Ui, doc: &Document, o: &ExportOptions) {
             "text, pictures and shapes stay editable, in Canva and Google Slides too. Blending, clipping and effects can turn layers into pictures, and fonts are not put inside.",
         ),
     );
+    let pictured =
+        |powerpoint| (doc.formats.iter()).find_map(|f| made_a_picture(doc, f, powerpoint));
+    let mut warn = |text: String| {
+        ui.label(RichText::new(text).size(11.0).color(theme::LOCAL));
+    };
+    if (o.pdf || o.svg)
+        && let Some(layer) = pictured(false)
+    {
+        warn(trf!(
+            "In PDF and SVG, {layer} and everything under it become one picture: text there can't be edited.",
+            layer
+        ));
+    }
+    if o.pptx
+        && let Some(layer) = pictured(true)
+    {
+        warn(trf!(
+            "In PowerPoint, {layer} and everything under it become one picture: text there can't be edited.",
+            layer
+        ));
+    }
     let in_3d = doc.layers.iter().any(|l| {
         (doc.formats.iter()).any(|f| tandem_core::threed::shows(l.props(f.id).three_d, l.kind))
     });

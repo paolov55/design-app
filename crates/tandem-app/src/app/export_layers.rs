@@ -754,6 +754,20 @@ pub(super) fn layered(
             // A glow mixes with what is under the layer by its own blend mode,
             // which pixels shared with the layer would lose.
             let glow = glow_mode(&props).filter(|_| effects.is_none() && i == index);
+            // And a layer that blends mixes with what is under its shadow and
+            // glow, which keep their own modes in layers below it.
+            let below: Vec<(Effect, PsdBlend)> = (props.effects.iter())
+                .filter_map(|e| {
+                    let mode = match e {
+                        Effect::DropShadow(s) if s.enabled => s.blend,
+                        Effect::OuterGlow(g) if g.enabled => g.blend,
+                        _ => return None,
+                    };
+                    let blended = props.blend != Blend::Normal;
+                    (blended && effects.is_none() && i == index)
+                        .then(|| (e.clone(), step_blend(mode).unwrap_or(PsdBlend::Normal)))
+                })
+                .collect();
             // What is clipped to a layer would also show on its shadow or glow
             // if they shared its pixels, so those go in a layer below it.
             let behind = effects.is_none()
@@ -764,13 +778,7 @@ pub(super) fn layered(
                     .effects
                     .iter()
                     .all(|e| matches!(e, Effect::DropShadow(_) | Effect::OuterGlow(_)));
-            let parts: &[(Part, &str)] = if behind || glow.is_some() {
-                &[(Part::Effects, " effects"), (Part::Shape, "")]
-            } else if effects.is_some() {
-                &[(Part::Shape, "")]
-            } else {
-                &[(Part::Styled, "")]
-            };
+            let own = psd_blend(props.blend);
             // The glows go below with their mode, the rest stays with the layer.
             let (glows, others): (Vec<_>, Vec<_>) = props
                 .effects
@@ -778,18 +786,47 @@ pub(super) fn layered(
                 .cloned()
                 .partition(|e| matches!(e, Effect::OuterGlow(_)));
             let inner = glow.is_some() && !others.is_empty();
-            let apart = glow.map(|_| {
-                (
-                    with_effects(&full, format, glows),
-                    with_effects(&full, format, others),
-                )
-            });
-            for &(part, suffix) in parts {
-                let (source, drawn) = match &apart {
-                    Some((glows, _)) if part == Part::Effects => (glows, part),
-                    Some((_, others)) => (others, Part::Styled),
-                    None => (&full, part),
+            let parts: Vec<(Layer, Part, &str, PsdBlend)> = if !below.is_empty() {
+                let rest: Vec<Effect> = (props.effects.iter())
+                    .filter(|e| !matches!(e, Effect::DropShadow(_) | Effect::OuterGlow(_)))
+                    .cloned()
+                    .collect();
+                let main = match rest.is_empty() {
+                    true => (full.clone(), Part::Shape, "", own),
+                    false => (with_effects(&full, format, rest), Part::Styled, "", own),
                 };
+                (below.into_iter())
+                    .map(|(effect, mode)| {
+                        let source = with_effects(&full, format, vec![effect]);
+                        let part = Part::effects(props.opacity, true);
+                        (source, part, " effects", mode)
+                    })
+                    .chain([main])
+                    .collect()
+            } else if let Some(glow) = glow {
+                let under = with_effects(&full, format, glows);
+                let over = with_effects(&full, format, others);
+                vec![
+                    (under, Part::effects(props.opacity, false), " effects", glow),
+                    (over, Part::Styled, "", own),
+                ]
+            } else if behind {
+                vec![
+                    (
+                        full.clone(),
+                        Part::effects(props.opacity, false),
+                        " effects",
+                        own,
+                    ),
+                    (full, Part::Shape, "", own),
+                ]
+            } else if effects.is_some() {
+                vec![(full, Part::Shape, "", own)]
+            } else {
+                vec![(full, Part::Styled, "", own)]
+            };
+            for (source, part, suffix, blend) in &parts {
+                let (part, suffix, blend) = (*part, *suffix, *blend);
                 let pad = effects.as_deref().map_or(0, overhang);
                 let mut alone =
                     tiny_skia::Pixmap::new(width + 2 * pad, height + 2 * pad).ok_or(too_large)?;
@@ -797,7 +834,7 @@ pub(super) fn layered(
                     doc,
                     source,
                     format.id,
-                    drawn,
+                    part,
                     text,
                     &mut alone.as_mut(),
                     tiny_skia::Transform::from_scale(scale, scale)
@@ -814,13 +851,11 @@ pub(super) fn layered(
                     left,
                     top,
                     opacity: props.opacity,
-                    blend: glow
-                        .filter(|_| part == Part::Effects)
-                        .unwrap_or_else(|| psd_blend(props.blend)),
+                    blend,
                     visible: props.visible && (i == index || has_mask),
                     clipped: i > index,
                     text: match part {
-                        Part::Effects => None,
+                        Part::Effects { .. } => None,
                         _ => editable_text(layer, format, text, scale, effects.is_some()),
                     },
                     adjustment: None,
@@ -828,7 +863,7 @@ pub(super) fn layered(
                     effects: effects.clone().unwrap_or_default(),
                     // Pixels with effects in them have no outline of their own.
                     shape: match part {
-                        Part::Effects => None,
+                        Part::Effects { .. } => None,
                         Part::Styled if !props.effects.is_empty() => None,
                         Part::Shape if inner => None,
                         _ if keep.editable_shapes => shape_layer(doc, layer, format, scale),
@@ -945,7 +980,8 @@ mod tests {
         let shadow = &image.layers[found - 1];
         assert_eq!(shadow.name, format!("{name} effects"));
         assert!(!shadow.clipped && shadow.pixels.is_some());
-        assert_eq!(shadow.blend, PsdBlend::LinearBurn);
+        // The shadow mixes by its own mode, as on the canvas, not the layer's.
+        assert_eq!(shadow.blend, PsdBlend::Multiply);
         assert_eq!(image.layers[found].blend, PsdBlend::LinearBurn);
         assert!(image.layers[found + 1].clipped);
     }
@@ -1041,6 +1077,7 @@ mod tests {
             std::array::from_fn(|c| {
                 let mixed = match layer.blend {
                     PsdBlend::Multiply => under[c] * p[c],
+                    PsdBlend::Difference => (under[c] - p[c]).abs(),
                     _ => p[c],
                 };
                 under[c] + (mixed - under[c]) * alpha
@@ -1453,6 +1490,25 @@ mod tests {
         };
         let image = psd(&doc, &mut text, &keep);
         assert!(image.layers.iter().all(|l| l.name != "Coffee effects"));
+    }
+
+    #[test]
+    fn a_layer_that_blends_has_its_shadow_in_a_layer_of_its_own() {
+        let mut doc = Document::new_social();
+        let home = doc.formats[0].id;
+        let shaped = Props {
+            blend: Blend::Difference,
+            effects: vec![Effect::DropShadow(Default::default())],
+            ..Props::default()
+        };
+        let area = Rect::new(100.0, 100.0, 300.0, 200.0);
+        doc.add_layer(LayerKind::Rect, home, area, shaped);
+        let mut text = TextEngine::bundled_only();
+        let format = doc.formats[0].clone();
+        let image = layered(&doc, &format, &mut text, 0.2, &PsdSettings::default()).unwrap();
+        let blends: Vec<PsdBlend> = image.layers.iter().skip(1).map(|l| l.blend).collect();
+        assert_eq!(blends, [PsdBlend::Multiply, PsdBlend::Difference]);
+        matches_canvas(&doc, &image, &mut text);
     }
 
     #[test]
