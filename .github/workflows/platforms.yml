@@ -99,6 +99,10 @@ jobs:
         timeout-minutes: 10
         shell: pwsh
         run: python packaging/smoke.py "$env:LOCALAPPDATA/Programs/Kinwell Design/kinwell-design.exe" dist/screenshots
+      - name: An AI assistant connects, edits, undoes and reconnects
+        timeout-minutes: 10
+        shell: pwsh
+        run: python packaging/ai_smoke.py "$env:LOCALAPPDATA/Programs/Kinwell Design/kinwell-design.exe" dist/screenshots
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -152,6 +156,9 @@ jobs:
       - name: Create, edit, save, reopen and export in the installed app
         timeout-minutes: 10
         run: python3 packaging/smoke.py "/Applications/Kinwell Design.app/Contents/MacOS/kinwell-design" dist/screenshots
+      - name: An AI assistant connects, edits, undoes and reconnects
+        timeout-minutes: 10
+        run: python3 packaging/ai_smoke.py "/Applications/Kinwell Design.app/Contents/MacOS/kinwell-design" dist/screenshots
       - uses: actions/upload-artifact@v7
         if: always()
         with:
