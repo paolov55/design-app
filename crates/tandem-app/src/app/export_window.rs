@@ -1382,86 +1382,123 @@ impl TandemApp {
                         ui.separator();
                         crate::mirror::vertical(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            let mut chosen_doc = doc.clone();
-                            chosen_doc
-                                .formats
-                                .retain(|f| !window.skipped.contains(&f.id));
-                            let request = chosen.request(&stem);
-                            let files = if chosen_doc.formats.is_empty() {
-                                Err(tr("Choose at least one format.").to_string())
-                            } else if request.outputs.is_empty() {
-                                Err(tr("Choose a file type and a size.").to_string())
-                            } else {
-                                plan(&outlines_of(&chosen_doc), &request).map_err(|e| e.to_string())
-                            };
-                            match files {
-                                Ok(files) => {
-                                    count = files.len();
-                                    // Neither changes what is in the files.
-                                    let mut options = chosen.clone();
-                                    options.folder = None;
-                                    options.on_existing = OnExisting::default();
-                                    let wanted = Wanted {
-                                        options,
-                                        skipped: window.skipped.clone(),
-                                        revision,
+                            // Scrolls rather than push the dialog off a small screen.
+                            egui::ScrollArea::vertical()
+                                .id_salt("export-plan")
+                                .max_height(height)
+                                .show(ui, |ui| {
+                                    let mut chosen_doc = doc.clone();
+                                    chosen_doc
+                                        .formats
+                                        .retain(|f| !window.skipped.contains(&f.id));
+                                    let request = chosen.request(&stem);
+                                    let files = if chosen_doc.formats.is_empty() {
+                                        Err(tr("Choose at least one format.").to_string())
+                                    } else if request.outputs.is_empty() {
+                                        Err(tr("Choose a file type and a size.").to_string())
+                                    } else {
+                                        plan(&outlines_of(&chosen_doc), &request)
+                                            .map_err(|e| e.to_string())
                                     };
-                                    window.sizes.update(ctx, wanted, || {
-                                        let mut request = request.clone();
-                                        request.on_existing = OnExisting::KeepBoth;
-                                        (chosen_doc.clone(), request)
-                                    });
-                                    // The names as they will be, past what is there.
-                                    let names = chosen.folder.as_ref().and_then(|folder| {
-                                        plan_for(&outlines_of(&chosen_doc), &request, folder).ok()
-                                    });
-                                    let total = match window.sizes.total(count) {
-                                        Some(bytes) => format!(", {}", human_size(bytes)),
-                                        None => String::new(),
-                                    };
-                                    warning_list(ui, &window.warnings);
-                                    section(ui, &trf!("FILES ({count}{total})", count, total));
-                                    egui::ScrollArea::vertical()
-                                        .id_salt("export-files")
-                                        .max_height(
-                                            height - 130.0 - warning_height(&window.warnings),
-                                        )
-                                        .show(ui, |ui| {
-                                            for (at, file) in files.iter().enumerate() {
-                                                let name = (names.as_ref())
-                                                    .and_then(|n| n.get(at))
-                                                    .map_or(&file.path, |n| &n.path);
-                                                ui.horizontal_wrapped(|ui| {
-                                                    ui.label(name);
-                                                    dim(
-                                                        ui,
-                                                        format!("{} × {}", file.width, file.height),
-                                                    );
-                                                    file_size(ui, &window.sizes, &file.path);
-                                                    let note =
-                                                        chosen.folder.as_ref().and_then(|folder| {
-                                                            existing_note(
-                                                                folder,
+                                    match files {
+                                        Ok(files) => {
+                                            count = files.len();
+                                            // Neither changes what is in the files.
+                                            let mut options = chosen.clone();
+                                            options.folder = None;
+                                            options.on_existing = OnExisting::default();
+                                            let wanted = Wanted {
+                                                options,
+                                                skipped: window.skipped.clone(),
+                                                revision,
+                                            };
+                                            window.sizes.update(ctx, wanted, || {
+                                                let mut request = request.clone();
+                                                request.on_existing = OnExisting::KeepBoth;
+                                                (chosen_doc.clone(), request)
+                                            });
+                                            // The names as they will be, past what is there.
+                                            let names = chosen.folder.as_ref().and_then(|folder| {
+                                                plan_for(
+                                                    &outlines_of(&chosen_doc),
+                                                    &request,
+                                                    folder,
+                                                )
+                                                .ok()
+                                            });
+                                            let total = match window.sizes.total(count) {
+                                                Some(bytes) => format!(", {}", human_size(bytes)),
+                                                None => String::new(),
+                                            };
+                                            warning_list(ui, &window.warnings);
+                                            section(
+                                                ui,
+                                                &trf!("FILES ({count}{total})", count, total),
+                                            );
+                                            // The list gives way to what is said below it,
+                                            // which grows with the file types chosen.
+                                            let below_id = egui::Id::unique("export-below-files");
+                                            let below: f32 =
+                                                ui.data(|d| d.get_temp(below_id)).unwrap_or(80.0);
+                                            let list = height
+                                                - below
+                                                - 40.0
+                                                - warning_height(&window.warnings);
+                                            egui::ScrollArea::vertical()
+                                                .id_salt("export-files")
+                                                .max_height(list.max(90.0))
+                                                .show(ui, |ui| {
+                                                    for (at, file) in files.iter().enumerate() {
+                                                        let name = (names.as_ref())
+                                                            .and_then(|n| n.get(at))
+                                                            .map_or(&file.path, |n| &n.path);
+                                                        ui.horizontal_wrapped(|ui| {
+                                                            ui.label(name);
+                                                            dim(
+                                                                ui,
+                                                                format!(
+                                                                    "{} × {}",
+                                                                    file.width, file.height
+                                                                ),
+                                                            );
+                                                            file_size(
+                                                                ui,
+                                                                &window.sizes,
                                                                 &file.path,
-                                                                name,
-                                                                chosen.on_existing,
-                                                            )
+                                                            );
+                                                            let note = chosen
+                                                                .folder
+                                                                .as_ref()
+                                                                .and_then(|folder| {
+                                                                    existing_note(
+                                                                        folder,
+                                                                        &file.path,
+                                                                        name,
+                                                                        chosen.on_existing,
+                                                                    )
+                                                                });
+                                                            if let Some((note, color)) = note {
+                                                                ui.label(
+                                                                    RichText::new(tr(note))
+                                                                        .size(11.0)
+                                                                        .color(color),
+                                                                );
+                                                            }
                                                         });
-                                                    if let Some((note, color)) = note {
-                                                        ui.label(
-                                                            RichText::new(tr(note))
-                                                                .size(11.0)
-                                                                .color(color),
-                                                        );
                                                     }
                                                 });
+                                            let top = ui.cursor().top();
+                                            section(ui, "WHAT WON'T BE KEPT");
+                                            limits(ui, doc, chosen);
+                                            let used = ui.cursor().top() - top;
+                                            if (used - below).abs() > 0.5 {
+                                                ui.data_mut(|d| d.insert_temp(below_id, used));
+                                                ui.ctx().request_repaint();
                                             }
-                                        });
-                                    section(ui, "WHAT WON'T BE KEPT");
-                                    limits(ui, doc, chosen);
-                                }
-                                Err(why) => problem = Some(why),
-                            }
+                                        }
+                                        Err(why) => problem = Some(why),
+                                    }
+                                });
                         });
                     });
                     if let Some(why) = problem {
