@@ -361,6 +361,8 @@
   "Chart line": "خط المخطط",
   "Chart numbers cannot be negative.": "لا يمكن أن تكون أرقام المخطط سالبة.",
   "Chart {number}": "مخطط {number}",
+  "Chart Title": "عنوان المخطط",
+  "Charts were drawn as shapes and text. Their numbers cannot be edited.": "رُسمت المخططات على هيئة أشكال ونصوص. لا يمكن تعديل أرقامها.",
   "Charts, diagrams and embedded files were not opened.": "لم تُفتح المخططات والرسوم البيانية والملفات المضمّنة.",
   "Charts, tables and QR codes": "المخططات والجداول ورموز QR",
   "Chart…": "مخطط…",

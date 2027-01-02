@@ -361,6 +361,8 @@
   "Chart line": "Garis grafik",
   "Chart numbers cannot be negative.": "Angka grafik tidak boleh negatif.",
   "Chart {number}": "Grafik {number}",
+  "Chart Title": "Judul Diagram",
+  "Charts were drawn as shapes and text. Their numbers cannot be edited.": "Diagram digambar sebagai bentuk dan teks. Angkanya tidak dapat diedit.",
   "Charts, diagrams and embedded files were not opened.": "Bagan, diagram, dan berkas tersemat tidak dibuka.",
   "Charts, tables and QR codes": "Grafik, tabel, dan kode QR",
   "Chart…": "Grafik…",

@@ -361,6 +361,8 @@
   "Chart line": "চার্টের রেখা",
   "Chart numbers cannot be negative.": "চার্টের সংখ্যা ঋণাত্মক হতে পারে না।",
   "Chart {number}": "চার্ট {number}",
+  "Chart Title": "চার্টের শিরোনাম",
+  "Charts were drawn as shapes and text. Their numbers cannot be edited.": "চার্টগুলো শেপ ও টেক্সট হিসেবে আঁকা হয়েছে। এগুলোর সংখ্যা সম্পাদনা করা যাবে না।",
   "Charts, diagrams and embedded files were not opened.": "চার্ট, ডায়াগ্রাম ও এম্বেড করা ফাইল খোলা হয়নি।",
   "Charts, tables and QR codes": "চার্ট, টেবিল ও QR কোড",
   "Chart…": "চার্ট…",

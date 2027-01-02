@@ -361,6 +361,8 @@
   "Chart line": "图表折线",
   "Chart numbers cannot be negative.": "图表数值不能为负数。",
   "Chart {number}": "图表 {number}",
+  "Chart Title": "图表标题",
+  "Charts were drawn as shapes and text. Their numbers cannot be edited.": "图表已绘制为形状和文本，其中的数值无法编辑。",
   "Charts, diagrams and embedded files were not opened.": "未打开图表、示意图和嵌入文件。",
   "Charts, tables and QR codes": "图表、表格和二维码",
   "Chart…": "图表…",
