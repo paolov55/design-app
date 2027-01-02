@@ -185,7 +185,7 @@ fn settings(ui: &mut egui::Ui, each: &mut Each) {
         .num_columns(2)
         .show(ui, |ui| {
             let field = |ui: &mut egui::Ui, label: &str, value: &mut f32, unit: &str| {
-                let name = ui.label(label);
+                let name = ui.label(tr(label));
                 let range = if unit == "%" {
                     1.0..=1000.0
                 } else {

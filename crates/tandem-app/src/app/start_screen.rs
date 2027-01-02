@@ -85,7 +85,7 @@ impl StartScreen {
     fn document(&self) -> Document {
         let mut doc = Document::default();
         for c in self.chosen() {
-            doc.add_format(c.format, c.width, c.height);
+            doc.add_format(tr(c.format), c.width, c.height);
         }
         doc
     }
@@ -356,13 +356,18 @@ fn card(ui: &mut egui::Ui, choice: &Choice, on: bool, width: f32) -> bool {
     );
     let text = rect.left() + 64.0;
     let painter = painter.with_clip_rect(rect.shrink2(vec2(36.0, 0.0)).translate(vec2(-4.0, 0.0)));
-    painter.text(
-        pos2(text, rect.center().y - 9.0),
-        egui::Align2::LEFT_CENTER,
-        tr(choice.card),
-        theme::semibold(16.0),
-        theme::TEXT,
-    );
+    // A name longer in some language than the card is written smaller.
+    let room = painter.clip_rect().right() - text;
+    let name = |size| {
+        let font = theme::semibold(size);
+        painter.layout_no_wrap(tr(choice.card).to_string(), font, theme::TEXT)
+    };
+    let mut words = name(16.0);
+    if words.size().x > room {
+        words = name((16.0 * room / words.size().x).max(11.0));
+    }
+    let at = pos2(text, rect.center().y - 9.0 - words.size().y / 2.0);
+    painter.galley(at, words, theme::TEXT);
     painter.text(
         pos2(text, rect.center().y + 12.0),
         egui::Align2::LEFT_CENTER,

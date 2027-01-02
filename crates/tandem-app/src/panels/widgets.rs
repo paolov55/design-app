@@ -38,7 +38,7 @@ pub(super) const ROW_HEIGHT: f32 = 28.0;
 /// Text as a search compares it: in lower case and without accents, so that
 /// "codigo" finds "Código". Only the accents of Latin, Greek and Cyrillic come
 /// off; the vowel signs of other scripts are letters of their own.
-pub(super) fn folded(text: &str) -> String {
+pub(crate) fn folded(text: &str) -> String {
     text.nfd()
         .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
         .flat_map(char::to_lowercase)

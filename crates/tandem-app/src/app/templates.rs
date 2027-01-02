@@ -156,7 +156,8 @@ impl TandemApp {
             choice = Some(Choice::Close);
         }
         match choice {
-            Some(Choice::Start(document)) => {
+            Some(Choice::Start(mut document)) => {
+                crate::editor::name_formats(&mut document);
                 self.templates = None;
                 self.chosen_template = Some(*document);
                 self.request_leave(ctx, Leaving::Template);

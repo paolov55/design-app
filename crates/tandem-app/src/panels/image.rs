@@ -641,7 +641,7 @@ fn selection_section(
             }
             if ui
                 .button(tr("Deselect"))
-                .on_hover_text("Ctrl+D or Esc")
+                .on_hover_text(crate::keymap::shown(ui.ctx(), "Ctrl+D or Esc"))
                 .clicked()
             {
                 editor.deselect_area();

@@ -148,7 +148,7 @@ impl TandemApp {
                     .desired_width(f32::INFINITY),
             );
             let height = (ui.ctx().content_rect().height() - 290.0).max(160.0);
-            let find = window.find.to_lowercase();
+            let find = panels::folded(&window.find);
             egui::ScrollArea::vertical()
                 .max_height(height)
                 .min_scrolled_height(height)
@@ -160,13 +160,14 @@ impl TandemApp {
                         .min_col_width(60.0)
                         .show(ui, |ui| {
                             for (target, what) in &window.rows {
-                                if !what.to_lowercase().contains(&find) {
+                                if !panels::folded(what).contains(&find) {
                                     continue;
                                 }
                                 let left = egui::Layout::left_to_right(egui::Align::Center);
                                 ui.allocate_ui_with_layout([230.0, 20.0].into(), left, |ui| {
-                                    ui.set_min_width(230.0);
-                                    ui.add(egui::Label::new(what).truncate());
+                                    ui.set_width(230.0);
+                                    // Cut short, many names would read the same.
+                                    ui.add(egui::Label::new(what).wrap());
                                 });
                                 let keys = if window.waiting.as_ref() == Some(target) {
                                     tr("Press keys (Esc cancels)").to_string()
