@@ -248,3 +248,53 @@ fn damaged_presentations_are_refused() {
         "unpacks to more"
     );
 }
+
+/// A one-slide presentation holding one text box with these runs.
+fn text_box(runs: &str) -> Vec<u8> {
+    let shape = format!(
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="TextBox 1"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{}</p:spPr><p:txBody><a:bodyPr/><a:p>{runs}</a:p></p:txBody></p:sp>"#,
+        at(100, 100, 600, 100)
+    );
+    let parts: [(&str, String); 3] = [
+        (
+            "ppt/presentation.xml",
+            format!(
+                r#"<p:presentation {NS}><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst><p:sldSz cx="9525000" cy="9525000"/></p:presentation>"#
+            ),
+        ),
+        (
+            "ppt/_rels/presentation.xml.rels",
+            rels(&[("rId2", "slide", "slides/slide1.xml")]),
+        ),
+        ("ppt/slides/slide1.xml", sheet("sld", &shape, "")),
+    ];
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, data) in parts {
+        zip.start_file(name, SimpleFileOptions::default()).unwrap();
+        zip.write_all(data.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn a_gradient_over_all_the_words_is_kept_and_any_other_is_reported() {
+    let run =
+        |words: &str, fill: &str| format!(r#"<a:r><a:rPr>{fill}</a:rPr><a:t>{words}</a:t></a:r>"#);
+    let gradient = r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs></a:gsLst><a:lin ang="0"/></a:gradFill>"#;
+    let solid = r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#;
+    let open = |runs: String| {
+        let doc = import_bytes(&text_box(&runs), None, &ImportOptions::default()).unwrap();
+        let LayerKind::Text(text) = &children(&doc.layers[0])[0].kind else {
+            panic!("not text");
+        };
+        (text.gradient.clone(), doc.warnings)
+    };
+
+    let (kept, warnings) = open(run("Big ", gradient) + &run("sale", gradient));
+    assert!(matches!(kept.unwrap().paint, Paint::LinearGradient { .. }));
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    let (kept, warnings) = open(run("Big ", gradient) + &run("sale", solid));
+    assert!(kept.is_none());
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+}

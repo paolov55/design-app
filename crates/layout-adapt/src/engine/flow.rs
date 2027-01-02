@@ -1770,26 +1770,35 @@ pub(crate) fn run(
         } else {
             vb.cx() <= ob.cx()
         } != (ctx.variant == Variant::Swapped);
-        let open = input.open;
-        let gutter = 0.04 * open.w;
-        let media_w = (vb.w / vb.h * open.h).clamp(0.35 * open.w, 0.55 * open.w);
-        let text_w = open.w - media_w - gutter;
-        let (media_x, text_x) = if picture_left {
-            (open.x, open.x + media_w + gutter)
-        } else {
-            (open.x + text_w + gutter, open.x)
+        let gap = 0.03 * input.open.h;
+        let halves = |open: Rect| {
+            let gutter = 0.04 * open.w;
+            let media_w = (vb.w / vb.h * open.h).clamp(0.35 * open.w, 0.55 * open.w);
+            let text_w = open.w - media_w - gutter;
+            let (media_x, text_x) = if picture_left {
+                (open.x, open.x + media_w + gutter)
+            } else {
+                (open.x + text_w + gutter, open.x)
+            };
+            let column = |x, w| carve(Rect::new(x, open.y, w, open.h), input.obstacles, gap);
+            (column(media_x, media_w), column(text_x, text_w))
         };
-        let gap = 0.03 * open.h;
-        let media = carve(
-            Rect::new(media_x, open.y, media_w, open.h),
-            input.obstacles,
-            gap,
-        );
-        let text = carve(
-            Rect::new(text_x, open.y, text_w, open.h),
-            input.obstacles,
-            gap,
-        );
+        let (mut media, mut text) = halves(input.open);
+        // A strip has too little height to give any up to a counter or a
+        // handle in its corner: both columns move in beside it instead.
+        if ctx.target.width > 2.8 * ctx.target.height {
+            let open = input.open;
+            let right = input
+                .obstacles
+                .iter()
+                .filter(|o| o.cx() > open.cx())
+                .fold(open.right(), |r, o| r.min(o.x - gap));
+            let beside = halves(Rect::new(open.x, open.y, (right - open.x).max(1.0), open.h));
+            let fit = |r: Rect| (r.w / vb.w).min(r.h / vb.h);
+            if fit(beside.0) > 1.15 * fit(media) {
+                (media, text) = beside;
+            }
+        }
 
         let mut removed_for_media = spans(&other);
         removed_for_media.extend_from_slice(input.hidden);
