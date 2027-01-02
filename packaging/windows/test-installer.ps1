@@ -16,6 +16,7 @@ $p = Start-Process (Resolve-Path $Setup) -ArgumentList '/S' -Wait -PassThru
 Assert ($p.ExitCode -eq 0) 'installer exit code is 0'
 Assert (Test-Path "$dir/kinwell-design.exe") 'kinwell-design.exe installed'
 Assert (Test-Path "$dir/licenses/U2-Netp-LICENSE.txt") 'licence texts installed'
+Assert (Test-Path "$dir/licenses/Third-party-licenses.txt") 'library notices installed'
 foreach ($ext in '.kinwell', '.tandem') {
     Assert ((Get-ItemProperty "$classes\$ext").'(default)' -eq 'KinwellDesign.Document') "$ext points to Kinwell Design"
 }

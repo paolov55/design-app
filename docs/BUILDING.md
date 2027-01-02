@@ -18,6 +18,7 @@ Also needed:
 - Visual Studio Build Tools with "Desktop development with C++"
 - [NSIS 3](https://nsis.sourceforge.io): `winget install NSIS.NSIS`
 - PowerShell 7: `winget install Microsoft.PowerShell`
+- Python 3: `winget install Python.Python.3.13`
 
 ```powershell
 pwsh packaging/windows/package.ps1
@@ -30,7 +31,8 @@ An install under the old name, Tandem, is removed by the new one.
 
 ## macOS app and disk image
 
-Also needed: Apple's command line tools (`xcode-select --install`).
+Also needed: Apple's command line tools (`xcode-select --install`), which bring
+Python 3.
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -43,6 +45,13 @@ bash packaging/macos/package.sh
 
 To check that double-clicked files reach the app:
 `bash packaging/macos/test-file-open.sh`.
+
+## Licences in the installers
+
+Both ship a `licenses` folder: the files listed in `packaging/licenses.txt`, and
+`Third-party-licenses.txt` with the notices of every library built into the app,
+which `packaging/third-party.py` writes from `Cargo.lock` while packaging. It
+stops the build if a library brings a licence nobody has looked at yet.
 
 ## Opening an unsigned build
 
@@ -59,7 +68,7 @@ Until the signing in [SIGNING.md](SIGNING.md) is set up:
 |---|---|---|
 | `ci.yml` | pull requests, `main`, manual | format, lint and test on Linux; test on Windows and macOS |
 | `platforms.yml` | pull requests that touch packaging, once a day if `main` changed, tags `v*`, manual | builds and tries both installers |
-| `release.yml` | a tag `v*` | builds both installers into a draft release |
+| `release.yml` | a tag `v*`, manual | builds both installers into a draft release (by hand: builds only) |
 
 To get fresh installers, or to try a branch's: *Actions → Installers → Run
 workflow*. They are kept for 7 days.
