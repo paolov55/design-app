@@ -33,7 +33,7 @@ pub struct Link {
     pub part: u32,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Symbol {
     pub id: u64,
     pub name: String,

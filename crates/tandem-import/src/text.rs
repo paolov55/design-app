@@ -184,7 +184,10 @@ impl Block {
             }
             di::TextFrame::Point => {
                 // Wide enough that no line wraps, anchored as the source was.
-                let width = measure(engine, &props, size) + size * 0.3;
+                // Spaced letters each take their space, the last one too,
+                // which the ink does not reach.
+                let spaced = props.tracking.max(0.0) / 1000.0 * size;
+                let width = measure(engine, &props, size) + size * 0.3 + spaced;
                 let x = match align {
                     TextAlign::Left => 0.0,
                     TextAlign::Center => -width / 2.0,

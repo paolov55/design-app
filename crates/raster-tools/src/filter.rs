@@ -210,26 +210,60 @@ fn motion_blur(image: &Image, angle: f32, distance: f32) -> Image {
         .into_iter()
         .map(|((dy, dx), w)| (dx, dy, w / total))
         .collect();
+    add_shifted(src, &taps)
+}
+
+/// Each pixel as the weighted sum of the pixels at the offsets of `taps` from it,
+/// stopping at the edges. It goes offset by offset along a whole row, which the
+/// processor does several times faster than pixel by pixel.
+fn add_shifted(src: &Image, taps: &[(i64, i64, f32)]) -> Image {
+    #[inline]
+    fn add(sum: &mut [f32; 4], c: &[u8], weight: f32) {
+        let a = c[3] as f32 * weight;
+        let c = [c[0] as f32, c[1] as f32, c[2] as f32, 1.0];
+        for k in 0..4 {
+            sum[k] += c[k] * a;
+        }
+    }
+    let (w, h) = (src.width as i64, src.height as i64);
+    let stride = w as usize * 4;
     let mut out = Image::new(src.width, src.height);
-    out.for_each_pixel(|x, y, p| {
-        let mut acc = [0.0f32; 4];
-        for &(dx, dy, w) in &taps {
-            let c = src.pixel_clamped(x as i64 + dx, y as i64 + dy);
-            let a = c[3] as f32 * w;
-            for k in 0..3 {
-                acc[k] += c[k] as f32 * a;
+    out.data.par_chunks_mut(stride).enumerate().for_each_init(
+        || vec![[0.0f32; 4]; w as usize],
+        |sums, (y, row)| {
+            sums.fill([0.0; 4]);
+            for &(dx, dy, weight) in taps {
+                let sy = (y as i64 + dy).clamp(0, h - 1) as usize;
+                let line = &src.data[sy * stride..][..stride];
+                // The columns whose sample is on the picture.
+                let from = (-dx).clamp(0, w) as usize;
+                let to = (w - dx).clamp(0, w) as usize;
+                for sum in &mut sums[..from] {
+                    add(sum, &line[..4], weight);
+                }
+                if from < to {
+                    let first = (from as i64 + dx) as usize * 4;
+                    let on_picture = line[first..].chunks_exact(4);
+                    for (sum, c) in sums[from..to].iter_mut().zip(on_picture) {
+                        add(sum, c, weight);
+                    }
+                }
+                for sum in &mut sums[to..] {
+                    add(sum, &line[stride - 4..], weight);
+                }
             }
-            acc[3] += a;
-        }
-        if acc[3] > 0.0 {
-            p.copy_from_slice(&[
-                to_u8(acc[0] / acc[3]),
-                to_u8(acc[1] / acc[3]),
-                to_u8(acc[2] / acc[3]),
-                to_u8(acc[3]),
-            ]);
-        }
-    });
+            for (acc, p) in sums.iter().zip(row.chunks_exact_mut(4)) {
+                if acc[3] > 0.0 {
+                    p.copy_from_slice(&[
+                        to_u8(acc[0] / acc[3]),
+                        to_u8(acc[1] / acc[3]),
+                        to_u8(acc[2] / acc[3]),
+                        to_u8(acc[3]),
+                    ]);
+                }
+            }
+        },
+    );
     out
 }
 

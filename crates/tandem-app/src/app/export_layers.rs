@@ -1,16 +1,19 @@
 //! A format's layers as separate pictures, for PSD files.
 
+use std::ops::Range;
+
 use design_export::scene::{LineCap, LineJoin};
 use design_export::{
-    LayeredImage, PsdAlign, PsdBlend, PsdLayer, PsdLine, PsdLineAlign, PsdMask, PsdSettings,
-    PsdShape, PsdSpan, PsdSubpath, PsdText, Raster, psd_can_adjust, psd_can_style,
+    LayeredImage, PsdAlign, PsdBlend, PsdFolder, PsdLayer, PsdLine, PsdLineAlign, PsdMask,
+    PsdSettings, PsdShape, PsdSpan, PsdSubpath, PsdText, Raster, psd_can_adjust, psd_can_style,
 };
+use tandem_core::groups::GroupId;
 use tandem_core::raster_tools::{BlendMode, Effect, Op};
 use tandem_core::render::{Part, adjustment_reach, layer_rect, render_format, render_layer};
 use tandem_core::vector_tools::FillRule;
 use tandem_core::{
     Blend, Brush, Cap, Document, FillStyle, Format, Join, Layer, LayerKind, LineProfile, ListStyle,
-    Prop, Props, StrokeAlign, TextAlign, TextEngine, TypeFeatures,
+    Prop, Props, StrokeAlign, TextAlign, TextEngine, TypeFeatures, Value,
 };
 use tandem_i18n::{tr, trf};
 
@@ -249,6 +252,43 @@ fn applied(name: &str, pixels: Option<(Raster, i32, i32)>) -> PsdLayer {
         effects: Vec::new(),
         shape: None,
     }
+}
+
+/// The mode of a layer's outer glows, when they share one other than Normal
+/// and every other effect stays inside the layer.
+fn glow_mode(props: &Props) -> Option<PsdBlend> {
+    // A layer that blends has its effects blend with it.
+    if props.blend != Blend::Normal {
+        return None;
+    }
+    let mut mode = None;
+    for effect in &props.effects {
+        match effect {
+            Effect::OuterGlow(glow) if glow.enabled => {
+                if mode.is_some_and(|m| m != glow.blend) {
+                    return None;
+                }
+                mode = Some(glow.blend);
+            }
+            Effect::OuterGlow(_)
+            | Effect::InnerShadow(_)
+            | Effect::InnerGlow(_)
+            | Effect::ColorOverlay(_)
+            | Effect::GradientOverlay(_) => {}
+            _ => return None,
+        }
+    }
+    mode.filter(|m| *m != BlendMode::Normal)
+        .and_then(step_blend)
+}
+
+/// `layer` with these effects in `format`.
+fn with_effects(layer: &Layer, format: &Format, effects: Vec<Effect>) -> Layer {
+    let mut layer = layer.clone();
+    if let Some(placement) = layer.placements.get_mut(&format.id) {
+        placement.overrides.set(Value::Effects(effects));
+    }
+    layer
 }
 
 /// Photoshop's mode for a photo edit's.
@@ -514,6 +554,73 @@ fn rgb([r, g, b, _]: [u8; 4]) -> [u8; 3] {
     [r, g, b]
 }
 
+/// The design's groups as folders around the PSD layers made from their
+/// members. A group hidden as a whole becomes a hidden folder with its layers
+/// showing inside, so that switching the folder on brings them back.
+fn folders(
+    doc: &Document,
+    format: &Format,
+    layers: &mut [PsdLayer],
+    homes: &[(usize, Option<GroupId>)],
+) -> Vec<PsdFolder> {
+    let mut chains = vec![Vec::new(); layers.len()];
+    for &(start, group) in homes {
+        let chain = doc.group_chain(group);
+        for slot in chains.iter_mut().skip(start) {
+            slot.clone_from(&chain);
+        }
+    }
+    let hidden = |group: GroupId| {
+        doc.layers
+            .iter()
+            .filter(|l| doc.group_chain(l.group).contains(&group))
+            .filter(|l| l.placements.contains_key(&format.id))
+            .all(|l| !l.props(format.id).visible)
+    };
+    let mut folders = Vec::new();
+    for group in &doc.groups {
+        let mut inside = (0..chains.len()).filter(|&i| chains[i].contains(&group.id));
+        let Some(start) = inside.next() else {
+            continue;
+        };
+        let (mut end, mut count) = (start + 1, 1);
+        for i in inside {
+            (end, count) = (i + 1, count + 1);
+        }
+        // A clipping mask cannot reach into or out of a folder.
+        let cuts = |at: usize| layers.get(at).is_some_and(|l| l.clipped);
+        if count != end - start || cuts(start) || cuts(end) {
+            continue;
+        }
+        let visible = !hidden(group.id);
+        folders.push(PsdFolder {
+            name: group.name.clone(),
+            layers: start..end,
+            visible,
+        });
+    }
+    for folder in folders.iter().filter(|f| !f.visible) {
+        for layer in &mut layers[folder.layers.clone()] {
+            layer.visible = true;
+        }
+    }
+    // Inside a hidden folder the inner ones show, for the same reason.
+    let off: Vec<_> = folders
+        .iter()
+        .filter(|f| !f.visible)
+        .map(|f| f.layers.clone())
+        .collect();
+    for folder in &mut folders {
+        let within = |outer: &Range<usize>| {
+            *outer != folder.layers
+                && outer.start <= folder.layers.start
+                && folder.layers.end <= outer.end
+        };
+        folder.visible |= off.iter().any(within);
+    }
+    folders
+}
+
 /// `format` at `scale`, with a background layer and one layer for each of the
 /// design's, hidden ones included.
 pub(super) fn layered(
@@ -552,6 +659,10 @@ pub(super) fn layered(
         });
     }
 
+    // The group of the design each run of PSD layers comes from: where the run
+    // starts, and the group.
+    let mut homes: Vec<(usize, Option<GroupId>)> = Vec::new();
+
     // Masks and what is clipped to them, grouped as the canvas draws them.
     let mut index = 0;
     while index < doc.layers.len() {
@@ -577,6 +688,7 @@ pub(super) fn layered(
         }
         for i in index..end {
             let layer = &doc.layers[i];
+            homes.push((layers.len(), layer.group));
             if !layer.placements.contains_key(&format.id) {
                 continue;
             }
@@ -614,6 +726,9 @@ pub(super) fn layered(
                 .editable_effects
                 .then(|| styles(layer, format, scale, clipping))
                 .flatten();
+            // A glow mixes with what is under the layer by its own blend mode,
+            // which pixels shared with the layer would lose.
+            let glow = glow_mode(&props).filter(|_| effects.is_none() && i == index);
             // What is clipped to a layer would also show on its shadow or glow
             // if they shared its pixels, so those go in a layer below it.
             let behind = effects.is_none()
@@ -624,22 +739,40 @@ pub(super) fn layered(
                     .effects
                     .iter()
                     .all(|e| matches!(e, Effect::DropShadow(_) | Effect::OuterGlow(_)));
-            let parts: &[(Part, &str)] = if behind {
+            let parts: &[(Part, &str)] = if behind || glow.is_some() {
                 &[(Part::Effects, " effects"), (Part::Shape, "")]
             } else if effects.is_some() {
                 &[(Part::Shape, "")]
             } else {
                 &[(Part::Styled, "")]
             };
+            // The glows go below with their mode, the rest stays with the layer.
+            let (glows, others): (Vec<_>, Vec<_>) = props
+                .effects
+                .iter()
+                .cloned()
+                .partition(|e| matches!(e, Effect::OuterGlow(_)));
+            let inner = glow.is_some() && !others.is_empty();
+            let apart = glow.map(|_| {
+                (
+                    with_effects(&full, format, glows),
+                    with_effects(&full, format, others),
+                )
+            });
             for &(part, suffix) in parts {
+                let (source, drawn) = match &apart {
+                    Some((glows, _)) if part == Part::Effects => (glows, part),
+                    Some((_, others)) => (others, Part::Styled),
+                    None => (&full, part),
+                };
                 let pad = effects.as_deref().map_or(0, overhang);
                 let mut alone =
                     tiny_skia::Pixmap::new(width + 2 * pad, height + 2 * pad).ok_or(too_large)?;
                 render_layer(
                     doc,
-                    &full,
+                    source,
                     format.id,
-                    part,
+                    drawn,
                     text,
                     &mut alone.as_mut(),
                     tiny_skia::Transform::from_scale(scale, scale)
@@ -656,7 +789,9 @@ pub(super) fn layered(
                     left,
                     top,
                     opacity: props.opacity,
-                    blend: psd_blend(props.blend),
+                    blend: glow
+                        .filter(|_| part == Part::Effects)
+                        .unwrap_or_else(|| psd_blend(props.blend)),
                     visible: props.visible && (i == index || has_mask),
                     clipped: i > index,
                     text: match part {
@@ -670,6 +805,7 @@ pub(super) fn layered(
                     shape: match part {
                         Part::Effects => None,
                         Part::Styled if !props.effects.is_empty() => None,
+                        Part::Shape if inner => None,
                         _ if keep.editable_shapes => shape_layer(doc, layer, format, scale),
                         _ => None,
                     },
@@ -706,11 +842,14 @@ pub(super) fn layered(
                     pixel.fill(0);
                 }
             }
+            homes.push((layers.len(), base.group));
             layers.push(applied(name, cropped(&pixels)));
         }
         index = end;
     }
+    let folders = folders(doc, format, &mut layers, &homes);
     Ok(LayeredImage {
+        folders,
         composite: raster(composite.take())?,
         layers,
     })
@@ -1261,5 +1400,93 @@ mod tests {
         doc.layers[0].shared.effects.clear();
         doc.layers[0].shared.fill = [10, 20, 30, 100];
         assert!(square(&doc, &keep).shape.is_none());
+    }
+
+    #[test]
+    fn an_outer_glow_keeps_its_blend_mode_in_a_layer_of_its_own() {
+        let mut doc = sample::document();
+        let layer = doc.layers.iter_mut().find(|l| l.name == "Coffee").unwrap();
+        layer.shared.effects = vec![Effect::OuterGlow(Default::default())];
+        let mut text = TextEngine::bundled_only();
+        let psd = |doc: &Document, text: &mut TextEngine, keep: &PsdSettings| {
+            layered(doc, &doc.formats[0], text, 0.5, keep).unwrap()
+        };
+        let image = psd(&doc, &mut text, &PsdSettings::default());
+        let at = image
+            .layers
+            .iter()
+            .position(|l| l.name == "Coffee effects")
+            .unwrap();
+        assert_eq!(image.layers[at].blend, PsdBlend::Screen);
+        assert_eq!(image.layers[at + 1].name, "Coffee");
+        assert_eq!(image.layers[at + 1].blend, PsdBlend::Normal);
+
+        // As a layer style Photoshop blends it itself.
+        let keep = PsdSettings {
+            editable_effects: true,
+            ..PsdSettings::default()
+        };
+        let image = psd(&doc, &mut text, &keep);
+        assert!(image.layers.iter().all(|l| l.name != "Coffee effects"));
+    }
+
+    #[test]
+    fn groups_are_folders_that_come_back_from_the_psd() {
+        let mut doc = sample::document();
+        let id =
+            |doc: &Document, name: &str| doc.layers.iter().find(|l| l.name == name).unwrap().id;
+        let run = |doc: &mut Document, command: Command| {
+            let target = Target {
+                format: doc.formats[0].id,
+                scope: Scope::All,
+            };
+            command.apply(doc, target).unwrap()
+        };
+        let cup = vec![id(&doc, "Cup rim"), id(&doc, "Coffee")];
+        run(&mut doc, Command::Group { ids: cup });
+        // A folder of one layer, and one with a folder and a layer inside it.
+        let words = vec![id(&doc, "Headline")];
+        run(&mut doc, Command::Group { ids: words });
+        let outer = doc.group_path(id(&doc, "Headline"))[0];
+        let name = "Texto & título".to_string();
+        run(&mut doc, Command::RenameGroup { id: outer, name });
+        for layer in &mut doc.layers {
+            if ["Cup rim", "Coffee"].contains(&layer.name.as_str()) {
+                layer.shared.visible = false;
+            }
+            if layer.name == "Headline" {
+                layer.shared.opacity = 0.5;
+            }
+        }
+
+        let mut text = TextEngine::bundled_only();
+        let format = doc.formats[0].clone();
+        let image = layered(&doc, &format, &mut text, 1.0, &PsdSettings::default()).unwrap();
+        assert_eq!(image.folders.len(), 2);
+        let psd = to_psd(&image, &PsdSettings::default()).unwrap();
+        let back = tandem_import::open_bytes(&psd.bytes, "card", &mut text)
+            .unwrap()
+            .document;
+
+        let names = |doc: &Document| -> Vec<(String, Vec<String>)> {
+            doc.layers
+                .iter()
+                .filter(|l| l.group.is_some())
+                .map(|l| {
+                    let path = doc.group_path(l.id);
+                    let folders = path.iter().map(|g| doc.group(*g).unwrap().name.clone());
+                    (l.name.clone(), folders.collect())
+                })
+                .collect()
+        };
+        assert_eq!(names(&back), names(&doc));
+        assert_eq!(names(&back).len(), 3);
+        let props = |name: &str| {
+            let layer = back.layers.iter().find(|l| l.name == name).unwrap();
+            layer.props(back.formats[0].id)
+        };
+        // The hidden folder hides its layers again, and opacity stays.
+        assert!(!props("Cup rim").visible && !props("Coffee").visible);
+        assert!((props("Headline").opacity - 0.5).abs() < 0.01);
     }
 }

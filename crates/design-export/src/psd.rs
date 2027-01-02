@@ -1,5 +1,8 @@
 //! Layered Photoshop files (PSD). Layers keep their names, blend modes,
-//! opacity, visibility and clipping masks. Their content is pixels.
+//! opacity, visibility, clipping masks and folders. Their content is pixels.
+
+use std::cmp::Reverse;
+use std::ops::Range;
 
 use raster_tools::{Adjustment, Effect};
 use tandem_i18n::{tr, trf};
@@ -156,6 +159,87 @@ pub struct LayeredImage {
     pub composite: Raster,
     /// Bottom to top.
     pub layers: Vec<PsdLayer>,
+    /// Photoshop's layer groups. One that crosses another, or reaches past the
+    /// layers, is left out.
+    pub folders: Vec<PsdFolder>,
+}
+
+/// A folder of layers. Blend modes work through it, as with "Pass Through".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PsdFolder {
+    pub name: String,
+    /// Which of the image's layers are in it. Those of a folder inside this one
+    /// are among them.
+    pub layers: Range<usize>,
+    pub visible: bool,
+}
+
+/// A layer as the file lists it: folders are marked by records of their own.
+enum Entry<'a> {
+    Layer(&'a PsdLayer),
+    /// The bottom of a folder.
+    End,
+    /// The top of a folder, which carries its name.
+    Folder(&'a PsdFolder),
+}
+
+/// The layers with the records of their folders around them, bottom to top.
+fn entries(image: &LayeredImage) -> Vec<Entry<'_>> {
+    let mut folders: Vec<&PsdFolder> = image
+        .folders
+        .iter()
+        .filter(|f| f.layers.start < f.layers.end && f.layers.end <= image.layers.len())
+        .collect();
+    // Outer ones first.
+    folders.sort_by_key(|f| (f.layers.start, Reverse(f.layers.end)));
+    let mut entries = Vec::with_capacity(image.layers.len() + 2 * folders.len());
+    let mut folders = folders.into_iter().peekable();
+    let mut open: Vec<&PsdFolder> = Vec::new();
+    for (i, layer) in image.layers.iter().enumerate() {
+        while let Some(folder) = folders.next_if(|f| f.layers.start <= i) {
+            let inside = open
+                .last()
+                .is_none_or(|o| folder.layers.end <= o.layers.end);
+            if folder.layers.start == i && inside {
+                open.push(folder);
+                entries.push(Entry::End);
+            }
+        }
+        entries.push(Entry::Layer(layer));
+        while let Some(folder) = open.pop_if(|f| f.layers.end == i + 1) {
+            entries.push(Entry::Folder(folder));
+        }
+    }
+    entries
+}
+
+/// The record that marks the bottom or the top of a folder.
+fn divider(record: &mut Vec<u8>, pixels: &mut Vec<u8>, folder: Option<&PsdFolder>) {
+    let mut data = Vec::new();
+    match folder {
+        // The kind: 3 ends a folder, 1 is an open one with its blend mode.
+        None => u32_be(&mut data, 3),
+        Some(_) => {
+            u32_be(&mut data, 1);
+            data.extend_from_slice(b"8BIMpass");
+        }
+    }
+    let marker = PsdLayer {
+        name: folder.map_or("</Layer group>", |f| &f.name).into(),
+        pixels: None,
+        left: 0,
+        top: 0,
+        opacity: 1.0,
+        blend: PsdBlend::Normal,
+        visible: folder.is_none_or(|f| f.visible),
+        clipped: false,
+        text: None,
+        adjustment: None,
+        mask: None,
+        effects: Vec::new(),
+        shape: None,
+    };
+    layer(record, pixels, &marker, None, vec![(*b"lsct", data)]);
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -401,7 +485,8 @@ fn converted(target: &Target, mut layer: PsdLayer) -> Result<PsdLayer, ExportErr
 pub fn to_psd(image: &LayeredImage, settings: &PsdSettings) -> Result<Psd, ExportError> {
     let (width, height) = (image.composite.width(), image.composite.height());
     check_size(width, height)?;
-    if image.layers.len() > i16::MAX as usize {
+    let entries = entries(image);
+    if entries.len() > i16::MAX as usize {
         return Err(ExportError::Invalid(tr("too many layers for a PSD").into()));
     }
     if !(settings.dpi.is_finite() && settings.dpi >= 1.0 && settings.dpi < 30_000.0) {
@@ -492,7 +577,18 @@ pub fn to_psd(image: &LayeredImage, settings: &PsdSettings) -> Result<Psd, Expor
 
     let mut records = Vec::new();
     let mut pixels = Vec::new();
-    for source in &image.layers {
+    for entry in &entries {
+        let source = match *entry {
+            Entry::Layer(source) => source,
+            Entry::End => {
+                divider(&mut records, &mut pixels, None);
+                continue;
+            }
+            Entry::Folder(folder) => {
+                divider(&mut records, &mut pixels, Some(folder));
+                continue;
+            }
+        };
         let text = match &source.text {
             Some(text) if settings.editable_text => {
                 // The text colors have to match the converted pixels.
@@ -558,7 +654,7 @@ pub fn to_psd(image: &LayeredImage, settings: &PsdSettings) -> Result<Psd, Expor
     }
     block(&mut out, 1, |section| {
         block(section, 2, |info| {
-            let count = image.layers.len() as i16;
+            let count = entries.len() as i16;
             // A negative count says the fourth channel is transparency.
             i16_be(info, if see_through { -count } else { count });
             info.extend(records);

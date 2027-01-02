@@ -110,7 +110,7 @@ pub(crate) fn boards(
         let area = di::Rect::new(0.0, 0.0, doc.width, doc.height);
         let mut items = Vec::new();
         converter.siblings(&doc.layers, area, &start, &mut items);
-        unwrap_frame(&mut items);
+        unwrap_frame(doc, &mut items);
         return vec![Board {
             name: canvas_name(doc.width, doc.height, name),
             width: side(doc.width),
@@ -157,7 +157,7 @@ pub(crate) fn boards(
                     adjust::color(&stack, color)
                 })
         });
-        unwrap_frame(&mut items);
+        unwrap_frame(doc, &mut items);
         boards.push(Board {
             name: layer.name.clone(),
             width: side(area.width),
@@ -172,8 +172,10 @@ pub(crate) fn boards(
 
 /// A group around everything on a canvas is the frame the design was drawn in,
 /// as Figma writes it. Kept, a click on any layer would take the whole design.
-fn unwrap_frame(items: &mut [Item]) {
-    while items.len() > 1
+fn unwrap_frame(doc: &di::ImportedDocument, items: &mut [Item]) {
+    // Photoshop has no such frames: a folder there is one the designer made.
+    while doc.format != di::SourceFormat::Psd
+        && items.len() > 1
         && let Some(outer) = items[0].groups.first().map(|g| g.0)
         && items
             .iter()

@@ -516,7 +516,10 @@ fn color_row(ui: &mut egui::Ui, label: &str, color: Rgba, overridden: bool) -> O
         let name = ui.label(tr(label));
         dot(ui, &name, overridden);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let id = ui.scope_id().with((label, "hex"));
+            // The colour boxes of two layers, or of a layer and the
+            // background, must not share what is being typed in them.
+            let showing = ui.data(|d| d.get_temp::<egui::Id>(egui::Id::unique(SHOWING)));
+            let id = ui.scope_id().with((label, "hex", showing));
             let shown = if color[3] == 0 {
                 tr("None").to_string()
             } else {
@@ -530,14 +533,22 @@ fn color_row(ui: &mut egui::Ui, label: &str, color: Rgba, overridden: bool) -> O
                     .id(id)
                     .desired_width(76.0),
             );
+            // A press elsewhere leaves the box now, while the selection is
+            // still the one typed for: the canvas changes it later on.
+            if response.has_focus()
+                && ui.input(|i| i.pointer.any_pressed())
+                && !response.contains_pointer()
+            {
+                response.surrender_focus();
+            }
             if response.has_focus() {
                 ui.data_mut(|d| d.insert_temp(id, text.clone()));
             } else {
-                // Only a colour that differs is a change: going past the field
-                // with Tab is not one.
+                // Only what was typed: this stays true for a second frame.
                 if response.lost_focus()
+                    && text != shown
                     && let Some([r, g, b]) = parse_hex(&text)
-                    && hex([r, g, b, 255]) != shown
+                    && (color[3] == 0 || [r, g, b] != [color[0], color[1], color[2]])
                 {
                     let alpha = if color[3] == 0 { 255 } else { color[3] };
                     out = Some([r, g, b, alpha]);
@@ -559,6 +570,9 @@ fn color_row(ui: &mut egui::Ui, label: &str, color: Rgba, overridden: bool) -> O
 /// Room kept for the panel's scroll bar while it is showing.
 const SCROLL_BAR: f32 = 10.0;
 
+/// Where the panel notes what it is showing, for `color_row`.
+const SHOWING: &str = "inspector_showing";
+
 pub fn inspector(
     ui: &mut egui::Ui,
     editor: &mut Editor,
@@ -570,6 +584,8 @@ pub fn inspector(
     // A floating scroll bar takes no room of its own and would cover the
     // right-hand labels and fields once the panel needs scrolling.
     ui.spacing_mut().scroll.floating_allocated_width = SCROLL_BAR;
+    let showing = egui::Id::unique((&editor.selection, editor.active));
+    ui.data_mut(|d| d.insert_temp(egui::Id::unique(SHOWING), showing));
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         .show(ui, |ui| {
@@ -1977,7 +1993,205 @@ mod recolour_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_hex;
+    use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, accesskit, pos2, vec2};
+    use tandem_core::{Document, LayerId, LayerKind, Props, Rect, TextEngine};
+
+    use super::{PanelState, inspector, parse_hex};
+    use crate::canvas::Canvas;
+    use crate::editor::Editor;
+    use crate::icons::Icons;
+
+    const GREY: [u8; 4] = [34, 34, 34, 255];
+    const ORANGE: [u8; 4] = [242, 138, 58, 255];
+    const TEAL: [u8; 4] = [10, 181, 185, 255];
+    /// A point of the window outside the panel, where the canvas would be.
+    const CANVAS: Pos2 = pos2(100.0, 100.0);
+
+    /// The properties panel beside a canvas that, when pressed, takes the
+    /// keyboard and changes the selection, as the real one does.
+    struct Window {
+        ctx: egui::Context,
+        editor: Editor,
+        canvas: Canvas,
+        icons: Icons,
+        state: PanelState,
+        /// What a press on the canvas selects.
+        pressing_selects: Vec<LayerId>,
+        /// Where the box holding the typed colour was last drawn.
+        hex: Option<Pos2>,
+    }
+
+    impl Window {
+        /// A window with a teal square and a grey one, the grey one selected.
+        fn new() -> (Self, LayerId, LayerId) {
+            let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+            let mut square = |fill, x| {
+                let props = Props {
+                    fill,
+                    ..Default::default()
+                };
+                let rect = Rect::new(x, 10.0, 100.0, 100.0);
+                let layer = editor.add_layer(LayerKind::Rect, rect, props).unwrap();
+                editor.commit();
+                layer
+            };
+            let (other, layer) = (square(TEAL, 200.0), square(GREY, 10.0));
+            let ctx = egui::Context::default();
+            crate::theme::apply(&ctx);
+            ctx.enable_accesskit();
+            let mut window = Window {
+                ctx,
+                editor,
+                canvas: Canvas::default(),
+                icons: Icons::default(),
+                state: PanelState::default(),
+                pressing_selects: Vec::new(),
+                hex: None,
+            };
+            window.frame(Vec::new());
+            window.frame(Vec::new());
+            (window, layer, other)
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(900.0, 3000.0))),
+                events,
+                ..Default::default()
+            };
+            let mut output = self.ctx.run_ui(input, |ui| {
+                egui::Panel::right("inspector")
+                    .exact_size(280.0)
+                    .show(ui, |ui| {
+                        inspector(
+                            ui,
+                            &mut self.editor,
+                            &mut self.canvas,
+                            &mut self.icons,
+                            &mut self.state,
+                            &mut Vec::new(),
+                        );
+                    });
+                let pressed = ui.input(|i| {
+                    i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| p.x < 600.0)
+                });
+                if pressed {
+                    ui.memory_mut(|m| {
+                        if let Some(id) = m.focused() {
+                            m.surrender_focus(id);
+                        }
+                    });
+                    self.editor.commit();
+                    self.editor.selection = self.pressing_selects.clone();
+                }
+            });
+            output.textures_delta.clear();
+            let boxes = output.platform_output.accesskit_update;
+            self.hex = boxes.and_then(|update| {
+                let typed = |node: &accesskit::Node| {
+                    node.role() == accesskit::Role::TextInput
+                        && node.value().is_some_and(|v| v.starts_with('#'))
+                };
+                let (_, node) = update.nodes.iter().find(|(_, node)| typed(node))?;
+                let at = node.bounds()?;
+                Some(pos2(
+                    ((at.x0 + at.x1) / 2.0) as f32,
+                    ((at.y0 + at.y1) / 2.0) as f32,
+                ))
+            });
+        }
+
+        fn click(&mut self, pos: Pos2) {
+            let button = |pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            self.frame(vec![Event::PointerMoved(pos), button(true)]);
+            self.frame(vec![button(false)]);
+            self.frame(Vec::new());
+        }
+
+        fn type_over(&mut self, text: &str) {
+            let select_all = Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::COMMAND,
+            };
+            self.frame(vec![select_all]);
+            self.frame(vec![Event::Text(text.into())]);
+        }
+
+        fn fill(&self, layer: LayerId) -> [u8; 4] {
+            let format = self.editor.active;
+            self.editor.doc.layer(layer).unwrap().props(format).fill
+        }
+
+        fn background(&self) -> [u8; 4] {
+            self.editor.doc.background_of(self.editor.active)
+        }
+    }
+
+    #[test]
+    fn a_colour_box_left_alone_changes_nothing() {
+        for select_other in [false, true] {
+            let (mut window, layer, other) = Window::new();
+            if select_other {
+                window.pressing_selects = vec![other];
+            }
+            let (before, steps) = (window.background(), window.editor.history_steps().len());
+            let hex = window.hex.expect("the layer has a colour box");
+            window.click(hex);
+            window.click(CANVAS);
+            assert_eq!(window.background(), before);
+            assert_eq!(window.fill(layer), GREY);
+            assert_eq!(window.fill(other), TEAL);
+            assert_eq!(window.editor.history_steps().len(), steps);
+        }
+    }
+
+    #[test]
+    fn a_typed_colour_goes_to_its_layer_when_the_canvas_is_clicked() {
+        for select_other in [false, true] {
+            let (mut window, layer, other) = Window::new();
+            if select_other {
+                window.pressing_selects = vec![other];
+            }
+            let (before, steps) = (window.background(), window.editor.history_steps().len());
+            let hex = window.hex.unwrap();
+            window.click(hex);
+            window.type_over("#F28A3A");
+            window.click(CANVAS);
+            assert_eq!(window.fill(layer), ORANGE);
+            assert_eq!(window.fill(other), TEAL);
+            assert_eq!(window.background(), before);
+            assert_eq!(window.editor.history_steps().len(), steps + 1);
+        }
+    }
+
+    #[test]
+    fn a_typed_colour_is_not_carried_to_what_gets_selected_next() {
+        let (mut window, layer, other) = Window::new();
+        let hex = window.hex.unwrap();
+        window.click(hex);
+        window.type_over("#F28A3A");
+        // As a shortcut or the layer list would, with no press to warn of it.
+        window.editor.selection = vec![other];
+        window.frame(Vec::new());
+        window.frame(vec![Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }]);
+        window.frame(Vec::new());
+        assert_eq!(window.fill(other), TEAL);
+        assert_eq!(window.fill(layer), GREY);
+    }
 
     #[test]
     fn hex_codes() {

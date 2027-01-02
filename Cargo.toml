@@ -32,6 +32,12 @@ opt-level = 3
 [profile.dev.package.raster-tools]
 opt-level = 3
 
+# Its Overlay and Hard light blending overflows in a branch it then throws
+# away: harmless when optimized for release, a crash with the checks on.
+[profile.dev.package.tiny-skia]
+opt-level = 3
+overflow-checks = false
+
 [profile.release]
 lto = "thin"
 codegen-units = 4

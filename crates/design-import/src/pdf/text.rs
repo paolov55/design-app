@@ -214,6 +214,30 @@ impl Line {
         None
     }
 
+    /// Puts the spaces between words again, now that the space added between
+    /// all letters is known: tracked letters are no words of their own.
+    fn space_words(&mut self, spacing: f64) {
+        let mut text = String::new();
+        let mut starts = Vec::with_capacity(self.glyphs.len());
+        let mut previous: Option<&Placed> = None;
+        for glyph in &self.glyphs {
+            if let Some(last) = previous {
+                let gap = self.measure(glyph.origin).0 - self.measure(last.origin).0;
+                let size = last.size.max(glyph.size);
+                if gap - last.advance - spacing > 0.18 * size
+                    && !text.ends_with(' ')
+                    && glyph.letters != " "
+                {
+                    text.push(' ');
+                }
+            }
+            starts.push(text.len());
+            text.push_str(&glyph.letters);
+            previous = Some(glyph);
+        }
+        (self.text, self.starts) = (text, starts);
+    }
+
     fn new(glyph: Placed) -> Line {
         Line {
             text: glyph.letters.clone(),
@@ -318,7 +342,7 @@ fn median(mut values: Vec<f64>) -> f64 {
     values[values.len() / 2]
 }
 
-fn emit(builder: &mut Builder<'_, '_>, block: Block) {
+fn emit(builder: &mut Builder<'_, '_>, mut block: Block) {
     let align = block.align.unwrap_or(TextAlign::Left);
     let first_line = &block.lines[0];
     let first = &first_line.glyphs[0];
@@ -349,6 +373,13 @@ fn emit(builder: &mut Builder<'_, '_>, block: Block) {
     } else {
         0.0
     };
+    if spacing > 0.0 {
+        for line in &mut block.lines {
+            line.space_words(spacing);
+        }
+    }
+    let first_line = &block.lines[0];
+    let first = &first_line.glyphs[0];
     if (first.stretch - 1.0).abs() > 0.03 {
         builder.report.approximated(
             "pdf.stretched-text",

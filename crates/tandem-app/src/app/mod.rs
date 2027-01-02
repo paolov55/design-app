@@ -163,6 +163,8 @@ pub struct TandemApp {
     ai: Ai,
     autosave: recovery::Autosave,
     importing: Option<import::Importing>,
+    /// Files to open once the one being read is in, each alone or together.
+    waiting: std::collections::VecDeque<Vec<PathBuf>>,
     import_notes: Option<import::ImportNotes>,
     /// Pictures that came from files, to update when the files change.
     links: linked::Links,
@@ -206,6 +208,9 @@ impl TandemApp {
                 crate::palette::open(&mut editor, &path);
             } else if import::can_import(&path) {
                 foreign = Some(path);
+            } else if files::is_large(&path) {
+                // Read once the window exists, which then shows how far it is.
+                several = vec![path];
             } else if let Err(error) = editor.open(&path) {
                 editor.say(error);
             }
@@ -273,6 +278,7 @@ impl TandemApp {
             ai: Ai::new(&cc.egui_ctx),
             autosave,
             importing: None,
+            waiting: Default::default(),
             import_notes: None,
             links: linked::Links::load(linked::Links::default_path()),
             sharing: None,
@@ -283,10 +289,10 @@ impl TandemApp {
             app.open_paths(&cc.egui_ctx, several);
         }
         if let Some(path) = brand {
-            app.open_brand(&path);
+            app.open_path(&cc.egui_ctx, &path);
         }
         if let Some(path) = spreadsheet {
-            app.open_spreadsheet(&path);
+            app.open_path(&cc.egui_ctx, &path);
         }
         if let Some(path) = foreign {
             app.import_design(&cc.egui_ctx, path);
@@ -453,6 +459,7 @@ impl eframe::App for TandemApp {
             self.leaving = Some(Leaving::Quit);
         }
         self.poll_import();
+        self.open_waiting(&ctx);
         self.links.watch(&ctx, &self.editor.doc);
         let drag_at = files::file_drag_position(&ctx, frame);
         self.dropped_files(&ctx, drag_at);
