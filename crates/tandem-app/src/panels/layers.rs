@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use tandem_i18n::{noop, tr, trf};
 
-use eframe::egui::{self, Align2, Color32, Rect, RichText, Sense, Stroke, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, Key, Rect, RichText, Sense, Stroke, pos2, vec2};
 use tandem_core::{Command, GroupId, LayerColor, LayerId, LayerKind, Scope, Value};
 
 use crate::editor::Editor;
@@ -140,6 +140,8 @@ pub(super) struct Filter {
     name: String,
     sort: Option<Sort>,
     label: Option<LayerColor>,
+    /// Only layers that differ from the shared design in some format.
+    own: bool,
     /// The name box had the keyboard when it was last drawn.
     typing: bool,
 }
@@ -156,7 +158,7 @@ impl Filter {
     }
 
     fn on(&self) -> bool {
-        !self.name.trim().is_empty() || self.sort.is_some() || self.label.is_some()
+        !self.name.trim().is_empty() || self.sort.is_some() || self.label.is_some() || self.own
     }
 
     fn holds(&self, doc: &tandem_core::Document, layer: &tandem_core::Layer) -> bool {
@@ -168,6 +170,7 @@ impl Filter {
             || groups().any(|g| doc.group(g).is_some_and(|g| named(&g.name))))
             && self.sort.is_none_or(|sort| sort.holds(layer.kind))
             && self.label.is_none_or(|label| layer.label == Some(label))
+            && (!self.own || doc.formats.iter().any(|f| layer.is_custom(f.id)))
     }
 }
 
@@ -311,7 +314,7 @@ fn title(ui: &mut egui::Ui, editor: &Editor) {
 fn search_row(ui: &mut egui::Ui, filter: &mut Filter) {
     ui.horizontal(|ui| {
         ui.with_layout(crate::mirror::far(crate::mirror::rtl()), |ui| {
-            let picked = filter.sort.is_some() || filter.label.is_some();
+            let picked = filter.sort.is_some() || filter.label.is_some() || filter.own;
             let text = RichText::new(tr("Filter"));
             let text = if picked {
                 text.color(theme::SHARED)
@@ -355,6 +358,8 @@ fn filter_menu(ui: &mut egui::Ui, filter: &mut Filter) {
             ui.painter().rect_filled(at, 3.0, color);
         });
     }
+    ui.separator();
+    ui.checkbox(&mut filter.own, tr("With own changes"));
     ui.separator();
     if ui.button(tr("Clear filter")).clicked() {
         *filter = Filter::default();
@@ -471,7 +476,23 @@ pub(super) fn layers(
         return;
     }
     search_row(ui, &mut state.filter);
-    let list = lines(editor, state);
+    // A selection made elsewhere, as by a click on the canvas, is brought
+    // into sight, opening the groups around it.
+    let reveal = editor.selection != state.seen && !editor.selection.is_empty();
+    let mut list = lines(editor, state);
+    if reveal && !state.filter.on() && !list.iter().any(|line| stands_for(line, &editor.selection))
+    {
+        for group in editor.doc.group_path(editor.selection[0]) {
+            state.collapsed.remove(&group);
+        }
+        list = lines(editor, state);
+    }
+    let wanted = reveal
+        .then(|| {
+            list.iter()
+                .position(|line| stands_for(line, &editor.selection))
+        })
+        .flatten();
     if list.is_empty() {
         ui.label(RichText::new(tr("No layer matches")).color(theme::DIM));
         if ui.button(tr("Clear filter")).clicked() {
@@ -489,7 +510,9 @@ pub(super) fn layers(
         .auto_shrink(false)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
-            for line in &list {
+            // The row to rename next, when Tab left the one being typed.
+            let mut next = None;
+            for (number, line) in list.iter().enumerate() {
                 // A row scrolled out of sight only keeps its room: a design with
                 // hundreds of layers would otherwise draw them all on every frame.
                 let room = vec2(ui.available_width(), ROW);
@@ -497,7 +520,8 @@ pub(super) fn layers(
                 // Unless the keyboard is going through the panel, which has
                 // to find every row.
                 let seen = ui.is_rect_visible(here) || crate::app::focus::walking(ui.ctx());
-                if !seen && !is_renaming(state, &line.item) {
+                let typing = is_renaming(state, &line.item);
+                if !seen && !typing {
                     rows.push(ui.allocate_space(room).1);
                     continue;
                 }
@@ -692,6 +716,13 @@ pub(super) fn layers(
                             });
                         });
                         if response.drag_started() {
+                            // Dragging a row outside the selection selects it,
+                            // as in Photoshop.
+                            if !editor.selection.contains(&id) {
+                                editor.entered = line.path.last().copied();
+                                editor.selection = vec![id];
+                                state.anchor = Some(id);
+                            }
                             state.dragged_layer = Some(id);
                         }
                         rect
@@ -763,19 +794,25 @@ pub(super) fn layers(
                         }
 
                         if arrow.clicked() {
-                            if !state.collapsed.remove(&id) {
-                                state.collapsed.insert(id);
+                            // With Alt, the groups inside follow.
+                            let mut turned = vec![id];
+                            if ui.input(|i| i.modifiers.alt) {
+                                let inner = editor.doc.groups.iter().map(|g| g.id);
+                                turned.extend(inner.filter(|g| {
+                                    *g != id && editor.doc.group_chain(Some(*g)).contains(&id)
+                                }));
+                            }
+                            for group in turned {
+                                if open {
+                                    state.collapsed.insert(group);
+                                } else {
+                                    state.collapsed.remove(&group);
+                                }
                             }
                         } else if eye.clicked() {
-                            editor.run_step(members.iter().map(|m| Command::Set {
-                                id: *m,
-                                value: Value::Visible(!visible),
-                            }));
+                            group_eye(editor, state, id, &members, !visible);
                         } else if lock.clicked() {
-                            editor.run_step(members.iter().map(|m| Command::SetLocked {
-                                id: *m,
-                                locked: !locked,
-                            }));
+                            group_lock(editor, state, id, &members, !locked);
                         } else if response.clicked() {
                             editor.entered = line.path.last().copied();
                             select(ui, editor, &list, &mut state.anchor, &members);
@@ -798,12 +835,52 @@ pub(super) fn layers(
                             });
                         });
                         if response.drag_started() {
+                            if !selected {
+                                editor.entered = line.path.last().copied();
+                                editor.selection = members.clone();
+                                state.anchor = members.first().copied();
+                            }
                             state.dragged_group = Some(id);
                         }
                         rect
                     }
                 };
                 rows.push(rect);
+                if typing && state.renaming.is_none() {
+                    let (tab, back) = ui.input(|i| (i.key_pressed(Key::Tab), i.modifiers.shift));
+                    if tab {
+                        next = if back {
+                            number.checked_sub(1)
+                        } else {
+                            Some(number + 1)
+                        };
+                    }
+                }
+            }
+            if let Some(line) = next.and_then(|at| list.get(at)) {
+                let (what, name) = match &line.item {
+                    Item::Layer { id, name, .. } => (Renamed::Layer(*id), name),
+                    Item::Group { id, name, .. } => (Renamed::Group(*id), name),
+                };
+                editor.selection = holds(line).to_vec();
+                state.renaming = Some((what, name.clone(), true));
+                if let Some(&row) = next.and_then(|at| rows.get(at)) {
+                    ui.scroll_to_rect(row, None);
+                }
+                ui.ctx().request_repaint();
+            }
+            if let Some(&rect) = wanted.and_then(|at| rows.get(at)) {
+                // A selected row already in sight stays where it is.
+                let view = ui.clip_rect();
+                let in_sight = list.iter().zip(&rows).any(|(line, row)| {
+                    view.y_range().contains(row.center().y) && stands_for(line, &editor.selection)
+                });
+                if !in_sight {
+                    ui.scroll_to_rect(rect, Some(egui::Align::Center));
+                }
+            }
+            if state.dragged_layer.is_some() || state.dragged_group.is_some() {
+                scroll_at_edges(ui);
             }
             crate::app::focus::follow(ui);
         });
@@ -811,6 +888,56 @@ pub(super) fn layers(
         legend(ui);
     }
     drop_row(ui, editor, state, &list, &rows);
+    state.seen.clone_from(&editor.selection);
+}
+
+/// Whether every layer a row stands for is selected.
+fn stands_for(line: &Line, selection: &[LayerId]) -> bool {
+    let ids = holds(line);
+    !ids.is_empty() && ids.iter().all(|id| selection.contains(id))
+}
+
+/// A row dragged to the top or bottom of the list scrolls it, faster the
+/// further out the pointer is.
+fn scroll_at_edges(ui: &mut egui::Ui) {
+    let view = ui.clip_rect();
+    let Some(p) = ui.input(|i| i.pointer.interact_pos()) else {
+        return;
+    };
+    let above = (view.top() + ROW - p.y).clamp(0.0, ROW);
+    let below = (p.y - (view.bottom() - ROW)).clamp(0.0, ROW);
+    if above != below {
+        let by = vec2(0.0, (above - below) * 0.4);
+        ui.scroll_with_delta_animation(by, egui::style::ScrollAnimation::none());
+        ui.ctx().request_repaint();
+    }
+}
+
+/// What a drag of these rows carries: layers on their own, and whole groups.
+/// A row that is part of a larger selection carries all of it.
+fn carried(
+    editor: &Editor,
+    layer: Option<LayerId>,
+    group: Option<GroupId>,
+) -> (Vec<LayerId>, Vec<GroupId>) {
+    let row = match (group, layer) {
+        (Some(group), _) => editor.doc.group_members(group),
+        (None, Some(layer)) => vec![layer],
+        (None, None) => Vec::new(),
+    };
+    let selection = &editor.selection;
+    if selection.len() > row.len() && row.iter().all(|id| selection.contains(id)) {
+        let groups = editor.doc.whole_groups(selection);
+        let within: Vec<LayerId> = (groups.iter())
+            .flat_map(|g| editor.doc.group_members(*g))
+            .collect();
+        let layers = selection.iter().filter(|id| !within.contains(id));
+        return (layers.copied().collect(), groups);
+    }
+    match group {
+        Some(group) => (Vec::new(), vec![group]),
+        None => (row, Vec::new()),
+    }
 }
 
 /// Dragging a row changes the stacking order. Where the pointer is across the
@@ -832,83 +959,152 @@ fn drop_row(
         return;
     }
     let (pointer, down) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.primary_down()));
-    // What is being moved.
-    let moving: Vec<LayerId> = match (state.dragged_group, state.dragged_layer) {
-        (Some(group), _) => editor.doc.group_members(group),
-        (None, Some(layer)) => vec![layer],
-        (None, None) => Vec::new(),
-    };
+    let (ids, groups) = carried(editor, state.dragged_layer, state.dragged_group);
+    let mut moving: Vec<LayerId> = ids.clone();
+    moving.extend(groups.iter().flat_map(|g| editor.doc.group_members(*g)));
     if let (Some(p), Some(first)) = (pointer, rows.first()) {
-        let slot = rows.iter().filter(|r| r.center().y < p.y).count();
-        let y = match rows.get(slot) {
-            Some(r) => r.top(),
-            None => rows[rows.len() - 1].bottom(),
-        };
-        // The deepest a drop here can go: into the open group or beside the
-        // row above. The shallowest: beside the row below.
-        let above = slot.checked_sub(1).map(|i| &list[i]);
-        let deepest: Vec<GroupId> = match above {
-            Some(Line {
-                item: Item::Group { id, open: true, .. },
-                path,
-            }) => path.iter().copied().chain([*id]).collect(),
-            Some(line) => line.path.clone(),
-            None => Vec::new(),
-        };
-        let shallowest = list.get(slot).map_or(0, |l| l.path.len());
-        let rtl = mirror::rtl();
-        let in_from = mirror::flip_x(rtl, *first, p.x) - first.left();
-        let across = (in_from / INDENT).floor().max(0.0) as usize;
-        let depth = across.clamp(shallowest.min(deepest.len()), deepest.len());
-        let inset = depth as f32 * INDENT;
-        let from = mirror::flip_x(rtl, *first, first.left() + inset);
-        let to = mirror::flip_x(rtl, *first, first.right());
-        let line = egui::Rangef::new(from.min(to), from.max(to));
-        ui.painter().hline(line, y, Stroke::new(2.0, theme::SHARED));
-
-        if !down {
-            // Land just above the topmost layer of the rows below the line.
-            let others: Vec<LayerId> = editor
-                .doc
-                .layers
-                .iter()
-                .map(|l| l.id)
-                .filter(|id| !moving.contains(id))
-                .collect();
-            let under = list[slot..].iter().find_map(|line| match &line.item {
-                Item::Layer { id, .. } => others.iter().position(|o| o == id),
-                Item::Group { members, .. } => members
-                    .iter()
-                    .rev()
-                    .find_map(|m| others.iter().position(|o| o == m)),
-            });
-            let to = under.map_or(0, |i| i + 1);
-            if let Some(id) = state.dragged_group {
-                editor.run_step([Command::MoveGroup { id, to }]);
-            } else if let Some(id) = state.dragged_layer {
-                let group = depth.checked_sub(1).map(|i| deepest[i]);
-                let mut after = editor.doc.clone();
-                let was = after.layer(id).and_then(|l| l.group);
-                after.move_layer(id, to);
-                // Dropping a row where it was is not an edit.
-                let moved = !after.layers.iter().map(|l| l.id).eq(editor
-                    .doc
-                    .layers
-                    .iter()
-                    .map(|l| l.id));
-                if moved || was != group {
-                    editor.run_step([
-                        Command::SetLayerGroup { id, group },
-                        Command::MoveLayer { id, to },
-                    ]);
+        let others: Vec<LayerId> = (editor.doc.layers.iter().map(|l| l.id))
+            .filter(|id| !moving.contains(id))
+            .collect();
+        // Just above this layer of those that stay.
+        let above = |id: &LayerId| others.iter().position(|o| o == id).map(|i| i + 1);
+        // The middle of a closed group takes what is dropped on it.
+        let onto = list
+            .iter()
+            .zip(rows)
+            .find_map(|(line, row)| match &line.item {
+                Item::Group {
+                    id,
+                    open: false,
+                    members,
+                    ..
+                } if row.shrink2(vec2(0.0, row.height() * 0.25)).contains(p)
+                    && !line.path.iter().chain([id]).any(|g| groups.contains(g)) =>
+                {
+                    Some((*id, members, *row))
                 }
+                _ => None,
+            });
+        let (into, to) = if let Some((id, members, row)) = onto {
+            let stroke = Stroke::new(2.0, theme::SHARED);
+            ui.painter()
+                .rect_stroke(row, 4.0, stroke, egui::StrokeKind::Inside);
+            (Some(id), members.iter().rev().find_map(above))
+        } else {
+            let slot = rows.iter().filter(|r| r.center().y < p.y).count();
+            let y = match rows.get(slot) {
+                Some(r) => r.top(),
+                None => rows[rows.len() - 1].bottom(),
+            };
+            // The deepest a drop here can go: into the open group or beside
+            // the row above. The shallowest: beside the row below.
+            let before = slot.checked_sub(1).map(|i| &list[i]);
+            let mut deepest: Vec<GroupId> = match before {
+                Some(Line {
+                    item: Item::Group { id, open: true, .. },
+                    path,
+                }) => path.iter().copied().chain([*id]).collect(),
+                Some(line) => line.path.clone(),
+                None => Vec::new(),
+            };
+            // Nothing goes inside a group that is being moved.
+            if let Some(at) = deepest.iter().position(|g| groups.contains(g)) {
+                deepest.truncate(at);
             }
+            let shallowest = list.get(slot).map_or(0, |l| l.path.len());
+            let rtl = mirror::rtl();
+            let in_from = mirror::flip_x(rtl, *first, p.x) - first.left();
+            let across = (in_from / INDENT).floor().max(0.0) as usize;
+            let depth = across.clamp(shallowest.min(deepest.len()), deepest.len());
+            let inset = depth as f32 * INDENT;
+            let from = mirror::flip_x(rtl, *first, first.left() + inset);
+            let end = mirror::flip_x(rtl, *first, first.right());
+            let line = egui::Rangef::new(from.min(end), from.max(end));
+            ui.painter().hline(line, y, Stroke::new(2.0, theme::SHARED));
+            // Land just above the topmost layer of the rows below the line.
+            let under = list[slot..].iter().find_map(|line| match &line.item {
+                Item::Layer { id, .. } => above(id),
+                Item::Group { members, .. } => members.iter().rev().find_map(above),
+            });
+            (depth.checked_sub(1).map(|i| deepest[i]), under)
+        };
+        if !down {
+            // Dropping rows where they were changes nothing, and so makes no
+            // step to undo.
+            editor.run_step([Command::MoveInto {
+                ids,
+                groups,
+                into,
+                to: to.unwrap_or(0),
+            }]);
         }
     }
     if !down {
         state.dragged_layer = None;
         state.dragged_group = None;
     }
+}
+
+/// The eye of a group. Showing it again leaves hidden what was hidden before.
+fn group_eye(
+    editor: &mut Editor,
+    state: &mut PanelState,
+    group: GroupId,
+    members: &[LayerId],
+    show: bool,
+) {
+    let format = editor.active;
+    let hidden = |id: &LayerId| (editor.doc.layer(*id)).is_some_and(|l| !l.props(format).visible);
+    let kept = if show {
+        state.group_hidden.remove(&(group, format))
+    } else {
+        let before = members.iter().copied().filter(|id| hidden(id)).collect();
+        state.group_hidden.insert((group, format), before);
+        None
+    };
+    let mut kept = kept.unwrap_or_default();
+    // With nothing else to show, everything shows.
+    if members.iter().all(|m| kept.contains(m)) {
+        kept.clear();
+    }
+    let set = members.iter().filter(|m| !kept.contains(m));
+    let commands: Vec<_> = set
+        .map(|m| Command::Set {
+            id: *m,
+            value: Value::Visible(show),
+        })
+        .collect();
+    editor.run_step(commands);
+}
+
+/// The lock of a group. Unlocking leaves locked what was locked before.
+fn group_lock(
+    editor: &mut Editor,
+    state: &mut PanelState,
+    group: GroupId,
+    members: &[LayerId],
+    lock: bool,
+) {
+    let locked = |id: &LayerId| editor.doc.layer(*id).is_some_and(|l| l.locked);
+    let kept = if lock {
+        let before = members.iter().copied().filter(|id| locked(id)).collect();
+        state.group_locked.insert(group, before);
+        None
+    } else {
+        state.group_locked.remove(&group)
+    };
+    let mut kept = kept.unwrap_or_default();
+    if members.iter().all(|m| kept.contains(m)) {
+        kept.clear();
+    }
+    let set = members.iter().filter(|m| !kept.contains(m));
+    let commands: Vec<_> = set
+        .map(|m| Command::SetLocked {
+            id: *m,
+            locked: lock,
+        })
+        .collect();
+    editor.run_step(commands);
 }
 
 /// Shows only this layer, and the same again brings back what that hid, as
@@ -1011,6 +1207,78 @@ mod tests {
         assert_eq!(visible(&editor), [true, false, false]);
         solo(&mut editor, &mut state, ids[0]);
         assert_eq!(visible(&editor), [true, true, false]);
+    }
+
+    #[test]
+    fn a_drag_of_a_selected_row_carries_the_selection_and_whole_groups() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let rect = DocRect::new(10.0, 10.0, 50.0, 50.0);
+        let ids: Vec<LayerId> = (0..4)
+            .map(|_| {
+                editor
+                    .add_layer(LayerKind::Rect, rect, Props::default())
+                    .unwrap()
+            })
+            .collect();
+        editor.run_step([Command::Group {
+            ids: ids[..2].to_vec(),
+        }]);
+        let group = editor.doc.layer(ids[0]).unwrap().group.unwrap();
+        // The group and one layer beside it.
+        editor.selection = vec![ids[0], ids[1], ids[3]];
+        assert_eq!(
+            carried(&editor, Some(ids[3]), None),
+            (vec![ids[3]], vec![group])
+        );
+        assert_eq!(
+            carried(&editor, None, Some(group)),
+            (vec![ids[3]], vec![group])
+        );
+        // A row outside the selection moves on its own.
+        assert_eq!(carried(&editor, Some(ids[2]), None), (vec![ids[2]], vec![]));
+    }
+
+    #[test]
+    fn a_group_shown_or_unlocked_again_keeps_what_was_hidden_or_locked_inside() {
+        let mut editor = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let rect = DocRect::new(10.0, 10.0, 50.0, 50.0);
+        let ids: Vec<LayerId> = (0..3)
+            .map(|_| {
+                editor
+                    .add_layer(LayerKind::Rect, rect, Props::default())
+                    .unwrap()
+            })
+            .collect();
+        editor.run_step([Command::Group { ids: ids.clone() }]);
+        let group = editor.doc.layer(ids[0]).unwrap().group.unwrap();
+        editor.run_step([
+            Command::Set {
+                id: ids[1],
+                value: Value::Visible(false),
+            },
+            Command::SetLocked {
+                id: ids[2],
+                locked: true,
+            },
+        ]);
+        let format = editor.active;
+        let shown = |e: &Editor| -> Vec<bool> {
+            let layers = ids.iter().map(|id| e.doc.layer(*id).unwrap());
+            layers.map(|l| l.props(format).visible).collect()
+        };
+        let locked = |e: &Editor| -> Vec<bool> {
+            let layers = ids.iter().map(|id| e.doc.layer(*id).unwrap());
+            layers.map(|l| l.locked).collect()
+        };
+        let mut state = PanelState::default();
+        group_eye(&mut editor, &mut state, group, &ids, false);
+        assert_eq!(shown(&editor), [false; 3]);
+        group_eye(&mut editor, &mut state, group, &ids, true);
+        assert_eq!(shown(&editor), [true, false, true]);
+        group_lock(&mut editor, &mut state, group, &ids, true);
+        assert_eq!(locked(&editor), [true; 3]);
+        group_lock(&mut editor, &mut state, group, &ids, false);
+        assert_eq!(locked(&editor), [false, false, true]);
     }
 
     #[test]
