@@ -3,6 +3,7 @@
 use layout_adapt::Role;
 
 use crate::model::*;
+use crate::posts;
 use crate::text::Shaper;
 
 pub fn all(shaper: &Shaper) -> Vec<Template> {
@@ -22,6 +23,14 @@ pub fn all(shaper: &Shaper) -> Vec<Template> {
         brunch_menu(),
         workshop(),
         quote_card(),
+        posts::hiring(),
+        posts::tips(),
+        posts::giveaway(),
+        posts::opening_hours(),
+        posts::product(),
+        posts::this_or_that(),
+        posts::new_episode(),
+        posts::holiday(),
     ];
     for t in &mut all {
         for l in &mut t.layers {

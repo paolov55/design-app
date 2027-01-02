@@ -1,16 +1,19 @@
 # Licenses of what the templates contain
 
-Checked on 2026-12-23.
+Checked on 2026-12-23; the StockSnap photos on 2027-01-01.
 
 The template designs and copy were written for this project. Wildwood Sanctuary,
-Rosa & Fern, Harbour Kitchen and Priya N. are invented.
+Rosa & Fern, Harbour Kitchen, Kiln Street Studio, Field Notes and Priya N. are
+invented.
 
 The fonts (Anton, DM Serif Display, Poppins) are the app's bundled ones, under
 the SIL Open Font License; their license texts are in `assets/fonts`.
 
 ## Photos: CC0, public domain dedication
 
-All from the Smithsonian's National Zoo, released through Smithsonian Open
+### Smithsonian
+
+From the Smithsonian's National Zoo, released through Smithsonian Open
 Access. Each record used here has `usage.access = "CC0"` in the Smithsonian's
 metadata. CC0 needs no credit. The Smithsonian asks that its name is not used to
 imply endorsement, and the templates do not mention it.
@@ -28,3 +31,19 @@ resized to at most 2000 px (`tools/fetch_photos.py` recreates them).
 | `red-panda.jpg` | NZP-20191021_047SB | Red Panda |
 | `sloth.jpg` | NZP-20200110_005RP | Athena, Southern Two-toed Sloth |
 | `leopard-cub.jpg` | NZP-20190909_0627SP | Clouded Leopard Cub |
+
+### StockSnap
+
+Each photo's page states the CC0 licence (no credit required). They were chosen
+to show no recognisable person and no brand mark. Pages are at
+`https://stocksnap.io/photo/<page>`.
+
+| File in `assets/photos` | Page | Photographer named on the page |
+|---|---|---|
+| `pottery-hands.jpg` | `art-clay-5AGZX1ZSDQ` | Quino Al |
+| `daisy-tin.jpg` | `flower-bouquet-AMPI6YOIXM` | see page |
+| `cafe-counter.jpg` | `cafe-window-NDIQFBYIHR` | Burst |
+| `microphone.jpg` | `microphone-equipment-UOVOJOP3UK` | donterase |
+| `fireworks.jpg` | `fireworks-celebration-WLMBCCBJEQ` | Tricia Gray |
+
+The fireworks photo shows a crowd in silhouette and a floodlit public building.
