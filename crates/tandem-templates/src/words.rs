@@ -110,6 +110,24 @@ fn next_text(layers: &[Layer], i: usize) -> Option<f32> {
         .min_by(f32::total_cmp)
 }
 
+/// A line is laid out in the direction of its first letter, so an Arabic or
+/// Urdu line that opens with a Latin name needs to be told where it starts.
+fn right_to_left(words: &str) -> String {
+    let arabic = |c: char| matches!(c, '\u{0600}'..='\u{06FF}');
+    words
+        .split('\n')
+        .map(|line| {
+            let first = line.chars().find(|c| c.is_alphabetic());
+            if line.chars().any(arabic) && first.is_some_and(|c| !arabic(c)) {
+                format!("\u{200F}{line}")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 pub fn put(code: &str, templates: &mut [Template], shaper: &Shaper) {
     let Some(language) = LANGUAGES.iter().find(|l| l.code == code) else {
         return;
@@ -128,6 +146,11 @@ pub fn put(code: &str, templates: &mut [Template], shaper: &Shaper) {
             let english = english.clone();
             let Some(words) = table.get(&english) else {
                 continue;
+            };
+            let words = &if matches!(code, "ar" | "ur") {
+                right_to_left(words)
+            } else {
+                words.clone()
             };
             let was = layer.style.clone();
             let mut style = was.clone();
