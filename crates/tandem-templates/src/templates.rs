@@ -183,7 +183,7 @@ fn winter_sale() -> Template {
     let navy = rgb(0x14213D);
     let pink = rgb(0xE23E6B);
     let mut layers = vec![
-        photo("Photo", "flamingos-snow", (0.45, 0.55), 0.0, 0.0, W, H),
+        photo("Photo", "snowy-spruce", (0.5, 0.5), 0.0, 0.0, W, H),
         rect("Shade", 0.0, 0.0, W, H, navy)
             .opacity(0.34)
             .role(Role::Background),
