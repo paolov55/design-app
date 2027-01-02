@@ -53,7 +53,7 @@ pub fn context_menu(
     act(ui, "Cut", "Ctrl+X", true, Action::Cut);
     act(ui, "Copy", "Ctrl+C", true, Action::Copy);
     act(ui, "Paste", "Ctrl+V", true, Action::PasteClipboard);
-    ui.menu_button(tr("Paste special"), |ui| {
+    crate::mirror::menu_button(ui, tr("Paste special"), |ui| {
         let keys = "Ctrl+Shift+V";
         act(ui, "Paste in place", keys, true, Action::PasteInPlace);
         act(ui, "Paste in front", "Ctrl+F", true, Action::PasteFront);
@@ -72,7 +72,7 @@ pub fn context_menu(
         act(ui, "Replace image…", "", true, Action::ReplaceImage);
     }
     ui.separator();
-    ui.menu_button(tr("Arrange"), |ui| {
+    crate::mirror::menu_button(ui, tr("Arrange"), |ui| {
         act(ui, "Bring to front", "]", true, Action::Front);
         act(ui, "Bring forward", "Ctrl+]", true, Action::Forward);
         act(ui, "Send backward", "Ctrl+[", true, Action::Backward);
@@ -110,8 +110,8 @@ pub fn context_menu(
         let label = tr("Create outlines");
         act(ui, label, "Ctrl+Shift+O", true, Action::ConvertToPath);
     }
-    ui.menu_button(tr("More"), |ui| {
-        ui.menu_button(tr("Layer colour"), |ui| {
+    crate::mirror::menu_button(ui, tr("More"), |ui| {
+        crate::mirror::menu_button(ui, tr("Layer colour"), |ui| {
             let tick = label_tick(editor, None);
             act(ui, "No colour", tick, true, Action::LabelColor(None));
             for (label, name, _) in LABELS {
@@ -151,7 +151,7 @@ fn select_layer(ui: &mut egui::Ui, editor: &Editor, under: &[LayerId], actions: 
     if !worth {
         return;
     }
-    ui.menu_button(tr("Select layer"), |ui| {
+    crate::mirror::menu_button(ui, tr("Select layer"), |ui| {
         for &id in under {
             let Some(layer) = editor.doc.layer(id) else {
                 continue;

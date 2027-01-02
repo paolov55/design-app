@@ -154,44 +154,74 @@ impl TandemApp {
                 .min_scrolled_height(height)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    egui::Grid::new("key-rows")
-                        .striped(true)
-                        .num_columns(3)
-                        .min_col_width(60.0)
-                        .show(ui, |ui| {
-                            for (target, what) in &window.rows {
-                                if !panels::folded(what).contains(&find) {
-                                    continue;
-                                }
-                                let left = egui::Layout::left_to_right(egui::Align::Center);
-                                ui.allocate_ui_with_layout([230.0, 20.0].into(), left, |ui| {
-                                    ui.set_width(230.0);
-                                    // Cut short, many names would read the same.
-                                    ui.add(egui::Label::new(what).wrap());
-                                });
-                                let keys = if window.waiting.as_ref() == Some(target) {
-                                    tr("Press keys (Esc cancels)").to_string()
-                                } else {
-                                    let current = self.keymap.keys_of(target);
-                                    let keys: Vec<String> =
-                                        current.iter().map(Chord::to_string).collect();
-                                    if keys.is_empty() {
-                                        "—".into()
-                                    } else {
-                                        tandem_i18n::join(&keys)
+                    crate::mirror::table(ui, |ui| {
+                        egui::Grid::new("key-rows")
+                            .striped(true)
+                            .num_columns(3)
+                            .min_col_width(60.0)
+                            .show(ui, |ui| {
+                                for (target, what) in &window.rows {
+                                    if !panels::folded(what).contains(&find) {
+                                        continue;
                                     }
-                                };
-                                let button = egui::Button::new(keys);
-                                if ui.add_sized([150.0, 20.0], button).clicked() {
-                                    window.waiting = Some(target.clone());
+                                    let rtl = crate::mirror::rtl();
+                                    let name = |ui: &mut egui::Ui| {
+                                        let near = crate::mirror::near(rtl);
+                                        ui.allocate_ui_with_layout(
+                                            [230.0, 20.0].into(),
+                                            near,
+                                            |ui| {
+                                                ui.set_width(230.0);
+                                                // Cut short, many names would read the same.
+                                                ui.add(egui::Label::new(what).wrap());
+                                            },
+                                        );
+                                    };
+                                    if !rtl {
+                                        name(ui);
+                                    }
+                                    let keys = if window.waiting.as_ref() == Some(target) {
+                                        tr("Press keys (Esc cancels)").to_string()
+                                    } else {
+                                        let current = self.keymap.keys_of(target);
+                                        let keys: Vec<String> =
+                                            current.iter().map(Chord::to_string).collect();
+                                        if keys.is_empty() {
+                                            "—".into()
+                                        } else {
+                                            tandem_i18n::join(&keys)
+                                        }
+                                    };
+                                    let button = egui::Button::new(keys);
+                                    let press = |ui: &mut egui::Ui| {
+                                        if ui.add_sized([150.0, 20.0], button).clicked() {
+                                            window.waiting = Some(target.clone());
+                                        }
+                                    };
+                                    let differs = self.keymap.differs(target);
+                                    let mut reset = false;
+                                    // From right to left it is the first column,
+                                    // which every row has to fill.
+                                    if rtl {
+                                        if differs {
+                                            reset = ui.button(tr("Reset")).clicked();
+                                        } else {
+                                            ui.label("");
+                                        }
+                                        press(ui);
+                                        name(ui);
+                                    } else {
+                                        press(ui);
+                                        reset = differs && ui.button(tr("Reset")).clicked();
+                                    }
+                                    if reset {
+                                        self.keymap.restore(target);
+                                        changed = true;
+                                    }
+                                    ui.end_row();
                                 }
-                                if self.keymap.differs(target) && ui.button(tr("Reset")).clicked() {
-                                    self.keymap.restore(target);
-                                    changed = true;
-                                }
-                                ui.end_row();
-                            }
-                        });
+                            });
+                    });
                 });
             ui.label(&window.note);
             let mut done = false;

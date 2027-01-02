@@ -1,6 +1,6 @@
 //! The list of formats.
 
-use eframe::egui::{self, Align, Color32, FontId, Layout, Rect, Stroke, StrokeKind, pos2, vec2};
+use eframe::egui::{self, Color32, FontId, Rect, Stroke, StrokeKind, pos2, vec2};
 use tandem_core::carousel::{SLIDE_WIDTH, slides_in};
 use tandem_core::presets::PRESETS;
 use tandem_core::{Command, Document, FormatId};
@@ -23,9 +23,11 @@ pub(super) fn formats(
 ) {
     ui.horizontal(|ui| {
         heading(ui, "Formats");
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        ui.with_layout(crate::mirror::far(crate::mirror::rtl()), |ui| {
             let plus = icons.button(ui, Icon::Plus, 22.0, false, tr("Add a format"));
-            egui::Popup::menu(&plus).show(|ui| add_format_menu(ui, editor, canvas, actions));
+            egui::Popup::menu(&plus).show(|ui| {
+                crate::mirror::menu(ui, |ui| add_format_menu(ui, editor, canvas, actions))
+            });
         });
     });
 
@@ -55,9 +57,14 @@ pub(super) fn formats(
                     },
                 );
                 named(&response, active, &name);
+                // The row is laid out from left to right and turned where
+                // reading starts at the right.
+                let rtl = crate::mirror::rtl();
+                let turned = |part: Rect| crate::mirror::flipped(rtl, rect, part);
                 if active {
                     let bar = Rect::from_min_size(rect.min, vec2(3.0, rect.height()));
-                    ui.painter().rect_filled(bar, 1.0, accent(editor.scope));
+                    ui.painter()
+                        .rect_filled(turned(bar), 1.0, accent(editor.scope));
                 }
                 // A thumbnail with the proportions of the format.
                 let long = 16.0 / w.max(h) as f32;
@@ -66,7 +73,7 @@ pub(super) fn formats(
                     vec2(w as f32 * long, h as f32 * long),
                 );
                 ui.painter().rect_stroke(
-                    thumb,
+                    turned(thumb),
                     2.0,
                     Stroke::new(1.0, theme::DIM),
                     StrokeKind::Inside,
@@ -82,16 +89,17 @@ pub(super) fn formats(
                     right - pill_width - size.size().x,
                     rect.center().y - size.size().y / 2.0,
                 );
-                let name_rect = Rect::from_min_max(
+                let name_rect = turned(Rect::from_min_max(
                     pos2(rect.left() + 32.0, rect.top() + 3.0),
                     pos2(size_at.x - 6.0, rect.bottom() - 3.0),
-                );
-                ui.painter().galley(size_at, size, theme::DIM);
+                ));
+                let size_rect = turned(Rect::from_min_size(size_at, size.size()));
+                ui.painter().galley(size_rect.min, size, theme::DIM);
                 if custom > 0 {
-                    let pill = Rect::from_center_size(
+                    let pill = turned(Rect::from_center_size(
                         pos2(right - 9.0, rect.center().y),
                         vec2(18.0, 14.0),
-                    );
+                    ));
                     ui.painter().rect_filled(pill, 7.0, theme::LOCAL);
                     ui.painter().text(
                         pill.center(),
@@ -118,7 +126,9 @@ pub(super) fn formats(
                     state.renaming = Some((Renamed::Format(id), name.clone(), true));
                 }
                 response.context_menu(|ui| {
-                    format_menu(ui, editor, canvas, state, actions, (id, &name), only);
+                    crate::mirror::menu(ui, |ui| {
+                        format_menu(ui, editor, canvas, state, actions, (id, &name), only);
+                    });
                 });
             }
         });
@@ -190,7 +200,7 @@ pub(super) fn format_menu(
         canvas.fit_requested = true;
         ui.close();
     }
-    ui.menu_button(tr("Change size"), |ui| {
+    crate::mirror::menu_button(ui, tr("Change size"), |ui| {
         for (preset, w, h) in PRESETS {
             if ui
                 .button(trf!("{preset}   {w} × {h}", preset = tr(preset), w, h))

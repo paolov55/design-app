@@ -8,6 +8,7 @@ use tandem_core::{Command, GroupId, LayerColor, LayerId, LayerKind, Scope, Value
 
 use crate::editor::Editor;
 use crate::icons::{Icon, Icons};
+use crate::mirror;
 use crate::theme;
 
 use super::thumbs;
@@ -265,17 +266,19 @@ fn shows_links(width: f32, formats: usize) -> bool {
     formats > 1 && width - 40.0 - BUTTONS - formats as f32 * CELL >= NAME
 }
 
-/// Where the column of a format is, in a row ending at `right`.
-fn cell_x(right: f32, at: usize, formats: usize) -> f32 {
-    right - BUTTONS - (formats - at) as f32 * CELL + CELL * 0.5
+/// Where the column of a format is in `row`.
+fn cell_x(rtl: bool, row: Rect, at: usize, formats: usize) -> f32 {
+    let x = row.right() - BUTTONS - (formats - at) as f32 * CELL + CELL * 0.5;
+    mirror::flip_x(rtl, row, x)
 }
 
 /// The title of the list and, over the columns, the shape of each format.
 fn title(ui: &mut egui::Ui, editor: &Editor) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
+    let rtl = mirror::rtl();
     ui.painter().text(
-        rect.left_center(),
-        Align2::LEFT_CENTER,
+        pos2(mirror::flip_x(rtl, rect, rect.left()), rect.center().y),
+        mirror::align(rtl, Align2::LEFT_CENTER),
         tr("Layers"),
         theme::semibold(13.0),
         theme::TEXT,
@@ -285,7 +288,7 @@ fn title(ui: &mut egui::Ui, editor: &Editor) {
         return;
     }
     for (at, format) in formats.iter().enumerate() {
-        let x = cell_x(rect.right(), at, formats.len());
+        let x = cell_x(rtl, rect, at, formats.len());
         let (w, h) = (format.width as f32, format.height as f32);
         let size = vec2(w, h) * (13.0 / w.max(h));
         let shape = Rect::from_center_size(pos2(x, rect.center().y), size.max(vec2(6.0, 6.0)));
@@ -307,7 +310,7 @@ fn title(ui: &mut egui::Ui, editor: &Editor) {
 /// The name to look for, and a menu to pick a sort of layer or a colour.
 fn search_row(ui: &mut egui::Ui, filter: &mut Filter) {
     ui.horizontal(|ui| {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.with_layout(crate::mirror::far(crate::mirror::rtl()), |ui| {
             let picked = filter.sort.is_some() || filter.label.is_some();
             let text = RichText::new(tr("Filter"));
             let text = if picked {
@@ -315,7 +318,7 @@ fn search_row(ui: &mut egui::Ui, filter: &mut Filter) {
             } else {
                 text
             };
-            ui.menu_button(text, |ui| filter_menu(ui, filter));
+            crate::mirror::menu_button(ui, text, |ui| filter_menu(ui, filter));
             let field = egui::TextEdit::singleline(&mut filter.name)
                 .hint_text(tr("Search layers"))
                 .desired_width(f32::INFINITY)
@@ -511,16 +514,22 @@ pub(super) fn layers(
                     } => {
                         let fill = fill_of(editor, editor.selection.contains(&id));
                         let (rect, response) = tall_row(ui, fill, ROW);
+                        // The row is laid out from left to right and turned
+                        // where reading starts at the right.
+                        let rtl = mirror::rtl();
+                        let x = |at: f32| mirror::flip_x(rtl, rect, at);
+                        let turned = |part: Rect| mirror::flipped(rtl, rect, part);
                         if let Some(label) = label {
                             let strip = Rect::from_min_size(
                                 rect.left_top() + vec2(0.0, 3.0),
                                 vec2(3.0, rect.height() - 6.0),
                             );
-                            ui.painter().rect_filled(strip, 1.5, label_color(label));
+                            ui.painter()
+                                .rect_filled(turned(strip), 1.5, label_color(label));
                         }
                         let cell = |from_right: f32| {
                             Rect::from_center_size(
-                                pos2(rect.right() - from_right, rect.center().y),
+                                pos2(x(rect.right() - from_right), rect.center().y),
                                 vec2(20.0, 20.0),
                             )
                         };
@@ -534,7 +543,7 @@ pub(super) fn layers(
                         // Clipped layers sit indented, with an arrow down to their mask.
                         let indent = inset + if clipped { 14.0 } else { 0.0 };
                         if clipped {
-                            let at = pos2(rect.left() + 9.0 + inset, rect.center().y);
+                            let at = pos2(x(rect.left() + 9.0 + inset), rect.center().y);
                             let line = Stroke::new(1.0, theme::DIM);
                             for from in [vec2(0.0, -6.0), vec2(-3.0, 0.0), vec2(3.0, 0.0)] {
                                 ui.painter()
@@ -542,7 +551,7 @@ pub(super) fn layers(
                             }
                         }
                         let picture_at = Rect::from_center_size(
-                            pos2(rect.left() + 15.0 + indent, rect.center().y),
+                            pos2(x(rect.left() + 15.0 + indent), rect.center().y),
                             vec2(26.0, 26.0),
                         );
                         let format = editor.active;
@@ -570,8 +579,8 @@ pub(super) fn layers(
                         if marked {
                             name_end = rect.right() - BUTTONS - formats as f32 * CELL - 4.0;
                             for (at, link) in links.iter().enumerate() {
-                                let x = cell_x(rect.right(), at, formats);
-                                let center = pos2(x, rect.center().y);
+                                let along = cell_x(rtl, rect, at, formats);
+                                let center = pos2(along, rect.center().y);
                                 mark(ui.painter(), center, *link);
                                 let area = Rect::from_center_size(center, vec2(CELL, ROW - 8.0));
                                 let of = &editor.doc.formats[at];
@@ -600,7 +609,7 @@ pub(super) fn layers(
                                 .map(|(f, _)| f)
                                 .collect();
                             if let Some(first) = own.first() {
-                                let at = pos2(rect.right() - 54.0, rect.center().y);
+                                let at = pos2(x(rect.right() - 54.0), rect.center().y);
                                 ui.painter().circle_filled(at, 3.5, theme::LOCAL);
                                 let formats: Vec<&str> =
                                     own.iter().map(|f| f.name.as_str()).collect();
@@ -620,10 +629,10 @@ pub(super) fn layers(
                             }
                         }
                         // The name is one line in the middle of the row.
-                        let name_rect = Rect::from_min_max(
+                        let name_rect = turned(Rect::from_min_max(
                             pos2(rect.left() + 34.0 + indent, rect.center().y - 11.0),
                             pos2(name_end, rect.center().y + 11.0),
-                        );
+                        ));
                         if let Some(new) =
                             name_field(ui, state, Renamed::Layer(id), name_rect, &name, color)
                         {
@@ -667,18 +676,20 @@ pub(super) fn layers(
                             editor.selection = vec![id];
                         }
                         response.context_menu(|ui| {
-                            if ui.button(tr("Rename")).clicked() {
-                                state.renaming = Some((Renamed::Layer(id), name.clone(), true));
-                                ui.close();
-                            }
-                            if editor.selection.len() > 1
-                                && ui.button(tr("Rename layers…")).clicked()
-                            {
-                                actions.push(Action::RenameLayers);
-                                ui.close();
-                            }
-                            ui.separator();
-                            context_menu(ui, editor, &[], actions);
+                            mirror::menu(ui, |ui| {
+                                if ui.button(tr("Rename")).clicked() {
+                                    state.renaming = Some((Renamed::Layer(id), name.clone(), true));
+                                    ui.close();
+                                }
+                                if editor.selection.len() > 1
+                                    && ui.button(tr("Rename layers…")).clicked()
+                                {
+                                    actions.push(Action::RenameLayers);
+                                    ui.close();
+                                }
+                                ui.separator();
+                                context_menu(ui, editor, &[], actions);
+                            });
                         });
                         if response.drag_started() {
                             state.dragged_layer = Some(id);
@@ -693,7 +704,9 @@ pub(super) fn layers(
                     } => {
                         let selected = members.iter().all(|m| editor.selection.contains(m));
                         let (rect, response) = row(ui, fill_of(editor, selected));
-                        let cell = |x: f32| {
+                        let rtl = mirror::rtl();
+                        let cell = |along: f32| {
+                            let x = mirror::flip_x(rtl, rect, along);
                             Rect::from_center_size(pos2(x, rect.center().y), vec2(20.0, 20.0))
                         };
                         let arrow = ui.interact(
@@ -725,10 +738,11 @@ pub(super) fn layers(
                         named_switch(&eye, visible, &trf!("Show {name}", name));
                         named_switch(&lock, locked, &trf!("Lock {name}", name));
                         let color = if visible { theme::TEXT } else { theme::DIM };
-                        let chevron = if open {
-                            Icon::ChevronDown
-                        } else {
-                            Icon::ChevronRight
+                        // A closed group points to where its layers would be read.
+                        let chevron = match (open, rtl) {
+                            (true, _) => Icon::ChevronDown,
+                            (false, false) => Icon::ChevronRight,
+                            (false, true) => Icon::ChevronLeft,
                         };
                         icons.paint(ui.painter(), arrow.rect, chevron, 14.0, theme::DIM);
                         let eye_icon = if visible { Icon::Eye } else { Icon::EyeOff };
@@ -741,6 +755,7 @@ pub(super) fn layers(
                             pos2(rect.left() + 22.0 + inset, rect.top() + 3.0),
                             pos2(rect.right() - 62.0, rect.bottom() - 3.0),
                         );
+                        let name_rect = mirror::flipped(rtl, rect, name_rect);
                         if let Some(new) =
                             name_field(ui, state, Renamed::Group(id), name_rect, &name, color)
                         {
@@ -773,12 +788,14 @@ pub(super) fn layers(
                             editor.selection = members.clone();
                         }
                         response.context_menu(|ui| {
-                            if ui.button(tr("Rename")).clicked() {
-                                state.renaming = Some((Renamed::Group(id), name.clone(), true));
-                                ui.close();
-                            }
-                            ui.separator();
-                            context_menu(ui, editor, &[], actions);
+                            mirror::menu(ui, |ui| {
+                                if ui.button(tr("Rename")).clicked() {
+                                    state.renaming = Some((Renamed::Group(id), name.clone(), true));
+                                    ui.close();
+                                }
+                                ui.separator();
+                                context_menu(ui, editor, &[], actions);
+                            });
                         });
                         if response.drag_started() {
                             state.dragged_group = Some(id);
@@ -839,10 +856,14 @@ fn drop_row(
             None => Vec::new(),
         };
         let shallowest = list.get(slot).map_or(0, |l| l.path.len());
-        let across = ((p.x - first.left()) / INDENT).floor().max(0.0) as usize;
+        let rtl = mirror::rtl();
+        let in_from = mirror::flip_x(rtl, *first, p.x) - first.left();
+        let across = (in_from / INDENT).floor().max(0.0) as usize;
         let depth = across.clamp(shallowest.min(deepest.len()), deepest.len());
         let inset = depth as f32 * INDENT;
-        let line = egui::Rangef::new(first.left() + inset, first.right());
+        let from = mirror::flip_x(rtl, *first, first.left() + inset);
+        let to = mirror::flip_x(rtl, *first, first.right());
+        let line = egui::Rangef::new(from.min(to), from.max(to));
         ui.painter().hline(line, y, Stroke::new(2.0, theme::SHARED));
 
         if !down {

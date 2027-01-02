@@ -137,7 +137,7 @@ fn tile(
     current: bool,
 ) -> bool {
     let label = tr(name(option));
-    ui.vertical(|ui| {
+    crate::mirror::vertical(ui, |ui| {
         ui.set_width(width);
         let size = texture.resolution_vec2() / ui.ctx().pixels_per_point();
         let (area, response) = ui.allocate_exact_size(vec2(width, size.y + 8.0), Sense::click());

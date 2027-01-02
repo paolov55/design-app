@@ -3,7 +3,7 @@
 //! group counts as one object.
 
 use super::dialog;
-use eframe::egui::{self, Align2, Color32, vec2};
+use eframe::egui::{self, Color32};
 use tandem_core::{Command, LayerId, LayerKind, turn, wrap_degrees};
 use tandem_i18n::tr;
 
@@ -143,7 +143,7 @@ impl TandemApp {
         let id = egui::Id::unique("transform-each");
         let enter = super::default_button::entered(ctx, "transform-each");
         // Off to the side and without dimming, so the objects stay in view.
-        let area = egui::Modal::default_area(id).anchor(Align2::RIGHT_TOP, vec2(-16.0, 96.0));
+        let area = dialog::beside(id);
         let modal = egui::Modal::new(id)
             .area(area)
             .backdrop_color(Color32::TRANSPARENT)
@@ -181,26 +181,36 @@ impl TandemApp {
 }
 
 fn settings(ui: &mut egui::Ui, each: &mut Each) {
-    egui::Grid::new("transform-each-fields")
-        .num_columns(2)
-        .show(ui, |ui| {
-            let field = |ui: &mut egui::Ui, label: &str, value: &mut f32, unit: &str| {
-                let name = ui.label(tr(label));
-                let range = if unit == "%" {
-                    1.0..=1000.0
-                } else {
-                    -10_000.0..=10_000.0
+    let grid = |ui: &mut egui::Ui| {
+        egui::Grid::new("transform-each-fields")
+            .num_columns(2)
+            .show(ui, |ui| {
+                let field = |ui: &mut egui::Ui, label: &str, value: &mut f32, unit: &str| {
+                    let range = if unit == "%" {
+                        1.0..=1000.0
+                    } else {
+                        -10_000.0..=10_000.0
+                    };
+                    let drag = crate::sums::drag(value).range(range).suffix(unit);
+                    let (mut name, mut number) = (None, None);
+                    crate::mirror::two(
+                        ui,
+                        |ui| name = Some(ui.label(tr(label)).id),
+                        |ui| number = Some(ui.add(drag)),
+                    );
+                    if let (Some(name), Some(number)) = (name, number) {
+                        number.labelled_by(name);
+                    }
+                    ui.end_row();
                 };
-                ui.add(crate::sums::drag(value).range(range).suffix(unit))
-                    .labelled_by(name.id);
-                ui.end_row();
-            };
-            field(ui, "Width", &mut each.width, "%");
-            field(ui, "Height", &mut each.height, "%");
-            field(ui, "Move right", &mut each.right, " px");
-            field(ui, "Move down", &mut each.down, " px");
-            field(ui, "Rotate", &mut each.degrees, "°");
-        });
+                field(ui, "Width", &mut each.width, "%");
+                field(ui, "Height", &mut each.height, "%");
+                field(ui, "Move right", &mut each.right, " px");
+                field(ui, "Move down", &mut each.down, " px");
+                field(ui, "Rotate", &mut each.degrees, "°");
+            });
+    };
+    crate::mirror::table(ui, grid);
 }
 
 #[cfg(test)]

@@ -214,7 +214,7 @@ fn text_style(ui: &mut egui::Ui, editor: &mut Editor, icons: &mut Icons, props: 
     {
         editor.set_selected(Value::Strikethrough(!props.strikethrough));
     }
-    for (align, icon, tip) in [
+    let buttons = [
         (TextAlign::Left, Icon::TextAlignLeft, tr("Align text left")),
         (TextAlign::Center, Icon::TextAlignCenter, tr("Centre text")),
         (
@@ -222,7 +222,8 @@ fn text_style(ui: &mut egui::Ui, editor: &mut Editor, icons: &mut Icons, props: 
             Icon::TextAlignRight,
             tr("Align text right"),
         ),
-    ] {
+    ];
+    for (align, icon, tip) in crate::mirror::as_placed(crate::mirror::rtl(), buttons) {
         if icons
             .button(ui, icon, 26.0, props.align == align, tip)
             .clicked()

@@ -49,6 +49,9 @@ $deletes = foreach ($line in Get-Content (Join-Path $root 'packaging/licenses.tx
     Copy-Item (Join-Path $root $from) (Join-Path $licenses $as)
     'Delete "$INSTDIR\licenses\{0}"' -f $as
 }
+$notices = 'Third-party-licenses.txt'
+python (Join-Path $root 'packaging/third-party.py') --target $Target --out (Join-Path $licenses $notices)
+$deletes += 'Delete "$INSTDIR\licenses\{0}"' -f $notices
 Set-Content $removeLicenses $deletes
 
 # NSIS takes /D defines on every system; /V2 shows warnings and errors only.

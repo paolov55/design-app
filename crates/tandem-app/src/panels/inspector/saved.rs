@@ -1,6 +1,6 @@
 //! Colours, text styles and symbols saved by name in the design.
 
-use eframe::egui::{self, Align, Layout, RichText};
+use eframe::egui::{self, RichText};
 use tandem_core::{Command, LayerId, LayerKind, Props, Rgba, Swatch, TextStyle};
 use tandem_i18n::{tr, trf};
 
@@ -55,7 +55,7 @@ fn row(ui: &mut egui::Ui, editor: &mut Editor, state: &mut PanelState, swatch: &
         if ui.color_edit_button_srgb(&mut rgb).changed() {
             change(editor, state, swatch.id, [rgb[0], rgb[1], rgb[2], 255]);
         }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        ui.with_layout(crate::mirror::far(crate::mirror::rtl()), |ui| {
             let what = tr("Forget this colour. The design keeps it where it is used.");
             if called(ui.add(theme::cross()), what)
                 .on_hover_text(what)
@@ -104,7 +104,7 @@ fn style_list(ui: &mut egui::Ui, editor: &mut Editor) {
     for style in styles {
         ui.push_id(("style", style.id), |ui| {
             ui.horizontal(|ui| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.with_layout(crate::mirror::far(crate::mirror::rtl()), |ui| {
                     let what = tr("Forget this style. Text keeps its look.");
                     if called(ui.add(theme::cross()), what)
                         .on_hover_text(what)
@@ -155,7 +155,7 @@ fn symbol_list(ui: &mut egui::Ui, editor: &mut Editor) {
                         offset: PLACED_OFFSET,
                     }]);
                 }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.with_layout(crate::mirror::far(crate::mirror::rtl()), |ui| {
                     let what = tr("Forget this symbol. Its copies stay as ordinary layers.");
                     if called(ui.add(theme::cross()), what)
                         .on_hover_text(what)
@@ -198,7 +198,7 @@ pub(super) fn symbol_row(ui: &mut egui::Ui, editor: &mut Editor, layer: LayerId)
             editor.run_step([Command::DetachSymbol { ids: vec![layer] }]);
         }
         if editor.doc.symbols.len() > 1 {
-            ui.menu_button(tr("Replace with"), |ui| {
+            crate::mirror::menu_button(ui, tr("Replace with"), |ui| {
                 for other in editor.doc.symbols.iter().filter(|s| s.id != id) {
                     if ui.button(&other.name).clicked() {
                         swap = Some(other.id);

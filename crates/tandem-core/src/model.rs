@@ -1598,6 +1598,69 @@ impl Document {
                 );
             }
         }
+        if scope == Scope::All {
+            self.keep_covering(id, format);
+        }
+    }
+
+    /// A picture or shape stretched over all of `format`, or over one of its
+    /// slides, covers the formats that follow too: where taking the change of
+    /// size across left them short, they get the spot layout gives it.
+    fn keep_covering(&mut self, id: LayerId, format: FormatId) {
+        let Some(home) = self.format(format) else {
+            return;
+        };
+        let Some(layer) = self.layer(id) else {
+            return;
+        };
+        let backdrop = matches!(layer.kind, LayerKind::Image | LayerKind::Rect);
+        let Some(new) = layer.placements.get(&format).map(|p| p.rect) else {
+            return;
+        };
+        let covers = |r: Rect, over: Rect| {
+            r.x <= over.x + 0.5
+                && r.y <= over.y + 0.5
+                && r.right() >= over.right() - 0.5
+                && r.bottom() >= over.bottom() - 0.5
+        };
+        let canvas = |f: &Format| Rect::new(0.0, 0.0, f.size().0, f.size().1);
+        let slide = |f: &Format, k: u32| {
+            let (w, h) = f.slide_size();
+            Rect::new(k as f32 * w, 0.0, w, h)
+        };
+        // None for the whole canvas.
+        let over = if covers(new, canvas(home)) {
+            None
+        } else {
+            match (0..home.slides()).find(|&k| covers(new, slide(home, k))) {
+                Some(k) => Some(k),
+                None => return,
+            }
+        };
+        if !backdrop {
+            return;
+        }
+        let short: Vec<Format> = (self.formats.iter())
+            .filter(|f| f.id != format)
+            .filter(|f| {
+                let window = match over {
+                    Some(k) if f.slides() > 1 => slide(f, k.min(f.slides() - 1)),
+                    _ => canvas(f),
+                };
+                let placed = layer.placements.get(&f.id);
+                placed.is_some_and(|p| !p.custom && !covers(p.rect, window))
+            })
+            .cloned()
+            .collect();
+        for target in short {
+            let Some(laid) = layout(self, format, &target, &[]).get(&id).copied() else {
+                continue;
+            };
+            let placed = self.layer_mut(id);
+            if let Some(p) = placed.and_then(|l| l.placements.get_mut(&target.id)) {
+                p.rect = laid.rect;
+            }
+        }
     }
 
     /// Moves layers together by the same amount, as seen in `format`.

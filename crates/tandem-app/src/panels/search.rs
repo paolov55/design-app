@@ -367,17 +367,22 @@ fn row(ui: &mut egui::Ui, line: &Line, marked: bool) -> egui::Response {
         theme::DIM
     };
     let font = egui::FontId::proportional(12.5);
-    let name = ui.painter().text(
-        rect.left_center() + vec2(8.0, 0.0),
-        Align2::LEFT_CENTER,
-        tr(&line.name),
-        font,
-        color,
-    );
+    let rtl = crate::mirror::rtl();
+    let start = crate::mirror::align(rtl, Align2::LEFT_CENTER);
+    let at = |x: f32| egui::pos2(crate::mirror::flip_x(rtl, rect, x), rect.center().y);
+    let name = ui
+        .painter()
+        .text(at(rect.left() + 8.0), start, tr(&line.name), font, color);
     let small = egui::FontId::proportional(11.0);
+    // Where it lives follows the name.
+    let after = if rtl {
+        name.left_center() - vec2(10.0, 0.0)
+    } else {
+        name.right_center() + vec2(10.0, 0.0)
+    };
     ui.painter().text(
-        name.right_center() + vec2(10.0, 0.0),
-        Align2::LEFT_CENTER,
+        after,
+        start,
         shown_place(&line.place),
         small.clone(),
         theme::DIM,
@@ -388,8 +393,8 @@ fn row(ui: &mut egui::Ui, line: &Line, marked: bool) -> egui::Response {
         "Ctrl"
     };
     ui.painter().text(
-        rect.right_center() - vec2(8.0, 0.0),
-        Align2::RIGHT_CENTER,
+        at(rect.right() - 8.0),
+        crate::mirror::align(rtl, Align2::RIGHT_CENTER),
         crate::keymap::shown_for(ui.ctx(), &line.keys, &line.found).replace("Ctrl", command),
         small,
         theme::DIM,

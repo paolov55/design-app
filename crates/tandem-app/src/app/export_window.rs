@@ -1365,7 +1365,7 @@ impl TandemApp {
                         // Without this the line between the columns takes the
                         // whole screen and pushes the buttons out of sight.
                         ui.set_max_height(height);
-                        ui.vertical(|ui| {
+                        crate::mirror::vertical(ui, |ui| {
                             ui.set_width(380.0);
                             egui::ScrollArea::vertical()
                                 .id_salt("export-options")
@@ -1376,7 +1376,7 @@ impl TandemApp {
                                 });
                         });
                         ui.separator();
-                        ui.vertical(|ui| {
+                        crate::mirror::vertical(ui, |ui| {
                             ui.set_width(ui.available_width());
                             let mut chosen_doc = doc.clone();
                             chosen_doc

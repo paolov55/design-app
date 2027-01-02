@@ -73,7 +73,11 @@ impl Icons {
     ) {
         let texture = self.texture(painter.ctx(), icon, size);
         let at = Rect::from_center_size(rect.center(), vec2(size, size));
-        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        let mut uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        // Going back points the other way when reading does.
+        if crate::mirror::rtl() && matches!(icon, Icon::Undo | Icon::Redo) {
+            uv = Rect::from_min_max(pos2(1.0, 0.0), pos2(0.0, 1.0));
+        }
         painter.image(texture.id(), at, uv, tint);
     }
 
