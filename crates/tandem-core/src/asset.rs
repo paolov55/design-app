@@ -376,6 +376,14 @@ fn halved(from: &Pixmap) -> Option<Pixmap> {
 #[derive(Clone, Debug)]
 pub struct AssetRef(pub Arc<Asset>);
 
+/// The same picture, not merely an equal one: its bytes are never changed in
+/// place, and comparing them would cost as much as the picture is large.
+impl PartialEq for AssetRef {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Stored {
     id: u64,

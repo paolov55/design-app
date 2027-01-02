@@ -219,7 +219,7 @@ pub struct Clip {
     pub symbols: Vec<(u64, String)>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Document {
     pub formats: Vec<Format>,
     pub background: Rgba,
