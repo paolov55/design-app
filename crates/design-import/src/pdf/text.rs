@@ -2,6 +2,7 @@
 //!
 //! A PDF stores where each letter goes, not the text a designer typed.
 
+use crate::bidi;
 use std::collections::HashMap;
 use std::rc::Rc;
 use tandem_i18n::tr;
@@ -160,13 +161,15 @@ struct Line {
     text: String,
     /// Byte position in `text` where each glyph starts.
     starts: Vec<usize>,
+    /// Where the line starts on the left.
+    origin: Point,
 }
 
 impl Line {
-    /// Position of a point along and across the baseline of the first glyph.
+    /// Position of a point along and across the baseline of the line.
     fn measure(&self, p: Point) -> (f64, f64) {
         let first = &self.glyphs[0];
-        let v = p - first.origin;
+        let v = p - self.origin;
         (v.dot(first.along), first.along.cross(v))
     }
 
@@ -242,8 +245,104 @@ impl Line {
         Line {
             text: glyph.letters.clone(),
             starts: vec![0],
+            origin: glyph.origin,
             glyphs: vec![glyph],
         }
+    }
+
+    fn reads_leftwards(&self) -> bool {
+        self.text.chars().any(bidi::is_right_to_left)
+    }
+
+    /// Takes in `other` if the two are parts of one right-to-left line, whose
+    /// words a file may write from right to left, each letter left to right.
+    fn join(&mut self, other: Line) -> Option<Line> {
+        let (a, b) = (&self.glyphs[0], &other.glyphs[0]);
+        let size = a.size.max(b.size);
+        if !(self.reads_leftwards() || other.reads_leftwards())
+            || a.path != b.path
+            || a.blend != b.blend
+            || a.along.dot(b.along) < 0.9999
+            || (a.size - b.size).abs() > 0.25 * size
+        {
+            return Some(other);
+        }
+        let (start, across) = self.measure(other.origin);
+        let left = self
+            .glyphs
+            .iter()
+            .map(|g| self.measure(g.origin).0)
+            .fold(0.0, f64::min);
+        let end = start + other.end();
+        let gap = (start - self.end()).max(left - end);
+        if across.abs() > 0.2 * size || !(-0.6 * size..=1.5 * size).contains(&gap) {
+            return Some(other);
+        }
+        if start < 0.0 {
+            self.origin = other.origin;
+        }
+        self.glyphs.extend(other.glyphs);
+        // Only so that it is known which way it reads; it is written again below.
+        self.text.push_str(&other.text);
+        None
+    }
+
+    /// Writes a right-to-left line in the order it is read.
+    fn read_leftwards(&mut self) {
+        let mut placed: Vec<(f64, Placed)> = std::mem::take(&mut self.glyphs)
+            .into_iter()
+            .map(|g| {
+                let v = g.origin - self.origin;
+                (v.dot(g.along), g)
+            })
+            .collect();
+        placed.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, leftmost)) = placed.first() {
+            self.origin = leftmost.origin;
+        }
+        // Marks go where their letter goes, after it.
+        let marks = |g: &Placed| !g.letters.is_empty() && g.letters.chars().all(bidi::is_mark);
+        let mut clusters: Vec<(String, Vec<Placed>)> = Vec::new();
+        let mut loose: Vec<Placed> = Vec::new();
+        let mut reached: Option<f64> = None;
+        for (at, glyph) in placed {
+            if marks(&glyph) {
+                match clusters.last_mut() {
+                    Some(cluster) => cluster.1.push(glyph),
+                    None => loose.push(glyph),
+                }
+                continue;
+            }
+            let space = glyph.letters == " ";
+            if let Some(end) = reached
+                && at - end > 0.18 * glyph.size
+                && !space
+                && clusters.last().is_some_and(|c| c.0 != " ")
+            {
+                clusters.push((" ".into(), Vec::new()));
+            }
+            reached = Some(at + glyph.advance);
+            let mut held = vec![glyph];
+            held.append(&mut loose);
+            clusters.push((held[0].letters.clone(), held));
+        }
+        if !loose.is_empty() {
+            clusters.push((String::new(), loose));
+        }
+        bidi::logical(&mut clusters, |c| &c.0);
+        let mut text = String::new();
+        let mut starts = Vec::new();
+        for (letters, glyphs) in clusters {
+            if glyphs.is_empty() && !text.ends_with(' ') {
+                text.push_str(&letters);
+            }
+            for glyph in glyphs {
+                starts.push(text.len());
+                text.push_str(&glyph.letters);
+                self.glyphs.push(glyph);
+            }
+        }
+        (self.text, self.starts) = (text, starts);
     }
 }
 
@@ -312,8 +411,21 @@ pub(super) fn layout(builder: &mut Builder<'_, '_>, glyphs: Vec<Placed>) {
             lines.push(Line::new(glyph));
         }
     }
-    let mut blocks: Vec<Block> = Vec::new();
+    let mut joined: Vec<Line> = Vec::with_capacity(lines.len());
     for line in lines {
+        let rest = match joined.last_mut() {
+            Some(last) => last.join(line),
+            None => Some(line),
+        };
+        joined.extend(rest);
+    }
+    for line in &mut joined {
+        if line.reads_leftwards() {
+            line.read_leftwards();
+        }
+    }
+    let mut blocks: Vec<Block> = Vec::new();
+    for line in joined {
         if line.text.trim().is_empty() {
             continue;
         }
@@ -349,7 +461,7 @@ fn emit(builder: &mut Builder<'_, '_>, mut block: Block) {
     let (along, size) = (first.along, first.size);
     let down = Vec2::new(-along.y, along.x);
     // The anchor the alignment holds still.
-    let anchor = first.origin
+    let anchor = first_line.origin
         + along
             * match align {
                 TextAlign::Center => first_line.end() / 2.0,
@@ -360,6 +472,8 @@ fn emit(builder: &mut Builder<'_, '_>, mut block: Block) {
     let gaps: Vec<f64> = block
         .lines
         .iter()
+        // Joined letters are never spaced apart.
+        .filter(|line| !line.reads_leftwards())
         .flat_map(|line| {
             line.glyphs.windows(2).map(|pair| {
                 line.measure(pair[1].origin).0 - line.measure(pair[0].origin).0 - pair[0].advance
@@ -374,7 +488,7 @@ fn emit(builder: &mut Builder<'_, '_>, mut block: Block) {
         0.0
     };
     if spacing > 0.0 {
-        for line in &mut block.lines {
+        for line in block.lines.iter_mut().filter(|l| !l.reads_leftwards()) {
             line.space_words(spacing);
         }
     }
@@ -423,7 +537,7 @@ fn emit(builder: &mut Builder<'_, '_>, mut block: Block) {
             }
             previous = Some(glyph);
         }
-        let begin = first_line.measure(line.glyphs[0].origin).0;
+        let begin = first_line.measure(line.origin).0;
         left = left.min(begin);
         right = right.max(begin + line.end());
     }
@@ -448,7 +562,7 @@ fn emit(builder: &mut Builder<'_, '_>, mut block: Block) {
         (left, height + 0.25 * size),
         (right, height + 0.25 * size),
     ]
-    .map(|(x, y)| first.origin + along * x + down * y);
+    .map(|(x, y)| first_line.origin + along * x + down * y);
     let bounds = corners
         .iter()
         .map(|p| Rect::new(p.x, p.y, 0.0, 0.0))

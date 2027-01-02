@@ -466,3 +466,38 @@ fn a_themes_picture_background_is_drawn_in_its_two_colors() {
     let [r, g, b, _] = image.rgba[..4].try_into().unwrap();
     assert!(r > 0x20 && g > 0xA0 && b > 0x60 && r < 255, "{r} {g} {b}");
 }
+
+#[test]
+fn the_usual_line_spacing_is_kept_and_wide_gaps_become_empty_lines() {
+    let line = |points: u32, size: u32, words: &str| {
+        format!(
+            r#"<a:p><a:pPr><a:lnSpc><a:spcPts val="{points}"/></a:lnSpc></a:pPr><a:r><a:rPr sz="{size}"/><a:t>{words}</a:t></a:r></a:p>"#
+        )
+    };
+    // The first gap is that of the larger heading; the last skips a line.
+    let runs = [
+        line(6000, 4000, "Big"),
+        line(6000, 2000, "one"),
+        line(3000, 2000, "two"),
+        line(6000, 2000, "three"),
+    ]
+    .concat();
+    let shape = format!(
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Box"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{}</p:spPr><p:txBody><a:bodyPr/>{runs}</p:txBody></p:sp>"#,
+        at(100, 100, 600, 400)
+    );
+    let file = package(vec![(
+        "ppt/slides/slide1.xml",
+        sheet("sld", &shape, "").into(),
+    )]);
+    let doc = import_bytes(&file, None, &ImportOptions::default()).unwrap();
+    let [layer] = children(&doc.layers[0]) else {
+        panic!("one box of text");
+    };
+    let LayerKind::Text(text) = &layer.kind else {
+        panic!("not text: {layer:?}");
+    };
+    assert_eq!(text.content, "Big\none\ntwo\n\nthree");
+    // 30 points, in pixels of a slide.
+    assert_eq!(text.line_height, Some(40.0));
+}

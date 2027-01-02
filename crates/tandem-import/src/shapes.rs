@@ -1,6 +1,7 @@
 //! Shapes the app can keep editable: rectangles and ellipses, turned or not,
 //! and every other outline as a path, with plain or gradient fills.
 
+use crate::outlines;
 use design_import as di;
 use tandem_core::vector_tools::kurbo::{Affine, BezPath, PathEl, Point, Shape as _, Vec2};
 use tandem_core::vector_tools::paint::{Color, Gradient, GradientKind, Spread, Stop};
@@ -60,12 +61,12 @@ pub(crate) fn editable(layer: &di::Layer, shape: &di::Shape) -> Option<Editable>
     };
 
     let (kind, rect, rotation, radius) = match primitive {
-        Some((kind, local, radius)) => {
+        Some((kind, local, radius, own_turn)) => {
             let center = t * local.center();
             let (mut w, mut h) = (local.width() * frame.sx, local.height() * frame.sy);
             // Rectangles and ellipses look the same after half a turn, and a
             // quarter turn only swaps their sides.
-            let mut turn = frame.angle;
+            let mut turn = frame.angle + own_turn;
             turn -= 180.0 * (turn / 180.0).round();
             if turn.abs() < 0.01 {
                 turn = 0.0;
@@ -177,7 +178,7 @@ impl Frame {
 fn primitive(
     geometry: &di::Geometry,
     frame: &Frame,
-) -> Option<(LayerKind, tandem_core::vector_tools::kurbo::Rect, f64)> {
+) -> Option<(LayerKind, tandem_core::vector_tools::kurbo::Rect, f64, f64)> {
     use tandem_core::vector_tools::kurbo::Rect as Area;
     if frame.skewed {
         return None;
@@ -187,18 +188,31 @@ fn primitive(
         di::Geometry::Rect { rect, rx, ry }
             if (rx - ry).abs() < 0.01 && (*rx == 0.0 || frame.even) =>
         {
-            Some((LayerKind::Rect, area(rect), *rx))
+            Some((LayerKind::Rect, area(rect), *rx, 0.0))
         }
         di::Geometry::Ellipse { center, rx, ry } => Some((
             LayerKind::Ellipse,
             Area::new(center.x - rx, center.y - ry, center.x + rx, center.y + ry),
             0.0,
-        )),
-        di::Geometry::Path(segments) => Some((
-            LayerKind::Rect,
-            area(&crate::convert::path_rect(segments)?),
             0.0,
         )),
+        di::Geometry::Path(segments) => {
+            if let Some(rect) = crate::convert::path_rect(segments) {
+                return Some((LayerKind::Rect, area(&rect), 0.0, 0.0));
+            }
+            let found = outlines::recognise(&outline_of(geometry))?;
+            // Round corners and turned boxes do not survive being stretched.
+            let plain = found.radius == 0.0 && found.turn == 0.0;
+            if !plain && !frame.even {
+                return None;
+            }
+            let kind = if found.ellipse {
+                LayerKind::Ellipse
+            } else {
+                LayerKind::Rect
+            };
+            Some((kind, found.rect, found.radius, found.turn))
+        }
         di::Geometry::Rect { .. } => None,
     }
 }

@@ -157,9 +157,7 @@ impl Block {
             // The app draws outlines outside the letters only.
             props.stroke_width = stroke.width as f32 / 2.0;
         }
-        // Boxed text wraps as one, so its words keep their own sizes and fonts.
-        let boxed = matches!(text.frame, di::TextFrame::Area { .. });
-        props.runs = word_styles(engine, text, style, boxed);
+        props.runs = word_styles(engine, text, style, holds_words(text));
         let mut block = match text.frame {
             di::TextFrame::Area { width, height } => {
                 let width = width as f32;
@@ -214,6 +212,31 @@ impl Block {
     }
 }
 
+/// Hebrew, Arabic and their kin.
+fn reads_leftwards(c: char) -> bool {
+    matches!(c, '\u{0591}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFE}')
+}
+
+/// How far to move boxed lines so that their baselines land where PowerPoint
+/// puts them: it splits the height of a line as the font splits its own, and
+/// the app leaves as much room above the letters as below.
+pub(crate) fn office_shift(engine: &mut TextEngine, block: &Block) -> f32 {
+    let pieces = engine.pieces(&block.props, block.size, block.width);
+    let Some(first) = pieces.first() else {
+        return 0.0;
+    };
+    let share = engine.font_file(first.font).and_then(|file| {
+        let face = ttf_parser::Face::parse(&file.data, file.index).ok()?;
+        let (up, down) = (
+            f32::from(face.ascender()),
+            f32::from(face.descender()).abs(),
+        );
+        (up > 0.0).then_some(up / (up + down))
+    });
+    let line = block.props.line_height * first.size;
+    share.map_or(0.0, |share| line * share - first.baseline)
+}
+
 fn warp_shape(shape: di::WarpShape) -> Warp {
     match shape {
         di::WarpShape::Arc => Warp::Arc,
@@ -240,7 +263,7 @@ pub(crate) fn split_styles(
         return None;
     }
     let first = &text.runs.first()?.style;
-    if first.rise == 0.0 && text.runs.iter().all(|r| shares_layer(&r.style, first)) {
+    if first.rise == 0.0 && holds_all_styles(text) {
         return None;
     }
     // The stretch of the text from `from` to `to`, with its styles.
@@ -357,16 +380,30 @@ pub(crate) fn split_styles(
     Some(pieces)
 }
 
+/// Whether words of `text` can keep fonts of their own in one layer: boxed
+/// text wraps as one, and a single line has nowhere to go out of step.
+fn holds_words(text: &di::Text) -> bool {
+    matches!(text.frame, di::TextFrame::Area { .. })
+        || (text.path.is_none() && !text.content.contains(['\n', '\r']))
+}
+
 /// Whether one layer shows every style the text has.
 pub(crate) fn holds_all_styles(text: &di::Text) -> bool {
-    let boxed = matches!(text.frame, di::TextFrame::Area { .. });
+    let words = holds_words(text);
+    // A line of point text with two sizes is a layer for each, to be moved on
+    // its own. Not one read from right to left, whose pieces would be laid out
+    // the wrong way round.
+    let sizes = matches!(text.frame, di::TextFrame::Area { .. })
+        || (words && text.content.chars().any(reads_leftwards));
     let first = text.runs.first();
     first.is_none_or(|first| {
         text.runs.iter().all(|r| {
             let mut own = r.style.clone();
             // Boxed text holds these word by word.
-            if boxed {
+            if sizes {
                 own.size = first.style.size;
+            }
+            if words {
                 own.font_family.clone_from(&first.style.font_family);
             }
             shares_layer(&own, &first.style)
@@ -601,9 +638,21 @@ pub(crate) fn measure(engine: &mut TextEngine, props: &Props, size: f32) -> f32 
 
 /// Distance from the top of a text box to the first baseline.
 fn baseline(engine: &mut TextEngine, props: &Props, size: f32) -> f32 {
+    // A larger word lowers the line it is on, so the whole first line is tried,
+    // every letter made one that ends on the baseline.
+    let sized = props
+        .runs
+        .iter()
+        .any(|r| r.scale.is_some() || r.font.is_some());
+    let text = if sized {
+        let first = props.text.split('\n').next().unwrap_or_default();
+        first.chars().map(|_| 'H').collect()
+    } else {
+        "H".into()
+    };
     // Lines under or through the letters would count as part of them.
     let probe = Props {
-        text: "H".into(),
+        text,
         align: TextAlign::Left,
         underline: false,
         strikethrough: false,
