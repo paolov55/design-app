@@ -1143,6 +1143,24 @@ fn boxed_text_keeps_its_place_and_word_sizes() {
 }
 
 #[test]
+fn spaced_out_point_text_stays_on_one_line() {
+    let opened = open(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350">
+            <text x="100" y="300" font-size="60" letter-spacing="24">and tall</text>
+        </svg>"##,
+    );
+    let doc = &opened.document;
+    let format = doc.formats[0].id;
+    let layer = &doc.layers[0];
+    let props = layer.props(format);
+    let placement = &layer.placements[&format];
+    let pieces =
+        TextEngine::new().pieces(&props, props.font_size * placement.scale, placement.rect.w);
+    let first = pieces.first().unwrap().baseline;
+    assert!(pieces.iter().all(|p| p.baseline == first), "wrapped");
+}
+
+#[test]
 fn a_placed_file_says_which_fonts_are_missing() {
     let file = std::env::temp_dir().join(format!("kinwell-font-{}.svg", std::process::id()));
     let markup = r#"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100">

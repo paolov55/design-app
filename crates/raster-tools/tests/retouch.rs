@@ -446,8 +446,92 @@ fn a_patch_that_is_not_one_changes_nothing() {
             region: MaskSpec::new(MaskShape::All),
             rect: Rect::new(0.0, 0.0, 64.0, 64.0),
             png: std::sync::Arc::<str>::from(png).into(),
+            from_fill: false,
         };
         assert!(run(&step, &source, 1.0) == source);
     }
     assert!(redraw_input(&source, &source, &MaskSpec::new(MaskShape::All), 32).is_none());
+}
+
+/// The mean difference between two pictures over a square.
+fn apart(a: &Image, b: &Image, at: u32, side: u32) -> f32 {
+    let mut sum = 0;
+    for y in at..at + side {
+        for x in at..at + side {
+            let (p, q) = (a.pixel(x, y), b.pixel(x, y));
+            sum += (0..3).map(|c| u32::from(p[c].abs_diff(q[c]))).sum::<u32>();
+        }
+    }
+    sum as f32 / (side * side * 3) as f32
+}
+
+#[test]
+fn a_baked_fill_is_the_fill_and_follows_later_colour_changes() {
+    let source = textured(160, 120);
+    let region = MaskSpec::new(MaskShape::Rect {
+        rect: Rect::new(60.0, 40.0, 30.0, 30.0),
+    });
+    let recipe = Retouch::ContentAwareFill {
+        region: region.clone(),
+    };
+    let baked = bake_fill(&source, &source, &region).unwrap();
+    let filled = run(&recipe, &source, 1.0);
+    assert!(run(&baked, &source, 1.0) == filled);
+
+    // The picture is made darker and warmer afterwards, by an edit before this one.
+    let warmer = |image: &Image| {
+        let mut out = image.clone();
+        out.for_each_pixel(|_, _, p| {
+            p[0] = (u16::from(p[0]) * 3 / 4 + 40).min(255) as u8;
+            p[1] = (u16::from(p[1]) * 3 / 4) as u8;
+            p[2] /= 2;
+        });
+        out
+    };
+    let expected = warmer(&filled);
+    let out = run(&baked, &warmer(&source), 1.0);
+    let off = apart(&out, &expected, 60, 30);
+    assert!(off < 4.0, "{off}");
+    assert!(apart(&filled, &expected, 60, 30) > 20.0);
+    let nothing = MaskSpec::new(MaskShape::Rect {
+        rect: Rect::new(10.0, 10.0, 0.0, 0.0),
+    });
+    assert!(bake_fill(&source, &source, &nothing).is_none());
+}
+
+#[test]
+fn liquify_pushes_as_far_on_a_preview_as_on_the_full_picture() {
+    // Red tells how far across a pixel came from, green how far down.
+    let ramp = |w: u32, h: u32| {
+        let data = (0..w * h)
+            .flat_map(|i| {
+                let (x, y) = (i % w, i / w);
+                [(x * 255 / w) as u8, (y * 255 / h) as u8, 0, 255]
+            })
+            .collect();
+        Image::from_rgba8(w, h, data).unwrap()
+    };
+    let brush = Brush {
+        size: 120.0,
+        hardness: 0.6,
+        ..Brush::default()
+    };
+    let stroke = Stroke::new(brush, [(200.0, 220.0), (600.0, 380.0)]);
+    let mode = LiquifyMode::Push;
+    let push = Retouch::Liquify { stroke, mode };
+    let full = push.apply(&ramp(800, 600), &ramp(800, 600), 1.0);
+    let small = push.apply(&ramp(100, 75), &ramp(100, 75), 0.125);
+
+    // Along the stroke, each small pixel shows what its 8x8 block of the export does.
+    let (mut apart, mut count) = (0, 0);
+    for step in 0..=40 {
+        let (x, y) = (30 + step, 30 + step * 2 / 5);
+        let block = (0..64).map(|i| full.pixel(x * 8 + i % 8, y * 8 + i / 8));
+        for c in 0..2 {
+            let seen = block.clone().map(|p| p[c] as i32).sum::<i32>() / 64;
+            apart += (seen - small.pixel(x, y)[c] as i32).abs();
+            count += 1;
+        }
+    }
+    assert!(apart <= count * 2, "{apart} over {count}");
 }

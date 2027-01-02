@@ -621,7 +621,14 @@ impl Editor {
 
     pub fn commit(&mut self) {
         if let Some(before) = self.pending.take() {
-            self.history.push(before);
+            // Setting what was already there, such as typing a colour's own
+            // code, is no step: undoing it would seem to do nothing, and it
+            // would throw away what could be redone.
+            if before == self.doc {
+                self.dirty = self.was_dirty;
+            } else {
+                self.history.push(before);
+            }
         }
     }
 
@@ -2587,8 +2594,9 @@ impl Editor {
 
     /// Moves the selection by a distance in pixels of the active format.
     pub fn nudge(&mut self, dx: f32, dy: f32) {
-        for id in self.unlocked_selection() {
-            self.run(Command::Translate { id, dx, dy });
+        let ids = self.unlocked_selection();
+        if !ids.is_empty() {
+            self.run(Command::MoveBy { ids, dx, dy });
         }
     }
 
@@ -4204,5 +4212,25 @@ mod tests {
         assert_eq!(look(&e), ([10, 20, 30, 255], 0.5));
         e.undo();
         assert_eq!(look(&e).1, 1.0);
+    }
+
+    #[test]
+    fn setting_what_is_already_there_is_no_undo_step() {
+        let mut e = editor();
+        rect(&mut e);
+        let blue = Value::Fill([10, 20, 30, 255]);
+        e.set_selected(blue.clone());
+        e.commit();
+        let steps = e.history_steps().len();
+        e.set_selected(blue);
+        e.commit();
+        assert_eq!(e.history_steps().len(), steps);
+
+        // Nor does it throw away what could be redone.
+        e.undo();
+        let fill = e.doc.layers[0].props(e.active).fill;
+        e.set_selected(Value::Fill(fill));
+        e.commit();
+        assert!(e.can_redo());
     }
 }

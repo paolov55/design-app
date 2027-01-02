@@ -111,6 +111,15 @@ pub enum Command {
         dx: f32,
         dy: f32,
     },
+    /// Moves layers together, in pixels of the target format. With scope
+    /// "all" the other formats follow by the same length in their design
+    /// units, never by a larger share of their width or height, and without
+    /// pushing out of a format what was inside it.
+    MoveBy {
+        ids: Vec<LayerId>,
+        dx: f32,
+        dy: f32,
+    },
     /// Centres layers or places them against an edge, in every format by that
     /// format's own size (with scope "one", in the target format only). Use it
     /// rather than working out coordinates. It moves layer boxes: to centre the
@@ -878,6 +887,14 @@ impl Command {
                     finite(&rect)?;
                     doc.set_rect(*id, format, scope, rect);
                 }
+                Vec::new()
+            }
+            Command::MoveBy { ids, dx, dy } => {
+                for id in ids {
+                    need(doc, *id)?;
+                }
+                finite(&Rect::new(*dx, *dy, 0.0, 0.0))?;
+                doc.move_layers(ids, format, scope, (*dx, *dy));
                 Vec::new()
             }
             Command::Distribute { ids, axis, within } => {

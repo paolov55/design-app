@@ -264,3 +264,13 @@ fn a_picture_too_large_to_hold_is_refused() {
         "{opened:?}"
     );
 }
+
+#[test]
+fn spaced_letters_are_not_read_as_separate_words() {
+    // 8 points more after each letter, which alone is wider than a space.
+    let content = "BT /R 20 Tf 8 Tc 50 300 Td (WIDE SET) Tj ET";
+    let doc = import(&document(&[content], FONTS, "", &[]));
+    let words = text(&doc.layers[0]);
+    assert_eq!(words.content, "WIDE SET");
+    assert!(words.runs[0].style.letter_spacing > 7.0);
+}

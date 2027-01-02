@@ -7,7 +7,7 @@ use crate::geom::Point;
 use crate::image::{Mask, finite, to_u8, unit};
 
 /// Largest brush diameter in source pixels, as in Photoshop.
-const MAX_SIZE: f32 = 5000.0;
+pub(crate) const MAX_SIZE: f32 = 5000.0;
 const MAX_DABS: usize = 200_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

@@ -613,6 +613,59 @@ fn picture_node(name: &str, pixels: &tiny_skia::Pixmap) -> Option<Node> {
     Some(node)
 }
 
+/// The blend mode of a shadow or outer glow.
+fn effect_blend(effect: &Effect) -> Option<Blend> {
+    let mode = match effect {
+        Effect::DropShadow(s) if s.enabled => s.blend,
+        Effect::OuterGlow(g) if g.enabled => g.blend,
+        _ => return None,
+    };
+    Blend::ALL.iter().copied().find(|b| b.raster() == mode)
+}
+
+/// Whether a shadow or glow would look different laid over the page as it is.
+fn mixes_behind(effect: &Effect) -> bool {
+    match effect_blend(effect) {
+        None | Some(Blend::Normal) => false,
+        // Black multiplied is black laid over.
+        Some(Blend::Multiply) => !matches!(effect, Effect::DropShadow(s) if s.color == [0; 3]),
+        Some(_) => true,
+    }
+}
+
+/// A picture of one part of a layer as it looks with only `effects`.
+fn effects_picture(
+    doc: &Document,
+    format: &Format,
+    layer: &Layer,
+    effects: Vec<Effect>,
+    part: Part,
+    text: &mut TextEngine,
+) -> Option<Node> {
+    let mut layer = layer.clone();
+    layer.shared.effects = effects;
+    if let Some(placement) = layer.placements.get_mut(&format.id) {
+        placement.overrides.effects = None;
+    }
+    let (width, height) = format.size();
+    let (w, h) = (
+        (width * PICTURE_SCALE).round() as u32,
+        (height * PICTURE_SCALE).round() as u32,
+    );
+    let view = tiny_skia::Transform::from_scale(PICTURE_SCALE, PICTURE_SCALE);
+    let mut pixels = tiny_skia::Pixmap::new(w, h)?;
+    render_layer(
+        doc,
+        &layer,
+        format.id,
+        part,
+        text,
+        &mut pixels.as_mut(),
+        view,
+    );
+    picture_node(&layer.name, &pixels)
+}
+
 impl SceneBuilder {
     pub fn for_powerpoint() -> Self {
         SceneBuilder {
@@ -956,6 +1009,8 @@ impl SceneBuilder {
     /// Adds a layer's effects to `node`, which draws the layer itself. Shadows
     /// and outer glows lie behind, so the layer stays as it is over a picture of
     /// them; other effects are drawn on the layer, which then becomes a picture.
+    /// A shadow or glow with a blend mode of its own gets a picture of its own,
+    /// which blends with what is under it as on screen.
     fn with_effects(
         &mut self,
         doc: &Document,
@@ -965,48 +1020,66 @@ impl SceneBuilder {
         node: Option<Node>,
         text: &mut TextEngine,
     ) -> Option<Node> {
-        let behind = props
-            .effects
-            .iter()
-            .all(|e| matches!(e, Effect::DropShadow(_) | Effect::OuterGlow(_)));
-        let part = if behind { Part::Effects } else { Part::Styled };
-        let (width, height) = format.size();
-        let (w, h) = (
-            (width * PICTURE_SCALE).round() as u32,
-            (height * PICTURE_SCALE).round() as u32,
-        );
-        let view = tiny_skia::Transform::from_scale(PICTURE_SCALE, PICTURE_SCALE);
-        let mut pixels = tiny_skia::Pixmap::new(w, h)?;
-        render_layer(
-            doc,
-            layer,
-            format.id,
-            part,
-            text,
-            &mut pixels.as_mut(),
-            view,
-        );
-        let Some(picture) = picture_node(&layer.name, &pixels) else {
-            return node;
+        let behind = |e: &Effect| matches!(e, Effect::DropShadow(_) | Effect::OuterGlow(_));
+        // PowerPoint has no blending, so there is nothing to keep apart for it.
+        let apart = !self.powerpoint
+            && props.blend == Blend::Normal
+            && props.effects.iter().any(mixes_behind);
+        let (under, on): (Vec<Effect>, Vec<Effect>) = if apart {
+            props.effects.iter().cloned().partition(behind)
+        } else if props.effects.iter().all(behind) {
+            (props.effects.clone(), Vec::new())
+        } else {
+            (Vec::new(), props.effects.clone())
         };
-        if !behind {
+
+        let mut pictures = Vec::new();
+        let groups: Vec<Vec<Effect>> = if apart {
+            under.into_iter().map(|e| vec![e]).collect()
+        } else if under.is_empty() {
+            Vec::new()
+        } else {
+            vec![under]
+        };
+        for effects in groups {
+            let mode = effects.first().filter(|_| apart).and_then(effect_blend);
+            let Some(mut picture) =
+                effects_picture(doc, format, layer, effects, Part::Effects, text)
+            else {
+                continue;
+            };
+            if let Some(mode) = mode {
+                self.set_blend(&mut picture, &layer.name, mode);
+            }
+            pictures.push(picture);
+        }
+
+        let main = if on.is_empty() {
+            if !pictures.is_empty() {
+                self.note(
+                    &layer.name,
+                    tr("its shadow or glow is a picture in PDF, SVG and PowerPoint"),
+                );
+            }
+            node
+        } else {
+            let Some(picture) = effects_picture(doc, format, layer, on, Part::Styled, text) else {
+                return node;
+            };
             self.note(
                 &layer.name,
                 tr("its effects made it a picture in PDF, SVG and PowerPoint"),
             );
-            return Some(picture);
+            Some(picture)
+        };
+        if pictures.is_empty() {
+            return main;
         }
-        self.note(
-            &layer.name,
-            tr("its shadow or glow is a picture in PDF, SVG and PowerPoint"),
-        );
-        match node {
-            Some(node) => Some(Node::new(
-                layer.name.clone(),
-                Content::Group(vec![picture, node]),
-            )),
-            None => Some(picture),
+        pictures.extend(main);
+        if pictures.len() == 1 && pictures[0].blend == SceneBlend::Normal {
+            return pictures.pop();
         }
+        Some(Node::new(layer.name.clone(), Content::Group(pictures)))
     }
 
     /// Gives `node` the layer's blend mode, where PDF and SVG have it.
@@ -1414,6 +1487,42 @@ mod tests {
                 assert!(note.severity != Severity::Lost, "{}", note.message);
             }
         }
+    }
+
+    #[test]
+    fn a_glow_keeps_the_way_it_blends_with_what_is_under_it() {
+        let mut doc = Document::new_social();
+        let feed = doc.formats[0].id;
+        let glow = Effect::OuterGlow(Default::default());
+        let shadow = Effect::DropShadow(Default::default());
+        let stroke = Effect::Stroke(Default::default());
+        let mut text = TextEngine::bundled_only();
+        let blends = |doc: &Document, text: &mut TextEngine| {
+            let format = doc.formats[0].clone();
+            let scene = SceneBuilder::default().scene(doc, &format, text);
+            match &scene.nodes[0].content {
+                Content::Group(parts) => parts.iter().map(|n| n.blend).collect(),
+                _ => vec![scene.nodes[0].blend],
+            }
+        };
+        let props = Props {
+            effects: vec![shadow.clone()],
+            ..Props::default()
+        };
+        let id = doc.add_layer(
+            LayerKind::Rect,
+            feed,
+            Rect::new(100.0, 100.0, 300.0, 200.0),
+            props,
+        );
+        // A black shadow looks the same either way: one picture under the shape.
+        use SceneBlend::{Multiply, Normal, Screen};
+        assert_eq!(blends(&doc, &mut text), [Normal, Normal]);
+        doc.layer_mut(id).unwrap().shared.effects = vec![shadow.clone(), glow.clone()];
+        assert_eq!(blends(&doc, &mut text), [Multiply, Screen, Normal]);
+        // With a line around it, the shape is a picture and the glow stays apart.
+        doc.layer_mut(id).unwrap().shared.effects = vec![glow, stroke];
+        assert_eq!(blends(&doc, &mut text), [Screen, Normal]);
     }
 
     #[test]

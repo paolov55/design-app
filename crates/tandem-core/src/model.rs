@@ -219,7 +219,7 @@ pub struct Clip {
     pub symbols: Vec<(u64, String)>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Document {
     pub formats: Vec<Format>,
     pub background: Rgba,
@@ -817,6 +817,31 @@ impl Document {
             placements,
         });
         id
+    }
+
+    /// The pictures something in the design still shows or can show: its
+    /// layers, and its symbols with their variants.
+    pub(crate) fn pictures_in_use(&self) -> BTreeSet<u64> {
+        let mut used = BTreeSet::new();
+        let saved = self.symbols.iter().flat_map(|s| &s.layers);
+        for layer in self.layers.iter().chain(saved) {
+            used.extend(layer.shared.asset);
+            used.extend(layer.shared.fill_style.asset());
+            for p in layer.placements.values() {
+                used.extend(p.overrides.asset.flatten());
+                let fill = p.overrides.fill_style.as_ref();
+                used.extend(fill.and_then(FillStyle::asset));
+            }
+        }
+        let variants = self.symbols.iter().flat_map(|s| &s.variants);
+        for value in variants.flat_map(|v| v.parts.values()).flatten() {
+            match value {
+                Value::Asset(id) => used.extend(*id),
+                Value::FillStyle(style) => used.extend(style.asset()),
+                _ => {}
+            }
+        }
+        used
     }
 
     pub fn add_asset(&mut self, mut asset: Asset) -> u64 {
@@ -1520,6 +1545,17 @@ impl Document {
         if old == new {
             return;
         }
+        // A move alone is carried over with more care than a change of size.
+        if (old.w, old.h) == (new.w, new.h) {
+            if let Some(p) = layer.placements.get_mut(&format) {
+                p.rect = new;
+                p.custom |= scope == Scope::Format;
+            }
+            if scope == Scope::All {
+                self.carry_move(&[id], format, (new.x - old.x, new.y - old.y));
+            }
+            return;
+        }
         for (other, p) in layer.placements.iter_mut() {
             if *other == format {
                 p.rect = new;
@@ -1537,6 +1573,75 @@ impl Document {
                     p.rect.w * rw,
                     p.rect.h * rh,
                 );
+            }
+        }
+    }
+
+    /// Moves layers together by the same amount, as seen in `format`.
+    pub fn move_layers(
+        &mut self,
+        ids: &[LayerId],
+        format: FormatId,
+        scope: Scope,
+        (dx, dy): (f32, f32),
+    ) {
+        if (dx, dy) == (0.0, 0.0) {
+            return;
+        }
+        for &id in ids {
+            let placed = self.layer_mut(id);
+            if let Some(p) = placed.and_then(|l| l.placements.get_mut(&format)) {
+                p.rect = p.rect.translated(dx, dy);
+                p.custom |= scope == Scope::Format;
+            }
+        }
+        if scope == Scope::All {
+            self.carry_move(ids, format, (dx, dy));
+        }
+    }
+
+    /// Takes a move made in `format` to the formats that follow: the same
+    /// length in their design units, but never a larger share of their width
+    /// or height, so that a nudge on a small format is not a leap on a large
+    /// one. Layers that are still inside `format` are not pushed out of a
+    /// format that held them; moved together, they stop together.
+    fn carry_move(&mut self, ids: &[LayerId], format: FormatId, (dx, dy): (f32, f32)) {
+        let Some((w, h)) = self.format(format).map(Format::size) else {
+            return;
+        };
+        let bounds = |doc: &Document, ids: &[LayerId], on: FormatId| {
+            ids.iter()
+                .filter_map(|&id| doc.layer(id)?.placements.get(&on).map(|p| p.rect))
+                .reduce(|a, b| a.union(&b))
+        };
+        let inside = |r: Rect, (w, h): (f32, f32)| {
+            r.x >= -0.5 && r.y >= -0.5 && r.x + r.w <= w + 0.5 && r.y + r.h <= h + 0.5
+        };
+        let stays = bounds(self, ids, format).is_some_and(|r| inside(r, (w, h)));
+        let others: Vec<(FormatId, (f32, f32))> = (self.formats.iter())
+            .filter(|f| f.id != format)
+            .map(|f| (f.id, f.size()))
+            .collect();
+        for (other, size) in others {
+            let follows = |&id: &LayerId| {
+                let placed = self.layer(id).and_then(|l| l.placements.get(&other));
+                placed.is_some_and(|p| !p.custom)
+            };
+            let followers: Vec<LayerId> = ids.iter().copied().filter(follows).collect();
+            let k = unit(size) / unit((w, h));
+            let (mut dx, mut dy) = (dx * k.min(size.0 / w), dy * k.min(size.1 / h));
+            if stays
+                && let Some(r) = bounds(self, &followers, other)
+                && inside(r, size)
+            {
+                dx = dx.clamp((-r.x).min(0.0), (size.0 - r.x - r.w).max(0.0));
+                dy = dy.clamp((-r.y).min(0.0), (size.1 - r.y - r.h).max(0.0));
+            }
+            for id in followers {
+                let placed = self.layer_mut(id);
+                if let Some(p) = placed.and_then(|l| l.placements.get_mut(&other)) {
+                    p.rect = p.rect.translated(dx, dy);
+                }
             }
         }
     }
@@ -1778,6 +1883,53 @@ mod tests {
         assert_eq!(rect(&doc, layer, story).x, before.x + 50.0);
         assert_eq!(rect(&doc, layer, story).y, before.y + 20.0);
         assert_eq!(rect(&doc, layer, square).x, 5.0);
+    }
+
+    #[test]
+    fn a_move_on_a_small_format_does_not_throw_the_layer_off_the_others() {
+        let (mut doc, feed, story, layer) = setup();
+        let link = doc.add_format("Link preview", 1200, 628);
+        let start = rect(&doc, layer, link);
+        let (on_feed, on_story) = (rect(&doc, layer, feed), rect(&doc, layer, story));
+        // All the way to the left edge of the small one.
+        doc.move_layers(&[layer], link, Scope::All, (-start.x, 0.0));
+        for (format, before) in [(feed, on_feed), (story, on_story)] {
+            let now = rect(&doc, layer, format);
+            assert!(now.x >= 0.0, "{now:?}");
+            // No further than the same share of the width.
+            assert!(before.x - now.x <= start.x * 1080.0 / 1200.0 + 0.01);
+        }
+
+        // A long way down stops at the bottom of every format.
+        let at = rect(&doc, layer, link);
+        doc.move_layers(&[layer], link, Scope::All, (0.0, 628.0 - at.y - at.h));
+        for format in [feed, story] {
+            let now = rect(&doc, layer, format);
+            let height = doc.format(format).unwrap().size().1;
+            assert!(now.y + now.h <= height + 0.5, "{now:?}");
+        }
+
+        // Pushed over the edge on purpose, the others may go over too.
+        doc.move_layers(&[layer], feed, Scope::All, (-2000.0, 0.0));
+        assert!(rect(&doc, layer, story).x < 0.0);
+    }
+
+    #[test]
+    fn layers_moved_together_stop_together() {
+        let (mut doc, feed, story, layer) = setup();
+        let link = doc.add_format("Link preview", 1200, 628);
+        let other = doc.add_layer(
+            LayerKind::Rect,
+            link,
+            Rect::new(900.0, 100.0, 100.0, 100.0),
+            Props::default(),
+        );
+        let ids = [layer, other];
+        let gap = |doc: &Document, format| rect(doc, other, format).x - rect(doc, layer, format).x;
+        let gaps = [feed, story].map(|f| gap(&doc, f));
+        let left = rect(&doc, layer, link).x;
+        doc.move_layers(&ids, link, Scope::All, (-left, 0.0));
+        assert_eq!([feed, story].map(|f| gap(&doc, f)), gaps);
     }
 
     #[test]
