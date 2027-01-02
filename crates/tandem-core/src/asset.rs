@@ -1,6 +1,8 @@
 //! Images used by a document, kept inside the file so it opens on any computer.
 
+use std::cell::RefCell;
 use std::ops::Deref;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 use tandem_i18n::tr;
@@ -145,8 +147,9 @@ pub fn shrunk(data: &[u8]) -> Option<Vec<u8>> {
 
 impl Asset {
     pub fn decode(name: &str, data: Vec<u8>) -> Result<Asset, String> {
-        let pixels = read(name, &data)?;
-        let opaque = pixels.data().chunks_exact(4).all(|p| p[3] == 255);
+        let (pixels, solid) = read(name, &data)?;
+        // A file without transparency, as a JPEG, needs no look at its pixels.
+        let opaque = solid || pixels.data().chunks_exact(4).all(|p| p[3] == 255);
         let blank = !opaque && pixels.pixels().iter().all(|p| p.alpha() == 0);
         let (width, height) = (pixels.width(), pixels.height());
         let mut halves: Vec<Pixmap> = Vec::new();
@@ -223,7 +226,7 @@ impl Asset {
             match &full.pixels {
                 Some(pixels) => (pixels.clone(), false),
                 None => {
-                    let pixels = read(&self.name, &self.data)
+                    let (pixels, _) = read(&self.name, &self.data)
                         .expect("a picture that was read once can be read again");
                     let pixels = Arc::new(pixels);
                     full.pixels = Some(pixels.clone());
@@ -293,8 +296,9 @@ impl Asset {
     }
 }
 
-/// The pixels of an image file, upright and premultiplied.
-fn read(name: &str, data: &[u8]) -> Result<Pixmap, String> {
+/// The pixels of an image file, upright and premultiplied, and whether the
+/// file has no transparency at all.
+fn read(name: &str, data: &[u8]) -> Result<(Pixmap, bool), String> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(data))
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
@@ -309,8 +313,9 @@ fn read(name: &str, data: &[u8]) -> Result<Pixmap, String> {
     if let Some(orientation) = orientation {
         img.apply_orientation(orientation);
     }
+    let solid = !img.color().has_alpha();
     // `into` frees the decoded picture as soon as its copy is made.
-    premultiplied(img.into_rgba8())
+    Ok((premultiplied(img.into_rgba8(), solid)?, solid))
 }
 
 /// Lends full-size pixels to a photo tool's picture.
@@ -322,10 +327,11 @@ impl AsRef<[u8]> for Shared {
     }
 }
 
-fn premultiplied(img: image::RgbaImage) -> Result<Pixmap, String> {
+fn premultiplied(img: image::RgbaImage, solid: bool) -> Result<Pixmap, String> {
     let size = IntSize::from_wh(img.width(), img.height()).ok_or(tr("empty image"))?;
     let mut data = img.into_raw();
-    for px in data.chunks_exact_mut(4) {
+    let faded = if solid { 0 } else { data.len() };
+    for px in data[..faded].chunks_exact_mut(4) {
         let a = px[3] as u16;
         // Photos are opaque, and there is nothing to work out for those.
         if a == 255 {
@@ -351,7 +357,21 @@ fn halved(from: &Pixmap) -> Option<Pixmap> {
     let data = from.data();
     for (y, row) in to.data_mut().chunks_exact_mut(w * 4).enumerate() {
         let rows = span(y, h, height);
-        for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
+        // All but an odd last row or column stand for a square of four, done
+        // without the bookkeeping: opening a photo spends much of its time here.
+        let squares = if rows.len() == 2 { w - width % 2 } else { 0 };
+        if squares > 0 {
+            let line = |y: usize| data[y * width * 4..][..squares * 8].chunks_exact(8);
+            let pairs = line(rows.start).zip(line(rows.start + 1));
+            for (pixel, (a, b)) in row.chunks_exact_mut(4).zip(pairs) {
+                for i in 0..4 {
+                    let top = u16::from(a[i]) + u16::from(a[i + 4]);
+                    let sum = top + u16::from(b[i]) + u16::from(b[i + 4]);
+                    pixel[i] = ((sum + 2) / 4) as u8;
+                }
+            }
+        }
+        for (x, pixel) in row.chunks_exact_mut(4).enumerate().skip(squares) {
             let columns = span(x, w, width);
             let mut sum = [0u32; 4];
             for source in rows.clone() {
@@ -418,6 +438,41 @@ impl Stored {
     }
 }
 
+/// How far the pictures of a design being opened have got, for a window that
+/// shows it and offers to give up.
+#[derive(Default)]
+pub struct Reading {
+    done: AtomicUsize,
+    total: AtomicUsize,
+    stop: AtomicBool,
+}
+
+impl Reading {
+    /// Pictures read and pictures to read. Both are zero until the file has
+    /// been looked through.
+    pub fn counts(&self) -> (usize, usize) {
+        let done = self.done.load(Ordering::Relaxed);
+        (done, self.total.load(Ordering::Relaxed))
+    }
+
+    /// No more pictures are read, and opening the design fails.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+thread_local! {
+    static WATCHING: RefCell<Option<Arc<Reading>>> = const { RefCell::new(None) };
+}
+
+/// Runs `read`, telling `reading` of the pictures it decodes on this thread.
+pub(crate) fn watched<T>(reading: &Arc<Reading>, read: impl FnOnce() -> T) -> T {
+    WATCHING.with(|w| *w.borrow_mut() = Some(reading.clone()));
+    let result = read();
+    WATCHING.with(|w| w.borrow_mut().take());
+    result
+}
+
 /// Reads a document's images side by side, one per processor core, because
 /// decoding large photos is most of the time it takes to open a design.
 pub(crate) fn decode_all<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<AssetRef>, D::Error> {
@@ -426,12 +481,28 @@ pub(crate) fn decode_all<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<AssetRef
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
     let mut waiting = stored.into_iter().peekable();
     let mut decoded = Vec::new();
+    let watching = WATCHING.with(|w| w.borrow().clone());
+    let watching = watching.as_deref();
+    if let Some(reading) = watching {
+        reading.total.fetch_add(waiting.len(), Ordering::Relaxed);
+    }
     while waiting.peek().is_some() {
+        if watching.is_some_and(|r| r.stop.load(Ordering::Relaxed)) {
+            return Err(D::Error::custom("stopped"));
+        }
         let batch: Vec<Result<AssetRef, String>> = std::thread::scope(|scope| {
             let started: Vec<_> = waiting
                 .by_ref()
                 .take(cores)
-                .map(|stored| scope.spawn(|| stored.decode()))
+                .map(|stored| {
+                    scope.spawn(move || {
+                        let asset = stored.decode();
+                        if let Some(reading) = watching {
+                            reading.done.fetch_add(1, Ordering::Relaxed);
+                        }
+                        asset
+                    })
+                })
                 .collect();
             started
                 .into_iter()
@@ -530,6 +601,18 @@ mod tests {
         assert_eq!(images.len(), count);
         let broken = json.replacen(&stored[count - 1].data, "AAAA", 1);
         assert!(serde_json::from_str::<Images>(&broken).is_err());
+
+        // A window watching the read is told of every picture, and can give up.
+        let reading = Arc::new(Reading::default());
+        let read = || serde_json::from_str::<Images>(&json);
+        assert!(watched(&reading, read).is_ok());
+        assert_eq!(reading.counts(), (count, count));
+        reading.stop();
+        assert!(watched(&reading, read).is_err());
+        assert_eq!(reading.counts().0, count);
+        // Nobody watches afterwards.
+        assert!(read().is_ok());
+        assert_eq!(reading.counts().0, count);
     }
 }
 
