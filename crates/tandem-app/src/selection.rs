@@ -128,6 +128,29 @@ mod tests {
     use tandem_core::{Document, LayerKind, Props, Rect, TextEngine};
 
     #[test]
+    fn select_all_inside_a_group_takes_the_group() {
+        let mut e = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let ids: Vec<LayerId> = (0..3)
+            .map(|i| {
+                let at = Rect::new(i as f32 * 100.0, 0.0, 80.0, 80.0);
+                e.add_layer(LayerKind::Rect, at, Props::default()).unwrap()
+            })
+            .collect();
+        e.selection = vec![ids[0], ids[1]];
+        e.group_selected();
+        e.select_all();
+        assert_eq!(e.selection, ids);
+        e.selection = e.pick(ids[0], false);
+        assert!(e.enter_group(Some(ids[0])));
+        e.select_all();
+        assert_eq!(e.selection, vec![ids[0], ids[1]]);
+        // With nothing selected there is no group to be inside.
+        e.selection.clear();
+        e.select_all();
+        assert_eq!(e.selection, ids);
+    }
+
+    #[test]
     fn clicks_take_the_group_until_it_is_entered() {
         let mut e = Editor::new(Document::new_social(), TextEngine::bundled_only());
         let ids: Vec<LayerId> = (0..3)
