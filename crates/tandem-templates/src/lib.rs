@@ -15,6 +15,7 @@ mod adapt;
 mod carousels;
 mod document;
 mod model;
+mod occasions;
 mod photos;
 mod posts;
 mod templates;

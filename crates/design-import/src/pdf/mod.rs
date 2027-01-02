@@ -9,6 +9,7 @@ mod layers;
 mod paint;
 mod probe;
 mod text;
+mod widgets;
 
 use hayro_interpret::hayro_syntax::object::{Dict, Name, Object};
 use hayro_interpret::hayro_syntax::page::Page;
@@ -158,7 +159,7 @@ fn read(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument> {
                 }
             }
         }),
-        // Comments and form fields are not part of the artwork.
+        // Comments are not part of the artwork. Form fields are drawn below.
         render_content: RenderContent::PAGE,
         ..InterpreterSettings::default()
     };
@@ -180,7 +181,15 @@ fn read(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument> {
         let mut context = Context::new(place, area, &cache, page.xref(), settings.clone());
         let mut builder = device::Builder::new(&mut shared, &mut report, area);
         interpret_page(page, &mut context, &mut builder);
+        let missed = widgets::draw(page, place, area, &cache, &settings, &mut builder);
         let layers = builder.finish();
+        if missed {
+            report.dropped(
+                "pdf.fields",
+                None,
+                tr("Some form fields could not be drawn."),
+            );
+        }
         total += leaves(&layers);
         if !boards.is_empty() && total.saturating_mul(boards.len() + 1) > MAX_PLACES {
             report.dropped(
@@ -201,11 +210,7 @@ fn read(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument> {
         x += w + PAGE_GAP;
         height = height.max(h);
         if has_comments(page) {
-            report.dropped(
-                "pdf.annotations",
-                None,
-                tr("Comments and form fields were not imported."),
-            );
+            report.dropped("pdf.annotations", None, tr("Comments were not imported."));
         }
     }
 
@@ -296,7 +301,7 @@ fn has_comments(page: &Page<'_>) -> bool {
             list.iter::<Dict<'_>>().any(|annotation| {
                 annotation
                     .get::<Name<'_>>(&b"Subtype"[..])
-                    .is_some_and(|kind| kind.as_ref() != b"Link")
+                    .is_some_and(|kind| !matches!(kind.as_ref(), b"Link" | b"Widget"))
             })
         })
 }

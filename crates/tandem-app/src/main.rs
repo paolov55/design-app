@@ -138,7 +138,7 @@ fn export(folder: PathBuf, file: PathBuf, preset: Option<&str>) -> Result<(), St
         .unwrap_or_else(|| "design".into());
     let written = match preset {
         Some(preset) => app::export_with_preset(preset, doc, &stem, &folder)?,
-        None => io::export_png(&doc, &mut TextEngine::new(), &folder, &stem, 1.0)?,
+        None => app::export_pictures(doc, &stem, &folder)?,
     };
     for path in written {
         println!("{}", path.display());

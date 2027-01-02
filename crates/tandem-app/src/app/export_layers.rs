@@ -7,7 +7,7 @@ use design_export::{
     LayeredImage, PsdAlign, PsdBlend, PsdFolder, PsdLayer, PsdLine, PsdLineAlign, PsdMask,
     PsdSettings, PsdShape, PsdSpan, PsdSubpath, PsdText, Raster, psd_can_adjust, psd_can_style,
 };
-use tandem_core::groups::GroupId;
+use tandem_core::groups::{GroupBlend, GroupId};
 use tandem_core::raster_tools::{BlendMode, Effect, Op};
 use tandem_core::render::{Part, adjustment_reach, layer_rect, render_format, render_layer};
 use tandem_core::vector_tools::FillRule;
@@ -593,7 +593,22 @@ fn folders(
         }
         // A clipping mask cannot reach into or out of a folder.
         let cuts = |at: usize| layers.get(at).is_some_and(|l| l.clipped);
+        let look = group.look_in(format.id);
+        let mode = match look.blend {
+            GroupBlend::PassThrough => None,
+            GroupBlend::Mode(mode) => Some(psd_blend(mode)),
+        };
         if count != end - start || cuts(start) || cuts(end) {
+            // Without a folder, the layers carry its look themselves.
+            for (i, layer) in layers.iter_mut().enumerate() {
+                if !chains[i].contains(&group.id) {
+                    continue;
+                }
+                layer.opacity *= look.opacity;
+                if let Some(mode) = mode.filter(|m| *m != PsdBlend::Normal) {
+                    layer.blend = mode;
+                }
+            }
             continue;
         }
         let visible = !hidden(group.id);
@@ -601,6 +616,8 @@ fn folders(
             name: group.name.clone(),
             layers: start..end,
             visible,
+            opacity: look.opacity,
+            blend: mode,
         });
     }
     for folder in folders.iter().filter(|f| !f.visible) {
@@ -1455,6 +1472,12 @@ mod tests {
         let outer = doc.group_path(id(&doc, "Headline"))[0];
         let name = "Texto & título".to_string();
         run(&mut doc, Command::RenameGroup { id: outer, name });
+        let cup = doc.group_path(id(&doc, "Coffee"))[0];
+        let multiply = GroupBlend::Mode(Blend::Multiply);
+        for (id, opacity, blend) in [(outer, Some(0.75), None), (cup, None, Some(multiply))] {
+            let command = Command::SetGroupLook { id, opacity, blend };
+            run(&mut doc, command);
+        }
         for layer in &mut doc.layers {
             if ["Cup rim", "Coffee"].contains(&layer.name.as_str()) {
                 layer.shared.visible = false;
@@ -1493,5 +1516,14 @@ mod tests {
         // The hidden folder hides its layers again, and opacity stays.
         assert!(!props("Cup rim").visible && !props("Coffee").visible);
         assert!((props("Headline").opacity - 0.5).abs() < 0.01);
+        // Each folder's own opacity and blend mode are still the folder's.
+        let look = |name: &str| {
+            let layer = back.layers.iter().find(|l| l.name == name).unwrap();
+            let group = back.group(layer.group.unwrap()).unwrap();
+            group.look_in(back.formats[0].id)
+        };
+        assert!((look("Headline").opacity - 0.75).abs() < 0.01);
+        assert_eq!(look("Headline").blend, GroupBlend::PassThrough);
+        assert_eq!(look("Coffee").blend, multiply);
     }
 }
