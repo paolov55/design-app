@@ -128,6 +128,56 @@ pub fn apply(ctx: &egui::Context) {
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
 }
 
+/// A small cross that closes or removes something, still big enough to hit.
+pub fn cross() -> egui::Button<'static> {
+    egui::Button::new("✖")
+        .small()
+        .min_size(egui::vec2(24.0, 24.0))
+}
+
 pub fn semibold(size: f32) -> egui::FontId {
     egui::FontId::new(size, FontFamily::Name("semibold".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn light(c: Color32) -> f32 {
+        let linear = |v: u8| {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(c.r()) + 0.7152 * linear(c.g()) + 0.0722 * linear(c.b())
+    }
+
+    /// WCAG's ratio between two colours, from 1 to 21.
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let (a, b) = (light(a), light(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn words_stand_out_from_what_is_behind_them() {
+        let backs = [
+            CANVAS,
+            PANEL,
+            FIELD,
+            ROW_ACTIVE,
+            SELECTED_ALL,
+            SELECTED_THIS,
+        ];
+        for ink in [TEXT, SOFT, DIM, SHARED, LOCAL, ERROR] {
+            for back in backs {
+                assert!(contrast(ink, back) >= 4.5, "{ink:?} on {back:?}");
+            }
+        }
+        for fill in [SHARED, LOCAL, TEXT] {
+            assert!(contrast(ON_ACCENT, fill) >= 4.5, "on {fill:?}");
+        }
+    }
 }

@@ -175,7 +175,7 @@ fn question(ui: &mut egui::Ui, step: &str) {
     let question = tr("What is in my open design?");
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(question).italics());
-        if ui.small_button(tr("Copy")).clicked() {
+        if ui.button(tr("Copy")).clicked() {
             ui.ctx().copy_text(question.to_string());
         }
     });

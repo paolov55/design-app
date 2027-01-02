@@ -197,6 +197,7 @@ const SECTIONS: &[Section] = &[
             ("Ctrl+Shift+Y", noop("Outline view")),
             (noop("Alt over a layer"), noop("Show distances")),
             (noop("Tab"), noop("Show or hide panels")),
+            ("F6, Shift+F6", noop("Move the keyboard between panels")),
             ("Ctrl+Tab, Ctrl+Shift+Tab", noop("Next, previous design")),
             ("Ctrl+W", noop("Close the design")),
         ],

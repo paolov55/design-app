@@ -76,9 +76,10 @@ pub(super) fn history(
                 ui.painter().rect_filled(rect, CornerRadius::same(9), fill);
                 let format = only.and_then(|id| editor.doc.format(id));
                 // What was undone is still there to go forward to.
-                let strength = if step > at { 0.45 } else { 1.0 };
+                let strength = if step > at { 0.55 } else { 1.0 };
                 row(ui, rect, name, format.map(|f| f.name.as_str()), strength);
             }
+            crate::app::focus::follow(ui);
         });
     if let Some(step) = go {
         canvas.finish_text_editing(editor);

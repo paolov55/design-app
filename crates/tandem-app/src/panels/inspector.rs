@@ -556,7 +556,7 @@ fn color_row(ui: &mut egui::Ui, label: &str, color: Rgba, overridden: bool) -> O
                 ui.data_mut(|d| d.remove::<String>(id));
             }
             if color[3] > 0
-                && called(ui.small_button("✖"), tr("No color"))
+                && called(ui.add(theme::cross()), tr("No color"))
                     .on_hover_text(tr("No color"))
                     .clicked()
             {
@@ -601,6 +601,7 @@ pub fn inspector(
                 state.recolour = None;
                 layer_inspector(ui, editor, icons, state, actions);
             }
+            crate::app::focus::follow(ui);
         });
 }
 

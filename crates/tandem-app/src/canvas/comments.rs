@@ -228,7 +228,7 @@ impl Canvas {
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new(title).font(theme::semibold(13.0)));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let close = ui.small_button("✖").on_hover_text(tr("Close"));
+                            let close = ui.add(theme::cross()).on_hover_text(tr("Close"));
                             close.widget_info(|| {
                                 egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Close"))
                             });
