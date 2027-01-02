@@ -573,6 +573,32 @@ pub struct SwatchInfo {
     pub color: Color,
 }
 
+/// A colour or text style the person keeps for designs of this brand, which this
+/// design may not use yet.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct BrandKit {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub colors: Vec<KeptColor>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub text_styles: Vec<KeptStyle>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KeptColor {
+    pub name: String,
+    pub color: Color,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KeptStyle {
+    pub name: String,
+    pub font_family: String,
+    /// Design units (pixels of a 1080 px wide format).
+    pub font_size: f32,
+    pub bold: bool,
+    pub color: Color,
+}
+
 /// A comment someone pinned to a point of a format, in the format's units.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CommentInfo {
@@ -653,6 +679,9 @@ pub struct Snapshot {
     /// What the person wants this design work to keep to, in their words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brand_notes: Option<String>,
+    /// The colours and text styles the person keeps for this brand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brand_kit: Option<BrandKit>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub comments: Vec<CommentInfo>,
 }
