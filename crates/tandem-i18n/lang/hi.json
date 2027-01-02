@@ -2378,6 +2378,7 @@
   "{count} files": "{count} फ़ाइलें",
   "{count} layers": "{count} लेयर",
   "{done} of {total}": "{total} में से {done}",
+  "{edit}: {what}": "{edit}: {what}",
   "{family} can't be embedded, so its text became shapes": "{family} को एम्बेड नहीं किया जा सकता, इसलिए इसका टेक्स्ट आकृतियाँ बन गया",
   "{family} has no glyph for \"{characters}\"; those characters show as boxes or blanks": "{family} में \"{characters}\" के लिए कोई ग्लिफ़ नहीं है; वे अक्षर बॉक्स या खाली जगह के रूप में दिखते हैं",
   "{family}, on 1 text layer": "{family}, 1 टेक्स्ट लेयर पर",

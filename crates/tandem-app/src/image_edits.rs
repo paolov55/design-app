@@ -3,6 +3,7 @@
 
 use std::mem::discriminant;
 use std::sync::Arc;
+pub use tandem_core::steps::edit_name;
 use tandem_i18n::{noop, tr, trf};
 
 use serde_json::json;
@@ -1000,47 +1001,6 @@ pub fn black_and_white() -> Adjustment {
 
 /// The corners of a picture that has not been distorted.
 const WHOLE: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-
-/// What an edit is called in the list of edits.
-pub fn edit_name(op: &Op) -> String {
-    if matches!(op, Op::Filter(Filter::Perspective { .. })) {
-        return tr("Distort").to_string();
-    }
-    if let Op::Retouch(Retouch::Patch { from_fill, .. }) = op {
-        return if *from_fill {
-            tr("Content-aware fill").to_string()
-        } else {
-            tr("Removed object").to_string()
-        };
-    }
-    let (kind, fallback) = match op {
-        Op::Adjust(a) => (serde_kind(a), tr("Adjustment")),
-        Op::Filter(f) => (serde_kind(f), tr("Filter")),
-        Op::Retouch(r) => (serde_kind(r), tr("Retouch")),
-        Op::Fill { .. } => (None, tr("Colour fill")),
-        Op::Gradient { .. } => (None, tr("Gradient")),
-        Op::Paint { .. } => (None, tr("Brush")),
-        Op::Erase { .. } => (None, tr("Eraser")),
-    };
-    kind.and_then(|k| {
-        tandem_core::raster_tools::catalog()
-            .into_iter()
-            .find(|t| t.id == k)
-            .map(|t| tr(t.label).to_string())
-    })
-    .unwrap_or_else(|| fallback.to_string())
-}
-
-/// The `type` tag an edit is saved with.
-fn serde_kind<T: serde::Serialize>(value: &T) -> Option<String> {
-    Some(
-        serde_json::to_value(value)
-            .ok()?
-            .get("type")?
-            .as_str()?
-            .to_string(),
-    )
-}
 
 /// The filter the Sharpen slider drives.
 pub fn sharpen(amount: f32) -> Op {

@@ -2378,6 +2378,7 @@
   "{count} files": "{count} 个文件",
   "{count} layers": "{count} 个图层",
   "{done} of {total}": "第 {done} 个，共 {total} 个",
+  "{edit}: {what}": "{edit}：{what}",
   "{family} can't be embedded, so its text became shapes": "{family} 无法嵌入，因此其文字已变为形状",
   "{family} has no glyph for \"{characters}\"; those characters show as boxes or blanks": "{family} 中没有“{characters}”的字形；这些字符会显示为方框或空白",
   "{family}, on 1 text layer": "{family}，用于 1 个文字图层",

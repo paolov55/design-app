@@ -2378,6 +2378,7 @@
   "{count} files": "файлов: {count}",
   "{count} layers": "Слоёв: {count}",
   "{done} of {total}": "{done} из {total}",
+  "{edit}: {what}": "{edit}: {what}",
   "{family} can't be embedded, so its text became shapes": "шрифт {family} нельзя встроить, поэтому его текст стал фигурами",
   "{family} has no glyph for \"{characters}\"; those characters show as boxes or blanks": "в шрифте {family} нет глифов для «{characters}»; эти символы отображаются как квадраты или пустые места",
   "{family}, on 1 text layer": "{family}, 1 текстовый слой",

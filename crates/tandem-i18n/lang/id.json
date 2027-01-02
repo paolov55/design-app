@@ -2378,6 +2378,7 @@
   "{count} files": "{count} file",
   "{count} layers": "{count} layer",
   "{done} of {total}": "{done} dari {total}",
+  "{edit}: {what}": "{edit}: {what}",
   "{family} can't be embedded, so its text became shapes": "{family} tidak bisa disematkan, jadi teksnya menjadi bentuk",
   "{family} has no glyph for \"{characters}\"; those characters show as boxes or blanks": "{family} tidak memiliki glyph untuk \"{characters}\"; karakter tersebut tampil sebagai kotak atau kosong",
   "{family}, on 1 text layer": "{family}, pada 1 layer teks",
