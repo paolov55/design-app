@@ -274,3 +274,23 @@ fn spaced_letters_are_not_read_as_separate_words() {
     assert_eq!(words.content, "WIDE SET");
     assert!(words.runs[0].style.letter_spacing > 7.0);
 }
+
+#[test]
+fn a_long_heavy_document_stops_before_it_gets_too_big() {
+    // Each page becomes a format, and every format places every layer.
+    let busy = "0 g 10 10 5 5 re f ".repeat(20_000);
+    let few = import(&document(&["0 g 10 10 5 5 re f"; 3], "", "", &[]));
+    assert_eq!(few.layers.len(), 3);
+    assert!(few.warnings.is_empty(), "{:?}", few.warnings);
+
+    let mut pages = vec![busy.as_str()];
+    pages.resize(9, "");
+    let doc = import(&document(&pages, "", "", &[]));
+    // 20 000 layers in 7 formats fit the limit of places; in 8 they don't.
+    assert_eq!(doc.layers.len(), 7);
+    assert!(
+        doc.warnings.iter().any(|w| w.code == "pdf.pages"),
+        "{:?}",
+        doc.warnings
+    );
+}
