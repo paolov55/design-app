@@ -4,7 +4,7 @@ use std::path::Path;
 use tandem_i18n::{tr, trf};
 
 use eframe::egui::{self};
-use tandem_core::io;
+use tandem_core::{Document, io};
 
 use crate::editor::Tool;
 use crate::sample;
@@ -14,6 +14,13 @@ use super::import::{can_import, extension};
 use super::*;
 use crate::heic;
 use crate::palette;
+
+/// Whether a design is big enough for reading it to be noticed, so that it is
+/// read in the background with its progress shown.
+pub(super) fn is_large(path: &Path) -> bool {
+    const LARGE: u64 = 4 << 20;
+    std::fs::metadata(path).is_ok_and(|file| file.len() > LARGE)
+}
 
 pub(super) fn file_name(path: &Path) -> String {
     path.file_name()
@@ -123,7 +130,26 @@ impl TandemApp {
         }
     }
 
+    /// What was asked for while another file was being read.
+    pub(super) fn open_waiting(&mut self, ctx: &egui::Context) {
+        while self.importing.is_none() {
+            let Some(mut paths) = self.waiting.pop_front() else {
+                return;
+            };
+            if paths.len() > 1 {
+                self.import_together(ctx, paths);
+            } else if let Some(path) = paths.pop() {
+                self.open_path(ctx, &path);
+            }
+        }
+    }
+
     pub(super) fn open_path(&mut self, ctx: &egui::Context, path: &Path) {
+        // One file is read at a time, and this one may depend on that one.
+        if self.importing.is_some() {
+            self.waiting.push_back(vec![path.to_path_buf()]);
+            return;
+        }
         if palette::is_palette(path) {
             palette::open(&mut self.editor, path);
             return;
@@ -143,15 +169,22 @@ impl TandemApp {
         if self.show_open_file(path) {
             return;
         }
+        if is_large(path) {
+            self.read_design(ctx, path.to_path_buf());
+            return;
+        }
         match io::open(path) {
-            Ok(doc) => {
-                self.make_room();
-                self.editor.replace_document(doc, Some(path.to_path_buf()));
-                self.canvas.reset();
-                self.check_fonts();
-            }
+            Ok(doc) => self.show_design(doc, path),
             Err(error) => self.editor.say(trf!("Could not open: {error}", error)),
         }
+    }
+
+    /// Puts a design that was read from `path` in a tab of its own.
+    pub(super) fn show_design(&mut self, doc: Document, path: &Path) {
+        self.make_room();
+        self.editor.replace_document(doc, Some(path.to_path_buf()));
+        self.canvas.reset();
+        self.check_fonts();
     }
 
     pub(super) fn leave(&mut self, ctx: &egui::Context, leaving: Leaving) {

@@ -3,11 +3,13 @@
 
 use super::dialog;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use tandem_i18n::{tr, trf};
 
 use eframe::egui::{self};
-use tandem_core::{FormatId, TextEngine};
+use tandem_core::asset::Reading;
+use tandem_core::{Document, FormatId, TextEngine, io};
 use tandem_import::{Flattened, Note, Opened};
 
 use crate::editor::Tool;
@@ -27,6 +29,8 @@ pub(super) fn can_import(path: &Path) -> bool {
 }
 
 pub(super) enum Imported {
+    /// A design of our own, large enough to be read out of the way.
+    Saved(Box<Document>, PathBuf),
     Design(Opened),
     /// Several files that became the formats of one design.
     Together(Opened, usize),
@@ -41,6 +45,8 @@ pub(super) struct Importing {
     /// Where a placed picture goes.
     at: Option<(FormatId, f32, f32)>,
     result: Receiver<Result<Imported, String>>,
+    /// How far a design has got with its pictures.
+    reading: Option<Arc<Reading>>,
 }
 
 /// What did not come across exactly, shown once the file is in.
@@ -63,6 +69,10 @@ impl TandemApp {
     pub(super) fn import_together(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
         for path in &paths {
             self.recent.add(path);
+        }
+        if self.importing.is_some() {
+            self.waiting.push_back(paths);
+            return;
         }
         let count = paths.len();
         let file = trf!("{count} files", count);
@@ -93,6 +103,20 @@ impl TandemApp {
         });
     }
 
+    /// Reads a large design without holding up the window.
+    pub(super) fn read_design(&mut self, ctx: &egui::Context, path: PathBuf) {
+        let reading = Arc::new(Reading::default());
+        let watched = reading.clone();
+        let file = files::file_name(&path);
+        self.read_in_background(ctx, file, None, move |_| {
+            let doc = io::open_watched(&path, &watched)?;
+            Ok(Imported::Saved(Box::new(doc), path))
+        });
+        if let Some(importing) = &mut self.importing {
+            importing.reading = Some(reading);
+        }
+    }
+
     fn start_import(
         &mut self,
         ctx: &egui::Context,
@@ -119,7 +143,12 @@ impl TandemApp {
             let _ = send.send(outcome);
             ctx.request_repaint();
         });
-        self.importing = Some(Importing { file, at, result });
+        self.importing = Some(Importing {
+            file,
+            at,
+            result,
+            reading: None,
+        });
     }
 
     pub(super) fn poll_import(&mut self) {
@@ -131,10 +160,17 @@ impl TandemApp {
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => Err(tr("the file could not be read").into()),
         };
-        let Some(Importing { file, at, .. }) = self.importing.take() else {
+        let Some(Importing {
+            file, at, reading, ..
+        }) = self.importing.take()
+        else {
             return;
         };
         let notes = match outcome {
+            Ok(Imported::Saved(document, path)) => {
+                self.show_design(*document, &path);
+                return;
+            }
             Ok(Imported::Design(opened)) => {
                 self.make_room();
                 self.editor.replace_document(opened.document, None);
@@ -188,6 +224,10 @@ impl TandemApp {
                 self.editor.tool = Tool::Move;
                 picture.notes
             }
+            Err(error) if reading.is_some() => {
+                self.editor.say(trf!("Could not open: {error}", error));
+                return;
+            }
             Err(error) => {
                 self.editor
                     .say(trf!("Could not read {file}: {error}", file, error));
@@ -232,11 +272,22 @@ impl TandemApp {
                     ui.spinner();
                     ui.label(trf!("Reading {file}…", file = importing.file));
                 });
+                if let Some((done, total)) = importing.reading.as_ref().map(|r| r.counts())
+                    && total > 0
+                {
+                    ui.add_space(6.0);
+                    ui.add(egui::ProgressBar::new(done as f32 / total as f32));
+                }
                 ui.add_space(8.0);
                 dialog::alone(ui, dialog::secondary(tr("Cancel"))).clicked()
             });
             if modal.inner || modal.should_close() {
+                if let Some(reading) = &importing.reading {
+                    reading.stop();
+                }
                 self.importing = None;
+                // The files still waiting their turn are given up with it.
+                self.waiting.clear();
             }
             return;
         }
