@@ -44,6 +44,22 @@ pub fn adapt(rect: Rect, from: (f32, f32), to: (f32, f32)) -> (Rect, f32) {
     (place(rect, (ax, ay), from, to, s), s)
 }
 
+/// [`adapt`] between two formats, slide by slide when either holds several:
+/// what is on a slide is carried to the same slide, or the last there is.
+pub(crate) fn adapt_slides(rect: Rect, from: &Format, to: &Format) -> (Rect, f32) {
+    let slides = from.slides();
+    // What runs across slides has the whole strip to be measured against.
+    let slide = crate::carousel::slide_of(rect, slides);
+    let Some(slide) = slide.filter(|_| slides > 1 || to.slides() > 1) else {
+        return adapt(rect, from.size(), to.size());
+    };
+    let wide = SLIDE_WIDTH as f32;
+    let there = rect.translated(-(slide as f32 * wide), 0.0);
+    let (r, ratio) = adapt(there, from.slide_size(), to.slide_size());
+    let slide = slide.min(to.slides() - 1);
+    (r.translated(slide as f32 * wide, 0.0), ratio)
+}
+
 /// What [`adapt_together`] needs to know about a layer.
 pub struct Part {
     pub rect: Rect,
@@ -301,6 +317,48 @@ fn keep_lockups(
     }
 }
 
+/// Whether `source` is a carousel of separate slides: words on a later slide
+/// and none running across them. A wide poster or banner is one canvas.
+fn is_carousel(doc: &Document, source: FormatId) -> bool {
+    if doc.format(source).map_or(1, Format::slides) < 2 {
+        return false;
+    }
+    let seats = crate::carousel::seats(doc, source);
+    let mut later = false;
+    for layer in &doc.layers {
+        if layer.kind != LayerKind::Text || !layer.props(source).visible {
+            continue;
+        }
+        match seats.get(&layer.id).map(|s| s.0) {
+            Some(Some(slide)) => later |= slide > 0,
+            Some(None) => return false,
+            None => {}
+        }
+    }
+    later
+}
+
+/// The layers of carousel `source` that a format of `slides` slides has no
+/// room for and so does not show. A format of one slide shows the cover.
+pub(crate) fn beyond(doc: &Document, source: FormatId, slides: u32) -> BTreeSet<LayerId> {
+    if slides >= doc.format(source).map_or(1, Format::slides) || !is_carousel(doc, source) {
+        return BTreeSet::new();
+    }
+    let end = (slides * SLIDE_WIDTH) as f32;
+    crate::carousel::seats(doc, source)
+        .into_iter()
+        .filter(|&(_, (slide, x))| slide.map_or(x >= end, |s| s >= slides))
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// How many slides of `source` are laid out one by one in `target`, if any.
+fn slides_apart(doc: &Document, source: FormatId, target: &Format) -> Option<u32> {
+    let slides = doc.format(source).map_or(1, Format::slides);
+    let apart = slides > 1 && (target.slides() == slides || is_carousel(doc, source));
+    apart.then(|| slides.min(target.slides()))
+}
+
 /// Lays the layers shown in format `source` out in format `target`, leaving out
 /// `without`. Layers that are hidden or missing in `source` are not returned.
 pub(crate) fn layout(
@@ -309,16 +367,47 @@ pub(crate) fn layout(
     target: &Format,
     without: &[LayerId],
 ) -> BTreeMap<LayerId, Laid> {
-    let slides = doc.format(source).map_or(1, Format::slides);
-    if slides > 1 && target.slides() == slides {
-        return slide_by_slide(doc, source, target, without, slides);
+    match slides_apart(doc, source, target) {
+        Some(slides) => slide_by_slide(doc, source, target, without, slides),
+        None => one_canvas(doc, source, target, without),
     }
-    one_canvas(doc, source, target, without)
 }
 
-/// Lays a carousel out in another with as many slides: each slide is its own
-/// design, so nothing wanders onto a neighbour. What runs across slides keeps
-/// its place along them and takes its share of the height.
+/// One slide of `source` alone: a copy of the document where `source` is that
+/// slide, and the layers that are not on it. A `cover` also takes its part of
+/// what runs across into the next slide.
+fn one_slide(
+    doc: &Document,
+    source: FormatId,
+    slide: u32,
+    cover: bool,
+) -> (Document, Vec<LayerId>) {
+    let seats = crate::carousel::seats(doc, source);
+    let wide = SLIDE_WIDTH as f32;
+    let start = slide as f32 * wide;
+    let mut narrow = doc.clone();
+    if let Some(format) = narrow.format_mut(source) {
+        format.width = SLIDE_WIDTH;
+    }
+    let mut left_out = Vec::new();
+    for layer in &mut narrow.layers {
+        let original = doc.layer(layer.id).and_then(|l| l.placements.get(&source));
+        let seat = seats.get(&layer.id).map(|s| s.0);
+        match (seat, layer.placements.get_mut(&source), original) {
+            (Some(Some(s)), Some(p), Some(was)) if s == slide => p.rect.x = was.rect.x - start,
+            (Some(None), Some(p), Some(was)) if cover && was.rect.x < wide => {
+                p.rect.x = was.rect.x.max(0.0);
+                p.rect.w = (was.rect.right().min(wide) - p.rect.x).max(1.0);
+            }
+            _ => left_out.push(layer.id),
+        }
+    }
+    (narrow, left_out)
+}
+
+/// Lays a carousel out slide by slide: each slide is its own design, so nothing
+/// wanders onto a neighbour. In a format of as many slides, what runs across
+/// them keeps its place along them and takes its share of the height.
 fn slide_by_slide(
     doc: &Document,
     source: FormatId,
@@ -326,41 +415,34 @@ fn slide_by_slide(
     without: &[LayerId],
     slides: u32,
 ) -> BTreeMap<LayerId, Laid> {
-    let seats = crate::carousel::seats(doc, source);
     let wide = SLIDE_WIDTH as f32;
-    let mut narrow = doc.clone();
+    let cover = target.slides() == 1;
     let mut one = target.clone();
-    one.width = SLIDE_WIDTH;
-    if let Some(format) = narrow.format_mut(source) {
-        format.width = SLIDE_WIDTH;
+    if !cover {
+        one.width = SLIDE_WIDTH;
     }
     let mut laid = BTreeMap::new();
     for slide in 0..slides {
-        let start = slide as f32 * wide;
-        let mut left_out = without.to_vec();
-        for layer in &mut narrow.layers {
-            let on = seats.get(&layer.id).is_some_and(|s| s.0 == Some(slide));
-            let original = doc.layer(layer.id).and_then(|l| l.placements.get(&source));
-            match (on, layer.placements.get_mut(&source), original) {
-                (true, Some(p), Some(was)) => p.rect.x = was.rect.x - start,
-                _ => left_out.push(layer.id),
-            }
-        }
+        let (narrow, mut left_out) = one_slide(doc, source, slide, cover);
+        left_out.extend_from_slice(without);
         for (id, mut there) in one_canvas(&narrow, source, &one, &left_out) {
-            there.rect.x += start;
+            there.rect.x += slide as f32 * wide;
             laid.insert(id, there);
         }
     }
-    let Some(from) = doc.format(source) else {
+    let Some(from) = doc.format(source).filter(|_| !cover) else {
         return laid;
     };
+    let seats = crate::carousel::seats(doc, source);
+    let beyond = beyond(doc, source, slides);
     let ratio = target.height as f32 / from.height as f32;
     for layer in &doc.layers {
         let across = seats.get(&layer.id).is_some_and(|s| s.0.is_none());
         let Some(p) = layer.placements.get(&source) else {
             continue;
         };
-        if !across || without.contains(&layer.id) || !layer.props(source).visible {
+        let out = without.contains(&layer.id) || beyond.contains(&layer.id);
+        if !across || out || !layer.props(source).visible {
             continue;
         }
         // Words and lettering keep their shape; the rest fills as much of the
@@ -424,17 +506,38 @@ pub(crate) fn layout_options(
     source: FormatId,
     target: &Format,
 ) -> Vec<LayoutOption> {
-    let Some((_, _, design)) = design_of(doc, source, &[]) else {
-        return Vec::new();
-    };
     let options = engine::Options {
         measurer: &Shaper,
         ..engine::Options::default()
     };
-    engine::alternatives(&design, &engine_format(target), options)
-        .into_iter()
-        .map(|(option, _)| option)
-        .collect()
+    let offered = |doc: &Document, without: &[LayerId], target: &Format| {
+        let Some((_, _, design)) = design_of(doc, source, without) else {
+            return Vec::new();
+        };
+        engine::alternatives(&design, &engine_format(target), options)
+    };
+    let Some(slides) = slides_apart(doc, source, target) else {
+        let all = offered(doc, &[], target);
+        return all.into_iter().map(|(option, _)| option).collect();
+    };
+    // Whatever differs on some slide is worth offering.
+    let cover = target.slides() == 1;
+    let mut one = target.clone();
+    if !cover {
+        one.width = SLIDE_WIDTH;
+    }
+    let mut all = Vec::new();
+    for slide in 0..slides {
+        let (narrow, left_out) = one_slide(doc, source, slide, cover);
+        for (option, _) in offered(&narrow, &left_out, &one) {
+            if !all.contains(&option) {
+                all.push(option);
+            }
+        }
+    }
+    // The automatic one stays first.
+    all.sort_by_key(|&option| option != LayoutOption::Automatic);
+    all
 }
 
 /// Scale and rotation of each element in the format it is read from.

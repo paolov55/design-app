@@ -1,6 +1,7 @@
 //! The list of formats.
 
 use eframe::egui::{self, Align, Color32, FontId, Layout, Rect, Stroke, StrokeKind, pos2, vec2};
+use tandem_core::carousel::{SLIDE_WIDTH, slides_in};
 use tandem_core::presets::PRESETS;
 use tandem_core::{Command, Document, FormatId};
 use tandem_i18n::{tr, trf};
@@ -128,6 +129,16 @@ pub(super) fn custom_count(doc: &Document, format: FormatId) -> usize {
     doc.layers.iter().filter(|l| l.is_custom(format)).count()
 }
 
+/// The width a preset is added with: beside a carousel, a size that can hold
+/// slides gets as many of them.
+fn preset_width(width: u32, height: u32, slides: u32) -> u32 {
+    if width == SLIDE_WIDTH && slides_in(width * 2, height) == 2 {
+        width * slides
+    } else {
+        width
+    }
+}
+
 /// The sizes a new format can have.
 pub(super) fn add_format_menu(
     ui: &mut egui::Ui,
@@ -135,15 +146,16 @@ pub(super) fn add_format_menu(
     canvas: &mut Canvas,
     actions: &mut Vec<Action>,
 ) {
-    for (name, w, h) in PRESETS {
+    for &(name, width, height) in PRESETS {
+        let (w, h) = (preset_width(width, height, editor.slides()), height);
         if ui
             .button(trf!("{name}   {w} × {h}", name = tr(name), w, h))
             .clicked()
         {
             let made = editor.run_step([Command::AddFormat {
-                name: (*name).into(),
-                width: *w,
-                height: *h,
+                name: tr(name).into(),
+                width: w,
+                height: h,
             }]);
             if let Some(id) = made.first() {
                 editor.active = *id;

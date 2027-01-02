@@ -299,10 +299,24 @@ pub struct Shelf {
     blank: bool,
 }
 
+/// Names a new design's formats in the language in use.
+pub fn name_formats(doc: &mut Document) {
+    for format in &mut doc.formats {
+        format.name = tr(&format.name).to_string();
+    }
+}
+
+/// The empty design the app starts from.
+pub fn new_design() -> Document {
+    let mut doc = Document::new_social();
+    name_formats(&mut doc);
+    doc
+}
+
 impl Shelf {
     /// A new, untouched design.
     pub fn blank() -> Self {
-        let doc = Document::new_social();
+        let doc = new_design();
         Shelf {
             active: doc.formats[0].id,
             doc,
@@ -418,8 +432,9 @@ pub struct Editor {
     /// Changes whenever the document does, to know when to draw again.
     pub revision: u64,
     pub status: Option<(String, Instant)>,
-    /// A format the canvas should bring into view.
-    pub bring: Option<FormatId>,
+    /// Set by undo and redo: the canvas brings these layers of the active
+    /// format into view, or its board when there are none.
+    pub bring: Option<Vec<LayerId>>,
     /// The layers last made while editing one format, and which format.
     new_layers: Option<(FormatId, Vec<LayerId>)>,
     /// Goes up when another document replaces this one.
@@ -723,12 +738,14 @@ impl Editor {
             self.entered = path.last().copied().filter(|_| !whole);
             self.selection = changed;
         }
-        if let Some(format) = format
-            && format != self.active
-        {
+        if let Some(format) = format {
             self.active = format;
-            self.bring = Some(format);
         }
+        self.bring = Some(if picked {
+            self.selection.clone()
+        } else {
+            Vec::new()
+        });
     }
 
     /// The steps in the undo history, oldest first, each with the one format it
@@ -4313,7 +4330,7 @@ mod tests {
         e.selection = vec![b];
         e.undo();
         assert_eq!((e.active, e.selection.clone()), (story, vec![a]));
-        assert_eq!(e.bring.take(), Some(story));
+        assert_eq!(e.bring.take(), Some(vec![a]));
 
         e.active = feed;
         e.redo();

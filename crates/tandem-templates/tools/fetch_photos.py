@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Re-creates assets/photos from Smithsonian Open Access (CC0). Needs Pillow.
+"""Re-creates assets/photos from Smithsonian Open Access and StockSnap (both CC0).
+Needs Pillow.
 
 Usage: python3 tools/fetch_photos.py   (run from crates/tandem-templates)
 """
@@ -19,8 +20,20 @@ PHOTOS = {
 }
 LONG_SIDE = 2000
 
-for name, media in PHOTOS.items():
-    raw = urllib.request.urlopen(BASE + media + ".jpg", timeout=120).read()
+# file name -> StockSnap page (slug and id), downloaded at 960 px wide
+STOCKSNAP = {
+    "pottery-hands":   "art-clay_5AGZX1ZSDQ",
+    "daisy-tin":       "flower-bouquet_AMPI6YOIXM",
+    "cafe-counter":    "cafe-window_NDIQFBYIHR",
+    "microphone":      "microphone-equipment_UOVOJOP3UK",
+    "fireworks":       "fireworks-celebration_WLMBCCBJEQ",
+}
+STOCKSNAP_BASE = "https://cdn.stocksnap.io/img-thumbs/960w/"
+
+
+def fetch(url):
+    request = urllib.request.Request(url, headers={"User-Agent": "template-photo-fetch/1.0"})
+    raw = urllib.request.urlopen(request, timeout=120).read()
     im = ImageOps.exif_transpose(Image.open(io.BytesIO(raw)))
     icc = im.info.get("icc_profile")
     if icc:
@@ -29,5 +42,12 @@ for name, media in PHOTOS.items():
                                        ImageCms.createProfile("sRGB"), outputMode="RGB")
     im = im.convert("RGB")
     im.thumbnail((LONG_SIDE, LONG_SIDE), Image.LANCZOS)
+    return im
+
+
+sources = [(name, BASE + media + ".jpg") for name, media in PHOTOS.items()]
+sources += [(name, STOCKSNAP_BASE + page + ".jpg") for name, page in STOCKSNAP.items()]
+for name, url in sources:
+    im = fetch(url)
     im.save(f"assets/photos/{name}.jpg", quality=85)
-    print(name, im.size, media)
+    print(name, im.size, url)

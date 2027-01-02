@@ -1,5 +1,5 @@
 use layout_adapt::{Insets, presets};
-use tandem_i18n::noop;
+use tandem_i18n::{Lang, noop};
 
 /// Common sizes offered when adding a format: (name, width, height).
 pub const PRESETS: &[(&str, u32, u32)] = &[
@@ -27,12 +27,18 @@ pub const PRESETS: &[(&str, u32, u32)] = &[
 /// Presets with their own platform margins are recognised by name and size;
 /// other vertical formats get the story margins that the canvas draws.
 pub fn safe_insets(name: &str, width: u32, height: u32) -> Insets {
-    let preset = match name {
-        "Story ad" => Some(presets::meta_story_ad()),
-        "TikTok" => Some(presets::tiktok()),
-        "Facebook cover" => Some(presets::facebook_cover()),
-        "YouTube banner" => Some(presets::youtube_banner()),
-        _ => None,
+    // A format is named in the language it was made in.
+    let is = |english: &str| Lang::ALL.iter().any(|l| l.translate(english) == name);
+    let preset = if is("Story ad") {
+        Some(presets::meta_story_ad())
+    } else if is("TikTok") {
+        Some(presets::tiktok())
+    } else if is("Facebook cover") {
+        Some(presets::facebook_cover())
+    } else if is("YouTube banner") {
+        Some(presets::youtube_banner())
+    } else {
+        None
     };
     if let Some(p) = preset
         && (p.width, p.height) == (width as f32, height as f32)
@@ -79,5 +85,9 @@ mod tests {
         assert_eq!(safe_insets("Feed", 1080, 1350), Insets::ZERO);
         assert!(safe_insets("Story", 1080, 1920).bottom > 300.0);
         assert!(safe_insets("TikTok", 1080, 1920).bottom > 600.0);
+        let cover = safe_insets("Facebook cover", 851, 315);
+        let translated = Lang::Portuguese.translate("Facebook cover");
+        assert_ne!(translated, "Facebook cover");
+        assert_eq!(safe_insets(translated, 851, 315), cover);
     }
 }

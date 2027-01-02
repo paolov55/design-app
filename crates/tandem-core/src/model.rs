@@ -12,7 +12,9 @@ use tandem_i18n::{fill, noop, tr, trf};
 use raster_tools::{EditStack, Step};
 use serde::{Deserialize, Serialize};
 
-use crate::adapt::{Laid, LayoutOption, Part, adapt, adapt_together, layout, layout_options, unit};
+use crate::adapt::{
+    Laid, LayoutOption, Part, adapt, adapt_slides, adapt_together, layout, layout_options, unit,
+};
 use crate::asset::{Asset, AssetRef};
 use crate::geom::{Rect, wrap_degrees};
 use crate::groups::{Group, GroupId};
@@ -339,7 +341,6 @@ impl Document {
             background: None,
             arrangement: LayoutOption::Automatic,
         };
-        let to = format.size();
         self.formats.push(format.clone());
         // One engine run for each format that layers come from.
         let mut runs: BTreeMap<FormatId, BTreeMap<LayerId, Laid>> = BTreeMap::new();
@@ -355,7 +356,7 @@ impl Document {
             // Layers hidden in their source still need a place.
             let placement = laid
                 .map(Laid::placement)
-                .or_else(|| self.adapted(i, to, Some(id)));
+                .or_else(|| self.adapted(i, &format, Some(id)));
             if let Some(placement) = placement {
                 self.layers[i].placements.insert(id, placement);
             }
@@ -366,7 +367,7 @@ impl Document {
 
     /// The format that layer `index` is adapted from: its home, or else the
     /// first one that still follows it. `skip` is never chosen.
-    fn source_of(&self, index: usize, skip: Option<FormatId>) -> Option<FormatId> {
+    pub(crate) fn source_of(&self, index: usize, skip: Option<FormatId>) -> Option<FormatId> {
         let layer = &self.layers[index];
         let usable = |id: &FormatId| Some(*id) != skip && layer.placements.contains_key(id);
         // A format with its own shape is not a good source for the others.
@@ -384,14 +385,14 @@ impl Document {
             .or_else(|| layer.placements.keys().copied().find(|id| usable(id)))
     }
 
-    /// Position of layer `index` alone, carried over to a format of size `to`
-    /// by its distance to the edges.
-    fn adapted(&self, index: usize, to: (f32, f32), skip: Option<FormatId>) -> Option<Placement> {
+    /// Position of layer `index` alone, carried over to format `to` by its
+    /// distance to the edges.
+    fn adapted(&self, index: usize, to: &Format, skip: Option<FormatId>) -> Option<Placement> {
         let source = self.source_of(index, skip)?;
         let layer = &self.layers[index];
-        let from = self.format(source)?.size();
+        let from = self.format(source)?;
         let p = &layer.placements[&source];
-        let (rect, ratio) = adapt(p.rect, from, to);
+        let (rect, ratio) = adapt_slides(p.rect, from, to);
         Some(Placement {
             rect,
             scale: p.scale * ratio,
@@ -404,7 +405,7 @@ impl Document {
     }
 
     /// The format most of the design is adapted to `format` from.
-    fn main_source(&self, format: FormatId) -> Option<FormatId> {
+    pub(crate) fn main_source(&self, format: FormatId) -> Option<FormatId> {
         let mut count: BTreeMap<FormatId, usize> = BTreeMap::new();
         for i in 0..self.layers.len() {
             if let Some(source) = self.source_of(i, Some(format)) {
@@ -588,7 +589,7 @@ impl Document {
     /// Whether `format` shows the design where automatic layout puts it: it is
     /// not the one the design was made in and nothing was moved there since.
     /// Tables are left out, as they are laid out again within their room.
-    fn follows_layout(&self, format: FormatId) -> bool {
+    pub(crate) fn follows_layout(&self, format: FormatId) -> bool {
         if self.is_home(format) || self.moved_by_hand(format) {
             return false;
         }
@@ -651,6 +652,8 @@ impl Document {
             .layers
             .iter()
             .filter(|l| !new.contains(&l.id) && l.home == home && l.props(home).visible)
+            // What a format leaves out, such as a carousel's later slides.
+            .filter(|l| l.props(format.id).visible)
             .filter(|l| l.placements.get(&format.id).is_some_and(|p| !p.custom))
             .map(|l| l.id)
             .collect();
@@ -787,7 +790,10 @@ impl Document {
         );
         for format in &self.formats {
             if format.id != home {
-                let (r, ratio) = adapt(rect, size, format.size());
+                let (r, ratio) = match self.format(home) {
+                    Some(from) => adapt_slides(rect, from, format),
+                    None => adapt(rect, size, format.size()),
+                };
                 placements.insert(
                     format.id,
                     Placement {
@@ -929,7 +935,7 @@ impl Document {
             let index = self.layers.len() - 1;
             for f in self.formats.clone() {
                 if !self.layers[index].placements.contains_key(&f.id)
-                    && let Some(p) = self.adapted(index, f.size(), None)
+                    && let Some(p) = self.adapted(index, &f, None)
                 {
                     self.layers[index].placements.insert(f.id, p);
                 }
@@ -1097,7 +1103,7 @@ impl Document {
                 continue;
             }
             // Adapted from the new home; property overrides elsewhere survive.
-            if let Some(mut p) = self.adapted(index, f.size(), Some(f.id)) {
+            if let Some(mut p) = self.adapted(index, &f, Some(f.id)) {
                 if let Some(old) = self.layers[index].placements.get(&f.id) {
                     p.overrides = old.overrides.clone();
                 }
@@ -1442,8 +1448,8 @@ impl Document {
             && changed
             && !code
             && let Some(index) = self.layer_index(id)
-            && let Some(size) = self.format(format).map(Format::size)
-            && let Some(mut fresh) = self.adapted(index, size, Some(format))
+            && let Some(to) = self.format(format).cloned()
+            && let Some(mut fresh) = self.adapted(index, &to, Some(format))
             && let Some(p) = self.layers[index].placements.get_mut(&format)
         {
             if p.custom {
@@ -1536,11 +1542,14 @@ impl Document {
 
     /// Moves or resizes a layer, as seen in `format`, to `new`.
     pub fn set_rect(&mut self, id: LayerId, format: FormatId, scope: Scope, new: Rect) {
-        let Some(size) = self.format(format).map(Format::size) else {
+        let Some(size) = self.format(format).map(Format::slide_size) else {
             return;
         };
-        let sizes: BTreeMap<FormatId, (f32, f32)> =
-            self.formats.iter().map(|f| (f.id, f.size())).collect();
+        let sizes: BTreeMap<FormatId, (f32, f32)> = self
+            .formats
+            .iter()
+            .map(|f| (f.id, f.slide_size()))
+            .collect();
         let Some(layer) = self.layer_mut(id) else {
             return;
         };
@@ -1611,9 +1620,10 @@ impl Document {
     /// one. Layers that are still inside `format` are not pushed out of a
     /// format that held them; moved together, they stop together.
     fn carry_move(&mut self, ids: &[LayerId], format: FormatId, (dx, dy): (f32, f32)) {
-        let Some((w, h)) = self.format(format).map(Format::size) else {
+        let Some(from) = self.format(format) else {
             return;
         };
+        let ((w, h), (one, _)) = (from.size(), from.slide_size());
         let bounds = |doc: &Document, ids: &[LayerId], on: FormatId| {
             ids.iter()
                 .filter_map(|&id| doc.layer(id)?.placements.get(&on).map(|p| p.rect))
@@ -1623,18 +1633,18 @@ impl Document {
             r.x >= -0.5 && r.y >= -0.5 && r.x + r.w <= w + 0.5 && r.y + r.h <= h + 0.5
         };
         let stays = bounds(self, ids, format).is_some_and(|r| inside(r, (w, h)));
-        let others: Vec<(FormatId, (f32, f32))> = (self.formats.iter())
+        let others: Vec<_> = (self.formats.iter())
             .filter(|f| f.id != format)
-            .map(|f| (f.id, f.size()))
+            .map(|f| (f.id, f.size(), f.slide_size()))
             .collect();
-        for (other, size) in others {
+        for (other, size, slide) in others {
             let follows = |&id: &LayerId| {
                 let placed = self.layer(id).and_then(|l| l.placements.get(&other));
                 placed.is_some_and(|p| !p.custom)
             };
             let followers: Vec<LayerId> = ids.iter().copied().filter(follows).collect();
-            let k = unit(size) / unit((w, h));
-            let (mut dx, mut dy) = (dx * k.min(size.0 / w), dy * k.min(size.1 / h));
+            let k = unit(slide) / unit((one, h));
+            let (mut dx, mut dy) = (dx * k.min(slide.0 / one), dy * k.min(size.1 / h));
             if stays
                 && let Some(r) = bounds(self, &followers, other)
                 && inside(r, size)
@@ -1679,7 +1689,7 @@ impl Document {
         let Some(index) = self.layer_index(id) else {
             return;
         };
-        let Some(size) = self.format(format).map(Format::size) else {
+        let Some(to) = self.format(format).cloned() else {
             return;
         };
         let laid = self.source_of(index, Some(format)).and_then(|source| {
@@ -1688,7 +1698,7 @@ impl Document {
         });
         let placement = laid
             .map(Laid::placement)
-            .or_else(|| self.adapted(index, size, Some(format)));
+            .or_else(|| self.adapted(index, &to, Some(format)));
         if let Some(p) = placement {
             self.layers[index].placements.insert(format, p);
         } else if let Some(p) = self.layers[index].placements.get_mut(&format) {

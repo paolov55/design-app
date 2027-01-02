@@ -115,6 +115,20 @@ fn every_control_of_the_editor_has_a_name() {
 }
 
 #[test]
+fn the_comments_list_and_its_crosses_have_names() {
+    let mut editor = Editor::new(crate::sample::document(), TextEngine::bundled_only());
+    let format = editor.doc.formats[0].id;
+    editor.run_step([tandem_core::Command::AddComment {
+        format,
+        x: 10.0,
+        y: 10.0,
+        text: "Bigger".into(),
+    }]);
+    editor.tool = crate::editor::Tool::Comment;
+    assert_eq!(unnamed(&mut editor), Vec::<String>::new());
+}
+
+#[test]
 fn a_difference_is_marked_when_the_formats_have_no_room_for_columns() {
     use tandem_core::{Command, Rect as DocRect, Scope};
     let mut editor = Editor::new(crate::sample::document(), TextEngine::bundled_only());
@@ -143,5 +157,63 @@ fn a_difference_is_marked_when_the_formats_have_no_room_for_columns() {
     assert!(
         nodes.iter().any(|(_, n)| n.label() == Some(said.as_str())),
         "{said}"
+    );
+}
+
+#[test]
+fn going_through_the_panel_with_tab_changes_nothing() {
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    let mut editor = Editor::new(crate::sample::document(), TextEngine::bundled_only());
+    let mut icons = Icons::default();
+    let mut canvas = Canvas::default();
+    let mut state = PanelState::default();
+    let mut actions = Vec::new();
+    let mut focused_on = Vec::new();
+    for turn in 0..80 {
+        let events = (turn % 2 == 1).then_some(egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 1400.0))),
+            events: events.into_iter().collect(),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            egui::Panel::right("inspector")
+                .default_size(280.0)
+                .show(ui, |ui| {
+                    inspector(
+                        ui,
+                        &mut editor,
+                        &mut canvas,
+                        &mut icons,
+                        &mut state,
+                        &mut actions,
+                    );
+                });
+        });
+        output.textures_delta.clear();
+        // As the app does at the end of a frame.
+        if !ctx.text_edit_focused() {
+            editor.commit();
+        }
+        focused_on.push((turn, editor.history_position()));
+        if editor.history_position() > 0 {
+            break;
+        }
+    }
+    let said = ctx
+        .memory(|m| m.focused())
+        .and_then(|id| ctx.read_response(id));
+    assert_eq!(
+        editor.history_position(),
+        0,
+        "a step after {focused_on:?}, now on {:?}",
+        said.map(|r| r.rect)
     );
 }

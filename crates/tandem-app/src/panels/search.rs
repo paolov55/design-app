@@ -437,16 +437,19 @@ pub fn shortcut_list(
     presets: &[&str],
     recent: &[PathBuf],
 ) -> Vec<(Target, String)> {
-    let mut list: Vec<(Target, String)> = Vec::new();
-    let mut add = |target: Target, name: &str, join: bool| {
-        let name = name.trim_end_matches('…');
+    // Names are compared in English and translated once the list is made.
+    type Name = (Option<String>, String);
+    let bare = |name: &str| name.trim_end_matches('…').to_string();
+    let mut list: Vec<(Target, Vec<Name>)> = Vec::new();
+    let mut add = |target: Target, menu: Option<&str>, name: &str, join: bool| {
+        let new = (menu.map(str::to_string), name.to_string());
         match list.iter_mut().find(|row| row.0 == target) {
             // A menu may spell out what a tool's name says in short.
-            Some(row) if join && !row.1.split(" / ").any(|n| name.starts_with(n)) => {
-                row.1 = trf!("{row} / {name}", row = row.1, name);
+            Some(row) if join && !row.1.iter().any(|n| bare(name).starts_with(&bare(&n.1))) => {
+                row.1.push(new);
             }
             Some(_) => {}
-            None => list.push((target, name.to_string())),
+            None => list.push((target, vec![new])),
         }
     };
     // A tool may have two keys, as in `R or M`.
@@ -459,10 +462,15 @@ pub fn shortcut_list(
     };
     for (tool, name, keys) in tool_rail::tools() {
         if keys.is_empty() {
-            add(Target::Command(id_of(&Found::Tool(tool))), name, false);
+            add(
+                Target::Command(id_of(&Found::Tool(tool))),
+                None,
+                name,
+                false,
+            );
         }
         for chord in chords(keys) {
-            add(Target::Key(chord), name, true);
+            add(Target::Key(chord), None, name, true);
         }
     }
     for command in commands(ui, editor, canvas, presets, recent) {
@@ -478,20 +486,34 @@ pub fn shortcut_list(
             };
             add(
                 Target::Command(id),
-                &trf!("{menu} › {name}", menu = command.menu, name),
+                Some(command.menu.as_ref()),
+                name,
                 false,
             );
         }
         for chord in chords(&command.keys) {
-            add(Target::Key(chord), &command.name, true);
+            add(Target::Key(chord), None, &command.name, true);
         }
     }
     for (keys, name) in UNLISTED {
         for chord in chords(keys) {
-            add(Target::Key(chord), name, false);
+            add(Target::Key(chord), None, name, false);
         }
     }
-    list
+    let said = |(menu, name): &Name| {
+        let name = tr(name).trim_end_matches('…');
+        match menu {
+            Some(menu) => trf!("{menu} › {name}", menu = shown_place(menu), name),
+            None => name.to_string(),
+        }
+    };
+    let joined = |names: Vec<Name>| {
+        let names = names.iter().map(said);
+        names.reduce(|row, name| trf!("{row} / {name}", row, name))
+    };
+    list.into_iter()
+        .map(|(target, names)| (target, joined(names).unwrap_or_default()))
+        .collect()
 }
 
 /// What the commands with these ids do now, leaving out those greyed in the

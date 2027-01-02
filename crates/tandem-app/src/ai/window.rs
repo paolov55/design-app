@@ -230,19 +230,16 @@ impl Ai {
         }
         ui.horizontal(|ui| {
             if !self.delete_asked {
-                self.delete_asked = ui.small_button(tr("Delete this brand")).clicked();
+                self.delete_asked = ui.button(tr("Delete this brand")).clicked();
                 return;
             }
-            if ui
-                .small_button(tr("Delete it and its notes for good"))
-                .clicked()
-            {
+            if ui.button(tr("Delete it and its notes for good")).clicked() {
                 self.brands.remove(name);
                 self.pick_brand = Some(None);
                 self.delete_asked = false;
                 ui.ctx().request_repaint();
             }
-            if ui.small_button(tr("Keep")).clicked() {
+            if ui.button(tr("Keep")).clicked() {
                 self.delete_asked = false;
             }
         });
@@ -415,7 +412,7 @@ impl Ai {
         for (id, asset) in self.shares.pictures() {
             ui.horizontal(|ui| {
                 if ui
-                    .small_button("✖")
+                    .add(theme::cross())
                     .on_hover_text(tr("Stop sharing"))
                     .clicked()
                 {

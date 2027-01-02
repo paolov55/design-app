@@ -22,7 +22,7 @@ mod vector;
 pub use batch::{
     Artboard, Control, ExportReport, ExportRequest, FileResult, OnExisting, Outcome, Output,
     OutputSpec, PixelSource, PlannedFile, Progress, RenderSize, Scale, Slide, export, plan,
-    slide_count,
+    plan_for, slide_count,
 };
 pub use color::ColorProfile;
 pub use error::ExportError;

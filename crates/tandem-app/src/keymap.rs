@@ -10,7 +10,7 @@ use std::fmt;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tandem_i18n::noop;
+use tandem_i18n::{noop, tr};
 
 use eframe::egui::{self, Event, Key, Modifiers};
 
@@ -566,10 +566,13 @@ fn published(ctx: &egui::Context) -> Option<Arc<Keymap>> {
 
 /// A shortcut's text as it should be shown now.
 pub fn shown(ctx: &egui::Context, text: &str) -> String {
-    match published(ctx) {
-        Some(map) => map.shown(text),
-        None => text.to_string(),
-    }
+    // A worded hint is translated whole; in "F or Shift+O" only the "or" is.
+    let words = tr(text);
+    let keys = match published(ctx) {
+        Some(map) => map.shown(words),
+        None => words.to_string(),
+    };
+    keys.replace(" or ", &format!(" {} ", tr("or")))
 }
 
 /// The same for a command, which may have been given a key of its own when

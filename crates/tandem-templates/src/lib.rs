@@ -15,6 +15,7 @@ mod adapt;
 mod document;
 mod model;
 mod photos;
+mod posts;
 mod templates;
 mod text;
 

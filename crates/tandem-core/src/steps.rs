@@ -7,6 +7,8 @@ use tandem_i18n::{fill, noop, tr, trf};
 
 use std::collections::BTreeSet;
 
+use raster_tools::{Filter, Op, Retouch, catalog};
+
 use crate::model::{Document, FormatId, Layer};
 use crate::props::Prop;
 
@@ -138,7 +140,14 @@ pub fn describe(before: &Document, after: &Document) -> String {
         if changed.iter().all(|(was, now)| given_back(was, now)) {
             return trf!("Reset {what}", what = named(&layers));
         }
-        return fill(tr(verb(was, now)), &[("what", named(&layers))]);
+        let verb = verb(was, now);
+        if verb == changing(Prop::Edits)
+            && layers.len() == 1
+            && let Some(edit) = one_edit(was, now)
+        {
+            return trf!("{edit}: {what}", edit = edit, what = now.name);
+        }
+        return fill(tr(verb), &[("what", named(&layers))]);
     }
 
     for (was, now) in before.formats.iter().zip(&after.formats) {
@@ -261,6 +270,66 @@ fn named(layers: &[&Layer]) -> String {
     }
 }
 
+/// The name of the one photo edit added to a layer or changed in it, such as
+/// "Liquify". `None` when edits were removed or several changed at once.
+fn one_edit(was: &Layer, now: &Layer) -> Option<String> {
+    let (a, b) = now
+        .placements
+        .keys()
+        .map(|&format| (was.props(format).edits, now.props(format).edits))
+        .find(|(a, b)| a != b)?;
+    if a.steps
+        .iter()
+        .any(|old| !b.steps.iter().any(|s| s.id == old.id))
+    {
+        return None;
+    }
+    let mut touched = b.steps.iter().filter(|s| !a.steps.contains(s));
+    let first = touched.next()?;
+    touched.next().is_none().then(|| edit_name(&first.op))
+}
+
+/// What an edit is called in the list of edits.
+pub fn edit_name(op: &Op) -> String {
+    if matches!(op, Op::Filter(Filter::Perspective { .. })) {
+        return tr("Distort").to_string();
+    }
+    if let Op::Retouch(Retouch::Patch { from_fill, .. }) = op {
+        return if *from_fill {
+            tr("Content-aware fill").to_string()
+        } else {
+            tr("Removed object").to_string()
+        };
+    }
+    let (kind, fallback) = match op {
+        Op::Adjust(a) => (serde_kind(a), tr("Adjustment")),
+        Op::Filter(f) => (serde_kind(f), tr("Filter")),
+        Op::Retouch(r) => (serde_kind(r), tr("Retouch")),
+        Op::Fill { .. } => (None, tr("Colour fill")),
+        Op::Gradient { .. } => (None, tr("Gradient")),
+        Op::Paint { .. } => (None, tr("Brush")),
+        Op::Erase { .. } => (None, tr("Eraser")),
+    };
+    kind.and_then(|k| {
+        catalog()
+            .into_iter()
+            .find(|t| t.id == k)
+            .map(|t| tr(t.label).to_string())
+    })
+    .unwrap_or_else(|| fallback.to_string())
+}
+
+/// The `type` tag an edit is saved with.
+fn serde_kind<T: serde::Serialize>(value: &T) -> Option<String> {
+    Some(
+        serde_json::to_value(value)
+            .ok()?
+            .get("type")?
+            .as_str()?
+            .to_string(),
+    )
+}
+
 /// What happened to a layer that is there both before and after.
 fn verb(was: &Layer, now: &Layer) -> &'static str {
     if was.locked != now.locked {
@@ -353,6 +422,48 @@ mod tests {
         };
         command.apply(doc, target).unwrap();
         describe(&before, doc)
+    }
+
+    #[test]
+    fn a_photo_edit_is_named_after_its_tool() {
+        use raster_tools::Step;
+        let mut doc = Document::new_social();
+        let target = Target {
+            format: doc.formats[0].id,
+            scope: Scope::All,
+        };
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(2, 2)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let asset = crate::Asset::decode("a.png", png.into_inner()).unwrap();
+        let add = Command::AddImage {
+            asset: std::sync::Arc::new(asset),
+            rect: Rect::new(10.0, 10.0, 100.0, 100.0),
+            name: Some("Box".into()),
+        };
+        let id = add.apply(&mut doc, target).unwrap()[0];
+        let tool = |name: &str| {
+            let op = raster_tools::create_step(name, &serde_json::Value::Null)
+                .unwrap()
+                .op;
+            Box::new(Step::new(op))
+        };
+        let add = Command::AddEdit {
+            id,
+            step: tool("exposure"),
+        };
+        assert_eq!(step(&mut doc, add), "Exposure: Box");
+
+        // Several at once say no more than that the picture was adjusted.
+        let before = doc.clone();
+        for name in ["invert", "vignette"] {
+            let step = tool(name);
+            Command::AddEdit { id, step }
+                .apply(&mut doc, target)
+                .unwrap();
+        }
+        assert_eq!(describe(&before, &doc), "Adjust Box");
     }
 
     #[test]

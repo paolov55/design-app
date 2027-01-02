@@ -144,4 +144,41 @@ mod tests {
         editor.undo();
         assert_eq!(editor.slides(), 3);
     }
+
+    #[test]
+    fn each_slide_change_is_one_step_that_undoes_and_redoes_exactly() {
+        let doc = tandem_core::Document::new_social();
+        let mut editor = Editor::new(doc, Default::default());
+        editor.active = editor.doc.formats[0].id;
+        let rect = tandem_core::Rect::new(100.0, 100.0, 200.0, 200.0);
+        editor
+            .add_layer(tandem_core::LayerKind::Rect, rect, Default::default())
+            .unwrap();
+        editor.commit();
+        let start = editor.history_position();
+        let mut states = vec![editor.doc.clone()];
+        for step in [
+            SlideStep::Add,
+            SlideStep::Duplicate,
+            SlideStep::Right,
+            SlideStep::Left,
+            SlideStep::Delete,
+        ] {
+            if step == SlideStep::Duplicate {
+                editor.selection.clear();
+                editor.clicked_slide(20.0);
+            }
+            editor.change_slide(step);
+            assert_eq!(editor.history_position(), start + states.len(), "{step:?}");
+            states.push(editor.doc.clone());
+        }
+        for state in states.iter().rev().skip(1) {
+            editor.undo();
+            assert!(editor.doc == *state);
+        }
+        for state in states.iter().skip(1) {
+            editor.redo();
+            assert!(editor.doc == *state);
+        }
+    }
 }
