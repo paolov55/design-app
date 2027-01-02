@@ -63,6 +63,7 @@ pub(super) fn theme(root: Node<'_>) -> Theme {
 }
 
 /// How a shape is filled.
+#[derive(Clone, Copy)]
 pub(super) enum Fill<'a> {
     Empty,
     Solid(Color),
@@ -100,7 +101,8 @@ impl Palette<'_> {
         xml::elements(node).find_map(|n| self.one(n))
     }
 
-    fn one(&self, node: Node<'_>) -> Option<Color> {
+    /// The color `node` is, if it is one itself.
+    pub fn one(&self, node: Node<'_>) -> Option<Color> {
         let value = xml::attr(node, "val");
         let hex = |text: &str| {
             let n = u32::from_str_radix(text, 16).ok()?;
@@ -151,16 +153,39 @@ impl Palette<'_> {
 
     /// The fill written among the children of `node`, if it says any.
     pub fn fill<'a>(&self, node: Node<'a>) -> Option<Fill<'a>> {
-        xml::elements(node).find_map(|n| {
-            Some(match n.tag_name().name() {
-                "noFill" => Fill::Empty,
-                "solidFill" => Fill::Solid(self.color(n)?),
-                "gradFill" => Fill::Gradient(n),
-                "blipFill" => Fill::Picture(n),
-                "grpFill" => Fill::Group,
-                "pattFill" => Fill::Solid(xml::child(n, "fgClr").and_then(|c| self.color(c))?),
-                _ => return None,
-            })
+        xml::elements(node).find_map(|n| self.as_fill(n))
+    }
+
+    /// What `node` says, if it is a fill itself.
+    pub fn as_fill<'a>(&self, node: Node<'a>) -> Option<Fill<'a>> {
+        Some(match node.tag_name().name() {
+            "noFill" => Fill::Empty,
+            "solidFill" => Fill::Solid(self.color(node)?),
+            "gradFill" => Fill::Gradient(node),
+            "blipFill" => Fill::Picture(node),
+            "grpFill" => Fill::Group,
+            "pattFill" => Fill::Solid(self.pattern(node)?),
+            _ => return None,
+        })
+    }
+
+    /// One color that looks like a pattern from a distance: its two colors
+    /// mixed by how much of it the front one covers.
+    fn pattern(&self, node: Node<'_>) -> Option<Color> {
+        let front = xml::child(node, "fgClr").and_then(|c| self.color(c))?;
+        let Some(back) = xml::child(node, "bgClr").and_then(|c| self.color(c)) else {
+            return Some(front);
+        };
+        // "pct5" to "pct90" say it; lines and grids cover about a third.
+        let share = xml::attr(node, "prst")
+            .and_then(|p| p.strip_prefix("pct")?.parse::<u8>().ok())
+            .map_or(0.35, |p| f32::from(p.min(100)) / 100.0);
+        let mix = |a: u8, b: u8| (f32::from(a) * share + f32::from(b) * (1.0 - share)) as u8;
+        Some(Color {
+            r: mix(front.r, back.r),
+            g: mix(front.g, back.g),
+            b: mix(front.b, back.b),
+            a: mix(front.a, back.a),
         })
     }
 

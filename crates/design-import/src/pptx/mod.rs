@@ -230,6 +230,40 @@ struct Page<'a> {
     /// Whether this is the slide itself, rather than what it is based on.
     own: bool,
     number: usize,
+    /// The slide's background, for shapes that take it as their own fill.
+    behind: Option<Behind<'a>>,
+}
+
+#[derive(Clone, Copy)]
+struct Behind<'a> {
+    fill: Fill<'a>,
+    /// With the color a theme's fill is asked for in.
+    palette: Palette<'a>,
+    rels: &'a Rels,
+    whole: Placed,
+}
+
+/// Whether a shape has neither words nor a picture of its own.
+fn is_empty(shape: Node<'_>) -> bool {
+    let words = xml::child(shape, "txBody")
+        .is_some_and(|b| b.descendants().any(|n| n.tag_name().name() == "t"));
+    let picture = xml::child(shape, "spPr").is_some_and(|p| xml::child(p, "blipFill").is_some());
+    !words && !picture
+}
+
+/// `picture` redrawn between two colors by how light each pixel is.
+fn two_tone(mut picture: Raster, (dark, light): (Color, Color)) -> Raster {
+    for pixel in picture.rgba.chunks_exact_mut(4) {
+        let light_share =
+            (u32::from(pixel[0]) * 54 + u32::from(pixel[1]) * 183 + u32::from(pixel[2]) * 19) / 256;
+        let mix = |a: u8, b: u8| {
+            ((u32::from(a) * (255 - light_share) + u32::from(b) * light_share) / 255) as u8
+        };
+        pixel[0] = mix(dark.r, light.r);
+        pixel[1] = mix(dark.g, light.g);
+        pixel[2] = mix(dark.b, light.b);
+    }
+    picture
 }
 
 /// Where a box ends up on the canvas.
@@ -265,6 +299,7 @@ impl Placed {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Box2 {
     x: f64,
     y: f64,
@@ -436,15 +471,27 @@ impl Reader<'_, '_> {
             from = of_kind(&rels, next).map(str::to_string);
             based[i] = (self.package.text(&part)?, rels);
         }
-        let [(layout, layout_rels), (master, master_rels), (theme, _)] = based;
+        let [
+            (layout, layout_rels),
+            (master, master_rels),
+            (theme, theme_rels),
+        ] = based;
         let slide = parse(&slide_text)?;
         let layout = layout.as_deref().map(parse).transpose()?;
         let master = master.as_deref().map(parse).transpose()?;
-        let theme = theme.as_deref().map(parse).transpose()?;
+        let theme_doc = theme.as_deref().map(parse).transpose()?;
+        // The theme's fills for backgrounds, which `bgRef` counts from 1001.
+        let themed_backgrounds = theme_doc.as_ref().and_then(|d| {
+            xml::path(
+                d.root_element(),
+                &["themeElements", "fmtScheme", "bgFillStyleLst"],
+            )
+        });
         let slide = slide.root_element();
         let layout = layout.as_ref().map(|d| d.root_element());
         let master = master.as_ref().map(|d| d.root_element());
-        let theme: Theme = theme
+        let theme: Theme = theme_doc
+            .as_ref()
             .map(|d| paint::theme(d.root_element()))
             .unwrap_or_default();
         let mut map = ColorMap::new();
@@ -464,7 +511,9 @@ impl Reader<'_, '_> {
             rels: &slide_rels,
             own: true,
             number,
+            behind: None,
         };
+        let mut page = page;
 
         let mut space = Transform::translate(x, 0.0);
         space = space.then_inner(&Transform::scale(1.0 / EMU_PER_PX, 1.0 / EMU_PER_PX));
@@ -481,12 +530,32 @@ impl Reader<'_, '_> {
         .find_map(|(root, rels)| Some((xml::path(root?, &["cSld", "bg"])?, rels)));
         match found {
             Some((bg, rels)) => {
+                let mut rels = rels;
+                let mut palette = page.palette;
                 let fill = if let Some(properties) = xml::child(bg, "bgPr") {
-                    page.palette.fill(properties)
+                    palette.fill(properties)
                 } else {
-                    xml::child(bg, "bgRef")
-                        .and_then(|r| page.palette.color(r))
-                        .map(Fill::Solid)
+                    xml::child(bg, "bgRef").and_then(|r| {
+                        let color = palette.color(r);
+                        let themed = xml::attr(r, "idx")
+                            .and_then(|i| i.parse::<usize>().ok()?.checked_sub(1001))
+                            .and_then(|i| xml::elements(themed_backgrounds?).nth(i));
+                        let themed = themed.and_then(|n| {
+                            let palette = Palette {
+                                placeholder: color,
+                                ..page.palette
+                            };
+                            Some((palette.as_fill(n)?, palette))
+                        });
+                        match themed {
+                            Some((fill, with_color)) => {
+                                palette = with_color;
+                                rels = &theme_rels;
+                                Some(fill)
+                            }
+                            None => color.map(Fill::Solid),
+                        }
+                    })
                 };
                 let whole = Placed {
                     center: (x + width / 2.0, height / 2.0),
@@ -496,14 +565,33 @@ impl Reader<'_, '_> {
                     flip: (false, false),
                 };
                 match fill {
-                    Some(Fill::Solid(color)) => background = Some(color),
+                    Some(Fill::Solid(color)) => {
+                        background = Some(color);
+                        let fill = Fill::Solid(color);
+                        page.behind = Some(Behind {
+                            fill,
+                            palette,
+                            rels,
+                            whole,
+                        });
+                    }
                     Some(fill @ (Fill::Gradient(_) | Fill::Picture(_))) => {
+                        page.behind = Some(Behind {
+                            fill,
+                            palette,
+                            rels,
+                            whole,
+                        });
                         let outline = Geometry::Rect {
                             rect: Rect::new(0.0, 0.0, width, height),
                             rx: 0.0,
                             ry: 0.0,
                         };
-                        let page = Page { rels, ..page };
+                        let page = Page {
+                            rels,
+                            palette,
+                            ..page
+                        };
                         let layer = self.filled(
                             "Background".into(),
                             &whole,
@@ -519,6 +607,19 @@ impl Reader<'_, '_> {
             }
             None => background = Some(Color::WHITE),
         }
+        // A slide that says nothing is white behind such shapes too.
+        page.behind.get_or_insert_with(|| Behind {
+            fill: Fill::Solid(Color::WHITE),
+            palette: page.palette,
+            rels: &slide_rels,
+            whole: Placed {
+                center: (x + width / 2.0, height / 2.0),
+                width,
+                height,
+                angle: 0.0,
+                flip: (false, false),
+            },
+        });
 
         // What the master and the layout draw themselves lies under the slide.
         let shows = |root: Option<Node<'_>>| {
@@ -696,6 +797,9 @@ impl Reader<'_, '_> {
             .filter_map(|s| xml::child(*s, "spPr"))
             .collect();
         let (name, hidden) = named(node);
+        // PowerPoint doesn't show a placeholder nobody filled in. It is kept,
+        // hidden, for whoever wants its box.
+        let hidden = hidden || (holder.is_some() && is_empty(node));
         let Some(own) = properties
             .iter()
             .find_map(|p| xml::child(*p, "xfrm"))
@@ -745,7 +849,18 @@ impl Reader<'_, '_> {
         let mut layers = Vec::new();
         let same = filled_outline == drawn_outline;
         let drawn_stroke = stroke.clone().filter(|_| same);
-        if let Some(outline) = filled_outline {
+        let background = xml::attr(node, "useBgFill").is_some_and(xml::flag);
+        let behind = page.behind.filter(|_| background);
+        if let (Some(outline), Some(behind)) = (&filled_outline, behind) {
+            layers.extend(self.through(
+                name.clone(),
+                &placed,
+                (outline.clone(), rule),
+                drawn_stroke,
+                behind,
+                page,
+            )?);
+        } else if let Some(outline) = filled_outline {
             layers.extend(self.filled(
                 name.clone(),
                 &placed,
@@ -801,7 +916,15 @@ impl Reader<'_, '_> {
             slide_number: page.number,
         };
         let plain = layers.is_empty();
-        if let Some(mut layer) = self.words(body, &sources, &placed, &name, page)? {
+        // A diagram's shapes may give their words a box of their own, turned
+        // from the shape's.
+        let room = xml::child(node, "txXfrm")
+            .and_then(read_box)
+            .map_or(placed, |own| Placed {
+                angle: placed.angle + own.angle,
+                ..place(space, &own)
+            });
+        if let Some(mut layer) = self.words(body, &sources, &room, &name, page)? {
             if plain {
                 layer.style = shadow.clone();
             }
@@ -974,6 +1097,86 @@ impl Reader<'_, '_> {
         let mut layer = self.layer(name, transform, kind)?;
         layer.bounds = Some(placed.bounds());
         Ok(Some(layer))
+    }
+
+    /// A shape filled with its part of the slide's background.
+    fn through(
+        &mut self,
+        name: String,
+        placed: &Placed,
+        (geometry, fill_rule): (Geometry, FillRule),
+        stroke: Option<Stroke>,
+        behind: Behind<'_>,
+        page: &Page<'_>,
+    ) -> Result<Option<Layer>> {
+        let transform = placed.transform(placed.flip);
+        let whole = behind.whole;
+        match behind.fill {
+            Fill::Gradient(g) => {
+                let mut paint = behind.palette.gradient(g, whole.width, whole.height);
+                // The gradient stays where the slide has it.
+                let back = Transform::translate(
+                    (whole.center.0 - whole.width / 2.0) - (placed.center.0 - placed.width / 2.0),
+                    (whole.center.1 - whole.height / 2.0) - (placed.center.1 - placed.height / 2.0),
+                );
+                if let Some(
+                    Paint::LinearGradient { transform, .. }
+                    | Paint::RadialGradient { transform, .. },
+                ) = &mut paint
+                {
+                    *transform = back;
+                }
+                let kind = LayerKind::Shape(Shape {
+                    geometry,
+                    fill: paint,
+                    fill_rule,
+                    stroke,
+                });
+                let mut layer = self.layer(name, transform, kind)?;
+                layer.bounds = Some(placed.bounds());
+                Ok(Some(layer))
+            }
+            Fill::Picture(blip) => {
+                let behind = Page {
+                    rels: behind.rels,
+                    palette: behind.palette,
+                    ..*page
+                };
+                let Some(mut picture) = self.blip(blip, &whole, &name, &behind)? else {
+                    return Ok(None);
+                };
+                picture.clip = Some(Clip {
+                    shapes: vec![ClipShape {
+                        geometry: geometry.clone(),
+                        transform,
+                        fill_rule,
+                    }],
+                });
+                if stroke.is_none() {
+                    return Ok(Some(picture));
+                }
+                let around = self.filled(
+                    name.clone(),
+                    placed,
+                    (geometry, fill_rule),
+                    None,
+                    stroke,
+                    page,
+                )?;
+                let Some(around) = around else {
+                    return Ok(Some(picture));
+                };
+                Ok(Some(self.together(name, vec![picture, around])?))
+            }
+            fill => self.filled(
+                name,
+                placed,
+                (geometry, fill_rule),
+                Some(fill),
+                stroke,
+                page,
+            ),
+        }
     }
 
     /// Triangles for the arrowheads of a straight line.
@@ -1166,13 +1369,15 @@ impl Reader<'_, '_> {
                 tr("A repeated picture was stretched once over its shape."),
             );
         }
+        // Two colors the picture is redrawn in, from its darks to its lights.
+        let duotone = blip.and_then(|b| xml::child(b, "duotone")).and_then(|d| {
+            let mut colors = xml::elements(d).filter_map(|n| page.palette.one(n));
+            Some((colors.next()?, colors.next()?))
+        });
+        let gray = blip.is_some_and(|b| xml::child(b, "grayscl").is_some());
+        let duotone = duotone.or(gray.then_some((Color::BLACK, Color::WHITE)));
         let changed = blip.is_some_and(|b| {
-            xml::elements(b).any(|n| {
-                matches!(
-                    n.tag_name().name(),
-                    "lum" | "grayscl" | "duotone" | "biLevel" | "clrChange"
-                )
-            })
+            xml::elements(b).any(|n| matches!(n.tag_name().name(), "lum" | "biLevel" | "clrChange"))
         });
         if changed {
             self.report.approximated(
@@ -1254,6 +1459,10 @@ impl Reader<'_, '_> {
                 rgba,
             }
         };
+        let cut = match duotone {
+            Some(colors) => two_tone(cut, colors),
+            None => cut,
+        };
         let transform = placed
             .transform(placed.flip)
             .then_inner(&Transform::translate(x, y))
@@ -1274,6 +1483,77 @@ impl Reader<'_, '_> {
 
     /// A table becomes a rectangle and words for each of its cells. Charts and
     /// diagrams are not drawn.
+    /// The shapes of a SmartArt diagram, from the drawing PowerPoint saves
+    /// next to it. `None` if the file has no such drawing.
+    fn diagram(
+        &mut self,
+        ids: Node<'_>,
+        own: &Box2,
+        space: &Transform,
+        page: &Page<'_>,
+    ) -> Result<Option<Vec<Layer>>> {
+        let part = |id: &str| page.rels.get(id).map(|r| r.target.clone());
+        let Some(data) = xml::relation(ids, "dm").and_then(part) else {
+            return Ok(None);
+        };
+        let Some(data) = self.package.text(&data)? else {
+            return Ok(None);
+        };
+        let data = parse(&data)?;
+        // The data says which drawing is its own.
+        let drawing = data
+            .descendants()
+            .find(|n| n.tag_name().name() == "dataModelExt")
+            .and_then(|n| part(n.attribute("relId")?));
+        let Some(drawing) = drawing else {
+            return Ok(None);
+        };
+        let Some(text) = self.package.text(&drawing)? else {
+            return Ok(None);
+        };
+        let rels = self.package.rels(&drawing)?;
+        let xml = parse(&text)?;
+        let Some(tree) = xml::child(xml.root_element(), "spTree") else {
+            return Ok(None);
+        };
+        let page = Page {
+            rels: &rels,
+            ..*page
+        };
+        // The drawing measures from the corner of the frame.
+        let space = space.then_inner(&Transform::translate(own.x, own.y));
+        let mut layers = Vec::new();
+        self.shapes(tree, &space, &page, None, 1, &mut layers)?;
+        if layers.is_empty() {
+            return Ok(None);
+        }
+        // The color behind the whole diagram is in its data.
+        if let Some(fill) = xml::child(data.root_element(), "bg").and_then(|b| page.palette.fill(b))
+        {
+            let whole = Box2 {
+                x: 0.0,
+                y: 0.0,
+                ..*own
+            };
+            let placed = place(&space, &whole);
+            let outline = Geometry::Rect {
+                rect: Rect::new(0.0, 0.0, placed.width, placed.height),
+                rx: 0.0,
+                ry: 0.0,
+            };
+            let behind = self.filled(
+                "Background".into(),
+                &placed,
+                (outline, FillRule::NonZero),
+                Some(fill),
+                None,
+                &page,
+            )?;
+            layers.splice(0..0, behind);
+        }
+        Ok(Some(layers))
+    }
+
     fn frame<'a>(
         &mut self,
         node: Node<'a>,
@@ -1285,6 +1565,11 @@ impl Reader<'_, '_> {
         let data = xml::path(node, &["graphic", "graphicData"]);
         let table = data.and_then(|d| xml::child(d, "tbl"));
         let own = xml::child(node, "xfrm").and_then(read_box);
+        if let (Some(ids), Some(own)) = (data.and_then(|d| xml::child(d, "relIds")), &own)
+            && let Some(layers) = self.diagram(ids, own, space, page)?
+        {
+            return self.finish(name, hidden, layers, out);
+        }
         let (Some(table), Some(own)) = (table, own) else {
             self.report.dropped(
                 "pptx.chart",

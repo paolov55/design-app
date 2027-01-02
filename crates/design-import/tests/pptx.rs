@@ -298,3 +298,171 @@ fn a_gradient_over_all_the_words_is_kept_and_any_other_is_reported() {
     assert!(kept.is_none());
     assert_eq!(warnings.len(), 1, "{warnings:?}");
 }
+
+fn package(parts: Vec<(&str, Vec<u8>)>) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let start = [
+        (
+            "ppt/presentation.xml",
+            format!(
+                r#"<p:presentation {NS}><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst><p:sldSz cx="9525000" cy="9525000"/></p:presentation>"#
+            )
+            .into_bytes(),
+        ),
+        (
+            "ppt/_rels/presentation.xml.rels",
+            rels(&[("rId2", "slide", "slides/slide1.xml")]).into_bytes(),
+        ),
+    ];
+    for (name, data) in start.into_iter().chain(parts) {
+        zip.start_file(name, SimpleFileOptions::default()).unwrap();
+        zip.write_all(&data).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+fn shape(properties: &str, holder: &str, attributes: &str) -> String {
+    format!(
+        r#"<p:sp {attributes}><p:nvSpPr><p:cNvPr id="2" name="Shape"/><p:cNvSpPr/><p:nvPr>{holder}</p:nvPr></p:nvSpPr><p:spPr>{properties}</p:spPr></p:sp>"#
+    )
+}
+
+#[test]
+fn a_diagram_opens_from_its_drawing() {
+    let frame = format!(
+        r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="3" name="Diagram"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>{}<a:graphic><a:graphicData><dgm:relIds xmlns:dgm="urn:dgm" r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame>"#,
+        at(100, 200, 600, 400).replace("a:xfrm", "p:xfrm")
+    );
+    let data = format!(
+        r#"<dgm:dataModel xmlns:dgm="urn:dgm" {NS}><dgm:bg><a:solidFill><a:srgbClr val="339933"/></a:solidFill></dgm:bg><dgm:extLst><dsp:dataModelExt xmlns:dsp="urn:dsp" relId="rId2"/></dgm:extLst></dgm:dataModel>"#
+    );
+    let drawing = format!(
+        r#"<dsp:drawing xmlns:dsp="urn:dsp" {NS}><dsp:spTree><dsp:sp><dsp:nvSpPr><dsp:cNvPr id="0" name="Step"/><dsp:cNvSpPr/></dsp:nvSpPr><dsp:spPr>{}<a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="0000FF"/></a:solidFill></dsp:spPr><dsp:txBody><a:bodyPr/><a:p><a:r><a:t>First</a:t></a:r></a:p></dsp:txBody>{}</dsp:sp></dsp:spTree></dsp:drawing>"#,
+        at(10, 20, 100, 50),
+        at(15, 25, 90, 40).replace("a:xfrm", "dsp:txXfrm")
+    );
+    let file = package(vec![
+        ("ppt/slides/slide1.xml", sheet("sld", &frame, "").into()),
+        (
+            "ppt/slides/_rels/slide1.xml.rels",
+            rels(&[
+                ("rId1", "diagramData", "../diagrams/data1.xml"),
+                ("rId2", "diagramDrawing", "../diagrams/drawing1.xml"),
+            ])
+            .into(),
+        ),
+        ("ppt/diagrams/data1.xml", data.into()),
+        ("ppt/diagrams/drawing1.xml", drawing.into()),
+    ]);
+    let doc = import_bytes(&file, None, &ImportOptions::default()).unwrap();
+    assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+    let [diagram] = children(&doc.layers[0]) else {
+        panic!("one diagram");
+    };
+    // The color behind it, then the step and its words, from the frame's corner.
+    let [behind, step] = children(diagram) else {
+        panic!("{:?}", children(diagram));
+    };
+    let [step, words] = children(step) else {
+        panic!("{:?}", children(step));
+    };
+    let LayerKind::Shape(shape) = &behind.kind else {
+        panic!("not a shape");
+    };
+    assert_eq!(shape.fill, Some(Paint::Solid(Color::rgb(0x33, 0x99, 0x33))));
+    let bounds = step.bounds.unwrap();
+    assert!((bounds.x - 110.0).abs() < 0.1 && (bounds.y - 220.0).abs() < 0.1);
+    assert!(matches!(&words.kind, LayerKind::Text(t) if t.content == "First"));
+}
+
+#[test]
+fn shapes_take_the_slide_background_and_empty_places_are_hidden() {
+    let background = r#"<p:bg><p:bgPr><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="000000"/></a:gs><a:gs pos="100000"><a:srgbClr val="FFFFFF"/></a:gs></a:gsLst><a:lin ang="0"/></a:gradFill></p:bgPr></p:bg>"#;
+    let through = shape(&at(500, 0, 100, 100), "", r#"useBgFill="1""#);
+    let pattern = shape(
+        &format!(
+            r#"{}<a:pattFill prst="pct50"><a:fgClr><a:srgbClr val="000000"/></a:fgClr><a:bgClr><a:srgbClr val="FFFFFF"/></a:bgClr></a:pattFill>"#,
+            at(0, 200, 100, 100)
+        ),
+        "",
+        "",
+    );
+    let empty = shape(
+        &format!(
+            r#"{}<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#,
+            at(0, 400, 100, 100)
+        ),
+        r#"<p:ph type="pic" idx="3"/>"#,
+        "",
+    );
+    let inside = through + &pattern + &empty;
+    let slide = sheet("sld", &inside, "").replace("<p:spTree>", &format!("{background}<p:spTree>"));
+    let file = package(vec![("ppt/slides/slide1.xml", slide.into())]);
+    let doc = import_bytes(&file, None, &ImportOptions::default()).unwrap();
+    let [_, through, pattern, empty] = children(&doc.layers[0]) else {
+        panic!("{:?}", children(&doc.layers[0]));
+    };
+    let LayerKind::Shape(shape) = &through.kind else {
+        panic!("not a shape");
+    };
+    // The slide's gradient, still starting at the slide's left edge.
+    let Some(Paint::LinearGradient { transform, .. }) = &shape.fill else {
+        panic!("{:?}", shape.fill);
+    };
+    assert!((transform.e + 500.0).abs() < 0.1, "{transform:?}");
+    let LayerKind::Shape(shape) = &pattern.kind else {
+        panic!("not a shape");
+    };
+    assert_eq!(shape.fill, Some(Paint::Solid(Color::rgb(127, 127, 127))));
+    assert!(!empty.visible);
+    assert!(through.visible && pattern.visible);
+}
+
+#[test]
+fn a_themes_picture_background_is_drawn_in_its_two_colors() {
+    let reference = r#"<p:bg><p:bgRef idx="1001"><a:schemeClr val="accent1"/></p:bgRef></p:bg>"#;
+    let theme = format!(
+        r#"<a:theme {NS}><a:themeElements><a:clrScheme name="x"><a:accent1><a:srgbClr val="20A060"/></a:accent1></a:clrScheme><a:fmtScheme name="x"><a:bgFillStyleLst><a:blipFill><a:blip r:embed="rId1"><a:duotone><a:schemeClr val="phClr"/><a:prstClr val="white"/></a:duotone></a:blip><a:stretch/></a:blipFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>"#
+    );
+    let slide = sheet("sld", "", "").replace("<p:spTree>", &format!("{reference}<p:spTree>"));
+    let file = package(vec![
+        ("ppt/slides/slide1.xml", slide.into()),
+        (
+            "ppt/slides/_rels/slide1.xml.rels",
+            rels(&[("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml")]).into(),
+        ),
+        (
+            "ppt/slideLayouts/slideLayout1.xml",
+            sheet("sldLayout", "", "").into(),
+        ),
+        (
+            "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+            rels(&[("rId1", "slideMaster", "../slideMasters/slideMaster1.xml")]).into(),
+        ),
+        (
+            "ppt/slideMasters/slideMaster1.xml",
+            sheet("sldMaster", "", "").into(),
+        ),
+        (
+            "ppt/slideMasters/_rels/slideMaster1.xml.rels",
+            rels(&[("rId1", "theme", "../theme/theme1.xml")]).into(),
+        ),
+        ("ppt/theme/theme1.xml", theme.into()),
+        (
+            "ppt/theme/_rels/theme1.xml.rels",
+            rels(&[("rId1", "image", "../media/image1.png")]).into(),
+        ),
+        ("ppt/media/image1.png", picture()),
+    ]);
+    let doc = import_bytes(&file, None, &ImportOptions::default()).unwrap();
+    assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+    let [background] = children(&doc.layers[0]) else {
+        panic!("{:?}", children(&doc.layers[0]));
+    };
+    let LayerKind::Image(image) = &background.kind else {
+        panic!("not a picture");
+    };
+    // Red is darker than white and lighter than the accent it is drawn from.
+    let [r, g, b, _] = image.rgba[..4].try_into().unwrap();
+    assert!(r > 0x20 && g > 0xA0 && b > 0x60 && r < 255, "{r} {g} {b}");
+}
