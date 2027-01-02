@@ -2,6 +2,7 @@
 //! scissors and join tools do.
 
 use kurbo::{ParamCurve, PathSeg, Point, Rect, Vec2};
+use tandem_i18n::noop;
 
 use crate::freehand::fit_single;
 use crate::path::{ACCURACY, SAME};
@@ -373,7 +374,7 @@ pub fn cut_at_anchor(path: &mut Path, r: AnchorRef) -> Result<()> {
         s.closed = false;
     } else {
         if r.anchor == 0 || r.anchor + 1 == s.anchors.len() {
-            return Err(Error::Invalid("the path already ends at that anchor"));
+            return Err(Error::Invalid(noop("the path already ends at that anchor")));
         }
         let mut tail = s.anchors.split_off(r.anchor);
         let mut end = tail[0];
@@ -410,12 +411,14 @@ pub fn join(path: &mut Path, a: AnchorRef, b: AnchorRef) -> Result<()> {
             return Err(Error::OutOfRange);
         }
         if s.closed || (r.anchor != 0 && r.anchor + 1 != s.anchors.len()) {
-            return Err(Error::Invalid("only the ends of open paths can be joined"));
+            return Err(Error::Invalid(noop(
+                "only the ends of open paths can be joined",
+            )));
         }
     }
     if a.subpath == b.subpath {
         if a.anchor == b.anchor {
-            return Err(Error::Invalid("pick two different end points"));
+            return Err(Error::Invalid(noop("pick two different end points")));
         }
         let s = &mut path.subpaths[a.subpath];
         if s.anchors.len() > 2

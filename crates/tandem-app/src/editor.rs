@@ -1588,10 +1588,13 @@ impl Editor {
         }
         let made = self.run_step(commands);
         if !made.is_empty() {
-            self.say(trf!(
-                "Traced into {made} shapes. The picture is hidden under them.",
-                made = made.len()
-            ));
+            self.say(match made.len() {
+                1 => tr("Traced into 1 shape. The picture is hidden under it.").to_string(),
+                made => trf!(
+                    "Traced into {made} shapes. The picture is hidden under them.",
+                    made
+                ),
+            });
             self.selection = made;
         }
     }

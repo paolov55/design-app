@@ -3,8 +3,10 @@
 //! It reads the app's source. A text shown to the person must be given to
 //! `tr`, `trf!` or `noop`, or to a helper that translates what it is given
 //! (`KEY_ARGUMENTS`), and every such text must be in every `lang/*.json`.
-//! The crates in `MESSAGE_CRATES` are read too, for their notes and errors.
-//! Files still waiting to be converted are listed in `tests/pending.txt`.
+//! The crates in `MESSAGE_CRATES` are read too, for their notes and errors,
+//! and every other crate must be in `OTHER_CRATES`.
+//! Files still waiting to be converted are listed in `tests/pending.txt`; what
+//! such a file says on the status bar is checked all the same.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -59,6 +61,8 @@ struct Found {
     line: usize,
     text: String,
     key: bool,
+    /// Said to the person on the status bar.
+    said: bool,
 }
 
 /// Whether a literal reads like something written for a person.
@@ -142,6 +146,7 @@ fn walk(
     tokens: TokenStream,
     call: Option<(&str, usize)>,
     hidden: bool,
+    said: bool,
     file: &Path,
     found: &mut Vec<Found>,
 ) {
@@ -167,7 +172,14 @@ fn walk(
                         && name == "error"
                         && !hidden
                     {
-                        walk(message.stream(), Some(("error", 0)), hidden, file, found);
+                        walk(
+                            message.stream(),
+                            Some(("error", 0)),
+                            hidden,
+                            said,
+                            file,
+                            found,
+                        );
                     }
                     test_item |= attribute == "cfg(test)" || attribute == "test";
                     at = next + 1;
@@ -200,14 +212,11 @@ fn walk(
                         || (name.as_deref() == Some("unique")
                             || name.as_deref() == Some("id_salt")
                             || name.as_deref() == Some("from_id_salt"));
-                    match &name {
-                        Some(name) => {
-                            walk(group.stream(), Some((name, 0)), hidden, file, found);
-                        }
-                        // Tuples, arrays and blocks keep the call they are in,
-                        // but their own commas are not its arguments.
-                        None => walk(group.stream(), None, hidden, file, found),
-                    }
+                    let said = said || name.as_deref() == Some("say");
+                    // Tuples, arrays and blocks have no name, and their commas
+                    // are not the arguments of the call they are in.
+                    let call = name.as_deref().map(|name| (name, 0));
+                    walk(group.stream(), call, hidden, said, file, found);
                 }
                 if skip {
                     test_item = false;
@@ -226,6 +235,7 @@ fn walk(
                             line: literal.span().start().line,
                             text,
                             key,
+                            said,
                         });
                     }
                 }
@@ -257,12 +267,43 @@ fn root() -> PathBuf {
 /// The crates, besides the app, whose messages a person reads: import and
 /// export notes and errors. Much else in them is file formats and names saved
 /// in designs, so there only a sentence counts as a text.
-const MESSAGE_CRATES: [&str; 5] = [
+const MESSAGE_CRATES: [&str; 6] = [
     "ai-bridge",
     "design-export",
     "design-import",
     "tandem-core",
     "tandem-import",
+    "vector-tools",
+];
+
+/// The crates that are not read, each for a reason. A new crate goes here or
+/// in `MESSAGE_CRATES`.
+const OTHER_CRATES: [&str; 10] = [
+    // Read as a whole.
+    "tandem-app",
+    // The translations themselves.
+    "tandem-i18n",
+    // Names of filters and blend modes, checked by `NAMES`; its errors are
+    // answers to AI tools.
+    "raster-tools",
+    // Template names are checked by the app's `every_template_name_is_translated`;
+    // the rest is the sample words of the templates.
+    "tandem-templates",
+    // Product names of sizes, such as "Instagram Story".
+    "layout-adapt",
+    // No texts for a person.
+    "inpaint-model",
+    "subject-model",
+    "tandem-cursor",
+    "tandem-icons",
+    "tandem-macos-open",
+];
+
+/// Files that name things the app lists in its menus and panels without having
+/// the names written in its own source: each name must be in every language.
+const NAMES: [&str; 2] = [
+    "crates/raster-tools/src/blend.rs",
+    "crates/raster-tools/src/catalog.rs",
 ];
 
 /// The files of those crates where every text counts, sentence or not.
@@ -298,7 +339,7 @@ fn literals_of(file: &Path) -> Vec<Found> {
     let tokens: TokenStream = source.parse().unwrap();
     let file = file.strip_prefix(root()).unwrap();
     let mut found = Vec::new();
-    walk(tokens, None, false, file, &mut found);
+    walk(tokens, None, false, false, file, &mut found);
     found
 }
 
@@ -355,7 +396,7 @@ fn every_text_of_the_app_goes_through_the_translations() {
     let skipped: Vec<String> = literals()
         .into_iter()
         .filter(|f| !f.key && !as_is.contains(&f.text))
-        .filter(|f| !pending.contains(&name_of(&f.file)))
+        .filter(|f| f.said || !pending.contains(&name_of(&f.file)))
         .map(|f| format!("{}:{}: {:?}", f.file.display(), f.line, f.text))
         .collect();
     assert!(
@@ -378,8 +419,16 @@ fn placeholders(text: &str) -> BTreeSet<&str> {
 #[test]
 fn every_language_has_every_text() {
     // Files in `pending.txt` too: what is marked there is translated.
+    let as_is = list("untranslated.txt");
+    let names = NAMES.iter().flat_map(|n| {
+        let mut found = literals_of(&root().join(n));
+        found.retain(|f| !as_is.contains(&f.text));
+        assert!(!found.is_empty(), "no names in {n}");
+        found.into_iter().map(|f| Found { key: true, ..f })
+    });
     let keys: BTreeMap<String, String> = literals()
         .into_iter()
+        .chain(names)
         .filter(|f| f.key)
         .map(|f| (f.text, format!("{}:{}", f.file.display(), f.line)))
         .collect();
@@ -403,6 +452,24 @@ fn every_language_has_every_text() {
 }
 
 #[test]
+fn every_crate_is_read_or_left_out_on_purpose() {
+    let missing: Vec<String> = fs::read_dir(root().join("crates"))
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| {
+            let name = name.as_str();
+            !MESSAGE_CRATES.contains(&name) && !OTHER_CRATES.contains(&name)
+        })
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "add these crates to MESSAGE_CRATES or OTHER_CRATES: {missing:?}"
+    );
+}
+
+#[test]
 fn literals_are_told_apart() {
     let source = r#"
         fn show() {
@@ -415,6 +482,7 @@ fn literals_are_told_apart() {
             #[error("{}", tr("No room"))]
             struct Failed;
             let ids = ["fill-kind", "PNG"];
+            editor.say(format!("Said to {who}"));
         }
         #[cfg(test)]
         mod tests {
@@ -426,9 +494,16 @@ fn literals_are_told_apart() {
         source.parse().unwrap(),
         None,
         false,
+        false,
         Path::new("x.rs"),
         &mut found,
     );
+    let said: Vec<&str> = found
+        .iter()
+        .filter(|f| f.said)
+        .map(|f| f.text.as_str())
+        .collect();
+    assert_eq!(said, ["Said to {who}"]);
     let found: Vec<(&str, bool)> = found.iter().map(|f| (f.text.as_str(), f.key)).collect();
     assert_eq!(
         found,
@@ -439,6 +514,7 @@ fn literals_are_told_apart() {
             ("{n} layers", true),
             ("The file is gone", false),
             ("No room", true),
+            ("Said to {who}", false),
         ]
     );
 }

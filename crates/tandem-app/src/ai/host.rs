@@ -931,8 +931,10 @@ impl EditorHost<'_> {
     /// Tells the person where the files are, and the AI only their names: the
     /// full path is the person's business.
     fn exported(&mut self, folder: &Path, files: Vec<String>, notes: Vec<String>) -> Exported {
-        self.editor
-            .say(format!("The AI exported to {}", folder.display()));
+        self.editor.say(trf!(
+            "The AI exported to {folder}",
+            folder = folder.display()
+        ));
         let name = folder
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
