@@ -39,6 +39,14 @@ pub struct SavedVersion {
     pub document: Arc<Document>,
 }
 
+/// A saved design is never changed, so the same one is the equal one.
+impl PartialEq for SavedVersion {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.name, self.saved_at) == (&other.name, other.saved_at)
+            && Arc::ptr_eq(&self.document, &other.document)
+    }
+}
+
 /// Text that is not only spaces, cut to what a comment can hold.
 fn words(text: &str) -> Result<String, String> {
     let text: String = text.trim().chars().take(MAX_COMMENT).collect();
