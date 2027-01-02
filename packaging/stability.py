@@ -203,6 +203,7 @@ KEYS = {
     'next': ((0x11, 0x09), 'key code 48 using control down', 'ctrl+Tab'),
     'tab': ((0x09,), 'key code 48', 'Tab'),
     'enter': ((0x0D,), 'key code 36', 'Return'),
+    'escape': ((0x1B,), 'key code 53', 'Escape'),
 }
 
 
@@ -406,8 +407,14 @@ def session(path, work, processes):
                           'x': 10, 'y': 10, 'width': 200, 'height': 200}),
                 app.edit({'op': 'delete_layer', 'layer': ids(app)['Dot']})))
         elif kind == 4:
+            # Together: each design has its own history.
+            timed('change words', lambda: app.edit(
+                {'op': 'set_text', 'layer': found['Headline'], 'text': f'Step {step}'}))
             timed('undo', lambda: tool('undo_ai_edit', {}))
         elif kind == 5:
+            timed('change words', lambda: app.edit(
+                {'op': 'set_text', 'layer': found['Headline'], 'text': f'Step {step}'}))
+            timed('undo', lambda: tool('undo_ai_edit', {}))
             timed('redo', lambda: tool('redo_ai_edit', {}))
         elif kind == 6:
             timed('draw every format', lambda: app.assistant.ask(
@@ -530,6 +537,10 @@ def killed_while_saving(path, work, processes):
         old = next(
             (p for p in (old, 'Saved 3', 'Unsaved 3') if contains(file, f'"{p}"')), old)
         new = f'Kill after {delay}'
+        if 'Headline' not in ids(app):
+            # The session did not get as far as saving.
+            place_photos(app, 4)
+            save(app, file, 'Headline', 'big')
         app.edit({'op': 'set_text', 'layer': ids(app)['Headline'], 'text': new})
         time.sleep(1)
         app.press('save')
@@ -616,10 +627,14 @@ def refused(app, file, words_, what):
     before = file.read_bytes()
     time.sleep(1)
     app.press('save')
-    time.sleep(8)
+    time.sleep(2)
     picture(what)
+    time.sleep(6)
+    picture(f'{what}, later')
     app.alive(f'saving with {what}')
     app.design()
+    # Whatever it said is put away again.
+    app.press('escape')
     after = file.read_bytes() if file.exists() else None
     if after != before:
         state = 'gone' if after is None else f'{len(after)} bytes, was {len(before)}'
