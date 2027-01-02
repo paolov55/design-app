@@ -2,9 +2,10 @@
 
 use std::collections::HashMap;
 
+use tandem_core::carousel::{SLIDE_WIDTH, slides_in};
 use tandem_core::{Asset, Document, LayerKind, Props, Rect, TextAlign};
 
-use crate::adapt::Laid;
+use crate::adapt::{Laid, Placed};
 use crate::model::{Align, Kind, Template};
 use crate::photos::Photos;
 
@@ -79,6 +80,34 @@ pub fn build(
                 placement.overrides.visible = Some(false);
             }
         }
+    }
+    doc
+}
+
+/// A carousel, drawn as authored in the first format. The others are added the
+/// way the app adds a size: slide by slide where they hold slides, and as the
+/// cover where they hold one.
+pub fn carousel(t: &Template, formats: &[layout_adapt::Format], photos: &Photos) -> Document {
+    let mut feed = formats[0].clone();
+    feed.width *= t.slides as f32;
+    let placed = t
+        .layers
+        .iter()
+        .map(|l| Placed {
+            x: l.x,
+            y: l.y,
+            w: l.w,
+            h: l.h,
+            scale: 1.0,
+            visible: true,
+        })
+        .collect();
+    let mut doc = build(t, &[feed], &[Laid { placed }], photos);
+    for f in &formats[1..] {
+        let (width, height) = (f.width as u32, f.height as u32);
+        let holds = slides_in(width * 2, height) == 2 && width == SLIDE_WIDTH;
+        let width = if holds { width * t.slides } else { width };
+        doc.add_format(&f.name, width, height);
     }
     doc
 }

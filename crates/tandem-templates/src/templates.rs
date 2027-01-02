@@ -2,6 +2,7 @@
 
 use layout_adapt::Role;
 
+use crate::carousels;
 use crate::model::*;
 use crate::posts;
 use crate::text::Shaper;
@@ -31,6 +32,9 @@ pub fn all(shaper: &Shaper) -> Vec<Template> {
         posts::this_or_that(),
         posts::new_episode(),
         posts::holiday(),
+        carousels::step_by_step(),
+        carousels::before_after(),
+        carousels::product_range(),
     ];
     for t in &mut all {
         for l in &mut t.layers {
@@ -52,6 +56,7 @@ fn new_arrival() -> Template {
         title: "New arrival",
         about: "Announcement over a full photo, with a floating card and a badge.",
         background: ink,
+        slides: 1,
         layers: vec![
             photo("Photo", "cheetah-cub", (0.5, 0.4), 0.0, 0.0, W, H),
             text("Wordmark", "WILDWOOD", 72.0, 64.0, 320.0, Font::Display, 52.0, ink),
@@ -127,6 +132,7 @@ fn otter_weekend() -> Template {
         title: "Event weekend",
         about: "Photo over a colour panel, with date, button and a sticker.",
         background: teal,
+        slides: 1,
         layers,
         // On the wide format the engine lets the sticker touch the top edge.
         tweaks: vec![
@@ -146,6 +152,7 @@ fn night_owl() -> Template {
         title: "Editorial story",
         about: "Long-form carousel cover: headline, two paragraphs and a page number.",
         background: night,
+        slides: 1,
         layers: vec![
             photo("Photo", "barred-owl", (0.72, 0.45), 0.0, 0.0, W, 660.0),
             text("Section", "FIELD NOTES  /  NO. 12", 72.0, 700.0, 560.0, Font::Sans, 24.0, amber).bold(),
@@ -263,6 +270,7 @@ fn winter_sale() -> Template {
         title: "Seasonal sale",
         about: "Oversized discount, a ribbon and a shop card.",
         background: navy,
+        slides: 1,
         layers,
         tweaks: vec![],
     }
@@ -394,6 +402,7 @@ fn week_recap() -> Template {
         title: "Photo recap",
         about: "Three overlapping prints with captions and a counter.",
         background: sage,
+        slides: 1,
         layers,
         tweaks: vec![],
     }
@@ -534,6 +543,7 @@ fn brunch_menu() -> Template {
         title: "Menu",
         about: "Header band and a four-item price list.",
         background: paper,
+        slides: 1,
         layers,
         tweaks: vec![],
     }
@@ -652,6 +662,7 @@ fn workshop() -> Template {
         title: "Workshop",
         about: "Geometric shapes, a tall headline and a three-line agenda.",
         background: paper,
+        slides: 1,
         layers,
         // Two columns on the wide format: invitation left, agenda right.
         tweaks: vec![],
@@ -668,6 +679,7 @@ fn quote_card() -> Template {
         title: "Quote",
         about: "A customer quote with large serif type.",
         background: plum,
+        slides: 1,
         layers: vec![
             ellipse("Halo", 620.0, -260.0, 720.0, 720.0, rgb(0x552F55)).role(Role::Decoration),
             ellipse("Dot", -130.0, 1090.0, 420.0, 420.0, rgb(0x552F55)).role(Role::Decoration),

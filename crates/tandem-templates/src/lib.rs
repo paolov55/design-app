@@ -12,6 +12,7 @@
 //! ```
 
 mod adapt;
+mod carousels;
 mod document;
 mod model;
 mod photos;
@@ -78,6 +79,9 @@ impl Library {
         tweaked: bool,
     ) -> Option<Document> {
         let t = self.templates.iter().find(|t| t.slug == slug)?;
+        if t.slides > 1 {
+            return Some(document::carousel(t, &formats, &self.photos));
+        }
         let design = adapt::design(t, &self.photos);
         let laid: Vec<_> = formats
             .iter()
@@ -101,7 +105,7 @@ mod tests {
     #[test]
     fn documents_keep_the_positions_the_template_was_laid_out_at() {
         let library = Library::new();
-        for t in &library.templates {
+        for t in library.templates.iter().filter(|t| t.slides == 1) {
             let design = adapt::design(t, &library.photos);
             let doc = library.document(t.slug).unwrap();
             for (f, format) in adapt::formats().iter().zip(&doc.formats) {
@@ -148,6 +152,46 @@ mod tests {
                         f.name,
                         l.name
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn carousels_keep_each_slide_to_itself() {
+        let library = Library::new();
+        for t in library.templates.iter().filter(|t| t.slides > 1) {
+            let doc = library.document(t.slug).unwrap();
+            let home = &doc.formats[0];
+            assert_eq!(home.slides(), t.slides, "{}", t.slug);
+            for f in &doc.formats {
+                // A size that cannot hold slides shows the cover alone.
+                let slides = f.slides();
+                assert!(slides == t.slides || slides == 1, "{}: {}", t.slug, f.name);
+                for l in &doc.layers {
+                    let seat = doc.slide_holding(home.id, l.id).expect("on one slide");
+                    if seat >= slides {
+                        assert!(
+                            !l.props(f.id).visible,
+                            "{} {}: {} shows on the cover",
+                            t.slug,
+                            f.name,
+                            l.name
+                        );
+                        continue;
+                    }
+                    assert!(l.props(f.id).visible, "{} {}: {}", t.slug, f.name, l.name);
+                    if l.kind == LayerKind::Text {
+                        let r = layer_rect(&mut library.shaper.engine(), l, f.id).unwrap();
+                        let start = seat as f32 * f.slide_size().0;
+                        assert!(
+                            r.x >= start - 1.0 && r.right() <= start + f.slide_size().0 + 1.0,
+                            "{} {}: {} crosses slides ({r:?})",
+                            t.slug,
+                            f.name,
+                            l.name
+                        );
+                    }
                 }
             }
         }

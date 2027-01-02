@@ -246,6 +246,9 @@ pub struct Template {
     pub title: &'static str,
     pub about: &'static str,
     pub background: Rgba,
+    /// More than one makes a carousel, authored with each slide to the right
+    /// of the one before it.
+    pub slides: u32,
     /// Back to front.
     pub layers: Vec<Layer>,
     pub tweaks: Vec<Tweak>,
