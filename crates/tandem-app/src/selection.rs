@@ -16,6 +16,10 @@ impl Editor {
             self.entered = path.last().copied();
             return vec![id];
         }
+        // Having let go of everything is having come back out.
+        if self.selection.is_empty() {
+            self.entered = None;
+        }
         // Stay as far inside as the layer shares with the entered group.
         let inside = self.doc.group_chain(self.entered);
         let depth = inside.iter().zip(&path).take_while(|(a, b)| a == b).count();
@@ -126,6 +130,23 @@ mod tests {
     use crate::editor::Align;
     use tandem_core::vector_tools::arrange::Axis;
     use tandem_core::{Document, LayerKind, Props, Rect, TextEngine};
+
+    #[test]
+    fn after_deselecting_a_click_takes_the_whole_group_again() {
+        let mut e = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let ids: Vec<LayerId> = (0..2)
+            .map(|i| {
+                let at = Rect::new(i as f32 * 100.0, 0.0, 80.0, 80.0);
+                e.add_layer(LayerKind::Rect, at, Props::default()).unwrap()
+            })
+            .collect();
+        e.selection = ids.clone();
+        e.group_selected();
+        assert!(e.enter_group(Some(ids[0])));
+        assert_eq!(e.pick(ids[1], false), vec![ids[1]]);
+        e.selection.clear();
+        assert_eq!(e.pick(ids[1], false), ids);
+    }
 
     #[test]
     fn select_all_inside_a_group_takes_the_group() {
