@@ -15,7 +15,7 @@ use crate::asset::Level;
 use crate::effects::draw_styled;
 use crate::geom::Rect;
 use crate::groups::{GroupBlend, GroupLook};
-use crate::model::{Document, FormatId, Layer, LayerKind, Placement};
+use crate::model::{Document, FormatId, Layer, LayerId, LayerKind, Placement};
 use crate::photo;
 use crate::props::{
     Blend, Cap, FillStyle, Freeform, Gradient, GradientKind, Join, LineStyle, PatternFill, Props,
@@ -422,9 +422,11 @@ fn draw_range(
             continue;
         };
         let upright = turned(view, text, base, format, placement);
+        let photo = followed(doc, format, base, &props);
         paint_layer(
             doc,
             base.kind,
+            photo.as_ref(),
             &props,
             placement.rect,
             placement.scale,
@@ -465,9 +467,11 @@ fn draw_range(
         inside.data_mut().copy_from_slice(target.data_mut());
         for (layer, props, p) in run {
             let upright = turned(view, text, layer, format, p);
+            let photo = followed(doc, format, layer, &props);
             paint_layer(
                 doc,
                 layer.kind,
+                photo.as_ref(),
                 &props,
                 p.rect,
                 p.scale,
@@ -528,6 +532,7 @@ fn composite(target: &mut PixmapMut<'_>, look: GroupLook, draw: impl FnOnce(&mut
 fn paint_layer(
     doc: &Document,
     kind: LayerKind,
+    photo: Option<&adjustment::Photo>,
     props: &Props,
     rect: Rect,
     scale: f32,
@@ -537,7 +542,7 @@ fn paint_layer(
 ) {
     if kind == LayerKind::Adjustment {
         if let Some(path) = shape(kind, rect, props.corner_radius * scale) {
-            adjustment::apply(props, rect, &path, target, view);
+            adjustment::apply(props, rect, &path, target, view, photo);
         }
         return;
     }
@@ -656,10 +661,56 @@ fn turned(
     }
 }
 
+/// The picture under `layer`, when it is an adjustment whose mask follows one.
+fn followed(
+    doc: &Document,
+    format: FormatId,
+    layer: &Layer,
+    props: &Props,
+) -> Option<adjustment::Photo> {
+    let follows = layer.kind == LayerKind::Adjustment
+        && props.mask.as_ref().is_some_and(|m| m.on_photo.is_some());
+    follows
+        .then(|| photo_under(doc, format, layer.id))
+        .flatten()
+}
+
+/// The picture the layer `id` lies over in `format`: the nearest one shown below it
+/// that covers at least half of its box.
+pub fn photo_under(doc: &Document, format: FormatId, id: LayerId) -> Option<adjustment::Photo> {
+    let index = doc.layers.iter().position(|l| l.id == id)?;
+    let over = doc.layers[index].placements.get(&format)?.rect;
+    doc.layers[..index].iter().rev().find_map(|layer| {
+        if layer.kind != LayerKind::Image {
+            return None;
+        }
+        let (props, placement) = shown(layer, format)?;
+        let r = placement.rect;
+        let across = (r.x + r.w).min(over.x + over.w) - r.x.max(over.x);
+        let down = (r.y + r.h).min(over.y + over.h) - r.y.max(over.y);
+        if across.max(0.0) * down.max(0.0) < over.w * over.h * 0.5 || r.w <= 0.0 || r.h <= 0.0 {
+            return None;
+        }
+        let asset = doc.asset(props.asset?)?;
+        let at = |u, v| photo::source_point(asset, &props, r.w / r.h, u, v);
+        let (start, right, down) = (at(0.0, 0.0), at(1.0, 0.0), at(0.0, 1.0));
+        let (sx, ky) = ((right.x - start.x) / r.w, (right.y - start.y) / r.w);
+        let (kx, sy) = ((down.x - start.x) / r.h, (down.y - start.y) / r.h);
+        let (tx, ty) = (start.x - sx * r.x - kx * r.y, start.y - ky * r.x - sy * r.y);
+        let (cx, cy) = r.center();
+        Some(adjustment::Photo {
+            from_format: Transform::from_row(sx, ky, kx, sy, tx, ty)
+                .pre_concat(Transform::from_rotate_at(-placement.rotation, cx, cy)),
+            size: [asset.width(), asset.height()],
+        })
+    })
+}
+
 /// How much of each pixel of `format` the adjustment layer `layer` changes,
 /// whether it is shown or not: its box and painted mask, 0 to 255, row by row
 /// over a picture of `width` by `height` at `scale`. Its opacity is not in it.
 pub fn adjustment_reach(
+    doc: &Document,
     layer: &Layer,
     format: FormatId,
     text: &mut TextEngine,
@@ -675,8 +726,11 @@ pub fn adjustment_reach(
     let view = Transform::from_scale(scale, scale);
     let view = turned(view, text, layer, format, placement);
     let radius = props.corner_radius * placement.scale;
-    let reach = shape(layer.kind, placement.rect, radius)
-        .and_then(|path| adjustment::reach(&props, placement.rect, &path, view, width, height));
+    let photo = followed(doc, format, layer, &props);
+    let reach = shape(layer.kind, placement.rect, radius).and_then(|path| {
+        let size = (width, height);
+        adjustment::reach(&props, placement.rect, &path, view, size, photo.as_ref())
+    });
     if let Some(reach) = reach {
         let row = reach.amount.width as usize;
         for (y, values) in reach.amount.data.chunks_exact(row).enumerate() {

@@ -27,6 +27,28 @@ pub use pieces::{FAKE_ITALIC_DEGREES, FontFile, FontId, TextPiece};
 /// Bundled with the app, so designs look the same on Windows and macOS.
 pub const DEFAULT_FAMILY: &str = "Poppins";
 
+/// Fonts for the scripts the main families do not cover, by a short name: all
+/// SIL OFL. The Chinese one is cut down to the characters of GB 2312. The app's
+/// own interface draws with the same files.
+pub const SCRIPT_FONTS: [(&str, &[u8]); 4] = [
+    (
+        "noto-devanagari",
+        include_bytes!("../../../assets/fonts/NotoSansDevanagari-Regular.ttf"),
+    ),
+    (
+        "noto-bengali",
+        include_bytes!("../../../assets/fonts/NotoSansBengali-Regular.ttf"),
+    ),
+    (
+        "vazirmatn",
+        include_bytes!("../../../assets/fonts/Vazirmatn-Regular.ttf"),
+    ),
+    (
+        "noto-sc",
+        include_bytes!("../../../assets/fonts/NotoSansSC-Subset.ttf"),
+    ),
+];
+
 const BUNDLED: [&[u8]; 13] = [
     include_bytes!("../../../assets/fonts/Poppins-Regular.ttf"),
     include_bytes!("../../../assets/fonts/Poppins-Bold.ttf"),
@@ -141,6 +163,7 @@ pub struct TextEngine {
 fn bundled() -> impl Iterator<Item = fontdb::Source> {
     BUNDLED
         .into_iter()
+        .chain(SCRIPT_FONTS.iter().map(|font| font.1))
         .map(|data| fontdb::Source::Binary(Arc::new(data)))
 }
 

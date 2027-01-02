@@ -5863,6 +5863,7 @@ version = "0.1.0"
 dependencies = [
  "image",
  "layout-adapt",
+ "serde_json",
  "tandem-core",
  "tiny-skia 0.12.0",
 ]

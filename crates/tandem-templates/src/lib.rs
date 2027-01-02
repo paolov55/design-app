@@ -20,6 +20,7 @@ mod photos;
 mod posts;
 mod templates;
 mod text;
+mod words;
 
 use tandem_core::Document;
 
@@ -43,8 +44,15 @@ pub struct Library {
 impl Library {
     /// Loads the bundled fonts, so make one and keep it.
     pub fn new() -> Self {
+        Self::in_language("en")
+    }
+
+    /// The same with the sample words in the language of `code`, such as
+    /// `pt-BR`, where there are words for it. Layer names stay in English.
+    pub fn in_language(code: &str) -> Self {
         let shaper = text::Shaper::new();
-        let templates = templates::all(&shaper);
+        let mut templates = templates::all(&shaper);
+        words::put(code, &mut templates, &shaper);
         Library {
             shaper,
             photos: photos::Photos::default(),
@@ -201,12 +209,122 @@ mod tests {
         }
     }
 
+    /// The sample words as the templates write them in English.
+    fn english() -> Vec<String> {
+        let mut found: Vec<String> = Library::new()
+            .templates
+            .iter()
+            .flat_map(|t| &t.layers)
+            .filter_map(|l| match &l.kind {
+                model::Kind::Text(words) => Some(words.clone()),
+                _ => None,
+            })
+            .collect();
+        found.sort();
+        found.dedup();
+        found
+    }
+
+    /// Texts no language changes: brands, people, handles, prices and figures.
+    fn stays(text: &str) -> bool {
+        const NAMES: [&str; 10] = [
+            "ATHENA",
+            "FIELD NOTES",
+            "HARBOUR KITCHEN",
+            "Harbour Kitchen",
+            "KILN STREET STUDIO",
+            "Priya N.",
+            "ROSA & FERN",
+            "RUSTY",
+            "Rosa & Fern",
+            "WILDWOOD",
+        ];
+        NAMES.contains(&text)
+            || text.starts_with('@')
+            || text.contains(".example")
+            || !text.chars().any(char::is_alphabetic)
+    }
+
+    #[test]
+    fn every_language_has_the_words_of_every_template() {
+        let english = english();
+        for code in words::codes() {
+            let table = words::table(code);
+            let mut missing = Vec::new();
+            for text in &english {
+                match table.get(text) {
+                    None if !stays(text) => missing.push(text),
+                    Some(words) => assert_eq!(
+                        words.matches('\n').count(),
+                        text.matches('\n').count(),
+                        "{code}: {text:?} has other line breaks in {words:?}"
+                    ),
+                    None => {}
+                }
+            }
+            assert!(missing.is_empty(), "{code}: no words for {missing:#?}");
+        }
+    }
+
+    /// Longer words must not run into each other where the English does not.
+    #[test]
+    fn translated_words_keep_apart_and_on_the_canvas() {
+        let crossing = |library: &Library, slug: &str| {
+            let doc = library.document(slug).unwrap();
+            let mut engine = library.shaper.engine();
+            let mut found = Vec::new();
+            for f in &doc.formats {
+                let texts: Vec<_> = doc
+                    .layers
+                    .iter()
+                    .filter(|l| l.kind == LayerKind::Text && l.props(f.id).visible)
+                    .map(|l| (&l.name, layer_rect(&mut engine, l, f.id).unwrap()))
+                    .collect();
+                for (i, (name, a)) in texts.iter().enumerate() {
+                    if a.x < -1.0
+                        || a.y < -1.0
+                        || a.right() > f.width as f32 + 1.0
+                        || a.bottom() > f.height as f32 + 1.0
+                    {
+                        found.push(format!("{}: {name} leaves the canvas", f.name));
+                    }
+                    for (other, b) in &texts[i + 1..] {
+                        let wide = a.right().min(b.right()) - a.x.max(b.x);
+                        let tall = a.bottom().min(b.bottom()) - a.y.max(b.y);
+                        // A few pixels of two boxes meeting is not seen.
+                        if wide > 6.0 && tall > 6.0 {
+                            found.push(format!("{}: {name} over {other}", f.name));
+                        }
+                    }
+                }
+            }
+            found
+        };
+        let english = Library::new();
+        let mut problems = Vec::new();
+        for code in words::codes() {
+            let library = Library::in_language(code);
+            for info in english.list() {
+                let before = crossing(&english, info.slug);
+                for problem in crossing(&library, info.slug) {
+                    if !before.contains(&problem) {
+                        problems.push(format!("{code} {}: {problem}", info.slug));
+                    }
+                }
+            }
+        }
+        assert!(problems.is_empty(), "{problems:#?}");
+    }
+
     /// The same rule the app and its assistant use for the letters themselves.
     #[test]
     fn no_text_sits_under_the_platforms_buttons() {
-        let library = Library::new();
         let mut engine = tandem_core::TextEngine::bundled_only();
-        for info in library.list() {
+        for (code, info) in ["en"].into_iter().chain(words::codes()).flat_map(|code| {
+            let infos: Vec<Info> = Library::new().list().collect();
+            infos.into_iter().map(move |info| (code, info))
+        }) {
+            let library = Library::in_language(code);
             let doc = library.document(info.slug).unwrap();
             for f in &doc.formats {
                 let safe = safe_insets(&f.name, f.width, f.height);
@@ -225,7 +343,7 @@ mod tests {
                             && y >= safe.top - 1.0
                             && x + ink.width() <= width - safe.right + 1.0
                             && y + ink.height() <= height - safe.bottom + 1.0,
-                        "{} / {}: {} is covered ({x}, {y}, {} x {})",
+                        "{code} {} / {}: {} is covered ({x}, {y}, {} x {})",
                         info.slug,
                         f.name,
                         l.name,
