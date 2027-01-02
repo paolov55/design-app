@@ -107,6 +107,9 @@ impl TandemApp {
         if ctx.input(|i| i.key_pressed(Key::Escape)) && self.canvas.drop_comment_card() {
             return;
         }
+        if self.focus.leaves_field(ctx) {
+            return;
+        }
         if closes_a_menu(ctx) {
             return;
         }
@@ -672,13 +675,15 @@ impl TandemApp {
         // Enter is done cropping.
         if self.editor.tool == Tool::Crop && pressed(Key::Enter) {
             self.editor.tool = Tool::Move;
-        } else if pressed(Key::Enter)
+        } else if !shift
             && let [id] = self.editor.selection[..]
             && self
                 .editor
                 .doc
                 .layer(id)
                 .is_some_and(|l| l.kind == LayerKind::Text)
+            // Last, as this uses the key up: on a group it goes inside.
+            && pressed(Key::Enter)
         {
             self.canvas.edit_text(&mut self.editor, id);
         }

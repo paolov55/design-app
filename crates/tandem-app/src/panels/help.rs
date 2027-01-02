@@ -81,7 +81,7 @@ struct Topic {
 
 const ALL: Name = Name::Label(noop("All formats"));
 
-const TOPICS: [Topic; 8] = [
+const TOPICS: [Topic; 9] = [
     Topic {
         title: noop("Make a post in several formats"),
         steps: &[
@@ -321,6 +321,50 @@ const TOPICS: [Topic; 8] = [
             step(
                 noop("Write what you want changed. {key} takes a change back."),
                 &[("key", Name::Key("Ctrl+Z"))],
+            ),
+        ],
+    },
+    Topic {
+        title: noop("Privacy and internet"),
+        steps: &[
+            step(
+                noop(
+                    "Your designs stay on this computer. Kinwell needs no account and collects nothing about how you use it.",
+                ),
+                &[],
+            ),
+            step(
+                noop(
+                    "When it starts, Kinwell asks GitHub whether a newer version is out. Nothing about your work is sent. To turn this off, use {check}.",
+                ),
+                &[(
+                    "check",
+                    Name::Menu(
+                        noop("Help"),
+                        noop("Check for new versions when the app starts"),
+                    ),
+                )],
+            ),
+            step(
+                noop(
+                    "With an API key, {ask} sends your requests, the design and its pictures to Anthropic. A connected assistant passes what it reads on to the company that runs it.",
+                ),
+                &[("ask", Name::Label(noop("Ask AI")))],
+            ),
+            step(
+                noop(
+                    "{remove} asks before downloading its model from huggingface.co, once. Your picture is not sent.",
+                ),
+                &[(
+                    "remove",
+                    Name::Menu(noop("Image"), noop("Remove object (AI)")),
+                )],
+            ),
+            step(
+                noop(
+                    "A design file, and a package for another designer, keep your original photo files, which can say where they were taken.",
+                ),
+                &[],
             ),
         ],
     },

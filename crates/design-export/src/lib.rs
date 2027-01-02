@@ -4,6 +4,7 @@ mod color;
 mod encode;
 mod error;
 mod image_export;
+mod metadata;
 pub mod naming;
 pub mod pdf;
 pub mod pptx;
@@ -27,6 +28,7 @@ pub use batch::{
 pub use color::ColorProfile;
 pub use error::ExportError;
 pub use image_export::{EncodedImage, ImageFormat, ImageSettings, encode_image, human_size};
+pub use metadata::without_metadata;
 pub use pdf::{Pdf, PdfSettings, to_pdf};
 pub use pptx::{Pptx, to_pptx};
 pub use psd::{LayeredImage, Psd, PsdBlend, PsdFolder, PsdLayer, PsdMask, PsdSettings, to_psd};
