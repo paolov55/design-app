@@ -1,6 +1,6 @@
 # Starter templates
 
-Nineteen ready-made designs, each in Feed (1080 x 1350), Story (1080 x 1920),
+Twenty-four ready-made designs, each in Feed (1080 x 1350), Story (1080 x 1920),
 Square (1080 x 1080), Link preview (1200 x 628) and Pin (1000 x 1500). Three of
 them are carousels: Feed, Story and Square hold every slide side by side, and
 the other two show the cover.
@@ -13,7 +13,8 @@ for info in library.list() {
 let document = library.document("otter-weekend").unwrap();
 ```
 
-A template is code (`src/templates.rs`, `src/posts.rs` and `src/carousels.rs`),
+A template is code (`src/templates.rs`, `src/posts.rs`, `src/occasions.rs` and
+`src/carousels.rs`),
 not a saved file. It is authored once in
 Feed; `layout-adapt` lays it out in the other formats when it is opened, and the
 template's hand corrections (`Tweak`) are applied on top. Nothing goes stale when
