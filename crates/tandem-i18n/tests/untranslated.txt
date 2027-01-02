@@ -3,6 +3,7 @@
 /System/Library/ColorSync/Profiles/sRGB Profile.icc
 AaBbÇã
 Adobe RGB (1998)
+Control+Tab, Control+Shift+Tab
 Cmd
 Ctrl
 Display P3

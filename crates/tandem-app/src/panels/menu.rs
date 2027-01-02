@@ -11,6 +11,7 @@ use tandem_core::vector_tools::boolean::BooleanOp;
 use tandem_core::{LetterCase, ListStyle, PathOp, TextAlign};
 
 use crate::app::workspace::Part;
+use crate::app::{NEXT_KEYS, PREVIOUS_KEYS};
 use crate::canvas::Canvas;
 use crate::editor::{Align as AlignTo, Editor, Same};
 use crate::image_edits::ImageOp;
@@ -961,9 +962,9 @@ pub fn menu_bar(
                 });
                 act(ui, "AI assistant", "", true, Action::Assistant);
                 separator(ui);
-                act(ui, "Next design", "Ctrl+Tab", true, Action::NextTab);
+                act(ui, "Next design", NEXT_KEYS, true, Action::NextTab);
                 let back = Action::PreviousTab;
-                act(ui, "Previous design", "Ctrl+Shift+Tab", true, back);
+                act(ui, "Previous design", PREVIOUS_KEYS, true, back);
             });
             menu(ui, "Help", |ui| {
                 let search = Action::SearchCommands;
