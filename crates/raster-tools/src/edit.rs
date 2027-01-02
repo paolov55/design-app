@@ -82,6 +82,16 @@ impl Step {
         }
     }
 
+    /// True for a step made at places in one picture, which another picture in
+    /// its stead would not have there.
+    pub fn tied_to_picture(&self) -> bool {
+        let placed = matches!(
+            self.op,
+            Op::Retouch(_) | Op::Paint { .. } | Op::Erase { .. } | Op::Gradient { .. }
+        );
+        placed || self.mask.as_ref().is_some_and(|m| !m.follows_content())
+    }
+
     pub fn masked(mut self, mask: MaskSpec) -> Self {
         self.mask = Some(mask);
         self

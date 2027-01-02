@@ -11,6 +11,7 @@ pub mod carousel;
 mod case;
 pub mod chart;
 pub mod clipping;
+mod color_profile;
 pub mod command;
 pub mod cut;
 pub mod effects;

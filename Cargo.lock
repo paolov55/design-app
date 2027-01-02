@@ -5793,6 +5793,7 @@ dependencies = [
  "cosmic-text",
  "image",
  "layout-adapt",
+ "moxcms 0.9.3",
  "qrcodegen",
  "raster-tools",
  "roxmltree",
