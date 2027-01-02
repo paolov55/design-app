@@ -8,6 +8,7 @@ mod adjust;
 mod build;
 mod convert;
 mod fit;
+mod outlines;
 mod paint;
 mod shapes;
 mod soft;
@@ -162,6 +163,7 @@ pub fn convert_documents(
                     design_import::SourceFormat::Pdf | design_import::SourceFormat::Ai
                 ),
                 folders,
+                office: doc.format == design_import::SourceFormat::Pptx,
             };
             for mut board in convert::boards(doc, name, &mut converter) {
                 // Two files of one size would otherwise look the same.

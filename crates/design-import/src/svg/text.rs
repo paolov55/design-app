@@ -6,6 +6,7 @@
 use super::style::{Style, props};
 use super::units::{Axis, length};
 use super::{Ctx, Importer};
+use crate::bidi;
 use crate::report::At;
 use crate::types::*;
 use roxmltree::Node;
@@ -73,6 +74,7 @@ impl<'a> Importer<'a> {
         let same_x = lines.iter().all(|l| (l.x - lines[0].x).abs() < 0.5);
 
         if same_x {
+            let lines = with_empty_lines(lines);
             let gaps: Vec<f64> = lines.windows(2).map(|w| w[1].y - w[0].y).collect();
             let line_height =
                 (!gaps.is_empty()).then(|| gaps.iter().sum::<f64>() / gaps.len() as f64);
@@ -396,12 +398,27 @@ impl<'a> Importer<'a> {
                         spans: Vec::new(),
                     });
                     force_break = false;
-                } else if piece.x.is_some() && i == 0 && !lines.is_empty() {
-                    self.report.approximated(
-                        "svg.text-glyph-positions",
-                        Some(at),
-                        tr("Manual spacing within a line was not kept."),
-                    );
+                } else if let Some(x) = piece.x
+                    && i == 0
+                    && let Some(line) = lines.last_mut()
+                {
+                    let leftwards = line
+                        .spans
+                        .iter()
+                        .map(|s| s.0.as_str())
+                        .chain([part])
+                        .any(|t| t.chars().any(bidi::is_right_to_left));
+                    // Writing that reads leftwards is often placed word by
+                    // word from its right end; the line starts at the leftmost.
+                    if leftwards && piece.style.anchor == TextAlign::Left {
+                        line.x = line.x.min(x);
+                    } else {
+                        self.report.approximated(
+                            "svg.text-glyph-positions",
+                            Some(at),
+                            tr("Manual spacing within a line was not kept."),
+                        );
+                    }
                 }
                 if let Some(line) = lines.last_mut() {
                     let rise = if piece.y.is_finite() && (piece.y - line.y).abs() > 0.01 {
@@ -581,6 +598,45 @@ impl<'a> Importer<'a> {
 }
 
 /// Applies the white-space rules across all pieces and drops empty ones.
+/// Puts back the lines left empty, which a file that places each line only
+/// shows as a wider gap.
+fn with_empty_lines(lines: Vec<Line>) -> Vec<Line> {
+    let usual = lines
+        .windows(2)
+        .map(|w| w[1].y - w[0].y)
+        .filter(|gap| *gap > 0.0)
+        .fold(f64::INFINITY, f64::min);
+    // A whole number of the usual gap, or the spacing is merely uneven.
+    let skipped = |gap: f64| {
+        let steps = (gap / usual).round();
+        let whole = (gap - steps * usual).abs() < (usual * 0.03).max(0.5);
+        (whole && (2.0..=8.0).contains(&steps)).then_some(steps as usize - 1)
+    };
+    if !usual.is_finite()
+        || !lines.windows(2).all(|w| {
+            let gap = w[1].y - w[0].y;
+            (gap - usual).abs() < (usual * 0.03).max(0.5) || skipped(gap).is_some()
+        })
+    {
+        return lines;
+    }
+    let mut out: Vec<Line> = Vec::with_capacity(lines.len());
+    for line in lines {
+        if let Some(last) = out.last() {
+            let (x, y) = (last.x, last.y);
+            for i in 0..skipped(line.y - y).unwrap_or(0) {
+                out.push(Line {
+                    x,
+                    y: y + usual * (i + 1) as f64,
+                    spans: Vec::new(),
+                });
+            }
+        }
+        out.push(line);
+    }
+    out
+}
+
 fn normalize_whitespace(pieces: &mut Vec<Piece>) {
     let mut after_space = true;
     for piece in pieces.iter_mut() {

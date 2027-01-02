@@ -68,7 +68,9 @@ pub(super) fn read(
     let mut content = String::new();
     let mut runs: Vec<TextRun> = Vec::new();
     let mut align: Option<TextAlign> = None;
-    let mut spacing: Option<Spacing> = None;
+    // The line spacing each paragraph with words asks for, and where in the
+    // text it starts.
+    let mut spacings: Vec<(Spacing, usize, usize)> = Vec::new();
     // The number each level of a numbered list has got to.
     let mut numbers = [0u32; 9];
     let mut spaced = false;
@@ -226,6 +228,7 @@ pub(super) fn read(
         } else {
             String::new()
         };
+        let start = content.len();
         let lead = indent + marker.as_deref().unwrap_or_default();
         if !lead.is_empty()
             && let Some((_, style)) = pieces.first()
@@ -245,24 +248,48 @@ pub(super) fn read(
             ),
             _ => {}
         }
-        spacing = spacing.or_else(|| {
-            Some(match all().find_map(|p| xml::child(p, "lnSpc")) {
-                Some(n) => match xml::child(n, "spcPts").and_then(|p| xml::number(p, "val")) {
-                    Some(points) => Spacing::Fixed(points / 100.0 * PX_PER_POINT * shrink),
-                    None => Spacing::Lines(
-                        xml::child(n, "spcPct")
-                            .and_then(|p| xml::share(p, "val"))
-                            .unwrap_or(1.0),
-                    ),
-                },
-                None => Spacing::Lines(1.0),
-            })
-        });
+        let spacing = match all().find_map(|p| xml::child(p, "lnSpc")) {
+            Some(n) => match xml::child(n, "spcPts").and_then(|p| xml::number(p, "val")) {
+                Some(points) => Spacing::Fixed(points / 100.0 * PX_PER_POINT * shrink),
+                None => Spacing::Lines(
+                    xml::child(n, "spcPct")
+                        .and_then(|p| xml::share(p, "val"))
+                        .unwrap_or(1.0),
+                ),
+            },
+            None => Spacing::Lines(1.0),
+        };
+        spacings.push((spacing, start, content.len() - start));
         spaced |= i > 0
             && all()
                 .find_map(|p| xml::path(p, &["spcBef", "spcPts"]))
                 .and_then(|p| xml::number(p, "val"))
                 .is_some_and(|v| v > 400.0);
+    }
+
+    // A box has one line spacing: the one most of its letters have.
+    let sizes = largest_sizes(&spacings, &runs);
+    let spacing = usual_spacing(&spacings, &sizes);
+    // Some writers leave a line empty by asking the next for twice the room or
+    // more, which is put back as empty lines.
+    if let Some(usual) = spacing {
+        for (i, (own, start, _)) in spacings.iter().enumerate().skip(1).rev() {
+            // Under a larger line the room is wider without a line being left.
+            let lines = lines_in(*own, usual).filter(|_| sizes[i] == sizes[i - 1]);
+            let Some(lines) = lines else {
+                continue;
+            };
+            let more = "\n".repeat(lines - 1);
+            content.insert_str(*start, &more);
+            for run in &mut runs {
+                if run.start >= *start {
+                    run.start += more.len();
+                }
+                if run.end >= *start {
+                    run.end += more.len();
+                }
+            }
+        }
     }
 
     // Empty lines at the end only make the box taller.
@@ -363,7 +390,68 @@ pub(super) fn read(
     Some((text, x, top))
 }
 
-#[derive(Clone, Copy)]
+/// The largest size in each paragraph.
+fn largest_sizes(spacings: &[(Spacing, usize, usize)], runs: &[TextRun]) -> Vec<f64> {
+    spacings
+        .iter()
+        .map(|(_, start, letters)| {
+            runs.iter()
+                .filter(|r| r.start < start + letters && r.end > *start)
+                .fold(0.0, |most, r| r.style.size.max(most))
+        })
+        .collect()
+}
+
+/// The spacing most letters have; the first of them where two are level.
+fn usual_spacing(spacings: &[(Spacing, usize, usize)], sizes: &[f64]) -> Option<Spacing> {
+    let letters_of = |size: f64| -> usize {
+        spacings
+            .iter()
+            .zip(sizes)
+            .filter(|(_, s)| **s == size)
+            .map(|(p, _)| p.2)
+            .sum()
+    };
+    let size = sizes.iter().copied().max_by_key(|s| letters_of(*s))?;
+    // The room above a line belongs to its own size and the one before it, so
+    // it says most between two lines of the size most letters have.
+    let between = |i: usize| i > 0 && sizes[i] == size && sizes[i - 1] == size;
+    let any = (0..spacings.len()).any(between);
+    let mut totals: Vec<(Spacing, usize)> = Vec::new();
+    for (i, (spacing, _, letters)) in spacings.iter().enumerate() {
+        if any && !between(i) {
+            continue;
+        }
+        match totals.iter_mut().find(|t| t.0 == *spacing) {
+            Some(total) => total.1 += letters,
+            None => totals.push((*spacing, *letters)),
+        }
+    }
+    // A gap of whole lines speaks for the single line it is made of.
+    for i in 0..totals.len() {
+        let single = totals
+            .iter()
+            .position(|(one, _)| lines_in(totals[i].0, *one).is_some());
+        if let Some(single) = single {
+            totals[single].1 += totals[i].1;
+            totals[i].1 = 0;
+        }
+    }
+    // Reversed, so that of two with as many letters the first wins.
+    totals.into_iter().rev().max_by_key(|t| t.1).map(|t| t.0)
+}
+
+/// How many lines of `one` make up `gap`, where it is two or more of them.
+fn lines_in(gap: Spacing, one: Spacing) -> Option<usize> {
+    let (Spacing::Fixed(gap), Spacing::Fixed(one)) = (gap, one) else {
+        return None;
+    };
+    let lines = (gap / one).round();
+    (one > 0.0 && (2.0..=8.0).contains(&lines) && (gap / one - lines).abs() < 0.03)
+        .then_some(lines as usize)
+}
+
+#[derive(Clone, Copy, PartialEq)]
 enum Spacing {
     /// A number of single lines.
     Lines(f64),

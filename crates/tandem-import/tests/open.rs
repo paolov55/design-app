@@ -1263,3 +1263,74 @@ fn a_pdf_button_label_is_centred_with_room_for_other_words() {
     assert_eq!(align, tandem_core::TextAlign::Left);
     assert!((rect.x - 20.0).abs() < 1.0, "{rect:?}");
 }
+
+/// The words of each layer, with the text layer's own line spacing.
+fn words(opened: &Opened) -> Vec<(String, f32)> {
+    let doc = &opened.document;
+    let format = doc.formats[0].id;
+    doc.layers
+        .iter()
+        .filter(|l| l.kind == LayerKind::Text)
+        .map(|l| (l.props(format).text, l.props(format).line_height))
+        .collect()
+}
+
+#[test]
+fn right_to_left_words_placed_one_by_one_are_one_line() {
+    // As the app's own SVG export writes Hebrew: the first word furthest right.
+    let opened = open(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="400">
+            <text><tspan x="700" y="200" font-size="50">שלום</tspan><tspan x="680" y="200" font-size="50"> </tspan><tspan x="550" y="200" font-size="50">עולם</tspan></text>
+        </svg>"##,
+    );
+    let doc = &opened.document;
+    assert_eq!(words(&opened), [("שלום עולם".to_string(), 1.2)]);
+    let rect = doc.layers[0].placements[&doc.formats[0].id].rect;
+    assert!((rect.x - 550.0).abs() < 2.0, "{rect:?}");
+}
+
+#[test]
+fn a_line_left_empty_between_placed_lines_comes_back() {
+    let opened = open(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="600">
+            <text font-size="40"><tspan x="50" y="100">One</tspan><tspan x="50" y="150">Two</tspan><tspan x="50" y="250">Three</tspan></text>
+        </svg>"##,
+    );
+    assert_eq!(words(&opened), [("One\nTwo\n\nThree".to_string(), 1.25)]);
+}
+
+#[test]
+fn a_shape_and_its_outline_drawn_apart_become_one_layer() {
+    let opened = open(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="500" height="500">
+            <g><g><ellipse cx="250" cy="250" rx="100" ry="80" fill="#ff0000"/></g>
+            <g><ellipse cx="250" cy="250" rx="100" ry="80" fill="none" stroke="#000000" stroke-width="8"/></g></g>
+        </svg>"##,
+    );
+    let doc = &opened.document;
+    let [layer] = &doc.layers[..] else {
+        panic!("{:?}", doc.layers.len());
+    };
+    let props = layer.props(doc.formats[0].id);
+    assert_eq!(layer.kind, LayerKind::Ellipse);
+    assert_eq!(props.fill, [255, 0, 0, 255]);
+    assert!(props.stroke_width > 0.0, "{}", props.stroke_width);
+}
+
+#[test]
+fn outlines_of_simple_shapes_are_editable_as_those_shapes() {
+    // An ellipse and a turned rectangle written as plain paths.
+    let opened = open(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="500" height="500">
+            <path d="M200 100 C200 127.614 155.228 150 100 150 C44.772 150 0 127.614 0 100 C0 72.386 44.772 50 100 50 C155.228 50 200 72.386 200 100 Z" fill="#000"/>
+            <path d="M300 300 L386.6 350 L366.6 384.641 L280 334.641 Z" fill="#000"/>
+        </svg>"##,
+    );
+    let doc = &opened.document;
+    let format = doc.formats[0].id;
+    let kinds: Vec<_> = doc.layers.iter().map(|l| l.kind).collect();
+    assert_eq!(kinds, [LayerKind::Ellipse, LayerKind::Rect]);
+    let turned = &doc.layers[1].placements[&format];
+    assert!((turned.rotation - 30.0).abs() < 0.1, "{}", turned.rotation);
+    assert!((turned.rect.w - 100.0).abs() < 0.1 && (turned.rect.h - 40.0).abs() < 0.1);
+}

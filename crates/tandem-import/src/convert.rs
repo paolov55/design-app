@@ -15,7 +15,9 @@ use crate::adjust;
 use crate::paint::{Painter, View};
 use crate::shapes::{self, Frame, affine, gradient_of, local};
 use crate::styles;
-use crate::text::{Block, along, gradient_over, has_family, holds_all_styles, split_styles};
+use crate::text::{
+    Block, along, gradient_over, has_family, holds_all_styles, office_shift, split_styles,
+};
 use crate::tiles;
 use tandem_core::raster_tools::{Adjustment, EditStack, Filter, Step};
 
@@ -96,6 +98,8 @@ pub(crate) struct Converter<'a> {
     /// Every group of the file becomes a group of the design, so it can keep
     /// its own opacity and blend mode.
     pub folders: bool,
+    /// Lines of a given height are set as PowerPoint sets them.
+    pub office: bool,
     /// Adjustment layers that reach the current artboard's background.
     pub background: Vec<Step>,
 }
@@ -127,6 +131,7 @@ pub(crate) fn boards(
         let mut items = Vec::new();
         converter.siblings(&doc.layers, area, &start, &mut items);
         unwrap_frame(doc, &mut items);
+        outline_once(&mut items);
         return vec![Board {
             name: canvas_name(doc.width, doc.height, name),
             width: side(doc.width),
@@ -174,6 +179,7 @@ pub(crate) fn boards(
                 })
         });
         unwrap_frame(doc, &mut items);
+        outline_once(&mut items);
         boards.push(Board {
             name: layer.name.clone(),
             width: side(area.width),
@@ -184,6 +190,70 @@ pub(crate) fn boards(
         });
     }
     boards
+}
+
+/// Many files paint a shape and then its outline as a second shape. One layer
+/// holds both, and they are edited as one.
+fn outline_once(items: &mut Vec<Item>) {
+    let shape = |item: &Item| {
+        matches!(
+            item.kind,
+            LayerKind::Rect | LayerKind::Ellipse | LayerKind::Path
+        )
+    };
+    // Apart from their paint, nothing may set the two off from each other, and
+    // nothing of the lower one may show through or around the upper.
+    let plain = |item: &Item| {
+        let p = &item.props;
+        p.opacity >= 1.0 && p.blend == Blend::Normal && p.effects.is_empty() && !item.clipped
+    };
+    // Each may sit in a wrapper of its own, as long as the wrappers change
+    // nothing.
+    let together = |a: &Item, b: &Item| {
+        let shared = a
+            .groups
+            .iter()
+            .zip(&b.groups)
+            .take_while(|(a, b)| a.id == b.id)
+            .count();
+        a.groups[shared..]
+            .iter()
+            .chain(&b.groups[shared..])
+            .all(|g| g.look == GroupLook::default())
+    };
+    let fits = |fill: &Item, line: &Item| {
+        shape(fill)
+            && fill.kind == line.kind
+            && fill.rect == line.rect
+            && fill.rotation == line.rotation
+            && fill.props.corner_radius == line.props.corner_radius
+            && fill.props.outline == line.props.outline
+            && plain(fill)
+            && plain(line)
+            && fill.locked == line.locked
+            && fill.props.visible == line.props.visible
+            && together(fill, line)
+            && fill.props.stroke_width <= 0.0
+            && line.props.stroke_width > 0.0
+            && line.props.fill_style == FillStyle::Solid
+            && line.props.fill[3] == 0
+    };
+    let mut kept: Vec<Item> = Vec::with_capacity(items.len());
+    let mut rest = items.drain(..).peekable();
+    while let Some(item) = rest.next() {
+        // A layer clipped to the outline alone must not spread over the fill.
+        let clipping = rest.peek().is_some_and(|next| next.clipped);
+        match kept.last_mut() {
+            Some(below) if !clipping && fits(below, &item) => {
+                below.props.stroke = item.props.stroke;
+                below.props.stroke_width = item.props.stroke_width;
+                below.props.line = item.props.line;
+            }
+            _ => kept.push(item),
+        }
+    }
+    drop(rest);
+    *items = kept;
 }
 
 /// A group around everything on a canvas is the frame the design was drawn in,
@@ -867,9 +937,12 @@ impl Converter<'_> {
             return false;
         }
         let scale = frame.sx;
-        let Some(block) = Block::new(self.text, text) else {
+        let Some(mut block) = Block::new(self.text, text) else {
             return false;
         };
+        if self.office && text.line_height.is_some() {
+            block.y += office_shift(self.text, &block);
+        }
         let height = self.text.height(&block.props, block.size, block.width);
         let (x, y) = (f64::from(block.x), f64::from(block.y));
         let (w, h) = (f64::from(block.width), f64::from(height));
