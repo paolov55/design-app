@@ -12,6 +12,7 @@ use crate::canvas::Canvas;
 use crate::editor::{Editor, Tool};
 use crate::icons::Icons;
 use crate::looks::Looks;
+use crate::mirror;
 use crate::panels::{self, PanelState};
 use crate::{sample, theme};
 use workspace::Part;
@@ -346,21 +347,30 @@ impl TandemApp {
         actions: &mut Vec<panels::Action>,
     ) {
         let layout = self.workspaces.layout();
+        // From right to left the tools and layers are on the right.
+        let rtl = mirror::rtl();
+        let (first, last) = if rtl {
+            (egui::Panel::right as Side, egui::Panel::left as Side)
+        } else {
+            (egui::Panel::left as Side, egui::Panel::right as Side)
+        };
         if layout.tools {
-            egui::Panel::left("tools")
+            first("tools")
                 .exact_size(RAIL_WIDTH)
                 .resizable(false)
                 .frame(egui::Frame::new().fill(theme::PANEL))
                 .show(root, |ui| {
                     focus::part(ui, "tools");
-                    panels::tool_rail(ui, &mut self.editor, &mut self.icons, actions);
+                    mirror::inside(ui, |ui| {
+                        panels::tool_rail(ui, &mut self.editor, &mut self.icons, actions);
+                    });
                 });
         }
         let narrow = root.ctx().content_rect().width() < 1280.0;
         let by_hand = root.input(|i| i.pointer.any_down() || i.pointer.any_released());
         if layout.layers {
             let usual = if narrow { 208.0 } else { 264.0 };
-            let mut panel = egui::Panel::left("layers")
+            let mut panel = first("layers")
                 .default_size(usual)
                 .size_range(180.0..=360.0)
                 .resizable(true)
@@ -370,14 +380,16 @@ impl TandemApp {
             }
             let shown = panel.show(root, |ui| {
                 focus::part(ui, "layers");
-                panels::left_panel(
-                    ui,
-                    &mut self.editor,
-                    &mut self.canvas,
-                    &mut self.icons,
-                    &mut self.panels,
-                    actions,
-                );
+                mirror::inside(ui, |ui| {
+                    panels::left_panel(
+                        ui,
+                        &mut self.editor,
+                        &mut self.canvas,
+                        &mut self.icons,
+                        &mut self.panels,
+                        actions,
+                    );
+                });
             });
             let width = shown.response.rect.width();
             self.workspaces
@@ -385,7 +397,7 @@ impl TandemApp {
         }
         if layout.properties {
             let usual = if narrow { 260.0 } else { 280.0 };
-            let mut panel = egui::Panel::right("inspector")
+            let mut panel = last("inspector")
                 .default_size(usual)
                 .size_range(240.0..=380.0)
                 .resizable(true)
@@ -395,14 +407,16 @@ impl TandemApp {
             }
             let shown = panel.show(root, |ui| {
                 focus::part(ui, "properties");
-                panels::inspector(
-                    ui,
-                    &mut self.editor,
-                    &mut self.canvas,
-                    &mut self.icons,
-                    &mut self.panels,
-                    actions,
-                );
+                mirror::inside(ui, |ui| {
+                    panels::inspector(
+                        ui,
+                        &mut self.editor,
+                        &mut self.canvas,
+                        &mut self.icons,
+                        &mut self.panels,
+                        actions,
+                    );
+                });
             });
             let width = shown.response.rect.width();
             self.workspaces
@@ -410,6 +424,9 @@ impl TandemApp {
         }
     }
 }
+
+/// A panel at one side of the window.
+type Side = fn(&'static str) -> egui::Panel;
 
 /// How long the full size of a large photo stays in memory after its last use.
 const PHOTOS_KEPT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -504,14 +521,16 @@ impl eframe::App for TandemApp {
                 let presets: Vec<&str> = self.export_presets.offered().collect();
                 let recent = self.recent.files();
                 let bar = ui.max_rect();
+                let rtl = mirror::rtl();
                 let menus_end = ui
-                    .horizontal_centered(|ui| {
+                    .with_layout(mirror::near(rtl), |ui| {
                         ui.add_space(6.0);
                         self.icons.wordmark(ui, 18.0);
                         ui.add_space(12.0);
                         // On the Mac the menus are in the menu bar.
                         if cfg!(target_os = "macos") {
-                            return ui.cursor().left();
+                            let next = ui.cursor();
+                            return if rtl { next.right() } else { next.left() };
                         }
                         panels::menu_bar(
                             ui,
@@ -524,7 +543,11 @@ impl eframe::App for TandemApp {
                     })
                     .inner;
                 let mut rest = bar;
-                rest.min.x = menus_end + 8.0;
+                if rtl {
+                    rest.max.x = menus_end - 8.0;
+                } else {
+                    rest.min.x = menus_end + 8.0;
+                }
                 ui.scope_builder(egui::UiBuilder::new().max_rect(rest), |ui| {
                     panels::header(ui, &self.editor, &mut self.icons, &mut actions);
                 });
@@ -549,7 +572,7 @@ impl eframe::App for TandemApp {
             .show(root, |ui| {
                 focus::part(ui, "options");
                 // In some languages the settings are longer than a small window.
-                egui::ScrollArea::horizontal().show(ui, |ui| {
+                mirror::scrolling_row(ui, |ui| {
                     panels::context_bar(ui, &mut self.editor, &mut self.icons, &mut self.panels);
                 });
             });
@@ -558,7 +581,9 @@ impl eframe::App for TandemApp {
             .frame(bar(theme::PANEL))
             .show(root, |ui| {
                 focus::part(ui, "status");
-                panels::status_bar(ui, &self.editor, &mut self.canvas, &mut actions);
+                mirror::inside(ui, |ui| {
+                    panels::status_bar(ui, &self.editor, &mut self.canvas, &mut actions);
+                });
             });
         if self.show_panels {
             self.side_panels(root, &side, &mut actions);
@@ -591,7 +616,9 @@ impl eframe::App for TandemApp {
                 }
                 canvas.context_menu(|ui| {
                     let under = &self.canvas.under_menu;
-                    panels::context_menu(ui, &self.editor, under, &mut actions);
+                    mirror::menu(ui, |ui| {
+                        panels::context_menu(ui, &self.editor, under, &mut actions);
+                    });
                 });
                 let busy = self.canvas.is_dragging() || self.canvas.is_editing_text();
                 if self.editor.doc.layers.is_empty() && !busy {
@@ -682,19 +709,21 @@ fn start_buttons(ctx: &egui::Context, canvas: egui::Rect, actions: &mut Vec<pane
         .pivot(egui::Align2::CENTER_CENTER)
         .fixed_pos(egui::pos2(canvas.center().x, canvas.bottom() - 54.0))
         .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                let size = egui::vec2(170.0, 32.0);
-                let template = dialog::primary(tr("Start from a template…")).min_size(size);
-                if ui.add(template).clicked() {
-                    actions.push(panels::Action::NewFromTemplate);
-                }
-                // Filled, so the canvas does not show through it.
-                let open = dialog::secondary(tr("Open a file…"))
-                    .fill(theme::PANEL)
-                    .min_size(size);
-                if ui.add(open).clicked() {
-                    actions.push(panels::Action::Open);
-                }
+            mirror::inside(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let size = egui::vec2(170.0, 32.0);
+                    let template = dialog::primary(tr("Start from a template…")).min_size(size);
+                    if ui.add(template).clicked() {
+                        actions.push(panels::Action::NewFromTemplate);
+                    }
+                    // Filled, so the canvas does not show through it.
+                    let open = dialog::secondary(tr("Open a file…"))
+                        .fill(theme::PANEL)
+                        .min_size(size);
+                    if ui.add(open).clicked() {
+                        actions.push(panels::Action::Open);
+                    }
+                });
             });
         });
 }

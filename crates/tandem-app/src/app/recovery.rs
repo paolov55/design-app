@@ -480,17 +480,14 @@ impl TandemApp {
                     for (i, orphan) in self.autosave.orphans.iter().enumerate() {
                         ui.horizontal(|ui| {
                             ui.label(format!("{}, {}", orphan.name(), age(orphan.saved)));
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui.button(tr("Delete")).clicked() {
-                                        delete = Some(i);
-                                    }
-                                    if ui.button(tr("Recover")).clicked() {
-                                        recover = Some(i);
-                                    }
-                                },
-                            );
+                            ui.with_layout(crate::mirror::far(crate::mirror::rtl()), |ui| {
+                                if ui.button(tr("Delete")).clicked() {
+                                    delete = Some(i);
+                                }
+                                if ui.button(tr("Recover")).clicked() {
+                                    recover = Some(i);
+                                }
+                            });
                         });
                     }
                 });

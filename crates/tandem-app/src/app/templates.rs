@@ -171,7 +171,7 @@ impl TandemApp {
 
 /// A picture with its name and description. True when clicked.
 fn card_button(ui: &mut egui::Ui, card: &Card) -> bool {
-    ui.vertical(|ui| {
+    crate::mirror::vertical(ui, |ui| {
         ui.set_width(PICTURE.x);
         let image = egui::Image::new(&card.picture).fit_to_exact_size(PICTURE);
         let picture = ui

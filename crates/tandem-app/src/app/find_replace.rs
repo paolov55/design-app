@@ -1,7 +1,7 @@
 //! Find and replace text, in every format or in the one being edited.
 
 use super::dialog;
-use eframe::egui::{self, Align2, Color32, RichText, vec2};
+use eframe::egui::{self, Color32, RichText};
 use tandem_core::{Command, Scope, find};
 
 use tandem_i18n::{tr, trf};
@@ -43,7 +43,7 @@ impl TandemApp {
         let mut go = false;
         let mut close = false;
         // Off to the side and without dimming, so the words stay in view.
-        let area = egui::Modal::default_area(id).anchor(Align2::RIGHT_TOP, vec2(-16.0, 96.0));
+        let area = dialog::beside(id);
         let modal = egui::Modal::new(id)
             .area(area)
             .backdrop_color(Color32::TRANSPARENT)

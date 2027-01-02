@@ -156,15 +156,17 @@ pub fn scope_bar(
                                 h
                             ));
                             response.context_menu(|ui| {
-                                format_menu(
-                                    ui,
-                                    editor,
-                                    canvas,
-                                    state,
-                                    actions,
-                                    (id, &segment.name),
-                                    only,
-                                );
+                                crate::mirror::menu(ui, |ui| {
+                                    format_menu(
+                                        ui,
+                                        editor,
+                                        canvas,
+                                        state,
+                                        actions,
+                                        (id, &segment.name),
+                                        only,
+                                    );
+                                });
                             });
                         }
                     }
@@ -183,7 +185,9 @@ pub fn scope_bar(
                     egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Add a format"))
                 });
                 let plus = plus.on_hover_text(tr("Add a format"));
-                egui::Popup::menu(&plus).show(|ui| add_format_menu(ui, editor, canvas, actions));
+                egui::Popup::menu(&plus).show(|ui| {
+                    crate::mirror::menu(ui, |ui| add_format_menu(ui, editor, canvas, actions))
+                });
             });
         });
 }

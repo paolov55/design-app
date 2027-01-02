@@ -1,8 +1,6 @@
 //! Small widgets shared by the side panels.
 
-use eframe::egui::{
-    self, Align, Color32, CornerRadius, FontId, Key, Layout, Rect, RichText, Sense, pos2, vec2,
-};
+use eframe::egui::{self, Color32, CornerRadius, FontId, Key, Rect, RichText, Sense, pos2, vec2};
 use tandem_i18n::tr;
 use unicode_normalization::UnicodeNormalization;
 
@@ -125,7 +123,13 @@ pub(super) fn name_field(
     );
     job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width());
     let galley = ui.painter().layout_job(job);
-    let at = pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
+    // The name starts where reading does.
+    let x = if crate::mirror::rtl() {
+        rect.right() - galley.size().x
+    } else {
+        rect.left()
+    };
+    let at = pos2(x, rect.center().y - galley.size().y / 2.0);
     ui.painter().with_clip_rect(rect).galley(at, galley, color);
     None
 }
@@ -255,7 +259,7 @@ impl TrackSlider<'_> {
         let mut name = None;
         ui.horizontal(|ui| {
             name = Some(ui.label(RichText::new(self.label).color(theme::SOFT)).id);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.with_layout(crate::mirror::far(crate::mirror::rtl()), |ui| {
                 let color = if self.own { theme::LOCAL } else { theme::TEXT };
                 ui.visuals_mut().override_text_color = Some(color);
                 ui.style_mut().override_font_id = Some(FontId::monospace(12.0));
@@ -285,14 +289,17 @@ impl TrackSlider<'_> {
             response = response.labelled_by(name);
         }
         let knob = 6.0;
-        let (left, right) = (rect.left() + knob, rect.right() - knob);
-        let at = |v: f32| left + (right - left) * ((v - min) / (max - min)).clamp(0.0, 1.0);
+        // The low end is where reading starts.
+        let rtl = crate::mirror::rtl();
+        let from = crate::mirror::flip_x(rtl, rect, rect.left() + knob);
+        let to = crate::mirror::flip_x(rtl, rect, rect.right() - knob);
+        let at = |v: f32| from + (to - from) * ((v - min) / (max - min)).clamp(0.0, 1.0);
         let step = 10f32.powi(-(decimals as i32));
         let round = |v: f32| (v / step).round() * step;
         if (response.clicked() || response.dragged())
             && let Some(pointer) = response.interact_pointer_pos()
         {
-            let along = ((pointer.x - left) / (right - left)).clamp(0.0, 1.0);
+            let along = ((pointer.x - from) / (to - from)).clamp(0.0, 1.0);
             *value = round(min + along * (max - min));
         }
         if response.double_clicked() {
@@ -307,9 +314,12 @@ impl TrackSlider<'_> {
                 };
                 m.set_focus_lock_filter(response.id, keep);
             });
-            let arrows = ui.input(|i| {
-                i.num_presses(Key::ArrowRight) as f32 - i.num_presses(Key::ArrowLeft) as f32
-            });
+            let (more, less) = if rtl {
+                (Key::ArrowLeft, Key::ArrowRight)
+            } else {
+                (Key::ArrowRight, Key::ArrowLeft)
+            };
+            let arrows = ui.input(|i| i.num_presses(more) as f32 - i.num_presses(less) as f32);
             if arrows != 0.0 {
                 *value = round(*value + arrows * step).clamp(min, max);
             }
@@ -322,12 +332,12 @@ impl TrackSlider<'_> {
         let y = rect.center().y;
         let line = |from: f32, to: f32, color: Color32| {
             painter.rect_filled(
-                Rect::from_min_max(pos2(from, y - 1.0), pos2(to, y + 1.0)),
+                Rect::from_two_pos(pos2(from, y - 1.0), pos2(to, y + 1.0)),
                 CornerRadius::same(1),
                 color,
             );
         };
-        line(left, right, theme::OUTLINE);
+        line(from, to, theme::OUTLINE);
         let (zero, now) = (at(self.zero), at(*value));
         line(zero.min(now), zero.max(now), self.accent);
         let ring = if response.hovered() || response.has_focus() {

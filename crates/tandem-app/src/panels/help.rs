@@ -359,31 +359,36 @@ impl Help {
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(ctx.content_rect().center())
             .show(ctx, |ui| {
-                ui.horizontal_top(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(210.0);
-                        let titles = TOPICS.iter().map(|t| t.title).chain([TABLE]);
-                        for (at, title) in titles.enumerate() {
-                            if ui.selectable_label(self.at == at, tr(title)).clicked() {
-                                self.at = at;
-                            }
-                        }
-                    });
-                    ui.separator();
-                    ui.vertical(|ui| {
-                        ui.set_width(440.0);
-                        egui::ScrollArea::vertical()
-                            .id_salt(("how-to", self.at))
-                            .max_height(440.0)
-                            .min_scrolled_height(440.0)
-                            .show(ui, |ui| match TOPICS.get(self.at) {
-                                Some(topic) => steps(ui, topic),
-                                None => places(ui),
-                            });
-                    });
-                });
+                crate::mirror::inside(ui, |ui| self.contents(ui));
             });
         open
+    }
+
+    /// The topics beside what the chosen one says.
+    fn contents(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_top(|ui| {
+            crate::mirror::vertical(ui, |ui| {
+                ui.set_width(210.0);
+                let titles = TOPICS.iter().map(|t| t.title).chain([TABLE]);
+                for (at, title) in titles.enumerate() {
+                    if ui.selectable_label(self.at == at, tr(title)).clicked() {
+                        self.at = at;
+                    }
+                }
+            });
+            ui.separator();
+            crate::mirror::vertical(ui, |ui| {
+                ui.set_width(440.0);
+                egui::ScrollArea::vertical()
+                    .id_salt(("how-to", self.at))
+                    .max_height(440.0)
+                    .min_scrolled_height(440.0)
+                    .show(ui, |ui| match TOPICS.get(self.at) {
+                        Some(topic) => steps(ui, topic),
+                        None => places(ui),
+                    });
+            });
+        });
     }
 }
 
@@ -407,28 +412,35 @@ fn steps(ui: &mut egui::Ui, topic: &Topic) {
 
 fn places(ui: &mut egui::Ui) {
     heading(ui, TABLE);
-    egui::Grid::new("how-to-places")
-        .num_columns(2)
-        .spacing(vec2(16.0, 8.0))
-        .striped(true)
-        .show(ui, |ui| {
-            let cell = |ui: &mut egui::Ui, text: RichText| {
-                ui.vertical(|ui| {
-                    ui.set_width(200.0);
-                    ui.add(egui::Label::new(text).wrap());
-                });
-            };
-            for title in [noop("In other programs"), noop("In Kinwell")] {
-                cell(ui, RichText::new(tr(title)).color(theme::DIM));
-            }
-            ui.end_row();
-            for (term, names) in PLACES {
-                cell(ui, RichText::new(tr(term)).color(theme::SOFT));
-                let here: Vec<_> = names.iter().map(|n| n.shown(ui.ctx())).collect();
-                cell(ui, RichText::new(here.join("\n")).color(theme::TEXT));
-                ui.end_row();
-            }
-        });
+    let grid = |ui: &mut egui::Ui| {
+        egui::Grid::new("how-to-places")
+            .num_columns(2)
+            .spacing(vec2(16.0, 8.0))
+            .striped(true)
+            .show(ui, |ui| {
+                let row = |ui: &mut egui::Ui, first: RichText, second: RichText| {
+                    let cell = |ui: &mut egui::Ui, text: RichText| {
+                        crate::mirror::cell(ui, 200.0, |ui| {
+                            ui.add(egui::Label::new(text).wrap());
+                        });
+                    };
+                    crate::mirror::two(ui, |ui| cell(ui, first), |ui| cell(ui, second));
+                    ui.end_row();
+                };
+                let title = |text| RichText::new(tr(text)).color(theme::DIM);
+                row(
+                    ui,
+                    title(noop("In other programs")),
+                    title(noop("In Kinwell")),
+                );
+                for (term, names) in PLACES {
+                    let here: Vec<_> = names.iter().map(|n| n.shown(ui.ctx())).collect();
+                    let term = RichText::new(tr(term)).color(theme::SOFT);
+                    row(ui, term, RichText::new(here.join("\n")).color(theme::TEXT));
+                }
+            });
+    };
+    crate::mirror::table(ui, grid);
 }
 
 #[cfg(test)]

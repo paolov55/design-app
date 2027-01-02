@@ -121,7 +121,7 @@ pub(super) fn adjustment_layer_section(
             .clone()
             .unwrap_or_else(|| Arc::new(histogram(&Image::new(1, 1))))
     });
-    ui.menu_button(tr("Add adjustment"), |ui| {
+    crate::mirror::menu_button(ui, tr("Add adjustment"), |ui| {
         for (label, tool) in ADJUSTMENT_LAYERS {
             if ui.button(tr(label)).clicked() {
                 if let Ok(step) = create_step(tool, &starting_settings(tool)) {
@@ -343,7 +343,7 @@ pub(super) fn adjust_section(
                 actions.push(Action::Filter(tool));
             }
         }
-        ui.menu_button(tr("More"), |ui| {
+        crate::mirror::menu_button(ui, tr("More"), |ui| {
             for (label, tool) in MORE_ADJUSTMENTS {
                 if ui.button(tr(label)).clicked() {
                     actions.push(Action::Filter(tool));
@@ -351,7 +351,7 @@ pub(super) fn adjust_section(
                 }
             }
         });
-        ui.menu_button(tr("Looks"), |ui| {
+        crate::mirror::menu_button(ui, tr("Looks"), |ui| {
             let mut choose = |ui: &mut egui::Ui, name: &str, at| {
                 if ui.button(name).clicked() {
                     actions.push(Action::ApplyLook(at));

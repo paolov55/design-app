@@ -1,16 +1,34 @@
 //! What every dialog shares, in the mockups' style: its frame, its title, and a
 //! white pill for the button Enter presses beside outlined pills for the rest.
 
-use eframe::egui::{self, Color32, RichText, Stroke, vec2};
+use eframe::egui::{self, Align2, Color32, RichText, Stroke, vec2};
 
-use crate::theme;
+use crate::{mirror, theme};
 
 /// A modal on the panel colour, with wide corners and room around.
 pub(crate) fn modal(id: &str) -> egui::Modal {
-    egui::Modal::new(egui::Id::unique(id)).frame(frame())
+    with_id(egui::Id::unique(id))
 }
 
-/// The frame of a modal whose id is also used for something else.
+/// The same, for a modal whose id is also used for something else.
+pub(crate) fn with_id(id: egui::Id) -> egui::Modal {
+    egui::Modal::new(id).area(area(id)).frame(frame())
+}
+
+/// Where a modal sits: in the middle, reading in the language's direction.
+pub(crate) fn area(id: egui::Id) -> egui::Area {
+    egui::Modal::default_area(id).layout(mirror::column(mirror::rtl()))
+}
+
+/// Where a modal that leaves the design in sight sits: over the properties.
+pub(crate) fn beside(id: egui::Id) -> egui::Area {
+    let rtl = mirror::rtl();
+    let corner = mirror::align(rtl, Align2::RIGHT_TOP);
+    let in_from = if rtl { 16.0 } else { -16.0 };
+    area(id).anchor(corner, vec2(in_from, 96.0))
+}
+
+/// The frame of a dialog.
 pub(crate) fn frame() -> egui::Frame {
     egui::Frame::new()
         .fill(theme::PANEL)

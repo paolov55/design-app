@@ -1,6 +1,6 @@
 //! The status bar.
 
-use eframe::egui::{self, Align, Color32, Layout, RichText};
+use eframe::egui::{self, Color32, RichText};
 use tandem_core::Scope;
 use tandem_i18n::{tr, trf};
 
@@ -57,9 +57,9 @@ pub fn status_bar(
         }
         ui.add_space(8.0);
         crate::updates::notice(ui);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        ui.with_layout(crate::mirror::far(crate::mirror::rtl()), |ui| {
             let zoom = RichText::new(format!("{:.0}%", canvas.zoom * 100.0)).monospace();
-            ui.menu_button(zoom, |ui| {
+            crate::mirror::menu_button(ui, zoom, |ui| {
                 for (label, action) in [
                     (tr("Zoom in"), Action::ZoomIn),
                     (tr("Zoom out"), Action::ZoomOut),

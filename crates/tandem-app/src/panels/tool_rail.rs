@@ -231,19 +231,21 @@ fn choice(ui: &mut egui::Ui, icons: &mut Icons, entry: &Entry, on: bool) -> bool
     if on || response.hovered() {
         ui.painter().rect_filled(rect, 4.0, theme::ROW_ACTIVE);
     }
-    let icon_at =
-        egui::Rect::from_center_size(rect.left_center() + vec2(16.0, 0.0), vec2(18.0, 18.0));
+    // Laid out from left to right, and turned where reading starts at the right.
+    let rtl = crate::mirror::rtl();
+    let at = |x: f32| pos2(crate::mirror::flip_x(rtl, rect, x), rect.center().y);
+    let icon_at = egui::Rect::from_center_size(at(rect.left() + 16.0), vec2(18.0, 18.0));
     icons.paint(ui.painter(), icon_at, entry.icon, 16.0, theme::TEXT);
     ui.painter().text(
-        rect.left_center() + vec2(34.0, 0.0),
-        Align2::LEFT_CENTER,
+        at(rect.left() + 34.0),
+        crate::mirror::align(rtl, Align2::LEFT_CENTER),
         tr(entry.name),
         FontId::proportional(12.5),
         theme::TEXT,
     );
     ui.painter().text(
-        rect.right_center() - vec2(8.0, 0.0),
-        Align2::RIGHT_CENTER,
+        at(rect.right() - 8.0),
+        crate::mirror::align(rtl, Align2::RIGHT_CENTER),
         keys(ui.ctx(), entry),
         FontId::proportional(11.0),
         theme::DIM,
@@ -328,9 +330,15 @@ pub fn tool_rail(
                     if response.clicked() && !selected {
                         pick(editor, actions, entry.tool);
                     }
+                    // The list opens towards the canvas.
+                    let beside = if crate::mirror::rtl() {
+                        RectAlign::LEFT_START
+                    } else {
+                        RectAlign::RIGHT_START
+                    };
                     Popup::menu(&response)
                         .open_memory(open.then_some(SetOpenCommand::Bool(true)))
-                        .align(RectAlign::RIGHT_START)
+                        .align(beside)
                         .show(|ui| {
                             for entry in slot.iter() {
                                 if choice(ui, icons, entry, editor.tool == entry.tool) {
