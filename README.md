@@ -35,7 +35,9 @@ and rows that scale with each format.
 
 Ctrl+G groups layers. A click takes the whole group, a double-click (or Enter) goes into
 it and Ctrl+click reaches a layer directly. A group aligns and distributes as one. Grouping
-is the same in every format.
+is the same in every format. A selected group has its own opacity and blend mode: it
+fades and blends as one object, and "Pass through" (the start) lets each layer blend with
+what is under the group. Both can differ between formats.
 
 A format 1080 wide for each slide, and no taller than a story, is a carousel. **Object >
 Carousel** adds, copies, moves and deletes slides, as do the buttons under the format. In

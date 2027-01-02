@@ -2863,8 +2863,23 @@ impl Editor {
     }
 
     pub fn set_opacity(&mut self, opacity: f32) {
-        self.set_selected(Value::Opacity(opacity));
+        self.change_opacity(opacity);
         self.commit();
+    }
+
+    /// Fades what is selected while a number is dragged: a whole group as one
+    /// object, anything else layer by layer.
+    pub fn change_opacity(&mut self, opacity: f32) {
+        match self.selected_group() {
+            Some(id) => {
+                self.run(Command::SetGroupLook {
+                    id,
+                    opacity: Some(opacity),
+                    blend: None,
+                });
+            }
+            None => self.set_selected(Value::Opacity(opacity)),
+        }
     }
 
     /// The formats in which a selected layer differs from the shared design.
@@ -4295,6 +4310,30 @@ mod tests {
         assert_eq!(look(&e), ([10, 20, 30, 255], 0.5));
         e.undo();
         assert_eq!(look(&e).1, 1.0);
+    }
+
+    #[test]
+    fn fading_a_whole_group_fades_it_as_one_object() {
+        let mut e = editor();
+        let first = rect(&mut e);
+        let second = rect(&mut e);
+        e.selection = vec![first, second];
+        e.group_selected();
+        let group = e.selected_group().unwrap();
+        e.set_opacity(0.4);
+        let format = e.active;
+        let look = |e: &Editor| e.doc.group(group).unwrap().look_in(format).opacity;
+        assert_eq!(look(&e), 0.4);
+        assert_eq!(e.doc.layer(first).unwrap().props(format).opacity, 1.0);
+        assert_eq!(e.history_steps().last().unwrap().0, "Change group opacity");
+        e.undo();
+        assert_eq!(look(&e), 1.0);
+
+        // One layer of the group on its own is faded by itself.
+        e.selection = vec![first];
+        e.set_opacity(0.5);
+        assert_eq!(e.doc.layer(first).unwrap().props(format).opacity, 0.5);
+        assert_eq!(look(&e), 1.0);
     }
 
     #[test]
