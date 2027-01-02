@@ -121,3 +121,16 @@ fn on_a_photo() {
         println!(" | median {:.2}", error(&median, &clean, 0..1000));
     }
 }
+
+#[test]
+fn a_motion_blur_longer_than_the_picture_stops_at_its_edges() {
+    let mut flat = Image::new(5, 4);
+    flat.for_each_pixel(|_, _, p| p.copy_from_slice(&[90, 140, 200, 180]));
+    for angle in [0.0, 30.0, 90.0, -135.0] {
+        let blur = Filter::MotionBlur {
+            angle,
+            distance: 40.0,
+        };
+        assert_eq!(blur.apply(&flat, 1.0), flat, "{angle}");
+    }
+}
