@@ -295,3 +295,23 @@ fn a_channel_banner_is_laid_out_in_its_window() {
         assert!(tiny.is_empty(), "{name}: {tiny:?}");
     }
 }
+
+/// A bottom panel turned into a tall side panel has far more height than its
+/// words need. They do not all stick to the top of it.
+#[test]
+fn words_in_a_tall_side_panel_are_not_left_at_the_top() {
+    let (card, ids) = cards::adapted("location");
+    let format = |id| card.doc.format(id).expect("format");
+    let wide = *ids
+        .iter()
+        .find(|&&id| format(id).name == "Wide")
+        .expect("wide");
+    let title = card
+        .doc
+        .layers
+        .iter()
+        .find(|l| l.name == "Title")
+        .expect("title");
+    let y = title.placements[&wide].rect.y;
+    assert!(y > 0.22 * 1080.0 && y < 0.4 * 1080.0, "{y}");
+}
