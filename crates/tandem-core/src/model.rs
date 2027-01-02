@@ -1151,6 +1151,28 @@ impl Document {
     }
 
     /// Moves a layer to a given position in the stack.
+    /// Moves the layer `id` to just above the layer `below`, into its group and
+    /// clipping run.
+    pub fn put_above(&mut self, id: LayerId, below: LayerId) {
+        let (Some(from), Some(_)) = (self.layer_index(id), self.layer_index(below)) else {
+            return;
+        };
+        if id == below {
+            return;
+        }
+        let mut layer = self.layers.remove(from);
+        let Some(mut at) = self.layer_index(below) else {
+            return;
+        };
+        layer.group = self.layers[at].group;
+        layer.clipped = self.layers[at].clipped;
+        // Above what is clipped to it, which would otherwise clip to the new one.
+        if !layer.clipped {
+            at += self.clipped_above(at);
+        }
+        self.layers.insert(at + 1, layer);
+    }
+
     pub fn move_layer(&mut self, id: LayerId, to: usize) {
         if let Some(from) = self.layer_index(id) {
             let layer = self.layers.remove(from);
