@@ -785,7 +785,7 @@ fn auto_layout_section(ui: &mut egui::Ui, editor: &mut Editor, actions: &mut Vec
             length(ui, &mut stack.pad_y, noop("Top, bottom"));
         });
     }
-    ui.checkbox(&mut stack.hug, tr("Texts as wide as their words"));
+    crate::mirror::checkbox(ui, &mut stack.hug, tr("Texts as wide as their words"));
     if stack != was
         && let Err(error) = editor.set_stack(group, Some(stack))
     {
@@ -1348,7 +1348,7 @@ fn layer_inspector(
         let mut inset = props.area.inset;
         let mut top = props.area.top;
         let mut changed = field(ui, tr("Padding"), &mut inset, 0.0..=1000.0, false, "");
-        changed |= ui.checkbox(&mut top, tr("Start at the top")).changed();
+        changed |= crate::mirror::checkbox(ui, &mut top, tr("Start at the top")).changed();
         if changed {
             editor.run(Command::TextShapeOptions { id, inset, top });
         }
@@ -1547,7 +1547,7 @@ fn layer_inspector(
         ) {
             on_path.offset = offset / 100.0;
         }
-        ui.checkbox(&mut on_path.flip, tr("Flip to the other side"));
+        crate::mirror::checkbox(ui, &mut on_path.flip, tr("Flip to the other side"));
         if on_path != props.on_path {
             editor.set_selected(Value::OnPath(on_path));
         }
@@ -1728,10 +1728,10 @@ fn text_section(
     let mut features = props.features;
     let mut ligatures = !features.no_ligatures;
     let dotted = over(Prop::Features);
-    let small = ui.checkbox(&mut features.small_caps, tr("Small caps"));
+    let small = crate::mirror::checkbox(ui, &mut features.small_caps, tr("Small caps"));
     dot(ui, &small, dotted);
-    ui.checkbox(&mut features.alternates, tr("Stylistic alternates"));
-    ui.checkbox(&mut ligatures, tr("Ligatures"));
+    crate::mirror::checkbox(ui, &mut features.alternates, tr("Stylistic alternates"));
+    crate::mirror::checkbox(ui, &mut ligatures, tr("Ligatures"));
     features.no_ligatures = !ligatures;
     if features != props.features {
         editor.set_selected(Value::Features(features));
@@ -1837,7 +1837,7 @@ fn three_d_section(ui: &mut egui::Ui, editor: &mut Editor, props: &Props, overri
     fold(ui, "3D", props.three_d.is_on(), |ui| {
         let mut three = props.three_d;
         let mut on = three.is_on();
-        let toggle = ui.checkbox(&mut on, tr("Extrude and turn"));
+        let toggle = crate::mirror::checkbox(ui, &mut on, tr("Extrude and turn"));
         dot(ui, &toggle, overridden);
         if toggle.changed() {
             three = if on { ThreeD::START } else { ThreeD::default() };
@@ -1873,7 +1873,7 @@ fn wrap_section(ui: &mut egui::Ui, editor: &mut Editor, mut wrap: TextWrap, over
     ui.separator();
     fold(ui, "Text wrap", wrap.on, |ui| {
         let before = wrap;
-        let toggle = ui.checkbox(&mut wrap.on, tr("Wrap text around it"));
+        let toggle = crate::mirror::checkbox(ui, &mut wrap.on, tr("Wrap text around it"));
         dot(ui, &toggle, overridden);
         if wrap.on {
             field(ui, "Gap", &mut wrap.gap, 0.0..=500.0, false, "");
@@ -1893,7 +1893,7 @@ fn effects_section(ui: &mut egui::Ui, editor: &mut Editor, props: &Props, overri
         .iter()
         .position(|e| matches!(e, Effect::DropShadow(_)));
     let mut on = shadow.is_some();
-    let toggle = ui.checkbox(&mut on, tr("Drop shadow"));
+    let toggle = crate::mirror::checkbox(ui, &mut on, tr("Drop shadow"));
     dot(ui, &toggle, overridden);
     if toggle.changed() {
         match shadow {
@@ -1921,7 +1921,7 @@ fn effects_section(ui: &mut egui::Ui, editor: &mut Editor, props: &Props, overri
         .iter()
         .position(|e| matches!(e, Effect::OuterGlow(_)));
     let mut on = glow.is_some();
-    if ui.checkbox(&mut on, tr("Glow")).changed() {
+    if crate::mirror::checkbox(ui, &mut on, tr("Glow")).changed() {
         match glow {
             Some(i) => {
                 effects.remove(i);

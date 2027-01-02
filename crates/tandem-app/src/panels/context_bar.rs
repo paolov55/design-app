@@ -283,7 +283,7 @@ fn area_settings(ui: &mut egui::Ui, editor: &mut Editor) {
         );
     }
     if editor.area_shape == AreaShape::Wand {
-        ui.checkbox(&mut editor.contiguous, tr("Connected only"))
+        crate::mirror::checkbox(ui, &mut editor.contiguous, tr("Connected only"))
             .on_hover_text(tr("Off selects the colour everywhere in the picture"));
     }
     if ui
@@ -367,7 +367,7 @@ fn brush_settings(ui: &mut egui::Ui, editor: &mut Editor) {
         brush.opacity = opacity / 100.0;
     }
     if healing == Some(HealKind::Sponge) {
-        ui.checkbox(&mut brush.saturate, tr("Saturate"));
+        crate::mirror::checkbox(ui, &mut brush.saturate, tr("Saturate"));
     }
     if copies {
         ui.label(RichText::new(tr("Alt+click sets what to copy")).color(theme::DIM));

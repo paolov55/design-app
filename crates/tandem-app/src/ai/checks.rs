@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use tandem_core::carousel::SLIDE_WIDTH;
 use tandem_core::presets::safe_insets;
 use tandem_core::render::layer_rect;
 use tandem_core::runs;
@@ -15,6 +16,9 @@ pub type Problems = BTreeMap<(LayerId, FormatId), Vec<String>>;
 pub const OFF_EDGE: &str = "runs outside the format";
 /// What is said of text where a social app draws its own buttons.
 pub const COVERED: &str = "reaches the part the platform covers";
+
+/// What is said of text that a carousel's cut goes through.
+pub const CUT: &str = "is cut between two slides";
 
 /// Slack for rounding, in pixels.
 const SLACK: f32 = 1.0;
@@ -82,6 +86,9 @@ pub fn text_problems(doc: &Document, engine: &mut TextEngine) -> Problems {
             ) {
                 problems.push(COVERED.to_string());
             }
+            if cut(ink, format.slides()) {
+                problems.push(CUT.to_string());
+            }
             if engine.overflows(&props, size, area.w) {
                 problems.push("has words that do not fit in its shape".to_string());
             }
@@ -133,6 +140,15 @@ fn outside(inner: Rect, frame: Rect) -> bool {
         || inner.y < frame.y - SLACK
         || inner.right() > frame.right() + SLACK
         || inner.bottom() > frame.bottom() + SLACK
+}
+
+/// Whether one of the `slides - 1` cuts of a carousel goes through `ink`.
+fn cut(ink: Rect, slides: u32) -> bool {
+    let wide = SLIDE_WIDTH as f32;
+    (1..slides).any(|n| {
+        let at = n as f32 * wide;
+        ink.x < at - SLACK && ink.right() > at + SLACK
+    })
 }
 
 fn overlap(a: Rect, b: Rect) -> bool {

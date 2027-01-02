@@ -1,11 +1,14 @@
 # Push a tag such as v0.1.0 to build the installers and collect them in a DRAFT
 # release. Nothing is public until someone presses "Publish release".
+# Run by hand (Actions > Release > Run workflow) it only builds both installers,
+# to try the release steps without a tag: no release is made.
 # Signing turns on by itself once the secrets in docs/SIGNING.md exist.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -32,6 +35,7 @@ jobs:
             choco install nsis -y --no-progress
           }
       - name: Tag matches the app version
+        if: github.ref_type == 'tag'
         shell: pwsh
         run: |
           $version = ((cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages |
@@ -55,8 +59,10 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # An Intel machine: jobs for Apple silicon ones were often never picked up.
+  # The dmg is universal either way.
   macos:
-    runs-on: macos-26
+    runs-on: macos-15-intel
     env:
       HAS_CERT: ${{ secrets.MACOS_CERT_P12_BASE64 != '' }}
     steps:
@@ -107,6 +113,7 @@ jobs:
           retention-days: 1
 
   draft-release:
+    if: github.ref_type == 'tag'
     needs: [windows, macos]
     runs-on: ubuntu-24.04
     permissions:

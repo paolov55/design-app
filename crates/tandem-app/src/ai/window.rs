@@ -6,6 +6,7 @@ use tandem_i18n::{tr, trf};
 
 use super::{Ai, Line, brands, ideas};
 use crate::app::dialog;
+use crate::mirror::folding;
 use crate::theme;
 
 const PROMPT: &str = "ai-prompt";
@@ -99,22 +100,17 @@ impl Ai {
             Some(name) => trf!("Brand: {name}", name),
             None => tr("Brand: none").into(),
         };
-        egui::CollapsingHeader::new(title)
-            .id_salt("ai-brand-section")
-            .show(ui, |ui| {
-                self.brand(ui);
-            });
-        egui::CollapsingHeader::new(tr("Pictures and export")).show(ui, |ui| {
-            self.sharing(ui);
-        });
+        let closed = (false, None, true);
+        folding(ui, title, "ai-brand-section", closed, |ui| self.brand(ui));
+        let title = tr("Pictures and export");
+        folding(ui, title, title, closed, |ui| self.sharing(ui));
         let asked = std::mem::take(&mut self.show_connections).then_some(true);
-        egui::CollapsingHeader::new(tr("Connect an assistant (MCP)"))
-            .open(asked)
-            .show(ui, |ui| {
-                self.connections(ui);
-            });
+        let title = tr("Connect an assistant (MCP)");
+        folding(ui, title, title, (false, asked, true), |ui| {
+            self.connections(ui);
+        });
         if has_key {
-            egui::CollapsingHeader::new(tr("Settings")).show(ui, |ui| {
+            folding(ui, tr("Settings"), tr("Settings"), closed, |ui| {
                 egui::ComboBox::from_id_salt("ai-model")
                     .selected_text(self.model_name())
                     .width(260.0)

@@ -144,7 +144,7 @@ impl TandemApp {
                             .desired_width(f32::INFINITY),
                     );
                 });
-            ui.checkbox(&mut form.show_values, tr("Write the numbers"));
+            crate::mirror::checkbox(ui, &mut form.show_values, tr("Write the numbers"));
             if !form.error.is_empty() {
                 ui.colored_label(ui.visuals().error_fg_color, &form.error);
             }

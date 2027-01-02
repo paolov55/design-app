@@ -69,6 +69,8 @@ enum Job {
     /// The design, its file and the name it goes by without one.
     Write(Box<Document>, Option<PathBuf>, Option<String>),
     Remove,
+    /// Drops a recovered copy, once this session's own is on disk.
+    Retire(Orphan),
 }
 
 pub struct Recovery {
@@ -100,10 +102,12 @@ impl Recovery {
         let target = copy.clone();
         // Images make large files, so writing happens off the UI thread.
         let writer = std::thread::spawn(move || {
+            let mut safe = false;
             for job in inbox {
                 match job {
                     Job::Write(doc, source, title) => {
                         let written = write(&target, &doc, source.as_deref(), title.as_deref());
+                        safe = written.is_ok();
                         if let Err(error) = written {
                             let _ = report.send(error);
                         }
@@ -112,6 +116,12 @@ impl Recovery {
                         let _ = fs::remove_file(&target);
                         let _ = fs::remove_file(target.with_extension("path"));
                         let _ = fs::remove_file(target.with_extension("name"));
+                    }
+                    // Without a copy of our own it stays, to be offered again.
+                    Job::Retire(old) => {
+                        if safe {
+                            old.delete();
+                        }
                     }
                 }
             }
@@ -446,9 +456,10 @@ impl Autosave {
                 editor.name = orphan.title.clone();
                 editor.dirty = true;
                 if let Some(recovery) = &mut self.recovery {
-                    // Keep a copy of our own before dropping the old one.
+                    // The old copy goes only after ours is written: the app
+                    // may stop again before then.
                     recovery.write_now(editor);
-                    orphan.delete();
+                    recovery.send(Job::Retire(orphan));
                 }
                 editor.say("Recovered. Save to keep it.");
                 true
@@ -610,6 +621,30 @@ mod tests {
         orphans.remove(0).delete();
         last.close(false);
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_recovered_copy_stays_until_another_is_written() {
+        let dir = folder("retire");
+        let editor = edited();
+        let (mut first, _) = Recovery::start(&dir).unwrap();
+        first.write_now(&editor);
+        crash(first);
+        let (recovery, orphans) = Recovery::start(&dir).unwrap();
+        // The new copy cannot be written: a folder is in its way.
+        fs::create_dir_all(recovery.copy.join("in the way")).unwrap();
+        let mut autosave = Autosave {
+            recovery: Some(recovery),
+            orphans,
+            ..Autosave::default()
+        };
+        let mut next = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        assert!(autosave.recover(0, &mut next));
+        autosave.close(&next, true);
+        let (_last, orphans) = Recovery::start(&dir).unwrap();
+        assert_eq!(orphans.len(), 1);
+        assert_eq!(orphans[0].open().unwrap().layers, editor.doc.layers);
         fs::remove_dir_all(&dir).unwrap();
     }
 

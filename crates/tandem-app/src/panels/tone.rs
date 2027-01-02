@@ -100,7 +100,8 @@ pub(super) fn adjustment_editor(
                     amount(ui, tr("Hue"), hue, low, high);
                     amount(ui, tr("Saturation"), saturation, -100.0, 100.0);
                     amount(ui, tr("Lightness"), lightness, -100.0, 100.0);
-                    if ui.checkbox(colorize, tr("Colorize")).changed() && *colorize {
+                    if crate::mirror::checkbox(ui, colorize, tr("Colorize")).changed() && *colorize
+                    {
                         // A tint with no colour in it would only grey the picture.
                         *hue = hue.rem_euclid(360.0);
                         if *saturation <= 0.0 {
@@ -127,7 +128,7 @@ pub(super) fn adjustment_editor(
             ]) {
                 percent(ui, label, value, -100.0, 100.0);
             }
-            ui.checkbox(preserve_luminosity, tr("Preserve luminosity"));
+            crate::mirror::checkbox(ui, preserve_luminosity, tr("Preserve luminosity"));
         }
         Adjustment::BlackAndWhite {
             reds,
@@ -149,7 +150,7 @@ pub(super) fn adjustment_editor(
                 percent(ui, label, value, -200.0, 300.0);
             }
             let mut tinted = tint.is_some();
-            if ui.checkbox(&mut tinted, tr("Tint")).changed() {
+            if crate::mirror::checkbox(ui, &mut tinted, tr("Tint")).changed() {
                 *tint = tinted.then_some([225, 196, 160]);
             }
             if let Some(color) = tint {
@@ -167,7 +168,7 @@ pub(super) fn adjustment_editor(
                     ui.label(tr("Highlights"));
                 }
             });
-            ui.checkbox(reverse, tr("Reverse"));
+            crate::mirror::checkbox(ui, reverse, tr("Reverse"));
         }
         Adjustment::ChannelMixer {
             red,
@@ -175,7 +176,7 @@ pub(super) fn adjustment_editor(
             blue,
             monochrome,
         } => {
-            ui.checkbox(monochrome, tr("Monochrome"));
+            crate::mirror::checkbox(ui, monochrome, tr("Monochrome"));
             let output = if *monochrome {
                 0
             } else {
@@ -229,6 +230,9 @@ fn tabs(ui: &mut egui::Ui, id: egui::Id, names: &[&str]) -> usize {
     tab.min(names.len() - 1)
 }
 
+/// How large a copy of a picture its tones are counted on.
+const SAMPLE: u32 = 1600;
+
 /// The histogram of the untouched picture, counted once per picture.
 pub(super) fn histogram_of(ui: &egui::Ui, asset: &Arc<Asset>) -> Arc<Histogram> {
     type Cached = (Weak<Asset>, Arc<Histogram>);
@@ -238,7 +242,9 @@ pub(super) fn histogram_of(ui: &egui::Ui, asset: &Arc<Asset>) -> Arc<Histogram> 
     {
         return counts;
     }
-    let counts = Arc::new(histogram(&tandem_core::photo::source(asset)));
+    // A smaller copy has the same spread of tones, and counting it does not
+    // hold up the click that selected the picture.
+    let counts = Arc::new(histogram(&asset.sample(SAMPLE)));
     ui.data_mut(|d| d.insert_temp::<Cached>(key, (Arc::downgrade(asset), counts.clone())));
     counts
 }

@@ -29,6 +29,8 @@ pub struct Info {
     pub slug: &'static str,
     pub title: &'static str,
     pub about: &'static str,
+    /// How many slides it has; 1 for all but carousels.
+    pub slides: u32,
 }
 
 pub struct Library {
@@ -55,6 +57,7 @@ impl Library {
             slug: t.slug,
             title: t.title,
             about: t.about,
+            slides: t.slides.max(1),
         })
     }
 
@@ -321,6 +324,17 @@ mod tests {
             let (a, b) = (more.center().1, page.center().1);
             assert!((a - b).abs() < more.h / 2.0, "{preset}: {more:?} {page:?}");
         }
+    }
+
+    #[test]
+    fn a_logo_does_not_land_on_the_face_in_a_photo() {
+        let rect = laid_out("new-arrival", "YouTube banner", 2560, 1440);
+        let (logo, badge) = (rect("Wordmark"), rect("Badge"));
+        // The cub's face fills the left two thirds: the logo goes beside the
+        // badge, clear of it and of the card below.
+        assert!(logo.x > 0.66 * 2560.0, "{logo:?}");
+        assert!(logo.x < badge.x, "{logo:?} {badge:?}");
+        assert!(logo.bottom() < rect("Card").y, "{logo:?}");
     }
 
     #[test]

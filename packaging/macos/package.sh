@@ -42,6 +42,8 @@ mkdir "$app/Contents/Resources/licenses"
 while read -r as from; do
   [[ -z $as || $as == '#'* ]] || cp "$from" "$app/Contents/Resources/licenses/$as"
 done <packaging/licenses.txt
+python3 packaging/third-party.py "${targets[@]/#/--target=}" \
+  --out "$app/Contents/Resources/licenses/Third-party-licenses.txt"
 plutil -lint "$app/Contents/Info.plist"
 
 if [[ $identity == - ]]; then

@@ -52,6 +52,8 @@ pub(super) const MIN_GAP_ON_SCREEN: f32 = 32.0;
 pub(super) const HANDLE_REACH: f32 = 7.0;
 pub(super) const SNAP_REACH: f32 = 6.0;
 const ROTATE_REACH: f32 = 24.0;
+/// Room for the buttons that sit under an empty design.
+const START_ROOM: f32 = 40.0;
 pub(super) const DRAG_START: f32 = 3.0;
 
 /// Handles as directions from the centre.
@@ -416,11 +418,16 @@ impl Canvas {
     }
 
     pub(super) fn fit(&mut self, target: Rect) {
-        let room = self.area.size() - vec2(96.0, 128.0);
+        self.fit_leaving(target, 0.0);
+    }
+
+    /// `fit` with `below` more points left free at the bottom.
+    fn fit_leaving(&mut self, target: Rect, below: f32) {
+        let room = self.area.size() - vec2(96.0, 128.0 + below);
         self.zoom = (room.x / target.width())
             .min(room.y / target.height())
             .clamp(MIN_ZOOM, MAX_ZOOM);
-        self.center = target.center().to_vec2();
+        self.center = target.center().to_vec2() + vec2(0.0, below / 2.0 / self.zoom);
     }
 
     /// Fits the box between two pinned corners. Fitting changes the zoom,
@@ -473,6 +480,12 @@ impl Canvas {
     }
 
     pub(super) fn fit_all(&mut self, doc: &Document) {
+        // An empty design has the ways to begin under its formats.
+        let below = if doc.layers.is_empty() {
+            START_ROOM
+        } else {
+            0.0
+        };
         // The gap depends on the zoom, so settle it in two passes.
         for _ in 0..2 {
             let all = self
@@ -481,7 +494,7 @@ impl Canvas {
                 .map(|(_, r)| r)
                 .reduce(|a, b| a.union(b));
             if let Some(all) = all {
-                self.fit(all);
+                self.fit_leaving(all, below);
             }
         }
     }

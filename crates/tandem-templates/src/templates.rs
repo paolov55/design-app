@@ -471,7 +471,7 @@ fn brunch_menu() -> Template {
                 y,
                 720.0,
                 Font::Serif,
-                52.0,
+                48.0,
                 green,
             )
             .group(&group),

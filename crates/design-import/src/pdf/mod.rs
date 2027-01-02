@@ -33,6 +33,10 @@ use crate::{ImportOptions, types};
 /// Space between pages placed side by side.
 const PAGE_GAP: f64 = 100.0;
 const MAX_PAGES: usize = 100;
+/// Pages become formats of one design, and every format keeps its own place for
+/// every layer. Pages are left out once layers times pages passes this, before
+/// the design takes gigabytes and minutes to open.
+const MAX_PLACES: usize = 150_000;
 /// Deeply nested forms recurse, so the work runs on a thread with room.
 const STACK: usize = 32 << 20;
 
@@ -79,6 +83,16 @@ fn oversized_picture(pdf: &Pdf, max_pixels: u64) -> Option<(u64, u64)> {
         let (width, height) = (side(b"Width", b"W")?, side(b"Height", b"H")?);
         (width.saturating_mul(height) > most).then_some((width, height))
     })
+}
+
+fn leaves(layers: &[Layer]) -> usize {
+    layers
+        .iter()
+        .map(|layer| match &layer.kind {
+            LayerKind::Group(group) => leaves(&group.children),
+            _ => 1,
+        })
+        .sum()
 }
 
 fn read(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument> {
@@ -153,6 +167,7 @@ fn read(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument> {
     shared.faces.names = probe::names(data, &pdf, pages.len());
     let mut boards = Vec::new();
     let (mut x, mut height) = (0.0, 0.0f64);
+    let mut total = 0;
     for (number, page) in pages.iter().enumerate() {
         let (w, h) = page.render_dimensions();
         let (w, h) = (f64::from(w), f64::from(h));
@@ -166,6 +181,18 @@ fn read(data: &[u8], options: &ImportOptions) -> Result<ImportedDocument> {
         let mut builder = device::Builder::new(&mut shared, &mut report, area);
         interpret_page(page, &mut context, &mut builder);
         let layers = builder.finish();
+        total += leaves(&layers);
+        if !boards.is_empty() && total.saturating_mul(boards.len() + 1) > MAX_PLACES {
+            report.dropped(
+                "pdf.pages",
+                None,
+                trf!(
+                    "Only the first {count} pages were imported.",
+                    count = boards.len()
+                ),
+            );
+            break;
+        }
         boards.push((
             trf!("Page {number}", number = number + 1),
             Rect::new(x, 0.0, w, h),

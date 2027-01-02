@@ -49,9 +49,9 @@ pub(crate) fn parse(name: &str) -> FontName {
         weight: None,
         italic: None,
     };
-    // Only "Family-Style" is taken apart, and only when the style is one we
-    // know, so that names such as "PT-Serif" stay whole.
-    let Some((family, style)) = name.rsplit_once('-') else {
+    // Only "Family-Style" (or "Family,Style") is taken apart, and only when
+    // the style is one we know, so that names such as "PT-Serif" stay whole.
+    let Some((family, style)) = name.rsplit_once(['-', ',']) else {
         return plain();
     };
     let lower = style.to_ascii_lowercase();
@@ -116,6 +116,8 @@ mod tests {
         assert_eq!((f.family.as_str(), f.weight), ("Inter", Some(700)));
         assert_eq!(f.postscript_name.as_deref(), Some("Inter-Bold"));
         assert_eq!(parse("PT-Serif").family, "PT-Serif");
+        let f = parse("Arial,BoldItalic");
+        assert_eq!((f.family.as_str(), f.weight), ("Arial", Some(700)));
         assert_eq!(parse("Helvetica Neue").family, "Helvetica Neue");
     }
 }

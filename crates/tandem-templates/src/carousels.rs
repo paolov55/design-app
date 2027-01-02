@@ -49,8 +49,8 @@ pub fn step_by_step() -> Template {
         )
         .group("cover"),
         text(
-            "Swipe",
-            "Swipe to start",
+            "Cover note",
+            "All you need is a bigger pot",
             72.0,
             1150.0,
             936.0,
@@ -224,7 +224,7 @@ pub fn before_after() -> Template {
     layers.push(
         text(
             "Hint",
-            "Swipe to see how it turned out",
+            "Every mug starts like this",
             72.0,
             1150.0,
             936.0,
