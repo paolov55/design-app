@@ -72,6 +72,8 @@ pub(super) fn read(
     // The number each level of a numbered list has got to.
     let mut numbers = [0u32; 9];
     let mut spaced = false;
+    // The gradient of each run that has words, if it has one.
+    let mut gradients: Vec<Option<Paint>> = Vec::new();
     let paragraphs = xml::elements(body).filter(|n| n.tag_name().name() == "p");
     for (i, paragraph) in paragraphs.enumerate() {
         if content.len() >= MAX_TEXT {
@@ -109,6 +111,21 @@ pub(super) fn read(
                 .collect();
             run_style(&near, &far, sources, palette, shrink)
         };
+        gradients.extend(xml::elements(paragraph).filter_map(|n| {
+            xml::child(n, "t")?
+                .text()
+                .filter(|t| !t.trim().is_empty())?;
+            let near: Vec<Node<'_>> = xml::child(n, "rPr")
+                .into_iter()
+                .chain(strong.iter().filter_map(|p| xml::child(*p, "defRPr")))
+                .collect();
+            Some(match filled(palette, &near) {
+                // Across the box around the letters.
+                Some(Fill::Gradient(g)) => palette.gradient(g, 1.0, 1.0),
+                _ => None,
+            })
+        }));
+
         let pieces: Vec<(String, TextStyle)> = xml::elements(paragraph)
             .filter_map(|n| {
                 let run = xml::child(n, "rPr");
@@ -319,6 +336,16 @@ pub(super) fn read(
         Some("b") => TextAnchor::Bottom,
         _ => TextAnchor::Top,
     };
+    // One gradient over all the letters can be kept.
+    let first = gradients.first().cloned().flatten();
+    let shared = first.filter(|g| gradients.iter().all(|other| other.as_ref() == Some(g)));
+    if shared.is_none() && gradients.iter().any(Option::is_some) {
+        report.approximated(
+            "pptx.text-gradient",
+            Some(at),
+            tr("A gradient on text became a single colour"),
+        );
+    }
     let text = Text {
         content,
         runs,
@@ -330,7 +357,7 @@ pub(super) fn read(
         anchor,
         line_height,
         warp: None,
-        gradient: None,
+        gradient: shared.map(|paint| TextGradient { paint, boxed: true }),
         path: None,
     };
     Some((text, x, top))
