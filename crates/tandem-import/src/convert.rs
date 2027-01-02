@@ -4,6 +4,7 @@ use std::sync::Arc;
 use tandem_i18n::{tr, trf};
 
 use design_import as di;
+use tandem_core::groups::{GroupBlend, GroupLook};
 use tandem_core::props::Blend;
 use tandem_core::vector_tools::kurbo::Affine;
 use tandem_core::{FillStyle, LayerKind, Props, Rect, TextEngine};
@@ -37,7 +38,17 @@ pub(crate) struct Item {
     /// Degrees clockwise about the centre of `rect`.
     pub rotation: f32,
     /// The named groups around the layer, outermost first.
-    pub groups: Vec<(u32, String)>,
+    pub groups: Vec<SourceLevel>,
+}
+
+/// A group of the source file around a layer.
+#[derive(Clone)]
+pub(crate) struct SourceLevel {
+    pub id: u32,
+    pub name: String,
+    /// What the app's group takes over. Plain where the group's layers carry
+    /// it instead.
+    pub look: GroupLook,
 }
 
 #[derive(Clone)]
@@ -60,7 +71,7 @@ struct Inherited {
     blend: di::BlendMode,
     /// Groups whose clip or mask cuts their children.
     cuts: Vec<Cut>,
-    groups: Vec<(u32, String)>,
+    groups: Vec<SourceLevel>,
     /// Where the items an adjustment layer here reaches begin.
     scope: usize,
     /// Whether it also reaches the artboard's background.
@@ -80,6 +91,9 @@ pub(crate) struct Converter<'a> {
     pub notes: &'a mut Notes,
     /// Use the app's clipping masks instead of cutting clipped layers out.
     pub keep_clips: bool,
+    /// Every group of the file becomes a group of the design, so it can keep
+    /// its own opacity and blend mode.
+    pub folders: bool,
     /// Adjustment layers that reach the current artboard's background.
     pub background: Vec<Step>,
 }
@@ -176,10 +190,10 @@ fn unwrap_frame(doc: &di::ImportedDocument, items: &mut [Item]) {
     // Photoshop has no such frames: a folder there is one the designer made.
     while doc.format != di::SourceFormat::Psd
         && items.len() > 1
-        && let Some(outer) = items[0].groups.first().map(|g| g.0)
+        && let Some(outer) = items[0].groups.first().map(|g| g.id)
         && items
             .iter()
-            .all(|item| item.groups.first().is_some_and(|g| g.0 == outer))
+            .all(|item| item.groups.first().is_some_and(|g| g.id == outer))
     {
         for item in items.iter_mut() {
             item.groups.remove(0);
@@ -723,13 +737,25 @@ impl Converter<'_> {
                     inner.on_background = false;
                     inner.isolated = true;
                 }
-                inner.groups.push((layer.id, layer.name.clone()));
+                let mut look = GroupLook::default();
+                if self.folders {
+                    look.opacity = layer.opacity;
+                    if !group.pass_through {
+                        look.blend = GroupBlend::Mode(blend(layer.blend_mode));
+                    }
+                } else {
+                    inner.opacity *= layer.opacity;
+                    if layer.blend_mode != di::BlendMode::Normal {
+                        inner.blend = layer.blend_mode;
+                    }
+                }
+                inner.groups.push(SourceLevel {
+                    id: layer.id,
+                    name: layer.name.clone(),
+                    look,
+                });
                 inner.visible &= layer.visible;
                 inner.locked |= layer.locked;
-                inner.opacity *= layer.opacity;
-                if layer.blend_mode != di::BlendMode::Normal {
-                    inner.blend = layer.blend_mode;
-                }
                 if layer.clip.is_some() || layer.mask.is_some() {
                     inner.cuts.push(Cut {
                         clip: layer.clip.clone(),
