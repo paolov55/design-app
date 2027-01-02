@@ -447,6 +447,28 @@ impl Canvas {
         }
     }
 
+    /// Moves to what undo or redo changed, if none of it is in view.
+    fn bring_changes(&mut self, editor: &mut Editor) {
+        let format = editor.active;
+        let Some(ids) = editor.bring.take() else {
+            return;
+        };
+        let Some(board) = self.board(&editor.doc, format) else {
+            return;
+        };
+        let changed = (ids.into_iter())
+            .filter_map(|id| editor.bounds(id, format))
+            .reduce(|a, b| a.union(&b))
+            .map_or(board, |r| {
+                Rect::from_min_size(board.min + vec2(r.x, r.y), vec2(r.w, r.h))
+            });
+        let on_screen =
+            Rect::from_min_max(self.to_screen(changed.min), self.to_screen(changed.max));
+        if !self.area.intersects(on_screen) {
+            self.center = changed.center().to_vec2();
+        }
+    }
+
     pub(super) fn fit_all(&mut self, doc: &Document) {
         // The gap depends on the zoom, so settle it in two passes.
         for _ in 0..2 {
@@ -484,12 +506,7 @@ impl Canvas {
         if std::mem::take(&mut self.fit_selection_requested) {
             self.fit_selection(editor);
         }
-        // Moves to a format that undo went to, if it is out of view.
-        if let Some(board) = editor.bring.take().and_then(|f| self.board(&editor.doc, f))
-            && !self.area.contains(self.to_screen(board.center()))
-        {
-            self.center = board.center().to_vec2();
-        }
+        self.bring_changes(editor);
 
         self.navigate(ui, &response, &editor.doc);
         editor.reach = HANDLE_REACH / self.zoom;
