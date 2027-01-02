@@ -976,8 +976,11 @@ fn panel_rect(ctx: &Ctx<'_>, r: Rect, edge: Edge, need: f32) -> (Rect, Edge) {
     } else {
         r.w / source.width
     };
-    let large = frac >= 0.3;
     let aspect = t.width / t.height;
+    // Across a banner's strip, a header a quarter of the design high would
+    // leave the rest no room: it goes beside, as a large one would.
+    let strip = ctx.windowed && aspect > 2.8 && edge == Edge::Top;
+    let large = frac >= if strip { 0.2 } else { 0.3 };
     let mut edge = edge;
     // A large photo half turns sideways when the canvas does.
     if large && horizontal && aspect > 1.3 {
