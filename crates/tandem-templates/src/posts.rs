@@ -15,6 +15,7 @@ pub fn hiring() -> Template {
         title: "Hiring",
         about: "A job opening with a photo, three duties and an apply button.",
         background: clay,
+        slides: 1,
         layers: vec![
             photo("Photo", "pottery-hands", (0.5, 0.5), 0.0, 0.0, W, 640.0),
             text(
@@ -200,6 +201,7 @@ pub fn tips() -> Template {
         title: "Tips list",
         about: "A headline and three numbered tips, ready to save.",
         background: mint,
+        slides: 1,
         layers,
         tweaks: vec![],
     }
@@ -216,6 +218,7 @@ pub fn giveaway() -> Template {
         title: "Giveaway",
         about: "Contest announcement with the prize and the steps to enter.",
         background: blue,
+        slides: 1,
         layers: vec![
             ellipse("Pink dot", -120.0, -120.0, 330.0, 330.0, pink).role(Role::Decoration),
             ellipse("Butter dot", 900.0, 500.0, 260.0, 260.0, butter).role(Role::Decoration),
@@ -344,6 +347,7 @@ pub fn opening_hours() -> Template {
         title: "Opening hours",
         about: "Photo above a table of days and times.",
         background: paper,
+        slides: 1,
         layers,
         tweaks: vec![],
     }
@@ -359,6 +363,7 @@ pub fn product() -> Template {
         title: "Product price",
         about: "A product photo with its name, a short description and the price.",
         background: linen,
+        slides: 1,
         layers: vec![
             photo("Photo", "daisy-tin", (0.52, 0.5), 0.0, 0.0, W, 860.0),
             ellipse("Badge", 786.0, 60.0, 236.0, 236.0, linen).group("price"),
@@ -456,6 +461,7 @@ pub fn this_or_that() -> Template {
         title: "This or that",
         about: "Two pictures side by side for a vote in the comments.",
         background: sun,
+        slides: 1,
         layers: vec![
             text(
                 "Title",
@@ -568,6 +574,7 @@ pub fn new_episode() -> Template {
         title: "New episode",
         about: "Podcast or video release with a picture, title and listen button.",
         background: night,
+        slides: 1,
         layers: vec![
             photo("Photo", "microphone", (0.55, 0.5), 0.0, 0.0, W, 700.0),
             rect("Tag", 72.0, 664.0, 330.0, 72.0, mint)
@@ -658,6 +665,7 @@ pub fn holiday() -> Template {
         title: "Holiday greeting",
         about: "Season's greetings over fireworks, with a short note.",
         background: night,
+        slides: 1,
         layers: vec![
             photo("Photo", "fireworks", (0.5, 0.42), 0.0, 0.0, W, H),
             rect("Shade", 0.0, 0.0, W, H, night)

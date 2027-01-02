@@ -1,6 +1,7 @@
 # Licenses of what the templates contain
 
-Checked on 2026-12-23; the StockSnap photos on 2027-01-01.
+Checked on 2026-12-23; the StockSnap photos on 2027-01-01
+and 2027-01-02.
 
 The template designs and copy were written for this project. Wildwood Sanctuary,
 Rosa & Fern, Harbour Kitchen, Kiln Street Studio, Field Notes and Priya N. are
@@ -45,5 +46,11 @@ to show no recognisable person and no brand mark. Pages are at
 | `cafe-counter.jpg` | `cafe-window-NDIQFBYIHR` | Burst |
 | `microphone.jpg` | `microphone-equipment-UOVOJOP3UK` | donterase |
 | `fireworks.jpg` | `fireworks-celebration-WLMBCCBJEQ` | Tricia Gray |
+| `house-plant.jpg` | `house-plant-WB8KRMA9GW` | Candace McDaniel |
+| `kiln-shelves.jpg` | `ceramics-pottery-SWDR6XR7YS` | Barn Images |
+| `mug-shelf.jpg` | `art-craft-FRRB2WV88A` | Linh Pham |
+| `bud-vases.jpg` | `jars-blur-JKJS3BCD7N` | Jessica Ruscello |
+| `bowls.jpg` | `stacked-bowls-GAMHRIGNDW` | Travel Photographer |
+| `plate.jpg` | `tomatoes-plate-1ILTCEU3TP` | The World is a Stage |
 
 The fireworks photo shows a crowd in silhouette and a floodlit public building.
