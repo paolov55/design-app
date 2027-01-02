@@ -49,6 +49,8 @@ pub(crate) struct SourceLevel {
     /// What the app's group takes over. Plain where the group's layers carry
     /// it instead.
     pub look: GroupLook,
+    /// One object drawn in parts, such as a chart.
+    pub solid: bool,
 }
 
 #[derive(Clone)]
@@ -755,6 +757,7 @@ impl Converter<'_> {
                     id: layer.id,
                     name: layer.name.clone(),
                     look,
+                    solid: group.solid,
                 });
                 inner.visible &= layer.visible;
                 inner.locked |= layer.locked;
@@ -1347,6 +1350,7 @@ fn wrap(layer: di::Layer, cut: &Cut) -> di::Layer {
             }],
             artboard: None,
             pass_through: false,
+            solid: false,
         }),
         ..layer
     }

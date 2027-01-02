@@ -140,6 +140,7 @@ fn campaign() -> design_import::ImportedDocument {
                     background: None,
                 }),
                 pass_through: false,
+                solid: false,
             }),
             ..template
         });
@@ -230,6 +231,7 @@ fn layers_shared_by_artboards_stay_where_each_one_had_them() {
                 background: None,
             }),
             pass_through: false,
+            solid: false,
         });
         layer
     };

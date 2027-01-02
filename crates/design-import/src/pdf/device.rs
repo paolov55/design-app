@@ -319,6 +319,7 @@ impl<'b, 'o> Builder<'b, 'o> {
                 children,
                 artboard: None,
                 pass_through,
+                solid: false,
             })
         };
         match &self.containers[id] {
@@ -726,6 +727,7 @@ fn clip(
         children,
         artboard: None,
         pass_through: true,
+        solid: false,
     });
     if let Some(mut layer) = builder.layer(tr("Clipping group"), kind, Transform::IDENTITY, bounds)
     {

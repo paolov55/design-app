@@ -261,6 +261,8 @@ data! {
         /// When true the group is blended as its children would be without it
         /// (Photoshop "pass through").
         pub pass_through: bool,
+        /// One object drawn in parts, such as a PowerPoint chart.
+        pub solid: bool,
     }
 }
 

@@ -213,6 +213,7 @@ struct SourceGroup {
     path: Vec<u32>,
     name: String,
     look: GroupLook,
+    solid: bool,
     layers: Vec<LayerId>,
 }
 
@@ -342,6 +343,7 @@ impl Builder {
                     path,
                     name: item.groups[depth - 1].name.clone(),
                     look: item.groups[depth - 1].look,
+                    solid: item.groups[depth - 1].solid,
                     layers: vec![id],
                 }),
             }
@@ -418,11 +420,12 @@ impl Builder {
             self.hand_down(&group);
         }
         let first = self.doc.groups.len();
-        let looks: Vec<GroupLook> = runs.iter().map(|(group, _)| group.look).collect();
+        let looks: Vec<(GroupLook, bool)> = runs.iter().map(|(g, _)| (g.look, g.solid)).collect();
         let runs = runs.into_iter().map(|(group, run)| (group.name, run));
         self.doc.group_runs(runs.collect());
-        for (group, look) in self.doc.groups[first..].iter_mut().zip(looks) {
+        for (group, (look, solid)) in self.doc.groups[first..].iter_mut().zip(looks) {
             group.look = look;
+            group.solid = solid;
         }
     }
 
