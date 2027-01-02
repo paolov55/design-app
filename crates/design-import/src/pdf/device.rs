@@ -113,6 +113,8 @@ pub(super) struct Builder<'b, 'o> {
     /// closes what its start opened.
     marks: Vec<Option<usize>>,
     clips: Vec<Option<usize>>,
+    /// What can still be seen inside each open clip.
+    seen: Vec<KRect>,
     /// Per group, its own container and the one of its mask.
     groups: Vec<(Option<usize>, Option<usize>)>,
     /// The container made for each soft mask, `None` if it cannot be kept.
@@ -143,6 +145,7 @@ impl<'b, 'o> Builder<'b, 'o> {
             active: Vec::new(),
             marks: Vec::new(),
             clips: Vec::new(),
+            seen: Vec::new(),
             groups: Vec::new(),
             masks: HashMap::new(),
             leaves: Vec::new(),
@@ -763,12 +766,15 @@ impl<'a> Device<'a> for Builder<'_, '_> {
             }))
         };
         self.clips.push(id);
+        let around = self.seen.last().copied().unwrap_or(self.page);
+        self.seen.push(around.intersect(clip.path.bounding_box()));
     }
 
     fn pop_clip(&mut self) {
         self.flush_text();
         let id = self.clips.pop().flatten();
         self.close(id);
+        self.seen.pop();
     }
 
     fn push_transparency_group(
@@ -894,6 +900,15 @@ impl<'a> Device<'a> for Builder<'_, '_> {
             if color.a == 0 && gradient.is_none() {
                 continue;
             }
+            // A letter that a clip (a form field's box, say) cuts away whole
+            // is not there to see, and kept, it would spill out of the clip.
+            let advance = length * width.unwrap_or(500.0) / 1000.0;
+            if let Some(seen) = self.seen.last() {
+                let middle = origin + along / length * (advance / 2.0) + up * 0.3;
+                if !seen.inflate(size * 0.4, size * 0.4).contains(middle) {
+                    continue;
+                }
+            }
             let line = stroke.map(|s| {
                 // The line width is in user space, not in glyph space.
                 let [a, b, c, d, ..] = props.transform.as_coeffs();
@@ -904,7 +919,7 @@ impl<'a> Device<'a> for Builder<'_, '_> {
                 along: along / length,
                 size,
                 stretch: length / size,
-                advance: length * width.unwrap_or(500.0) / 1000.0,
+                advance,
                 letters,
                 face,
                 fill: fill.then_some(color),
