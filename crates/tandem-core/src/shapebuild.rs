@@ -20,8 +20,11 @@ const MAX_POINTS: usize = 5000;
 
 type Result<T> = std::result::Result<T, String>;
 
-fn failed(error: impl std::fmt::Display) -> String {
-    trf!("Those shapes could not be worked out: {error}", error)
+fn failed(error: vector_tools::Error) -> String {
+    trf!(
+        "Those shapes could not be worked out: {error}",
+        error = crate::outline::why(&error)
+    )
 }
 
 /// Contours thinner than this, in pixels, are leftovers of edges that should

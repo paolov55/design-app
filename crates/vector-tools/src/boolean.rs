@@ -6,6 +6,7 @@
 
 use kurbo::{BezPath, CubicBez, ParamCurve, PathEl, PathSeg, Point, Shape as _};
 use linesweeper::{BinaryOp, FillRule as LsFill};
+use tandem_i18n::noop;
 
 use crate::{Error, FillRule, Path, Result};
 
@@ -39,7 +40,7 @@ type Region = Vec<BezPath>;
 fn engine(a: &BezPath, fill: LsFill, b: &BezPath, op: BinaryOp, eps: f64) -> Result<Vec<Region>> {
     let contours =
         std::panic::catch_unwind(|| linesweeper::binary_op_with_eps(a, b, fill, op, eps))
-            .map_err(|_| Error::Geometry("the shapes could not be combined".into()))?
+            .map_err(|_| Error::Geometry(noop("the shapes could not be combined").into()))?
             .map_err(|e| Error::Geometry(e.to_string()))?;
     let loops: Vec<BezPath> = contours
         .contours()
@@ -223,7 +224,7 @@ fn run(
     } else {
         (0.0, 0.0)
     };
-    let mut failure = Error::Geometry("the shapes could not be combined".into());
+    let mut failure = Error::Geometry(noop("the shapes could not be combined").into());
     // The last tries also nudge the second shape, which breaks exact tangencies.
     for (eps, nudge) in [
         (base, 0.0),
@@ -240,7 +241,7 @@ fn run(
         };
         match engine(a, fill, b, op, eps) {
             Ok(r) if !clean_inputs || plausible(net_area(&r), area_a, area_b, op) => return Ok(r),
-            Ok(_) => failure = Error::Geometry("the shapes could not be combined".into()),
+            Ok(_) => failure = Error::Geometry(noop("the shapes could not be combined").into()),
             Err(e) => failure = e,
         }
     }
@@ -465,7 +466,7 @@ pub fn trim(paths: &[Path]) -> Result<Vec<Piece>> {
 /// equal. `keys` must have one entry per path.
 pub fn merge<K: PartialEq>(paths: &[Path], keys: &[K]) -> Result<Vec<Piece>> {
     if keys.len() != paths.len() {
-        return Err(Error::Invalid("merge needs one key per path"));
+        return Err(Error::Invalid(noop("merge needs one key per path")));
     }
     let mut groups: Vec<(usize, Vec<Path>, Vec<usize>)> = Vec::new();
     for piece in trim(paths)? {

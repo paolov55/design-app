@@ -103,7 +103,7 @@ impl Default for Library {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tandem_core::{LayerKind, io, render::layer_rect};
+    use tandem_core::{LayerKind, io, presets::safe_insets, render::layer_rect};
 
     #[test]
     fn documents_keep_the_positions_the_template_was_laid_out_at() {
@@ -195,6 +195,42 @@ mod tests {
                             l.name
                         );
                     }
+                }
+            }
+        }
+    }
+
+    /// The same rule the app and its assistant use for the letters themselves.
+    #[test]
+    fn no_text_sits_under_the_platforms_buttons() {
+        let library = Library::new();
+        let mut engine = tandem_core::TextEngine::bundled_only();
+        for info in library.list() {
+            let doc = library.document(info.slug).unwrap();
+            for f in &doc.formats {
+                let safe = safe_insets(&f.name, f.width, f.height);
+                let (width, height) = f.size();
+                for l in doc.layers.iter().filter(|l| l.kind == LayerKind::Text) {
+                    let props = l.props(f.id);
+                    if !props.visible {
+                        continue;
+                    }
+                    let area = layer_rect(&mut engine, l, f.id).unwrap();
+                    let size = props.font_size * l.placements[&f.id].scale;
+                    let ink = engine.ink(&props, size, area.w).unwrap();
+                    let (x, y) = (area.x + ink.left(), area.y + ink.top());
+                    assert!(
+                        x >= safe.left - 1.0
+                            && y >= safe.top - 1.0
+                            && x + ink.width() <= width - safe.right + 1.0
+                            && y + ink.height() <= height - safe.bottom + 1.0,
+                        "{} / {}: {} is covered ({x}, {y}, {} x {})",
+                        info.slug,
+                        f.name,
+                        l.name,
+                        ink.width(),
+                        ink.height()
+                    );
                 }
             }
         }

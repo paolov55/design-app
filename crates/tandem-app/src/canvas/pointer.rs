@@ -860,13 +860,19 @@ impl Canvas {
         }
         let a = self.in_format(&editor.doc, format, from);
         let b = self.in_format(&editor.doc, format, to);
-        let Some(size) = editor.doc.format(format).map(|f| f.size()) else {
+        let Some((slide, slides, unit)) =
+            (editor.doc.format(format)).map(|f| (f.slide_size().0, f.slides(), f.unit()))
+        else {
             return;
         };
-        let unit = tandem_core::adapt::unit(size);
         let rect = if clicked {
             match tool {
-                Tool::Text => point_text(a, size.0, unit),
+                // A line of text starts on the slide that was clicked and
+                // stays on it.
+                Tool::Text => {
+                    let clicked = (a.0 / slide).floor().clamp(0.0, slides as f32 - 1.0);
+                    point_text(a, slide * (clicked + 1.0), unit)
+                }
                 _ => DocRect::new(
                     a.0 - 150.0 * unit,
                     a.1 - 150.0 * unit,

@@ -369,6 +369,8 @@ fn filter_menu(ui: &mut egui::Ui, filter: &mut Filter) {
 
 /// What the three marks mean.
 fn legend(ui: &mut egui::Ui) {
+    // Low rows, so that two of them fit where the list leaves room.
+    ui.spacing_mut().interact_size.y = 16.0;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         for (link, name) in [
@@ -376,9 +378,20 @@ fn legend(ui: &mut egui::Ui) {
             (Link::Own, noop("Own change")),
             (Link::Hidden, noop("Hidden")),
         ] {
+            let said = RichText::new(tr(name)).small().color(theme::DIM);
+            let said = egui::WidgetText::from(said).into_galley(
+                ui,
+                Some(egui::TextWrapMode::Extend),
+                f32::INFINITY,
+                egui::TextStyle::Small,
+            );
+            // A mark and its name go to the next line together.
+            if ui.available_size_before_wrap().x < 14.0 + said.size().x {
+                ui.end_row();
+            }
             let (at, _) = ui.allocate_exact_size(vec2(10.0, 16.0), Sense::hover());
             mark(ui.painter(), at.center(), link);
-            ui.label(RichText::new(tr(name)).small().color(theme::DIM));
+            ui.label(said);
             ui.add_space(6.0);
         }
     });
@@ -885,7 +898,7 @@ pub(super) fn layers(
             crate::app::focus::follow(ui);
         });
     if marked {
-        legend(ui);
+        ui.scope(legend);
     }
     drop_row(ui, editor, state, &list, &rows);
     state.seen.clone_from(&editor.selection);
