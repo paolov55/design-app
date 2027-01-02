@@ -355,6 +355,43 @@ mod tests {
         }
     }
 
+    /// The export check calls a picture drawn past 125% of its pixels blurry,
+    /// so an untouched template must stay under that.
+    #[test]
+    fn photos_have_enough_pixels_for_every_format() {
+        let library = Library::new();
+        let mut engine = tandem_core::TextEngine::bundled_only();
+        for info in library.list() {
+            let doc = library.document(info.slug).unwrap();
+            for f in &doc.formats {
+                for l in doc.layers.iter().filter(|l| l.kind == LayerKind::Image) {
+                    let props = l.props(f.id);
+                    if !props.visible || !l.placements.contains_key(&f.id) {
+                        continue;
+                    }
+                    let asset = doc.asset(props.asset.unwrap()).unwrap();
+                    let area = layer_rect(&mut engine, l, f.id).unwrap();
+                    let shown = tandem_core::photo::shown(
+                        asset.width(),
+                        asset.height(),
+                        &props.framing,
+                        props.focus,
+                        area.w / area.h,
+                    );
+                    let enlarged = area.w / shown.crop.unwrap().w;
+                    assert!(
+                        enlarged <= 1.25,
+                        "{} / {}: {} is enlarged to {:.0}%",
+                        info.slug,
+                        f.name,
+                        l.name,
+                        enlarged * 100.0
+                    );
+                }
+            }
+        }
+    }
+
     /// A renamed layer or format would silently drop a hand correction.
     #[test]
     fn corrections_name_things_that_exist() {
