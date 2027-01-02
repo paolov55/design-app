@@ -1462,6 +1462,7 @@
   "Resolve": "Resolver",
   "Resolved": "Resolvido",
   "Restore": "Restaurar",
+  "Restore version {name}": "Restaurar versão {name}",
   "Restored {name}. Undo brings back what you had.": "{name} restaurada. Desfazer traz de volta o que você tinha.",
   "Retouch": "Retoque",
   "Reverse": "Inverter",

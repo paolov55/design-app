@@ -1462,6 +1462,7 @@
   "Resolve": "Решено",
   "Resolved": "Решён",
   "Restore": "Восстановить",
+  "Restore version {name}": "Восстановить версию {name}",
   "Restored {name}. Undo brings back what you had.": "Восстановлено: {name}. Отмена вернёт то, что было.",
   "Retouch": "Ретушь",
   "Reverse": "Инверсия",

@@ -1462,6 +1462,7 @@
   "Resolve": "সমাধান হয়েছে",
   "Resolved": "সমাধানকৃত",
   "Restore": "ফিরিয়ে আনুন",
+  "Restore version {name}": "{name} সংস্করণ ফিরিয়ে আনা",
   "Restored {name}. Undo brings back what you had.": "{name} ফিরিয়ে আনা হয়েছে। আনডু করলে আগেরটি ফিরে আসবে।",
   "Retouch": "রিটাচ",
   "Reverse": "উল্টো",
