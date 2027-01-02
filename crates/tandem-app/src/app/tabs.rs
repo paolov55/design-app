@@ -9,6 +9,7 @@ use tandem_i18n::tr;
 use super::recovery::Recovery;
 use super::*;
 use crate::editor::Shelf;
+use crate::mirror;
 use crate::theme;
 
 pub(super) struct Tabs {
@@ -195,7 +196,7 @@ impl TandemApp {
             .fill(theme::PANEL)
             .inner_margin(egui::Margin::symmetric(6, 3));
         egui::Panel::top("designs").frame(frame).show(root, |ui| {
-            egui::ScrollArea::horizontal().show(ui, |ui| {
+            mirror::scrolling_row(ui, |ui| {
                 ui.horizontal(|ui| {
                     for (at, parked) in self.tabs.parked.iter().enumerate() {
                         let (title, dirty) = match parked {

@@ -6,6 +6,7 @@
 use eframe::egui::{self, Color32, FontId, Key, Modifiers, Rect, Stroke, StrokeKind, pos2, vec2};
 use tandem_core::Document;
 
+use crate::mirror;
 use crate::panels::Action;
 use crate::theme;
 use tandem_i18n::{noop, tr, trf};
@@ -138,9 +139,9 @@ impl TandemApp {
                     .inner_margin(egui::Margin::symmetric(18, 0)),
             )
             .show(root, |ui| {
-                ui.horizontal_centered(|ui| {
+                ui.with_layout(mirror::near(mirror::rtl()), |ui| {
                     self.icons.wordmark(ui, 22.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.with_layout(mirror::far(mirror::rtl()), |ui| {
                         let close = egui::Button::new(tr("Go to the editor"))
                             .fill(Color32::TRANSPARENT)
                             .corner_radius(99.0);
@@ -155,8 +156,13 @@ impl TandemApp {
 
         let width = root.available_width();
         let left = (width * 0.5).clamp(500.0, 640.0).min(width);
-        egui::Panel::right("start-preview")
-            .exact_size(width - left)
+        // The formats are picked where reading starts.
+        let side = if mirror::rtl() {
+            egui::Panel::left("start-preview")
+        } else {
+            egui::Panel::right("start-preview")
+        };
+        side.exact_size(width - left)
             .resizable(false)
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(32))
@@ -174,7 +180,9 @@ impl TandemApp {
                             .inner_margin(egui::Margin::symmetric(40, 0))
                             .show(ui, |ui| {
                                 let recent = self.recent.files();
-                                if let Some(it) = choices(ui, start, recent) {
+                                if let Some(it) =
+                                    mirror::inside(ui, |ui| choices(ui, start, recent))
+                                {
                                     asked = Some(it);
                                 }
                             });
@@ -344,9 +352,12 @@ fn card(ui: &mut egui::Ui, choice: &Choice, on: bool, width: f32) -> bool {
     };
     painter.rect(rect, 20.0, fill, Stroke::new(1.5, edge), StrokeKind::Inside);
 
+    // Laid out from left to right, and turned where reading starts at the right.
+    let rtl = mirror::rtl();
+    let x = |at: f32| mirror::flip_x(rtl, rect, at);
     let (w, h) = (choice.width as f32, choice.height as f32);
     let shape = vec2(w, h) * (30.0 / w.max(h));
-    let at = pos2(rect.left() + 32.0, rect.center().y);
+    let at = pos2(x(rect.left() + 32.0), rect.center().y);
     let ink = if on { theme::TEXT } else { theme::DIM };
     painter.rect_stroke(
         Rect::from_center_size(at, shape),
@@ -355,9 +366,10 @@ fn card(ui: &mut egui::Ui, choice: &Choice, on: bool, width: f32) -> bool {
         StrokeKind::Inside,
     );
     let text = rect.left() + 64.0;
-    let painter = painter.with_clip_rect(rect.shrink2(vec2(36.0, 0.0)).translate(vec2(-4.0, 0.0)));
+    let clip = rect.shrink2(vec2(36.0, 0.0)).translate(vec2(-4.0, 0.0));
+    let painter = painter.with_clip_rect(mirror::flipped(rtl, rect, clip));
     // A name longer in some language than the card is written smaller.
-    let room = painter.clip_rect().right() - text;
+    let room = clip.right() - text;
     let name = |size| {
         let font = theme::semibold(size);
         painter.layout_no_wrap(tr(choice.card).to_string(), font, theme::TEXT)
@@ -367,16 +379,17 @@ fn card(ui: &mut egui::Ui, choice: &Choice, on: bool, width: f32) -> bool {
         words = name((16.0 * room / words.size().x).max(11.0));
     }
     let at = pos2(text, rect.center().y - 9.0 - words.size().y / 2.0);
+    let at = mirror::flipped(rtl, rect, Rect::from_min_size(at, words.size())).min;
     painter.galley(at, words, theme::TEXT);
     painter.text(
-        pos2(text, rect.center().y + 12.0),
-        egui::Align2::LEFT_CENTER,
+        pos2(x(text), rect.center().y + 12.0),
+        mirror::align(rtl, egui::Align2::LEFT_CENTER),
         format!("{} × {}", choice.width, choice.height),
         FontId::monospace(12.0),
         theme::DIM,
     );
 
-    let at = pos2(rect.right() - 24.0, rect.center().y);
+    let at = pos2(x(rect.right() - 24.0), rect.center().y);
     if on {
         pill(ui.painter(), at, 8.0, 22.0, theme::SHARED);
     } else {
@@ -458,15 +471,19 @@ fn preview(ui: &mut egui::Ui, start: &StartScreen) {
     let most = if chosen.len() <= 3 { 0.21 } else { 0.15 };
     let (_, places) = layout(&sizes, area.size(), most);
     let painter = ui.painter();
+    let rtl = mirror::rtl();
     for (choice, place) in chosen.iter().zip(places) {
-        let place = place.translate(area.min.to_vec2());
+        let place = mirror::flipped(rtl, area, place.translate(area.min.to_vec2()));
         painter.rect_filled(place, 0.0, theme::TEXT);
         let (w, h) = (place.width(), place.height());
         let tall = (w * 1.15).min(h * 0.82);
         pill(painter, place.center(), tall * 0.42, tall, theme::SHARED);
         painter.text(
-            pos2(place.left(), place.bottom() + 12.0),
-            egui::Align2::LEFT_TOP,
+            pos2(
+                mirror::flip_x(rtl, place, place.left()),
+                place.bottom() + 12.0,
+            ),
+            mirror::align(rtl, egui::Align2::LEFT_TOP),
             tr(choice.card),
             theme::semibold(14.0),
             theme::TEXT,

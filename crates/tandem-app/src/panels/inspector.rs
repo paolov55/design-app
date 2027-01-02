@@ -1,6 +1,6 @@
 //! Properties of the selection or of the active format.
 
-use eframe::egui::{self, Align, Layout, RichText, vec2};
+use eframe::egui::{self, RichText, vec2};
 use tandem_core::autolayout::{Direction, StackAlign};
 use tandem_core::presets::PRESETS;
 use tandem_core::raster_tools::Effect;
@@ -77,9 +77,13 @@ fn blend_name(mode: Blend) -> &'static str {
 
 /// Two number fields side by side.
 fn pair(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui, &mut egui::Ui)) {
+    let rtl = crate::mirror::rtl();
     ui.columns(2, |columns| {
+        // egui lays columns from the left, so the first of the two takes the
+        // right one where reading starts there.
         let (a, b) = columns.split_at_mut(1);
-        add(&mut a[0], &mut b[0]);
+        let (first, second) = if rtl { (b, a) } else { (a, b) };
+        add(&mut first[0], &mut second[0]);
     });
 }
 
@@ -515,7 +519,7 @@ fn color_row(ui: &mut egui::Ui, label: &str, color: Rgba, overridden: bool) -> O
         }
         let name = ui.label(tr(label));
         dot(ui, &name, overridden);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        ui.with_layout(crate::mirror::far(crate::mirror::rtl()), |ui| {
             // The colour boxes of two layers, or of a layer and the
             // background, must not share what is being typed in them.
             let showing = ui.data(|d| d.get_temp::<egui::Id>(egui::Id::unique(SHOWING)));
@@ -627,7 +631,7 @@ fn comments_list(
         if comment.done {
             head = [head.as_str(), tr("Resolved")].join("  ·  ");
         }
-        let row = ui.vertical(|ui| {
+        let row = crate::mirror::vertical(ui, |ui| {
             ui.label(RichText::new(&head).font(theme::semibold(12.0)));
             let strength = if comment.done {
                 theme::DIM
@@ -980,7 +984,7 @@ fn own_changes(
         ui.horizontal(|ui| {
             let (at, _) = ui.allocate_exact_size(vec2(8.0, 16.0), egui::Sense::hover());
             mark(ui.painter(), at.center(), Link::Own);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.with_layout(crate::mirror::far(crate::mirror::rtl()), |ui| {
                 let button = egui::Button::new(RichText::new(tr("Link")).small())
                     .fill(egui::Color32::TRANSPARENT)
                     .stroke(egui::Stroke::new(1.0, theme::OUTLINE))
@@ -992,7 +996,7 @@ fn own_changes(
                 if ui.add(button).on_hover_text(tip).clicked() {
                     back = Some(*format);
                 }
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.with_layout(crate::mirror::near(crate::mirror::rtl()), |ui| {
                     let text = trf!("{name}: {what}", name, what);
                     ui.add(egui::Label::new(RichText::new(text)).wrap());
                 });
@@ -1184,7 +1188,7 @@ fn layer_inspector(
     ui.separator();
     heading(ui, "Align");
     ui.horizontal(|ui| {
-        for (how, icon, tip) in [
+        let buttons = [
             (AlignTo::Left, Icon::AlignLeft, tr("Align left")),
             (
                 AlignTo::HCenter,
@@ -1199,7 +1203,8 @@ fn layer_inspector(
                 tr("Centre vertically"),
             ),
             (AlignTo::Bottom, Icon::AlignBottom, tr("Align bottom")),
-        ] {
+        ];
+        for (how, icon, tip) in crate::mirror::as_placed(crate::mirror::rtl(), buttons) {
             if icons.button(ui, icon, 30.0, false, tip).clicked() {
                 actions.push(Action::Align(how));
             }
@@ -1276,7 +1281,7 @@ fn layer_inspector(
     ui.separator();
     ui.horizontal(|ui| {
         heading(ui, "Layout");
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        ui.with_layout(crate::mirror::far(crate::mirror::rtl()), |ui| {
             let name = editor.format_name(format);
             ui.label(RichText::new(name).small().color(accent(editor.scope)));
         });
@@ -1804,7 +1809,7 @@ fn text_section(
         }
     });
     ui.horizontal(|ui| {
-        for (align, icon, tip) in [
+        let buttons = [
             (TextAlign::Left, Icon::TextAlignLeft, tr("Align text left")),
             (TextAlign::Center, Icon::TextAlignCenter, tr("Centre text")),
             (
@@ -1812,7 +1817,8 @@ fn text_section(
                 Icon::TextAlignRight,
                 tr("Align text right"),
             ),
-        ] {
+        ];
+        for (align, icon, tip) in crate::mirror::as_placed(crate::mirror::rtl(), buttons) {
             let button = icons.button(ui, icon, 28.0, props.align == align, tip);
             dot(ui, &button, over(Prop::Align) && props.align == align);
             if button.clicked() {

@@ -27,9 +27,14 @@ pub(super) fn item(ui: &mut egui::Ui, label: &str, keys: &str, enabled: bool) ->
     } else {
         "Ctrl"
     };
-    let button = egui::Button::new(tr(label))
-        .shortcut_text(keys.replace("Ctrl", command))
-        .min_size(vec2(220.0, 0.0));
+    let keys = keys.replace("Ctrl", command);
+    let button = egui::Button::new(tr(label)).min_size(vec2(220.0, 0.0));
+    // The keys sit at the end of the line, whichever side that is.
+    let button = if crate::mirror::rtl() {
+        button.left_text(egui::RichText::new(keys).weak())
+    } else {
+        button.shortcut_text(keys)
+    };
     let clicked = ui.add_enabled(enabled, button).clicked();
     if clicked {
         ui.close();
@@ -142,7 +147,7 @@ fn submenu(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui)) 
     match gathering(ui) {
         Some(found) => read_through(ui, &found, title, content),
         None => {
-            ui.menu_button(tr(title), content);
+            crate::mirror::menu_button(ui, tr(title), content);
         }
     }
 }
@@ -154,7 +159,7 @@ fn menu(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui)) {
         read_through(ui, &found, title, content);
         return;
     }
-    ui.menu_button(tr(title), |ui| {
+    crate::mirror::menu_button(ui, tr(title), |ui| {
         let room = ui.ctx().content_rect().height() - AROUND_A_MENU;
         ui.spacing_mut().scroll.floating_allocated_width = 10.0;
         // A popup offers its first pass little height; ask for all there is.
@@ -179,6 +184,16 @@ pub fn menu_bar(
     let mut end = ui.cursor().left();
     ui.horizontal_centered(|ui| {
         egui::MenuBar::new().ui(ui, |ui| {
+            // The bar of egui only runs from left to right.
+            let rtl = crate::mirror::rtl();
+            let mut turned;
+            let ui = if rtl {
+                let row = egui::UiBuilder::new().layout(crate::mirror::near(true));
+                turned = ui.new_child(row.max_rect(ui.available_rect_before_wrap()));
+                &mut turned
+            } else {
+                ui
+            };
             let mut act = |ui: &mut egui::Ui, label: &str, keys: &str, on: bool, action: Action| {
                 if let Some(found) = gathering(ui) {
                     if let Ok(mut found) = found.lock() {
@@ -966,7 +981,8 @@ pub fn menu_bar(
                     Action::ToggleUpdateCheck,
                 );
             });
-            end = ui.cursor().left();
+            let next = ui.cursor();
+            end = if rtl { next.right() } else { next.left() };
         });
     });
     end

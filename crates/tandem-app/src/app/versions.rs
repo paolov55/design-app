@@ -78,7 +78,7 @@ impl TandemApp {
                     // The newest first.
                     for (i, version) in saved.iter().enumerate().rev() {
                         ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
+                            crate::mirror::vertical(ui, |ui| {
                                 ui.set_width(180.0);
                                 ui.add(egui::Label::new(&version.name).truncate());
                                 let at =

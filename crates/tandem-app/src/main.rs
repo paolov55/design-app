@@ -13,6 +13,7 @@ mod keymap;
 mod language;
 mod language_fonts;
 mod looks;
+mod mirror;
 #[cfg(feature = "ai-remove")]
 mod model_store;
 mod palette;

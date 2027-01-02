@@ -20,16 +20,22 @@ impl Ai {
         let mut open = true;
         // The setup steps are taller than a small screen.
         let room = ctx.content_rect().height() - 140.0;
+        let rtl = crate::mirror::rtl();
+        let corner = crate::mirror::align(rtl, Align2::RIGHT_BOTTOM);
+        let in_from = if rtl { 296.0 } else { -296.0 };
         egui::Window::new(tr("AI assistant"))
             .open(&mut open)
             .default_width(340.0)
             .resizable([true, false])
-            .anchor(Align2::RIGHT_BOTTOM, vec2(-296.0, -40.0))
+            // Beside the properties, whichever side they are on.
+            .anchor(corner, vec2(in_from, -40.0))
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .max_height(room)
-                    .min_scrolled_height(room)
-                    .show(ui, |ui| self.contents(ui, format));
+                crate::mirror::inside(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(room)
+                        .min_scrolled_height(room)
+                        .show(ui, |ui| self.contents(ui, format));
+                });
             });
         self.open = open;
         self.request_copied &= open;
@@ -386,7 +392,7 @@ impl Ai {
                         self.lines.clear();
                         self.review = None;
                     }
-                    ui.menu_button(tr("Ideas"), |ui| {
+                    crate::mirror::menu_button(ui, tr("Ideas"), |ui| {
                         picked = ideas::buttons(ui, format, comments);
                     });
                 }

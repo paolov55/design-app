@@ -44,26 +44,36 @@ impl TandemApp {
             dialog::title(ui, tr("Layout grid"));
             ui.label(tr("One grid for all formats, scaled to each."));
             ui.add_space(8.0);
-            egui::Grid::new("grid-fields")
-                .num_columns(2)
-                .show(ui, |ui| {
-                    for (label, value) in [
-                        (tr("Columns"), &mut grid.columns),
-                        (tr("Rows"), &mut grid.rows),
-                    ] {
-                        ui.label(label);
-                        ui.add(crate::sums::drag(value).range(0..=GRID_LIMIT));
-                        ui.end_row();
-                    }
-                    for (label, value) in [
-                        (tr("Gutter"), &mut grid.gutter),
-                        (tr("Margin"), &mut grid.margin),
-                    ] {
-                        ui.label(label);
-                        ui.add(crate::sums::drag(value).range(0.0..=500.0).suffix(" px"));
-                        ui.end_row();
-                    }
-                });
+            crate::mirror::table(ui, |ui| {
+                egui::Grid::new("grid-fields")
+                    .num_columns(2)
+                    .show(ui, |ui| {
+                        for (label, value) in [
+                            (tr("Columns"), &mut grid.columns),
+                            (tr("Rows"), &mut grid.rows),
+                        ] {
+                            let field = crate::sums::drag(value).range(0..=GRID_LIMIT);
+                            crate::mirror::two(
+                                ui,
+                                |ui| _ = ui.label(label),
+                                |ui| _ = ui.add(field),
+                            );
+                            ui.end_row();
+                        }
+                        for (label, value) in [
+                            (tr("Gutter"), &mut grid.gutter),
+                            (tr("Margin"), &mut grid.margin),
+                        ] {
+                            let field = crate::sums::drag(value).range(0.0..=500.0);
+                            crate::mirror::two(
+                                ui,
+                                |ui| _ = ui.label(label),
+                                |ui| _ = ui.add(field.suffix(" px")),
+                            );
+                            ui.end_row();
+                        }
+                    });
+            });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 done = ui.add(dialog::primary(tr("Done"))).clicked();

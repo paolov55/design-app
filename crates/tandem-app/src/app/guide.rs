@@ -5,7 +5,7 @@ use super::dialog;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{self, Align, Align2, Layout, RichText, vec2};
+use eframe::egui::{self, Align2, RichText, vec2};
 use tandem_i18n::{fill, noop, tr, trf};
 
 use crate::theme;
@@ -102,7 +102,7 @@ impl Guide {
                             let at =
                                 trf!("{step} of {count}", step = step + 1, count = STEPS.len());
                             ui.label(RichText::new(at).color(theme::DIM));
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.with_layout(crate::mirror::far(crate::mirror::rtl()), |ui| {
                                 let label = if last { tr("Done") } else { tr("Next") };
                                 if ui.add(dialog::primary(label)).clicked() {
                                     self.next();
