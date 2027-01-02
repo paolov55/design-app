@@ -52,5 +52,8 @@ to show no recognisable person and no brand mark. Pages are at
 | `bud-vases.jpg` | `jars-blur-JKJS3BCD7N` | Jessica Ruscello |
 | `bowls.jpg` | `stacked-bowls-GAMHRIGNDW` | Travel Photographer |
 | `plate.jpg` | `tomatoes-plate-1ILTCEU3TP` | The World is a Stage |
+| `window-tulips.jpg` | `flower-vase-UT63XAL8CX` | Kelly Ishmael |
+| `blue-wall-door.jpg` | `old-door-GQVQESD35N` | Nathalie E. Julien |
+| `antique-coffee.jpg` | `antique-coffee-UKPXEXD4TT` | Tom Swinnen |
 
 The fireworks photo shows a crowd in silhouette and a floodlit public building.
