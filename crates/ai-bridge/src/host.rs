@@ -151,6 +151,9 @@ pub struct TemplateInfo {
     pub name: String,
     pub title: String,
     pub about: String,
+    /// How many slides, for a carousel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slides: Option<u32>,
 }
 
 type Job = Box<dyn FnOnce(&mut dyn DesignHost) + Send>;

@@ -273,7 +273,7 @@ impl ExportOptions {
     /// Ticks the cutting for a design with a carousel, so that its slides come
     /// out one by one without being asked for. Not when some tall format, such
     /// as one to print, would be cut along with it.
-    pub(super) fn cut_carousels(&mut self, doc: &Document) {
+    pub(crate) fn cut_carousels(&mut self, doc: &Document) {
         let carousel = doc.formats.iter().any(|f| f.slides() > 1);
         let caught = doc
             .formats
