@@ -15,7 +15,7 @@ use crate::asset::Asset;
 use crate::autolayout::Stack;
 use crate::find;
 use crate::geom::Rect;
-use crate::groups::GroupId;
+use crate::groups::{GroupBlend, GroupId};
 use crate::guides::{Grid, GuideId};
 use crate::model::{Clip, Document, FormatId, LayerColor, LayerId, LayerKind, Scope};
 use crate::props::{Prop, Props, Rgba, Value};
@@ -655,6 +655,21 @@ pub enum Command {
     RenameGroup {
         id: GroupId,
         name: String,
+    },
+    /// The opacity (0 to 1) and blend mode of a group as one object. A blend
+    /// of "PassThrough" lets each layer blend with what is under the group;
+    /// a mode such as "Multiply" draws the group first and blends the result.
+    /// With scope "one" only the target format changes.
+    SetGroupLook {
+        id: GroupId,
+        #[serde(default)]
+        opacity: Option<f32>,
+        #[serde(default)]
+        blend: Option<GroupBlend>,
+    },
+    /// Gives a group in the target format the look it has everywhere else.
+    ResetGroupLook {
+        id: GroupId,
     },
     /// Moves a layer into a group, or out of all groups.
     SetLayerGroup {
@@ -1422,6 +1437,16 @@ impl Command {
             Command::RenameGroup { id, name } => {
                 let group = doc.groups.iter_mut().find(|g| g.id == *id);
                 group.ok_or(trf!("There is no group {id}.", id))?.name = name.clone();
+                Vec::new()
+            }
+            Command::SetGroupLook { id, opacity, blend } => {
+                doc.set_group_look(*id, format, scope, *opacity, *blend)?;
+                Vec::new()
+            }
+            Command::ResetGroupLook { id } => {
+                let group = doc.groups.iter_mut().find(|g| g.id == *id);
+                let group = group.ok_or(trf!("There is no group {id}.", id))?;
+                group.own_look.remove(&format);
                 Vec::new()
             }
             Command::SetLayerGroup { id, group } => {

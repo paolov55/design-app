@@ -1,6 +1,8 @@
 //! Draws one format with the CPU. The canvas and the exporter share this code,
 //! so what is on screen is what gets exported.
 
+use std::ops::Range;
+
 use tiny_skia::{
     BlendMode, Color, FillRule, FilterQuality, GradientStop, LinearGradient, Paint, Path,
     PathBuilder, Pattern, Pixmap, PixmapMut, PixmapPaint, RadialGradient, Rect as SkRect,
@@ -12,6 +14,7 @@ use crate::appearance;
 use crate::asset::Level;
 use crate::effects::draw_styled;
 use crate::geom::Rect;
+use crate::groups::{GroupBlend, GroupLook};
 use crate::model::{Document, FormatId, Layer, LayerKind, Placement};
 use crate::photo;
 use crate::props::{
@@ -379,10 +382,39 @@ pub fn render(
     if let Some(board) = SkRect::from_xywh(0.0, 0.0, w, h) {
         target.fill_rect(board, &solid(doc.background_of(format), 1.0), view, None);
     }
+    let all = 0..doc.layers.len();
+    let looked = doc.groups.iter().any(|g| !g.look_in(format).is_plain());
+    draw_range(doc, format, text, target, view, all, looked.then_some(0));
+}
+
+/// Draws the layers of `range` over `target`. `depth` is how many groups
+/// around them are drawn already; `None` when no group looks any different.
+fn draw_range(
+    doc: &Document,
+    format: FormatId,
+    text: &mut TextEngine,
+    target: &mut PixmapMut<'_>,
+    view: Transform,
+    range: Range<usize>,
+    depth: Option<usize>,
+) {
     // Layers that show on their own, and the runs clipped to the one below.
-    let mut index = 0;
-    while index < doc.layers.len() {
-        let end = index + 1 + doc.clipped_above(index);
+    let mut index = range.start;
+    while index < range.end {
+        if let Some(depth) = depth
+            && let Some((at, group)) = doc.looked_group(index, depth, format)
+        {
+            let end = doc.group_end(group, index).min(range.end);
+            let look = doc
+                .group(group)
+                .map_or_else(Default::default, |g| g.look_in(format));
+            composite(target, look, |target| {
+                draw_range(doc, format, text, target, view, index..end, Some(at + 1));
+            });
+            index = end;
+            continue;
+        }
+        let end = (index + 1 + doc.clipped_above(index)).min(range.end);
         let base = &doc.layers[index];
         let Some((props, placement)) = shown(base, format) else {
             // A hidden mask hides what it clips.
@@ -445,6 +477,49 @@ pub fn render(
             );
         }
         through_mask(target.data_mut(), inside.data(), mask.data());
+    }
+}
+
+/// Draws what `draw` draws as one object with the opacity and blending of `look`.
+fn composite(target: &mut PixmapMut<'_>, look: GroupLook, draw: impl FnOnce(&mut PixmapMut<'_>)) {
+    let opacity = look.opacity.clamp(0.0, 1.0);
+    if opacity.is_nan() || opacity <= 0.0 {
+        return;
+    }
+    let Some(mut own) = Pixmap::new(target.width(), target.height()) else {
+        return;
+    };
+    match look.blend {
+        // The layers blend with what is there, and the whole change is faded.
+        GroupBlend::PassThrough => {
+            own.data_mut().copy_from_slice(target.data_mut());
+            draw(&mut own.as_mut());
+            let share = (opacity * 255.0).round() as u32;
+            for (under, over) in target.data_mut().iter_mut().zip(own.data()) {
+                let mixed = u32::from(*under) * (255 - share) + u32::from(*over) * share;
+                *under = ((mixed + 127) / 255) as u8;
+            }
+        }
+        GroupBlend::Mode(blend) => {
+            draw(&mut own.as_mut());
+            if opacity < 1.0 {
+                // Premultiplied, so colour fades with how much of it there is.
+                let share = (opacity * 255.0).round() as u32;
+                for value in own.data_mut() {
+                    *value = ((u32::from(*value) * share + 127) / 255) as u8;
+                }
+            }
+            match blend_mode(blend) {
+                Some(mode) => {
+                    let paint = PixmapPaint {
+                        blend_mode: mode,
+                        ..PixmapPaint::default()
+                    };
+                    target.draw_pixmap(0, 0, own.as_ref(), &paint, Transform::identity(), None);
+                }
+                None => blend_over(target.data_mut(), &own, blend),
+            }
+        }
     }
 }
 

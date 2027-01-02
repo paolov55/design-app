@@ -525,6 +525,9 @@ impl Document {
         self.formats.retain(|f| f.id != id);
         self.comments.retain(|c| c.format != id);
         self.guides.retain(|g| g.format != Some(id));
+        for group in &mut self.groups {
+            group.own_look.remove(&id);
+        }
         let fallback = self.formats[0].id;
         for layer in &mut self.layers {
             layer.placements.remove(&id);
@@ -866,7 +869,14 @@ impl Document {
             .iter()
             .map(|a| (a.0.id, self.adopt_asset(&a.0)))
             .collect();
-        let groups = self.adopt_groups(&clip.groups);
+        // As with layouts, a format's own values go where the format is the same.
+        let same = |formats: &[Format], id: FormatId| {
+            let here = formats.iter().find(|f| f.id == id);
+            let there = clip.formats.iter().find(|f| f.id == id);
+            matches!((here, there), (Some(a), Some(b)) if a.size() == b.size())
+        };
+        let formats = self.formats.clone();
+        let groups = self.adopt_groups(&clip.groups, |id| same(&formats, id));
         let styles: BTreeMap<u64, u64> = self
             .adopt_text_styles(&clip.text_styles)
             .into_iter()
@@ -902,11 +912,7 @@ impl Document {
                 }
             }
             // Keep the layout of formats that are the same here as in the source.
-            layer.placements.retain(|id, _| {
-                let here = self.formats.iter().find(|f| f.id == *id);
-                let there = clip.formats.iter().find(|f| f.id == *id);
-                matches!((here, there), (Some(a), Some(b)) if a.size() == b.size())
-            });
+            layer.placements.retain(|id, _| same(&self.formats, *id));
             if layer.placements.is_empty() {
                 let Some((placement, from)) = source.placements.get(&source.home).zip(
                     clip.formats
@@ -1057,6 +1063,9 @@ impl Document {
         }
         // Charts and tables have the same room in the copy.
         for group in &mut self.groups {
+            if let Some(&own) = group.own_look.get(&id) {
+                group.own_look.insert(new, own);
+            }
             if let Some(auto) = &mut group.auto
                 && let Some(&stack) = auto.own.get(&id)
             {

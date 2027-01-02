@@ -2,6 +2,7 @@
 //! following what `tandem_core::render` draws on the canvas.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 use tandem_i18n::{tr, trf};
 
@@ -19,9 +20,9 @@ use tandem_core::text::{ColourLetter, FAKE_ITALIC_DEGREES, FontId, TextPiece};
 use tandem_core::textpath::{colour_letters_on_path, coloured_on_path, glyphs_on_path};
 use tandem_core::vector_tools::{BezPath, Path as VectorPath, PathEl, boolean};
 use tandem_core::{
-    Asset, Blend, Brush, Cap, Document, FillStyle, Format, Freeform, Gradient, GradientKind, Join,
-    Layer, LayerKind, LineProfile, LineStyle, PatternFill, Props, Rect, Rgba, StrokeAlign,
-    TextAlign, TextEngine, outline, photo, turn,
+    Asset, Blend, Brush, Cap, Document, FillStyle, Format, Freeform, Gradient, GradientKind,
+    GroupBlend, GroupId, Join, Layer, LayerKind, LineProfile, LineStyle, PatternFill, Props, Rect,
+    Rgba, StrokeAlign, TextAlign, TextEngine, outline, photo, turn,
 };
 
 /// Builds scenes, sharing fonts and images between formats.
@@ -33,6 +34,13 @@ pub(super) struct SceneBuilder {
     pub changed: Vec<String>,
     /// For PowerPoint, which has no blending and clips nothing but pictures.
     powerpoint: bool,
+}
+
+/// The scene being built, as far as drawing a layer adds to it.
+struct Drawing<'a> {
+    scene: &'a mut Scene,
+    /// Which entry of `scene.fonts` each font has.
+    used: &'a mut HashMap<FontId, usize>,
 }
 
 /// What paints the inside of a layer.
@@ -717,10 +725,54 @@ impl SceneBuilder {
         };
         // Which entry of `scene.fonts` each font has.
         let mut used: HashMap<FontId, usize> = HashMap::new();
+        let looked = doc.groups.iter().any(|g| !g.look_in(format.id).is_plain());
+        let all = 0..doc.layers.len();
+        let mut drawing = Drawing {
+            scene: &mut scene,
+            used: &mut used,
+        };
+        let nodes = self.range(doc, format, all, looked.then_some(0), text, &mut drawing);
+        scene.nodes = nodes;
+        if self.powerpoint {
+            unite_shapes(&mut scene.nodes);
+        }
+        scene
+    }
+
+    /// The objects that the layers of `range` become. `depth` is how many
+    /// groups around them have their object already; `None` when no group
+    /// looks any different.
+    fn range(
+        &mut self,
+        doc: &Document,
+        format: &Format,
+        range: Range<usize>,
+        depth: Option<usize>,
+        text: &mut TextEngine,
+        drawing: &mut Drawing<'_>,
+    ) -> Vec<Node> {
+        let mut nodes = Vec::new();
         // Layers that show on their own, and the runs clipped to the one below.
-        let mut index = 0;
-        while index < doc.layers.len() {
-            let end = index + 1 + doc.clipped_above(index);
+        let mut index = range.start;
+        while index < range.end {
+            if let Some(depth) = depth
+                && let Some((at, group)) = doc.looked_group(index, depth, format.id)
+            {
+                let end = doc.group_end(group, index).min(range.end);
+                self.group(
+                    doc,
+                    format,
+                    group,
+                    index..end,
+                    at,
+                    text,
+                    drawing,
+                    &mut nodes,
+                );
+                index = end;
+                continue;
+            }
+            let end = (index + 1 + doc.clipped_above(index)).min(range.end);
             let base = &doc.layers[index];
             let run = &doc.layers[index + 1..end];
             index = end;
@@ -736,18 +788,18 @@ impl SceneBuilder {
                 (l.kind == LayerKind::Adjustment || blends) && shows(l, format)
             };
             if adjusts(base) || run.iter().any(adjusts) {
-                if let Some(picture) = flattened(doc, format, index, &base.name, text) {
-                    scene.background = None;
-                    scene.nodes = vec![picture];
-                    self.note(
-                        &base.name,
-                        tr("everything under it became one picture in PDF, SVG and PowerPoint"),
-                    );
-                }
+                self.flatten(doc, format, index, &base.name, text, drawing, &mut nodes);
                 continue;
             }
-            let node = self.layer_node(doc, format, base, text, &mut scene.fonts, &mut used);
-            scene.nodes.extend(node);
+            let node = self.layer_node(
+                doc,
+                format,
+                base,
+                text,
+                &mut drawing.scene.fonts,
+                drawing.used,
+            );
+            nodes.extend(node);
             let run: Vec<&Layer> = run.iter().filter(|l| shows(l, format)).collect();
             if run.is_empty() {
                 continue;
@@ -758,7 +810,14 @@ impl SceneBuilder {
                 Mask::Shape { outline, opacity } if self.powerpoint => {
                     let only = match run[..] {
                         [layer] => self
-                            .layer_node(doc, format, layer, text, &mut scene.fonts, &mut used)
+                            .layer_node(
+                                doc,
+                                format,
+                                layer,
+                                text,
+                                &mut drawing.scene.fonts,
+                                drawing.used,
+                            )
                             .filter(plain_picture),
                         _ => None,
                     };
@@ -766,12 +825,12 @@ impl SceneBuilder {
                         Some(mut node) => {
                             node.clip = Some(Shape::Path(outline));
                             node.opacity *= opacity;
-                            scene.nodes.push(node);
+                            nodes.push(node);
                         }
                         None => {
                             for layer in run {
                                 let node = self.masked_picture(doc, format, base, layer, text);
-                                scene.nodes.extend(node);
+                                nodes.extend(node);
                             }
                         }
                     }
@@ -780,7 +839,14 @@ impl SceneBuilder {
                     let inside: Vec<Node> = run
                         .iter()
                         .filter_map(|l| {
-                            self.layer_node(doc, format, l, text, &mut scene.fonts, &mut used)
+                            self.layer_node(
+                                doc,
+                                format,
+                                l,
+                                text,
+                                &mut drawing.scene.fonts,
+                                drawing.used,
+                            )
                         })
                         .collect();
                     // The canvas fades the clipped layers together.
@@ -795,20 +861,105 @@ impl SceneBuilder {
                     }
                     let name = trf!("Clipped to {name}", name = base.name);
                     let clip = Shape::Path(outline);
-                    scene.nodes.extend(clipped(name, inside, clip, opacity));
+                    nodes.extend(clipped(name, inside, clip, opacity));
                 }
                 Mask::Pixels => {
                     for layer in run {
                         let node = self.masked_picture(doc, format, base, layer, text);
-                        scene.nodes.extend(node);
+                        nodes.extend(node);
                     }
                 }
             }
         }
-        if self.powerpoint {
-            unite_shapes(&mut scene.nodes);
+        nodes
+    }
+
+    /// A group that looks different as a whole, from `members`.
+    #[allow(clippy::too_many_arguments)]
+    fn group(
+        &mut self,
+        doc: &Document,
+        format: &Format,
+        id: GroupId,
+        members: Range<usize>,
+        depth: usize,
+        text: &mut TextEngine,
+        drawing: &mut Drawing<'_>,
+        nodes: &mut Vec<Node>,
+    ) {
+        let Some(group) = doc.group(id) else { return };
+        let look = group.look_in(format.id);
+        if look.opacity <= 0.0 {
+            return;
         }
-        scene
+        let shown = || (doc.layers[members.clone()].iter()).filter(|l| shows(l, format));
+        let blending = shown().any(|l| l.props(format.id).blend != Blend::Normal);
+        let mode = match look.blend {
+            GroupBlend::Mode(mode) => mode,
+            GroupBlend::PassThrough => Blend::Normal,
+        };
+        // What changes the layers under the group needs them in its picture.
+        let adjusts = shown().any(|l| l.kind == LayerKind::Adjustment);
+        if adjusts || self.powerpoint && mode != Blend::Normal {
+            self.flatten(doc, format, members.end, &group.name, text, drawing, nodes);
+            return;
+        }
+        // PowerPoint cannot fade objects together: they become one picture.
+        if self.powerpoint {
+            let mut alone = doc.clone();
+            alone.layers = doc.layers[members].to_vec();
+            alone.background[3] = 0;
+            for other in &mut alone.formats {
+                other.background = None;
+            }
+            let picture = render_format(&alone, format.id, text, PICTURE_SCALE)
+                .and_then(|pixels| picture_node(&group.name, &pixels));
+            self.note(
+                &group.name,
+                tr("the group became one picture in PowerPoint"),
+            );
+            nodes.extend(picture);
+            return;
+        }
+        let inside = self.range(doc, format, members, Some(depth + 1), text, drawing);
+        if inside.is_empty() {
+            return;
+        }
+        // The files draw a faded group by itself before laying it down.
+        let alone = look.opacity < 1.0 || look.blend != GroupBlend::PassThrough;
+        if alone && blending && mode == Blend::Normal {
+            self.note(
+                &group.name,
+                tr("blending inside the group may look a little different in PDF and SVG"),
+            );
+        }
+        let mut node = Node::new(group.name.clone(), Content::Group(inside));
+        node.opacity = look.opacity;
+        self.set_blend(&mut node, &group.name, mode);
+        nodes.push(node);
+    }
+
+    /// Puts everything up to `count` layers into one picture, in place of what
+    /// is drawn so far.
+    #[allow(clippy::too_many_arguments)]
+    fn flatten(
+        &mut self,
+        doc: &Document,
+        format: &Format,
+        count: usize,
+        name: &str,
+        text: &mut TextEngine,
+        drawing: &mut Drawing<'_>,
+        nodes: &mut Vec<Node>,
+    ) {
+        if let Some(picture) = flattened(doc, format, count, name, text) {
+            drawing.scene.background = None;
+            *nodes = vec![picture];
+            self.note(
+                name,
+                tr("everything under it became one picture in PDF, SVG and PowerPoint"),
+            );
+        }
     }
 
     /// One layer as an object of the scene.
