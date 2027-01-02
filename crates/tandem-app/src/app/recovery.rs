@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 use tandem_i18n::{tr, trf};
 
 use eframe::egui;
-use tandem_core::{Document, io};
+use tandem_core::{Document, LayerKind, io};
 
 use crate::editor::Editor;
 
@@ -31,6 +31,9 @@ pub struct Orphan {
     /// What a design without a file was called, such as the picture it was
     /// made from.
     title: Option<String>,
+    /// The headline of a design without a file, which tells one such design
+    /// from another.
+    words: Option<String>,
     pub saved: SystemTime,
     /// Held so that no other window offers the same copy.
     _lock: File,
@@ -38,12 +41,16 @@ pub struct Orphan {
 
 impl Orphan {
     pub fn name(&self) -> String {
-        self.source
-            .as_deref()
-            .and_then(Path::file_name)
-            .map(|n| n.to_string_lossy().into_owned())
-            .or_else(|| self.title.clone())
-            .unwrap_or_else(|| tr("Untitled").into())
+        let file = self.source.as_deref().and_then(Path::file_name);
+        if let Some(file) = file {
+            return file.to_string_lossy().into_owned();
+        }
+        let title = self.title.clone();
+        let title = title.unwrap_or_else(|| tr("Untitled").into());
+        match &self.words {
+            Some(words) => format!("{title} \u{201c}{words}\u{201d}"),
+            None => title,
+        }
     }
 
     pub fn open(&self) -> Result<Document, String> {
@@ -116,6 +123,7 @@ impl Recovery {
                         let _ = fs::remove_file(&target);
                         let _ = fs::remove_file(target.with_extension("path"));
                         let _ = fs::remove_file(target.with_extension("name"));
+                        let _ = fs::remove_file(target.with_extension("words"));
                     }
                     // Without a copy of our own it stays, to be offered again.
                     Job::Retire(old) => {
@@ -222,7 +230,30 @@ fn write(
     note(&copy.with_extension("path"), source.and_then(Path::to_str))?;
     // A file is called by its own name.
     let title = title.filter(|_| source.is_none());
-    note(&copy.with_extension("name"), title)
+    note(&copy.with_extension("name"), title)?;
+    let words = source.is_none().then(|| headline(doc)).flatten();
+    note(&copy.with_extension("words"), words.as_deref())
+}
+
+/// The first line of the text set largest, cut short.
+fn headline(doc: &Document) -> Option<String> {
+    const LONGEST: usize = 24;
+    let (_, text) = doc
+        .layers
+        .iter()
+        .filter(|layer| layer.kind == LayerKind::Text)
+        .filter_map(|layer| {
+            let props = layer.props(layer.home);
+            let scale = layer.placements.get(&layer.home)?.scale;
+            let line = props.text.lines().find(|line| !line.trim().is_empty())?;
+            let words: Vec<&str> = line.split_whitespace().collect();
+            Some((props.font_size * scale, words.join(" ")))
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0))?;
+    Some(match text.char_indices().nth(LONGEST) {
+        Some((cut, _)) => format!("{}…", text[..cut].trim_end()),
+        None => text,
+    })
 }
 
 /// Writes `text` beside a copy, or clears what an earlier write left there.
@@ -243,6 +274,7 @@ fn remove_files(copy: &Path) {
         io::OLD_EXTENSION,
         "path",
         "name",
+        "words",
         "lock",
         "kinwell.tmp",
     ];
@@ -282,10 +314,12 @@ fn scan(folder: &Path) -> Vec<Orphan> {
                 .ok()
                 .map(PathBuf::from);
             let title = fs::read_to_string(copy.with_extension("name")).ok();
+            let words = fs::read_to_string(copy.with_extension("words")).ok();
             Some(Orphan {
                 copy,
                 source,
                 title,
+                words,
                 saved,
                 _lock: lock,
             })
@@ -555,6 +589,37 @@ mod tests {
     /// Stops the writer without cleaning up, as a crash would.
     fn crash(mut recovery: Recovery) {
         recovery.close(true);
+    }
+
+    #[test]
+    fn designs_without_a_file_are_told_apart_by_their_headline() {
+        let dir = folder("headline");
+        let mut editor = edited();
+        for (text, size) in [
+            ("Small print", 20.0),
+            ("Summer sale starts on Friday\nmore", 90.0),
+        ] {
+            let props = Props {
+                text: text.into(),
+                font_size: size,
+                ..Props::default()
+            };
+            let area = Rect::new(10.0, 10.0, 900.0, 200.0);
+            editor.add_layer(LayerKind::Text, area, props);
+        }
+        editor.commit();
+        let (mut first, _) = Recovery::start(&dir).unwrap();
+        first.write_now(&editor);
+        crash(first);
+        let (mut next, mut orphans) = Recovery::start(&dir).unwrap();
+        assert_eq!(
+            orphans[0].name(),
+            "Untitled \u{201c}Summer sale starts on Fr…\u{201d}"
+        );
+        orphans.remove(0).delete();
+        next.close(false);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
