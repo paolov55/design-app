@@ -12,6 +12,24 @@ use crate::editor::Shelf;
 use crate::mirror;
 use crate::theme;
 
+/// The keys that step through the designs, as menus and the list of keys show
+/// them. Control on a Mac too: Cmd+Tab changes apps there.
+pub(crate) const NEXT_KEYS: &str = if cfg!(target_os = "macos") {
+    "Control+Tab"
+} else {
+    "Ctrl+Tab"
+};
+pub(crate) const PREVIOUS_KEYS: &str = if cfg!(target_os = "macos") {
+    "Control+Shift+Tab"
+} else {
+    "Ctrl+Shift+Tab"
+};
+pub(crate) const STEP_KEYS: &str = if cfg!(target_os = "macos") {
+    "Control+Tab, Control+Shift+Tab"
+} else {
+    "Ctrl+Tab, Ctrl+Shift+Tab"
+};
+
 pub(super) struct Tabs {
     /// In the order they are shown. The one at `at` is empty: it is being
     /// worked on.

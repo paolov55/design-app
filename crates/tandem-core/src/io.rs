@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 use std::fs;
-use std::io::Write as _;
+use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tandem_i18n::{tr, trf};
@@ -302,14 +302,37 @@ fn repair(doc: &mut Document) {
 /// Writes next to the target first, so a failed save keeps the old file.
 pub fn save(doc: &Document, path: &Path) -> Result<(), String> {
     check_reads_back(doc)?;
+    // Renaming over a locked file works on macOS and Linux, though not on
+    // Windows. A file someone locked is left alone on all of them.
+    if fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().readonly()) {
+        return Err(save_problem(&ErrorKind::PermissionDenied.into()));
+    }
     let temp = path.with_extension("kinwell.tmp");
     let json = to_json(doc)?;
     let written = write_through(&temp, json.as_bytes()).and_then(|()| replace(&temp, path));
     written.map_err(|e| {
         // A half-written copy is of no use to anyone, and takes up room.
         let _ = fs::remove_file(&temp);
-        e.to_string()
+        save_problem(&e)
     })
+}
+
+/// Why a design could not be saved, with what to do about it where that is
+/// known. The system's own words say neither.
+fn save_problem(e: &std::io::Error) -> String {
+    let what = match e.kind() {
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => {
+            tr("The disk is full. Free some space, or save somewhere else.")
+        }
+        ErrorKind::PermissionDenied => tr(
+            "The file is locked, or there is no permission to write here. Save under another name \
+             or in another folder.",
+        ),
+        ErrorKind::ReadOnlyFilesystem => tr("This disk can only be read. Save somewhere else."),
+        ErrorKind::NotFound => tr("The folder is gone. Was a disk unplugged? Save somewhere else."),
+        _ => return e.to_string(),
+    };
+    what.into()
 }
 
 /// Makes sure what is about to be written can be opened again. A number that

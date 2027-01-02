@@ -61,6 +61,7 @@ impl TandemApp {
         let walking = super::focus::walking(ctx);
         let dialog = self.leaving.is_some()
             || self.changed_on_disk.is_some()
+            || self.save_failed.is_some()
             || self.custom_format.is_some()
             || self.distort.is_some()
             || self.chart.open
@@ -339,7 +340,15 @@ impl TandemApp {
                 (command, Key::W, Action::CloseTab),
                 // Before Next, which ignores an extra Shift. Both before the
                 // plain Tab that hides the panels.
+                // Control on a Mac too, where Cmd+Tab changes apps and never
+                // gets here. `command` is for keys given to these by hand.
+                (
+                    Modifiers::CTRL | Modifiers::SHIFT,
+                    Key::Tab,
+                    Action::PreviousTab,
+                ),
                 (command_shift, Key::Tab, Action::PreviousTab),
+                (Modifiers::CTRL, Key::Tab, Action::NextTab),
                 (command, Key::Tab, Action::NextTab),
                 (command, Key::Backslash, Action::TogglePanels),
                 (command, Key::R, Action::ToggleRulers),

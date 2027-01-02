@@ -1,6 +1,7 @@
 //! The list under Help > Keyboard shortcuts.
 
 use super::dialog;
+use super::tabs::STEP_KEYS;
 use eframe::egui;
 use tandem_i18n::{noop, tr};
 
@@ -198,7 +199,7 @@ const SECTIONS: &[Section] = &[
             (noop("Alt over a layer"), noop("Show distances")),
             (noop("Tab"), noop("Show or hide panels")),
             ("F6, Shift+F6", noop("Move the keyboard between panels")),
-            ("Ctrl+Tab, Ctrl+Shift+Tab", noop("Next, previous design")),
+            (STEP_KEYS, noop("Next, previous design")),
             ("Ctrl+W", noop("Close the design")),
         ],
     ),
