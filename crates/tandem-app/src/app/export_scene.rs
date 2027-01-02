@@ -453,9 +453,15 @@ pub(super) fn blend(blend: Blend) -> Option<SceneBlend> {
 }
 
 fn image_data(asset: &Asset) -> Option<ImageData> {
-    if asset.original_is_faithful() {
-        let data = Arc::new(asset.data.clone());
-        Some(if asset.data.starts_with(b"\x89PNG") {
+    // The file as it is, but without where and with what the photo was taken.
+    let original = asset
+        .original_is_faithful()
+        .then(|| design_export::without_metadata(&asset.data))
+        .flatten();
+    if let Some(data) = original {
+        let png = data.starts_with(b"\x89PNG");
+        let data = Arc::new(data);
+        Some(if png {
             ImageData::Png(data)
         } else {
             ImageData::Jpeg(data)
@@ -1771,6 +1777,33 @@ mod tests {
         // With a line around it, the shape is a picture and the glow stays apart.
         doc.layer_mut(id).unwrap().shared.effects = vec![glow, stroke];
         assert_eq!(blends(&doc, &mut text), [Screen, Normal]);
+    }
+
+    #[test]
+    fn a_photo_goes_into_the_files_without_what_it_says() {
+        let picture = tiny_skia::Pixmap::new(40, 20).unwrap();
+        let raster = Raster::from_premultiplied_rgba8(40, 20, picture.data().to_vec()).unwrap();
+        let as_jpeg = design_export::ImageSettings {
+            format: design_export::ImageFormat::Jpeg,
+            ..Default::default()
+        };
+        let mut photo = design_export::encode_image(&raster, &as_jpeg)
+            .unwrap()
+            .bytes;
+        // An EXIF segment, where phones write where a photo was taken.
+        photo.splice(2..2, *b"\xFF\xE1\x00\x0EExif\0\0secret");
+        let mut editor =
+            crate::editor::Editor::new(Document::new_social(), TextEngine::bundled_only());
+        editor.add_image("photo.jpg", photo, None).unwrap();
+        let format = &editor.doc.formats[0].clone();
+        let scene = SceneBuilder::default().scene(&editor.doc, format, &mut editor.text);
+        let Content::Image(image) = &scene.nodes[0].content else {
+            panic!("expected a picture");
+        };
+        let ImageData::Jpeg(data) = &image.data else {
+            panic!("expected the file itself");
+        };
+        assert!(!data.windows(6).any(|w| w == b"secret"));
     }
 
     #[test]
