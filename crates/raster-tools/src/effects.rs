@@ -331,8 +331,10 @@ impl LayerStyle {
         if layer.is_empty() || base.is_empty() || opacity <= 0.0 {
             return;
         }
+        let blends = mode != BlendMode::Normal;
         let same = |k: &Arc<Remembered>| {
             k.scale == scale
+                && k.blends == blends
                 && k.fill == self.fill_opacity
                 && k.effects == self.effects
                 && k.layer == *layer
@@ -349,7 +351,8 @@ impl LayerStyle {
             apply(base, &found.coats, found.pad, (x, y), mode, opacity);
             return;
         }
-        let plan = Plan::new(layer, &self.effects, self.fill_opacity, scale);
+        let mut plan = Plan::new(layer, &self.effects, self.fill_opacity, scale);
+        plan.blends = blends;
         let (pad, coats) = (plan.pad, plan.coats());
         apply(base, &coats, pad, (x, y), mode, opacity);
         let bytes = layer.data.len() + coats.iter().map(Coat::bytes).sum::<usize>();
@@ -361,6 +364,7 @@ impl LayerStyle {
             layer: layer.clone(),
             effects: self.effects.clone(),
             fill: self.fill_opacity,
+            blends,
             scale,
             pad,
             coats,
@@ -373,6 +377,33 @@ impl LayerStyle {
             held += k.bytes;
             held <= REMEMBERED_BYTES
         });
+    }
+
+    /// Draws only the shadows and glows, for a layer that is then drawn over
+    /// them on its own. `covers` is how much that layer takes away of what is
+    /// under its opaque pixels: its opacity, or 0 when it mixes with what is
+    /// there in a way of its own. Together the two then look as `draw` does.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_behind(
+        &self,
+        base: &mut Image,
+        layer: &Image,
+        x: i64,
+        y: i64,
+        scale: f32,
+        covers: f32,
+        opacity: f32,
+    ) {
+        let opacity = finite(opacity, 0.0, 1.0, 1.0);
+        if layer.is_empty() || base.is_empty() || opacity <= 0.0 {
+            return;
+        }
+        let plan = Plan::new(layer, &self.effects, covers, scale);
+        let pad = plan.pad;
+        let mut coats = plan.coats();
+        // The layer itself comes last, with no mode of its own.
+        coats.retain(|c| c.mode.is_some());
+        apply(base, &coats, pad, (x, y), BlendMode::Normal, opacity);
     }
 }
 
@@ -520,6 +551,19 @@ fn apply(
     opacity: f32,
 ) {
     let at = (x - pad as i64, y - pad as i64);
+    // The layer's opacity fades the layer and its effects as one thing, so
+    // that a faded layer does not show the shadow it hides at full strength.
+    // Dissolve thins out each colour on its own instead.
+    if opacity < 1.0 && coats.len() > 1 && mode != BlendMode::Dissolve {
+        let mut full = base.clone();
+        paint_coats(&mut full, coats, at, mode, 1.0);
+        towards(base, &full, opacity);
+    } else {
+        paint_coats(base, coats, at, mode, opacity);
+    }
+}
+
+fn paint_coats(base: &mut Image, coats: &[Coat], at: (i64, i64), mode: BlendMode, opacity: f32) {
     for coat in coats {
         let mode = coat.mode.unwrap_or(mode);
         let strength = coat.strength * opacity;
@@ -536,11 +580,37 @@ fn apply(
     }
 }
 
+/// Moves `base` the share `amount` of the way to `full`, a picture of the same
+/// size.
+fn towards(base: &mut Image, full: &Image, amount: f32) {
+    let pixels = base.data.chunks_exact_mut(4).zip(full.data.chunks_exact(4));
+    for (from, to) in pixels {
+        if from == to {
+            continue;
+        }
+        let (a, b) = (f32::from(from[3]), f32::from(to[3]));
+        let alpha = a + (b - a) * amount;
+        if alpha <= 0.0 {
+            from.fill(0);
+            continue;
+        }
+        // Colours count for as much as there is of them.
+        for (f, t) in from[..3].iter_mut().zip(&to[..3]) {
+            let was = f32::from(*f) * a;
+            let will = f32::from(*t) * b;
+            *f = ((was + (will - was) * amount) / alpha).round() as u8;
+        }
+        from[3] = alpha.round() as u8;
+    }
+}
+
 /// The coats of a styled layer drawn before, and what they were made from.
 struct Remembered {
     layer: Image,
     effects: Vec<Effect>,
     fill: f32,
+    /// Whether the layer mixes with what is under it in a way of its own.
+    blends: bool,
     scale: f32,
     pad: u32,
     coats: Vec<Coat>,
@@ -564,6 +634,8 @@ struct Plan<'a> {
     layer: &'a Image,
     effects: Vec<&'a Effect>,
     fill: f32,
+    /// Whether the layer mixes with what is under it in a way of its own.
+    blends: bool,
     scale: f32,
     /// Padding of the working canvas around the layer.
     pad: u32,
@@ -673,6 +745,7 @@ impl<'a> Plan<'a> {
             layer,
             effects,
             fill,
+            blends: false,
             scale,
             pad,
             outer_pad,
@@ -717,8 +790,11 @@ impl<'a> Plan<'a> {
 
     /// Fades coverage that lies behind the layer, so the layer hides it even when its fill is
     /// faded, without leaving a seam along anti-aliased edges.
+    /// Takes what lies behind the layer out from under it.
     fn knock_out(&self, cover: &mut Mask) {
-        let fill = self.fill;
+        // A layer that covers what is behind it may leave it there. One that
+        // blends would mix with it, so it has to go altogether.
+        let fill = if self.blends { 0.0 } else { self.fill };
         for (v, &a) in cover.data.iter_mut().zip(&self.alpha.data) {
             let a = a as f32 / 255.0;
             if a > 0.0 && a * fill < 0.999 {

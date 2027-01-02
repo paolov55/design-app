@@ -31,8 +31,8 @@ const FILES: &[(&str, &[u8])] = &[
         include_bytes!("../assets/photos/barred-owl.jpg"),
     ),
     (
-        "flamingos-snow",
-        include_bytes!("../assets/photos/flamingos-snow.jpg"),
+        "snowy-spruce",
+        include_bytes!("../assets/photos/snowy-spruce.jpg"),
     ),
     (
         "red-panda",

@@ -1665,4 +1665,43 @@ mod tests {
         let wide = doc.add_format("Wide", 1920, 1080);
         assert_eq!(angle(&doc, wide), 10.0);
     }
+
+    #[test]
+    fn a_new_picture_keeps_the_adjustments_and_loses_the_retouching() {
+        use raster_tools::{Adjustment, Op, Retouch, Step, Stroke};
+        let png = tiny_skia::Pixmap::new(8, 8).unwrap().encode_png().unwrap();
+        let photo = Arc::new(Asset::decode("a.png", png).unwrap());
+        let mut doc = Document::default();
+        let format = doc.add_format("A", 100, 100);
+        let target = Target {
+            format,
+            scope: Scope::All,
+        };
+        let asset = doc.add_asset(Asset::clone(&photo));
+        let add = Command::AddLayer {
+            kind: LayerKind::Image,
+            rect: crate::geom::Rect::new(0.0, 0.0, 100.0, 100.0),
+            props: Box::new(Props {
+                asset: Some(asset),
+                ..Props::default()
+            }),
+            name: None,
+        };
+        let id = add.apply(&mut doc, target).unwrap()[0];
+        let stroke = Stroke::new(Default::default(), [(2.0, 2.0)]);
+        for op in [
+            Op::Adjust(Adjustment::Invert),
+            Op::Retouch(Retouch::SpotHealing { stroke }),
+        ] {
+            let step = Box::new(Step::new(op));
+            Command::AddEdit { id, step }
+                .apply(&mut doc, target)
+                .unwrap();
+        }
+        let replace = Command::ReplaceImage { id, asset: photo };
+        replace.apply(&mut doc, target).unwrap();
+        let steps = doc.layer(id).unwrap().props(format).edits.steps;
+        assert_eq!(steps.len(), 1);
+        assert!(matches!(steps[0].op, Op::Adjust(_)));
+    }
 }

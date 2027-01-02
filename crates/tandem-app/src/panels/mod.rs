@@ -343,6 +343,8 @@ pub struct PanelState {
     pub(super) library: inspector::Shelf,
     /// The pictures of the layouts a format can be given.
     layouts: inspector::Layouts,
+    /// Where several layers started, while their size is being typed.
+    sizing: Option<inspector::Sizing>,
 }
 
 impl PanelState {
@@ -352,6 +354,7 @@ impl PanelState {
         self.dragged_layer = None;
         self.dragged_group = None;
         self.anchor = None;
+        self.sizing = None;
         self.solo = None;
         self.collapsed.clear();
         self.seen.clear();

@@ -1,5 +1,6 @@
 //! Images used by a document, kept inside the file so it opens on any computer.
 
+use crate::color_profile;
 use std::cell::RefCell;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -130,9 +131,16 @@ pub fn shrunk(data: &[u8]) -> Option<Vec<u8>> {
     let photo = reader.format() == Some(image::ImageFormat::Jpeg);
     let mut decoder = reader.into_decoder().ok()?;
     let orientation = image::ImageDecoder::orientation(&mut decoder).ok();
+    let profile = color_profile::of(&mut decoder);
     let mut picture = image::DynamicImage::from_decoder(decoder).ok()?;
     if let Some(orientation) = orientation {
         picture.apply_orientation(orientation);
+    }
+    // The copy carries no profile, so its colours are converted now.
+    if let Some(profile) = profile {
+        let mut converted = picture.into_rgba8();
+        profile.apply(&mut converted);
+        picture = converted.into();
     }
     let picture = picture.resize(MAX_SIDE, MAX_SIDE, image::imageops::FilterType::Triangle);
     let mut out = std::io::Cursor::new(Vec::new());
@@ -279,7 +287,8 @@ impl Asset {
     }
 
     /// True when the original file, placed as it is, looks like the decoded
-    /// pixels: a PNG or JPEG with no EXIF rotation and no CMYK ink.
+    /// pixels: a PNG or JPEG with no EXIF rotation, no CMYK ink and no colour
+    /// profile of its own.
     pub fn original_is_faithful(&self) -> bool {
         let Ok(reader) =
             image::ImageReader::new(std::io::Cursor::new(&self.data)).with_guessed_format()
@@ -297,8 +306,10 @@ impl Asset {
         };
         let upright = image::ImageDecoder::orientation(&mut decoder)
             .is_ok_and(|o| o == image::metadata::Orientation::NoTransforms);
+        let converted = color_profile::of(&mut decoder).is_some();
         let color = image::ImageDecoder::original_color_type(&decoder);
         upright
+            && !converted
             && !matches!(
                 color,
                 image::ExtendedColorType::Cmyk8 | image::ExtendedColorType::Cmyk16
@@ -319,13 +330,18 @@ fn read(name: &str, data: &[u8]) -> Result<(Pixmap, bool), String> {
     let mut decoder = reader.into_decoder().map_err(|e| format!("{name}: {e}"))?;
     // Phone photos carry their rotation in EXIF.
     let orientation = image::ImageDecoder::orientation(&mut decoder).ok();
+    let profile = color_profile::of(&mut decoder);
     let mut img = image::DynamicImage::from_decoder(decoder).map_err(|e| format!("{name}: {e}"))?;
     if let Some(orientation) = orientation {
         img.apply_orientation(orientation);
     }
     let solid = !img.color().has_alpha();
     // `into` frees the decoded picture as soon as its copy is made.
-    Ok((premultiplied(img.into_rgba8(), solid)?, solid))
+    let mut img = img.into_rgba8();
+    if let Some(profile) = profile {
+        profile.apply(&mut img);
+    }
+    Ok((premultiplied(img, solid)?, solid))
 }
 
 /// Lends full-size pixels to a photo tool's picture.

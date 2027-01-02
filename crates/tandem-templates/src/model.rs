@@ -33,6 +33,8 @@ pub enum Font {
     Display,
     /// DM Serif Display: editorial headlines. Has italic.
     Serif,
+    /// A bundled family with the letters of a language.
+    Other(&'static str),
 }
 
 impl Font {
@@ -41,6 +43,7 @@ impl Font {
             Font::Sans => "Poppins",
             Font::Display => "Anton",
             Font::Serif => "DM Serif Display",
+            Font::Other(family) => family,
         }
     }
 }

@@ -1760,7 +1760,7 @@ impl Editor {
     /// Puts another picture in the selected image layers.
     pub fn replace_selected_image(&mut self, asset: Asset) {
         let asset = Arc::new(asset);
-        let commands: Vec<_> = self
+        let pictures: Vec<_> = self
             .selection
             .iter()
             .copied()
@@ -1769,6 +1769,13 @@ impl Editor {
                     .layer(*id)
                     .is_some_and(|l| !l.locked && l.kind == LayerKind::Image)
             })
+            .collect();
+        let retouched = pictures.iter().any(|id| {
+            let edits = self.doc.layer(*id).map(|l| l.props(self.active).edits);
+            edits.is_some_and(|e| e.steps.iter().any(|s| s.tied_to_picture()))
+        });
+        let commands: Vec<_> = pictures
+            .into_iter()
             .map(|id| Command::ReplaceImage {
                 id,
                 asset: asset.clone(),
@@ -1776,6 +1783,11 @@ impl Editor {
             .collect();
         if !commands.is_empty() {
             self.run_step(commands);
+            if retouched {
+                self.say(tr(
+                    "Retouching made on the old photo was taken out. Adjustments stay.",
+                ));
+            }
         }
     }
 
@@ -2624,10 +2636,21 @@ impl Editor {
 
     pub fn select_all(&mut self) {
         let format = self.active;
+        // Inside a group, all of that group, as in Figma and Illustrator.
+        let inside = (self.entered)
+            .map(|group| self.doc.group_members(group))
+            .filter(|members| {
+                !self.selection.is_empty() && self.selection.iter().all(|id| members.contains(id))
+            });
         self.selection = self
             .doc
             .layers
             .iter()
+            .filter(|l| {
+                inside
+                    .as_ref()
+                    .is_none_or(|members| members.contains(&l.id))
+            })
             .filter(|l| !l.locked && l.props(format).visible)
             .map(|l| l.id)
             .collect();
@@ -2872,18 +2895,35 @@ impl Editor {
     /// or its line spacing by `leading` lines.
     pub fn step_spacing(&mut self, tracking: f32, leading: f32) {
         let format = self.active;
-        let first = self.selection.first().and_then(|id| self.doc.layer(*id));
-        let Some(props) = first.map(|l| l.props(format)) else {
+        let stepped = |props: Props| {
+            if tracking != 0.0 {
+                Value::Tracking((props.tracking + tracking).clamp(-200.0, 1000.0))
+            } else {
+                let lines = ((props.line_height + leading) * 100.0).round() / 100.0;
+                Value::LineHeight(lines.clamp(0.5, 4.0))
+            }
+        };
+        // Characters picked out while typing move together.
+        if let Some((id, _)) = self.selected_characters()
+            && let Some(props) = self.doc.layer(id).map(|l| l.props(format))
+        {
+            let value = stepped(self.shown_style(props));
+            self.set_selected(value);
+            self.commit();
             return;
-        };
-        let value = if tracking != 0.0 {
-            Value::Tracking((props.tracking + tracking).clamp(-200.0, 1000.0))
-        } else {
-            let lines = ((props.line_height + leading) * 100.0).round() / 100.0;
-            Value::LineHeight(lines.clamp(0.5, 4.0))
-        };
-        self.set_selected(value);
-        self.commit();
+        }
+        // Several texts each move from where they are, as their sizes do.
+        let commands: Vec<Command> = (self.selection.iter())
+            .filter_map(|id| self.doc.layer(*id))
+            .filter(|l| l.kind == LayerKind::Text && !l.locked)
+            .map(|l| Command::Set {
+                id: l.id,
+                value: stepped(l.props(format)),
+            })
+            .collect();
+        if !commands.is_empty() {
+            self.run_step(commands);
+        }
     }
 
     pub fn set_opacity(&mut self, opacity: f32) {

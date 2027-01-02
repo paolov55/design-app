@@ -54,10 +54,56 @@ impl TandemApp {
         if replace {
             self.editor.accept_outside_change();
         }
-        if self.save(!replace)
-            && let Some(leaving) = then
-        {
-            self.leave(ctx, leaving);
+        if self.save(!replace) {
+            if let Some(leaving) = then {
+                self.leave(ctx, leaving);
+            }
+        } else if let Some((_, waiting)) = &mut self.save_failed {
+            *waiting = then;
+        }
+    }
+
+    fn save_failed_dialog(&mut self, ctx: &egui::Context) {
+        let Some((why, then)) = self.save_failed.clone() else {
+            return;
+        };
+        // True picks another place, false gives up.
+        let mut choice = None;
+        let enter = entered(ctx, "save-failed");
+        let modal = dialog::modal("save-failed").show(ctx, |ui| {
+            ui.set_width(340.0);
+            dialog::title(ui, tr("Could not save"));
+            ui.label(&why);
+            ui.add_space(4.0);
+            ui.label(tr("Your work is still open, and not saved yet."));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.add(dialog::primary(tr("Save as…"))).clicked() {
+                    choice = Some(true);
+                }
+                if ui.add(dialog::secondary(tr("Cancel"))).clicked() {
+                    choice = Some(false);
+                }
+            });
+        });
+        if choice.is_none() && modal.should_close() {
+            choice = Some(false);
+        } else if choice.is_none() && enter {
+            choice = Some(true);
+        }
+        let Some(choice) = choice else {
+            return;
+        };
+        self.save_failed = None;
+        if !choice {
+            return;
+        }
+        if self.save(true) {
+            if let Some(leaving) = then {
+                self.leave(ctx, leaving);
+            }
+        } else if let Some((_, waiting)) = &mut self.save_failed {
+            *waiting = then;
         }
     }
 
@@ -95,6 +141,8 @@ impl TandemApp {
                         self.leave(ctx, leaving);
                     } else if let Some(then) = &mut self.changed_on_disk {
                         *then = Some(leaving);
+                    } else if let Some((_, then)) = &mut self.save_failed {
+                        *then = Some(leaving);
                     }
                 }
                 Some(Some(false)) => {
@@ -107,6 +155,7 @@ impl TandemApp {
         }
 
         self.changed_on_disk_dialog(ctx);
+        self.save_failed_dialog(ctx);
 
         if let Some(custom) = &mut self.custom_format {
             let mut choice = None;

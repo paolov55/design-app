@@ -61,6 +61,7 @@ impl TandemApp {
         let walking = super::focus::walking(ctx);
         let dialog = self.leaving.is_some()
             || self.changed_on_disk.is_some()
+            || self.save_failed.is_some()
             || self.custom_format.is_some()
             || self.distort.is_some()
             || self.chart.open
@@ -104,6 +105,9 @@ impl TandemApp {
         }
         // And in a comment's card closes it, dropping what was typed.
         if ctx.input(|i| i.key_pressed(Key::Escape)) && self.canvas.drop_comment_card() {
+            return;
+        }
+        if self.focus.leaves_field(ctx) {
             return;
         }
         if closes_a_menu(ctx) {
@@ -339,7 +343,15 @@ impl TandemApp {
                 (command, Key::W, Action::CloseTab),
                 // Before Next, which ignores an extra Shift. Both before the
                 // plain Tab that hides the panels.
+                // Control on a Mac too, where Cmd+Tab changes apps and never
+                // gets here. `command` is for keys given to these by hand.
+                (
+                    Modifiers::CTRL | Modifiers::SHIFT,
+                    Key::Tab,
+                    Action::PreviousTab,
+                ),
                 (command_shift, Key::Tab, Action::PreviousTab),
+                (Modifiers::CTRL, Key::Tab, Action::NextTab),
                 (command, Key::Tab, Action::NextTab),
                 (command, Key::Backslash, Action::TogglePanels),
                 (command, Key::R, Action::ToggleRulers),
@@ -661,15 +673,19 @@ impl TandemApp {
             }
         }
         // Enter is done cropping.
-        if self.editor.tool == Tool::Crop && pressed(Key::Enter) {
+        let enter = design_enter(ctx);
+        if enter && self.editor.tool == Tool::Crop {
             self.editor.tool = Tool::Move;
-        } else if pressed(Key::Enter)
+        } else if enter
+            && !shift
             && let [id] = self.editor.selection[..]
             && self
                 .editor
                 .doc
                 .layer(id)
                 .is_some_and(|l| l.kind == LayerKind::Text)
+            // Last, as this uses the key up: on a group it goes inside.
+            && pressed(Key::Enter)
         {
             self.canvas.edit_text(&mut self.editor, id);
         }
@@ -794,6 +810,12 @@ fn is_svg(text: &str) -> bool {
     starts && text.contains("<svg") && text.trim_end().ends_with("</svg>")
 }
 
+/// Takes an Enter that is meant for the design. With the keyboard on a button
+/// or a menu, Enter is left there, which is what presses it.
+fn design_enter(ctx: &egui::Context) -> bool {
+    !super::focus::walking(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
+}
+
 /// Distort corners is a mode of its own: Enter or Esc leaves it and does
 /// nothing else.
 fn ends_distort(ctx: &egui::Context, distorting: &mut Option<LayerId>) {
@@ -844,6 +866,39 @@ mod tests {
                 assert_eq!(left, distorting.is_none(), "{key:?}");
             }
         }
+    }
+
+    #[test]
+    fn enter_presses_the_button_that_has_the_keyboard() {
+        let ctx = egui::Context::default();
+        let enter = Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        // A frame with one button, where the design reads its keys first.
+        let frame = |events: Vec<Event>, focus: bool| {
+            let mut seen = (false, false);
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                seen.0 = design_enter(ui.ctx());
+                let button = ui.button("Add");
+                if focus {
+                    button.request_focus();
+                }
+                seen.1 = button.clicked();
+            });
+            output.textures_delta.clear();
+            seen
+        };
+        assert_eq!(frame(vec![enter.clone()], false), (true, false));
+        frame(Vec::new(), true);
+        assert_eq!(frame(vec![enter], false), (false, true));
     }
 
     #[test]

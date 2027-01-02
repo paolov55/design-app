@@ -1,0 +1,35 @@
+# Looks for published security advisories in the locked dependencies, once a
+# week: a new one can appear with no change here. Same rules as ci.yml: no
+# secrets, a read-only token, never `pull_request_target`.
+name: Dependency advisories
+
+on:
+  schedule:
+    - cron: "17 9 * * 1" # Mondays, 09:17 UTC
+  pull_request:
+    paths: [.github/workflows/audit.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUST_VERSION: "1.97"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  audit:
+    name: Known vulnerabilities
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install ${{ env.RUST_VERSION }} --profile minimal
+          rustup default ${{ env.RUST_VERSION }}
+      - run: cargo install cargo-audit --version 0.23.0 --locked
+      # Fails on a vulnerability. Unmaintained crates are only listed.
+      - run: cargo audit

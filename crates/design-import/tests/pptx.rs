@@ -501,3 +501,85 @@ fn the_usual_line_spacing_is_kept_and_wide_gaps_become_empty_lines() {
     // 30 points, in pixels of a slide.
     assert_eq!(text.line_height, Some(40.0));
 }
+
+/// A slide holding one chart, with `plot` as the chart's plot area.
+fn chart_deck(plot: &str) -> Vec<u8> {
+    let frame = format!(
+        r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="3" name="Sales"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>{}<a:graphic><a:graphicData><c:chart xmlns:c="urn:c" r:id="rId1"/></a:graphicData></a:graphic></p:graphicFrame>"#,
+        at(100, 100, 600, 400).replace("a:xfrm", "p:xfrm")
+    );
+    let chart = format!(
+        r#"<c:chartSpace xmlns:c="urn:c" {NS}><c:chart><c:plotArea>{plot}</c:plotArea></c:chart></c:chartSpace>"#
+    );
+    package(vec![
+        ("ppt/slides/slide1.xml", sheet("sld", &frame, "").into()),
+        (
+            "ppt/slides/_rels/slide1.xml.rels",
+            rels(&[("rId1", "chart", "../charts/chart1.xml")]).into(),
+        ),
+        ("ppt/charts/chart1.xml", chart.into()),
+    ])
+}
+
+const SERIES: &str = r#"<c:ser><c:spPr><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></c:spPr><c:cat><c:strLit><c:pt idx="0"><c:v>North</c:v></c:pt><c:pt idx="1"><c:v>South</c:v></c:pt></c:strLit></c:cat><c:val><c:numLit><c:pt idx="0"><c:v>2</c:v></c:pt><c:pt idx="1"><c:v>4</c:v></c:pt></c:numLit></c:val></c:ser>"#;
+
+fn all<'a>(layer: &'a Layer, into: &mut Vec<&'a Layer>) {
+    into.push(layer);
+    if let LayerKind::Group(group) = &layer.kind {
+        for child in &group.children {
+            all(child, into);
+        }
+    }
+}
+
+#[test]
+fn a_chart_is_drawn_as_shapes_and_words() {
+    let plot = format!(
+        r#"<c:barChart><c:barDir val="col"/>{SERIES}<c:axId val="1"/><c:axId val="2"/></c:barChart><c:catAx><c:axId val="1"/></c:catAx><c:valAx><c:axId val="2"/></c:valAx>"#
+    );
+    let doc = import_bytes(&chart_deck(&plot), None, &ImportOptions::default()).unwrap();
+    let said: Vec<&str> = doc.warnings.iter().map(|w| w.message.as_str()).collect();
+    assert_eq!(
+        said,
+        ["Charts were drawn as shapes and text. Their numbers cannot be edited."]
+    );
+    let mut layers = Vec::new();
+    all(&doc.layers[0], &mut layers);
+    let words: Vec<&str> = layers
+        .iter()
+        .filter_map(|l| match &l.kind {
+            LayerKind::Text(t) => Some(t.content.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        words.contains(&"North") && words.contains(&"South"),
+        "{words:?}"
+    );
+    // The second column is twice as tall as the first, inside the frame.
+    let accent = Some(Paint::Solid(Color::rgb(0x44, 0x72, 0xC4)));
+    let bars: Vec<_> = layers
+        .iter()
+        .filter(|l| matches!(&l.kind, LayerKind::Shape(s) if s.fill == accent))
+        .map(|l| l.bounds.unwrap())
+        .collect();
+    let [north, south] = bars[..] else {
+        panic!("two columns: {bars:?}");
+    };
+    assert!((south.height - north.height * 2.0).abs() < 1.0, "{bars:?}");
+    assert!(
+        north.x >= 100.0 && south.x + south.width <= 700.0,
+        "{bars:?}"
+    );
+}
+
+#[test]
+fn a_chart_of_a_kind_not_drawn_is_said_to_be_left_out() {
+    let plot = format!(r#"<c:stockChart>{SERIES}</c:stockChart>"#);
+    let doc = import_bytes(&chart_deck(&plot), None, &ImportOptions::default()).unwrap();
+    let said: Vec<&str> = doc.warnings.iter().map(|w| w.message.as_str()).collect();
+    assert_eq!(
+        said,
+        ["Charts, diagrams and embedded files were not opened."]
+    );
+}

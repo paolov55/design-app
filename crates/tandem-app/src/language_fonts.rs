@@ -3,28 +3,9 @@
 use std::sync::Arc;
 
 use eframe::egui::{FontData, FontDefinitions};
-
 /// Noto Sans and, for Arabic and Urdu, Vazirmatn, which draws each letter as one
-/// glyph as egui's text cursors expect (all SIL OFL). The Chinese one is cut down to the
-/// characters of GB 2312, which covers everyday simplified Chinese.
-const FALLBACKS: [(&str, &[u8]); 4] = [
-    (
-        "noto-devanagari",
-        include_bytes!("../../../assets/fonts/NotoSansDevanagari-Regular.ttf"),
-    ),
-    (
-        "noto-bengali",
-        include_bytes!("../../../assets/fonts/NotoSansBengali-Regular.ttf"),
-    ),
-    (
-        "vazirmatn",
-        include_bytes!("../../../assets/fonts/Vazirmatn-Regular.ttf"),
-    ),
-    (
-        "noto-sc",
-        include_bytes!("../../../assets/fonts/NotoSansSC-Subset.ttf"),
-    ),
-];
+/// glyph as egui's text cursors expect. Designs draw with the same files.
+use tandem_core::SCRIPT_FONTS as FALLBACKS;
 
 /// Puts them after every family's own fonts, so that they are only used for
 /// what those cannot draw. All are always loaded: the language menu names each

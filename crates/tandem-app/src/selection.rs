@@ -16,6 +16,10 @@ impl Editor {
             self.entered = path.last().copied();
             return vec![id];
         }
+        // Having let go of everything is having come back out.
+        if self.selection.is_empty() {
+            self.entered = None;
+        }
         // Stay as far inside as the layer shares with the entered group.
         let inside = self.doc.group_chain(self.entered);
         let depth = inside.iter().zip(&path).take_while(|(a, b)| a == b).count();
@@ -126,6 +130,69 @@ mod tests {
     use crate::editor::Align;
     use tandem_core::vector_tools::arrange::Axis;
     use tandem_core::{Document, LayerKind, Props, Rect, TextEngine};
+
+    #[test]
+    fn after_deselecting_a_click_takes_the_whole_group_again() {
+        let mut e = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let ids: Vec<LayerId> = (0..2)
+            .map(|i| {
+                let at = Rect::new(i as f32 * 100.0, 0.0, 80.0, 80.0);
+                e.add_layer(LayerKind::Rect, at, Props::default()).unwrap()
+            })
+            .collect();
+        e.selection = ids.clone();
+        e.group_selected();
+        assert!(e.enter_group(Some(ids[0])));
+        assert_eq!(e.pick(ids[1], false), vec![ids[1]]);
+        e.selection.clear();
+        assert_eq!(e.pick(ids[1], false), ids);
+    }
+
+    #[test]
+    fn spacing_keys_step_each_text_from_where_it_is() {
+        let mut e = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let ids: Vec<LayerId> = [1.0, 2.0]
+            .into_iter()
+            .map(|line_height| {
+                let at = Rect::new(0.0, 0.0, 300.0, 80.0);
+                let props = Props {
+                    line_height,
+                    ..Props::default()
+                };
+                e.add_layer(LayerKind::Text, at, props).unwrap()
+            })
+            .collect();
+        e.selection = ids.clone();
+        e.step_spacing(0.0, 0.1);
+        let format = e.active;
+        let lines: Vec<f32> = (ids.iter())
+            .map(|id| e.doc.layer(*id).unwrap().props(format).line_height)
+            .collect();
+        assert_eq!(lines, [1.1, 2.1]);
+    }
+
+    #[test]
+    fn select_all_inside_a_group_takes_the_group() {
+        let mut e = Editor::new(Document::new_social(), TextEngine::bundled_only());
+        let ids: Vec<LayerId> = (0..3)
+            .map(|i| {
+                let at = Rect::new(i as f32 * 100.0, 0.0, 80.0, 80.0);
+                e.add_layer(LayerKind::Rect, at, Props::default()).unwrap()
+            })
+            .collect();
+        e.selection = vec![ids[0], ids[1]];
+        e.group_selected();
+        e.select_all();
+        assert_eq!(e.selection, ids);
+        e.selection = e.pick(ids[0], false);
+        assert!(e.enter_group(Some(ids[0])));
+        e.select_all();
+        assert_eq!(e.selection, vec![ids[0], ids[1]]);
+        // With nothing selected there is no group to be inside.
+        e.selection.clear();
+        e.select_all();
+        assert_eq!(e.selection, ids);
+    }
 
     #[test]
     fn clicks_take_the_group_until_it_is_entered() {

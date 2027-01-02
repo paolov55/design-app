@@ -41,3 +41,16 @@ A new template needs its title and description in every file under
 
 All brands, people, places and offers in the copy are invented. Photo licenses
 are in `LICENSES.md`.
+
+## Sample words in other languages
+
+`words/<code>.json` maps each English text of a template, exactly as written,
+to one language. `Library::in_language` puts them in before text is measured,
+sets a translation smaller where it would take more lines, draws with a bundled
+font that has the script, and mirrors the layout for Arabic and Urdu. Layer
+names stay in English.
+
+A new template needs its texts in every file: `cargo test -p tandem-templates`
+lists what is missing, and checks that no translated text runs into another.
+Brands, handles and prices are left out; add a new brand to `stays` in
+`src/lib.rs`.
