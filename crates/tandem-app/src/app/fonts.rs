@@ -75,10 +75,11 @@ impl TandemApp {
                             .height(240.0)
                             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                             .show_ui(ui, |ui| {
-                                ui.add(
+                                let field = ui.add(
                                     egui::TextEdit::singleline(&mut dialog.filter)
                                         .hint_text(tr("Search fonts")),
                                 );
+                                crate::panels::field_name(ui, &field, tr("Search fonts"));
                                 let wanted = dialog.filter.to_lowercase();
                                 for name in families {
                                     if name.to_lowercase().contains(&wanted)

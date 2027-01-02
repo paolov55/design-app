@@ -32,10 +32,16 @@ pub(crate) fn part(ui: &mut egui::Ui, key: &str) {
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Group, true, tr(name)));
 }
 
-/// Whether the keyboard is on a control that is not a text field. Enter,
-/// Space, Tab and the arrows are then the control's, not the design's.
-pub(crate) fn walking(ctx: &egui::Context) -> bool {
+/// Whether Tab is going from control to control: the keyboard is on one of
+/// them, or on the canvas, and not in a text field.
+pub(crate) fn tabbing(ctx: &egui::Context) -> bool {
     ctx.memory(|m| m.focused()).is_some() && !ctx.text_edit_focused()
+}
+
+/// Whether the keyboard is on a control. Enter, Space and the arrows are then
+/// the control's. On the canvas they are the design's.
+pub(crate) fn walking(ctx: &egui::Context) -> bool {
+    tabbing(ctx) && ctx.memory(|m| m.focused()) != Some(crate::canvas::keys_id())
 }
 
 #[derive(Default)]

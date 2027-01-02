@@ -142,11 +142,12 @@ impl TandemApp {
                         }
                     });
             });
-            ui.add(
+            let field = ui.add(
                 egui::TextEdit::singleline(&mut window.find)
                     .hint_text(tr("Find a command"))
                     .desired_width(f32::INFINITY),
             );
+            crate::panels::field_name(ui, &field, tr("Find a command"));
             let height = (ui.ctx().content_rect().height() - 290.0).max(160.0);
             let find = panels::folded(&window.find);
             egui::ScrollArea::vertical()
@@ -192,9 +193,16 @@ impl TandemApp {
                                             tandem_i18n::join(&keys)
                                         }
                                     };
+                                    // The keys alone do not say whose they are.
+                                    let spoken = [what.to_string(), keys.clone()].join(": ");
                                     let button = egui::Button::new(keys);
                                     let press = |ui: &mut egui::Ui| {
-                                        if ui.add_sized([150.0, 20.0], button).clicked() {
+                                        let button = ui.add_sized([150.0, 20.0], button);
+                                        button.widget_info(|| {
+                                            let role = egui::Role::Button;
+                                            egui::WidgetInfo::labeled(role, true, &spoken)
+                                        });
+                                        if button.clicked() {
                                             window.waiting = Some(target.clone());
                                         }
                                     };

@@ -365,7 +365,7 @@ impl TandemApp {
                 (none, Key::Backspace, Action::Clear),
             ] {
                 // Tab goes from control to control once it is on one.
-                if walking && k == Key::Tab && modifiers == none {
+                if super::focus::tabbing(ctx) && k == Key::Tab && modifiers == none {
                     continue;
                 }
                 // Plain bracket keys must not swallow the Ctrl versions.

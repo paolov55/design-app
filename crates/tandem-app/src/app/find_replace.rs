@@ -57,12 +57,14 @@ impl TandemApp {
                         .id(field)
                         .hint_text(tr("Find")),
                 );
+                crate::panels::field_name(ui, &find, tr("Find"));
                 if opened {
                     find.request_focus();
                 }
-                ui.add(
+                let replace = ui.add(
                     egui::TextEdit::singleline(&mut dialog.replace).hint_text(tr("Replace with")),
                 );
+                crate::panels::field_name(ui, &replace, tr("Replace with"));
                 crate::mirror::checkbox(ui, &mut dialog.match_case, tr("Match case"));
                 crate::mirror::checkbox(ui, &mut dialog.whole_words, tr("Whole words only"));
                 if before != (dialog.find.clone(), dialog.match_case, dialog.whole_words) {

@@ -313,6 +313,7 @@ pub fn command_search(
                 .hint_text(tr("Search tools and commands"))
                 .desired_width(f32::INFINITY);
             let response = ui.add(field);
+            crate::panels::field_name(ui, &response, tr("Search tools and commands"));
             response.request_focus();
             if response.changed() {
                 search.at = 0;

@@ -266,6 +266,7 @@ impl Workspaces {
                     .hint_text(tr("Name"))
                     .desired_width(f32::INFINITY),
             );
+            crate::panels::field_name(ui, &field, tr("Name"));
             if opened {
                 field.request_focus();
             }

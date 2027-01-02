@@ -532,7 +532,7 @@ pub(super) fn layers(
                 let here = Rect::from_min_size(ui.cursor().min, room);
                 // Unless the keyboard is going through the panel, which has
                 // to find every row.
-                let seen = ui.is_rect_visible(here) || crate::app::focus::walking(ui.ctx());
+                let seen = ui.is_rect_visible(here) || crate::app::focus::tabbing(ui.ctx());
                 let typing = is_renaming(state, &line.item);
                 if !seen && !typing {
                     rows.push(ui.allocate_space(room).1);
@@ -570,9 +570,9 @@ pub(super) fn layers(
                                 vec2(20.0, 20.0),
                             )
                         };
-                        let eye = ui.interact(cell(14.0), response.id.with("eye"), Sense::click());
+                        let eye = ui.interact(cell(13.0), response.id.with("eye"), Sense::click());
                         let lock =
-                            ui.interact(cell(36.0), response.id.with("lock"), Sense::click());
+                            ui.interact(cell(37.0), response.id.with("lock"), Sense::click());
                         named(&response, editor.selection.contains(&id), &name);
                         named_switch(&eye, visible, &trf!("Show {name}", name));
                         named_switch(&lock, locked, &trf!("Lock {name}", name));
@@ -759,12 +759,12 @@ pub(super) fn layers(
                             Sense::click(),
                         );
                         let eye = ui.interact(
-                            cell(rect.right() - 14.0),
+                            cell(rect.right() - 13.0),
                             response.id.with("eye"),
                             Sense::click(),
                         );
                         let lock = ui.interact(
-                            cell(rect.right() - 36.0),
+                            cell(rect.right() - 37.0),
                             response.id.with("lock"),
                             Sense::click(),
                         );

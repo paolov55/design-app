@@ -40,6 +40,13 @@ pub(crate) fn folded(text: &str) -> String {
         .collect()
 }
 
+/// Names a text field for a screen reader, which does not read the words
+/// shown inside an empty one.
+pub(crate) fn field_name(ui: &egui::Ui, field: &egui::Response, name: &str) {
+    ui.ctx()
+        .accesskit_node_builder(field.id, |node| node.set_label(name));
+}
+
 /// Gives a control that is painted by hand its name for a screen reader, which
 /// only egui's own widgets have by themselves.
 pub(super) fn named(response: &egui::Response, on: bool, name: &str) {
@@ -91,6 +98,7 @@ pub(super) fn name_field(
     {
         let id = egui::Id::unique("rename-field");
         let response = ui.put(rect, egui::TextEdit::singleline(text).id(id));
+        field_name(ui, &response, tr("Name"));
         if std::mem::take(first) {
             // The whole name is selected, so typing replaces it.
             let mut field = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();

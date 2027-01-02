@@ -575,7 +575,8 @@ fn pick_swatches(
     let (mut clicked, mut other) = (None, None);
     ui.label(RichText::new(tr(title)).small().color(theme::DIM));
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+        // Small swatches, so far enough apart to be told apart by a finger.
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
         for &[r, g, b, a] in colors {
             let (rect, response) =
                 ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
@@ -635,6 +636,7 @@ fn color_row(ui: &mut egui::Ui, label: &str, color: Rgba, overridden: bool) -> O
                     .id(id)
                     .desired_width(76.0),
             );
+            super::field_name(ui, &response, tr(label));
             // A press elsewhere leaves the box now, while the selection is
             // still the one typed for: the canvas changes it later on.
             if response.has_focus()
@@ -1800,6 +1802,7 @@ fn text_section(
             .desired_rows(2)
             .desired_width(f32::INFINITY),
     );
+    super::field_name(ui, &response, tr("Text"));
     dot(ui, &response, over(Prop::Text));
     if response.changed() {
         editor.set_selected(Value::Text(text));

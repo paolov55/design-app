@@ -131,18 +131,19 @@ impl TandemApp {
                 }
             });
             ui.add_space(8.0);
-            ui.label(tr(
+            let help = ui.label(tr(
                 "One name and number on each line, or paste two columns.",
             ));
             egui::ScrollArea::vertical()
                 .max_height(220.0)
                 .show(ui, |ui| {
-                    ui.add(
+                    let field = ui.add(
                         egui::TextEdit::multiline(&mut form.numbers)
                             .hint_text(tr("Jan 12\nFeb 30\nMar 18"))
                             .desired_rows(7)
                             .desired_width(f32::INFINITY),
                     );
+                    field.labelled_by(help.id);
                 });
             crate::mirror::checkbox(ui, &mut form.show_values, tr("Write the numbers"));
             if !form.error.is_empty() {

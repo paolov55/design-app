@@ -7,6 +7,7 @@ use tandem_core::{Document, FormatId, LayerId, LayerKind, Rect as DocRect, turn}
 
 use crate::editor::{Editor, Tool};
 use crate::theme;
+use tandem_i18n::tr;
 
 mod area;
 mod brush;
@@ -192,6 +193,11 @@ pub(super) struct Guide {
 /// A point that stays on its format when the formats move apart or together.
 #[derive(Clone, Copy)]
 pub(super) struct Pin(Option<FormatId>, Vec2);
+
+/// The canvas, as a thing the keyboard can be on.
+pub(crate) fn keys_id() -> egui::Id {
+    egui::Id::unique("design-canvas")
+}
 
 pub struct Canvas {
     icons: crate::icons::Icons,
@@ -514,7 +520,21 @@ impl Canvas {
 
     pub fn show(&mut self, ui: &mut egui::Ui, editor: &mut Editor) -> egui::Response {
         let area = ui.available_rect_before_wrap();
-        let response = ui.allocate_rect(area, Sense::click_and_drag());
+        ui.allocate_rect(area, Sense::hover());
+        // Its own id, so the keyboard handling can tell it from a button.
+        let response = ui.interact(area, keys_id(), Sense::click_and_drag());
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Canvas, true, tr("Design canvas"))
+        });
+        if response.has_focus() {
+            // The arrows move the layers here, not the keyboard.
+            let arrows = egui::EventFilter {
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                ..Default::default()
+            };
+            ui.memory_mut(|m| m.set_focus_lock_filter(keys_id(), arrows));
+        }
         // An empty design has no view worth keeping, so it stays fitted when
         // the window changes size and the start hints stay clear of it.
         if editor.doc.layers.is_empty() && area.size() != self.area.size() {
@@ -795,6 +815,41 @@ mod view_tests {
     fn on_screen(canvas: &Canvas, editor: &Editor, at: Vec2) -> Pos2 {
         let board = canvas.board(&editor.doc, editor.doc.formats[1].id).unwrap();
         canvas.to_screen(board.min + at)
+    }
+
+    #[test]
+    fn with_the_keyboard_on_the_canvas_the_arrows_are_the_designs() {
+        let (mut canvas, mut editor) = zoomed_out();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                // A button beside it, which an arrow could move to.
+                ui.horizontal(|ui| {
+                    let _ = ui.button("Beside");
+                    canvas.show(ui, &mut editor);
+                });
+            });
+            output.textures_delta.clear();
+        };
+        frame(Vec::new());
+        ctx.memory_mut(|m| m.request_focus(keys_id()));
+        frame(Vec::new());
+        frame(vec![egui::Event::Key {
+            key: egui::Key::ArrowLeft,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        frame(Vec::new());
+        assert_eq!(ctx.memory(|m| m.focused()), Some(keys_id()));
+        assert!(crate::app::focus::tabbing(&ctx));
+        assert!(!crate::app::focus::walking(&ctx));
     }
 
     #[test]

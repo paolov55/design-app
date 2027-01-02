@@ -165,18 +165,19 @@ impl TandemApp {
                 None => tr("Table"),
             };
             dialog::title(ui, title);
-            ui.label(tr(
+            let help = ui.label(tr(
                 "One row on each line, cells parted by |, or paste from a spreadsheet.",
             ));
             egui::ScrollArea::vertical()
                 .max_height(220.0)
                 .show(ui, |ui| {
-                    ui.add(
+                    let field = ui.add(
                         egui::TextEdit::multiline(&mut form.words)
                             .hint_text(tr("Plan | Price\nBasic | $29\nPro | $59"))
                             .desired_rows(7)
                             .desired_width(f32::INFINITY),
                     );
+                    field.labelled_by(help.id);
                 });
             crate::mirror::checkbox(ui, &mut form.header, tr("The first row names the columns"));
             ui.horizontal(|ui| {
