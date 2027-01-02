@@ -122,6 +122,24 @@ pub fn adapt_together(parts: &[Part], from: (f32, f32), to: (f32, f32)) -> (Vec<
             }
         }
     }
+    // Things set side by side on one line, as two prices are, stay on it: the
+    // smaller goes where the larger goes.
+    for i in 0..parts.len() {
+        for j in 0..parts.len() {
+            let (a, b) = (parts[i].rect, parts[j].rect);
+            let shared = a.bottom().min(b.bottom()) - a.y.max(b.y);
+            if ties(&parts[i])
+                && ties(&parts[j])
+                && a.h >= b.h
+                && a.h <= 2.5 * b.h
+                && shared >= 0.5 * b.h
+                // Boxes drawn around words may overlap a little.
+                && a.right().min(b.right()) - a.x.max(b.x) <= 0.2 * a.w.min(b.w)
+            {
+                anchors[j].1 = anchors[i].1;
+            }
+        }
+    }
     let placed = parts
         .iter()
         .zip(anchors)

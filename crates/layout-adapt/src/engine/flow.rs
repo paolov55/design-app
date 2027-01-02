@@ -475,6 +475,29 @@ fn make_block(ctx: &Ctx<'_>, members: Vec<usize>, joined: bool) -> Block {
     }
 }
 
+/// Whether another box of one line, set alike, sits right above or below.
+fn one_of_several_lines(ctx: &Ctx<'_>, t: &TextSpec, src: Rect) -> bool {
+    ctx.design.elements.iter().any(|e| {
+        let ElementKind::Text(other) = &e.kind else {
+            return false;
+        };
+        let gap = (e.rect.y - src.bottom()).max(src.y - e.rect.bottom());
+        e.rect != src
+            && (other.font_size - t.font_size).abs() <= 0.05 * t.font_size
+            && source_lines(other, e.rect.h) == 1
+            && (e.rect.x - src.x).abs() <= 0.02 * ctx.design.format.width
+            && (-0.3 * t.font_size..=0.6 * t.font_size).contains(&gap)
+    })
+}
+
+/// Whether every one of `items` is words set to the left.
+fn ranged_left(ctx: &Ctx<'_>, blocks: &[&Block], items: &[usize]) -> bool {
+    items.iter().all(|&i| {
+        let first = blocks[i].members[0];
+        matches!(&ctx.el(first).kind, ElementKind::Text(t) if t.align == TextAlign::Left)
+    })
+}
+
 pub(crate) fn source_lines(t: &TextSpec, height: f32) -> u32 {
     (height / (t.font_size * t.line_height).max(0.01))
         .round()
@@ -516,8 +539,11 @@ fn fit_text(ctx: &Ctx<'_>, t: &TextSpec, src: Rect, width: f32, s: f32) -> Size 
     // type does it. A tall one has room to wrap it instead.
     let source = &ctx.design.format;
     let landscape = ctx.target.width > 1.15 * ctx.target.height;
-    if landscape && planned == 1 && t.font_size >= 0.08 * source.width.min(source.height) {
-        let least = (font * 0.75).max(floor);
+    // So does one line of a headline typed as a box for each line, on any
+    // canvas: wrapping each would make four lines of two.
+    let big = t.font_size >= 0.08 * source.width.min(source.height);
+    if planned == 1 && big && (landscape || one_of_several_lines(ctx, t, src)) {
+        let least = (font * 0.7).max(floor);
         let mut one = font;
         while one >= least {
             let fits = ctx.measurer.longest_word_width(t, one) / slack <= width
@@ -854,6 +880,13 @@ fn plan(ctx: &Ctx<'_>, region: &Region<'_>, source_rows: &[Row], s: f32) -> Plan
                 sizes[i].w = w;
             }
         }
+        // Three or more in a row ranged left, such as a run of figures, close
+        // up before they are stacked: the space between them goes first.
+        if row.items.len() >= 3 && ranged_left(ctx, &region.blocks, &row.items) {
+            let widths: f32 = row.items.iter().map(|&i| sizes[i].w).sum();
+            let close = 0.025 * region.src.w * s * (row.items.len() - 1) as f32;
+            needed = needed.min(widths + close);
+        }
         if row.items.len() > 1 && needed > region.dst.w + 0.5 && leader.is_none() {
             // Too wide to stay side by side: one line each, left item first.
             let whole = row
@@ -1101,7 +1134,29 @@ fn solve(ctx: &Ctx<'_>, region: &Region<'_>, slots: &mut [Option<Slot>]) -> bool
         0.0
     };
     let mut y = dst.y + (spare - excess) * top_share + excess / 2.0;
-    let anchors = anchors(ctx, region);
+    let mut anchors = anchors(ctx, region);
+    // A picture across the column stays in the middle of it when its frame
+    // narrows to keep from being cut to a strip.
+    for (i, block) in blocks.iter().enumerate() {
+        let (left, right) = (block.bounds.x - src.x, src.right() - block.bounds.right());
+        if block.kind == Kind::Media && (left - right).abs() <= 0.02 * src.w {
+            anchors[i] = TextAlign::Center;
+        }
+    }
+    // A run that starts at the left keeps its spacing from there.
+    let run = |line: &Line, anchors: &[TextAlign]| {
+        line.items.len() >= 3
+            && line.anchor.is_none()
+            && anchors[line.items[0]] == TextAlign::Left
+            && ranged_left(ctx, blocks, &line.items)
+    };
+    for line in &p.lines {
+        if run(line, &anchors) {
+            for &i in &line.items {
+                anchors[i] = TextAlign::Left;
+            }
+        }
+    }
     let align = |b: Rect, anchor: TextAlign, w: f32| {
         match region.align {
             Some(TextAlign::Left) => return dst.x,
@@ -1154,6 +1209,18 @@ fn solve(ctx: &Ctx<'_>, region: &Region<'_>, slots: &mut [Option<Slot>]) -> bool
                 }
             })
             .collect();
+        // A run too long for the column closes up evenly, not only at its end.
+        if run(line, &anchors) {
+            let from = blocks[line.items[0]].bounds.x;
+            let last = line.items[line.items.len() - 1];
+            let reach = (blocks[last].bounds.x - from) * s;
+            let room = dst.right() - p.sizes[last].w - xs[0];
+            if reach > room && room > 0.0 {
+                for (n, &i) in line.items.iter().enumerate() {
+                    xs[n] = xs[0] + (blocks[i].bounds.x - from) * s * room / reach;
+                }
+            }
+        }
         // Side-by-side blocks that now collide are packed in order, centered.
         let collide = (1..xs.len()).any(|n| {
             let prev = line.items[n - 1];
