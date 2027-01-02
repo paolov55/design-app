@@ -113,7 +113,7 @@ fn blurry(doc: &Document, skipped: &[FormatId], engine: &mut TextEngine) -> Vec<
         }
         if !formats.is_empty() {
             lines.push(trf!(
-                "\"{layer}\" is enlarged up to {percent}% in {formats} and may look blurry.",
+                "\"{layer}\" may look blurry, as it is enlarged up to {percent}% in these formats: {formats}.",
                 layer = layer.name,
                 percent = (most * 100.0).round(),
                 formats = tandem_i18n::join(&formats)
@@ -366,7 +366,7 @@ mod tests {
         assert_eq!(
             warnings(&doc, &[], None, &mut engine),
             [format!(
-                "\"Photo\" is enlarged up to 300% in {names} and may look blurry."
+                "\"Photo\" may look blurry, as it is enlarged up to 300% in these formats: {names}."
             )]
         );
         assert!(warnings(&doc, &[first, second], None, &mut engine).is_empty());

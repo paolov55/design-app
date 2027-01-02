@@ -142,7 +142,8 @@ impl TandemApp {
     pub(super) fn close_tab(&mut self) {
         let closing = self.tabs.at;
         if self.tabs.parked.len() == 1 {
-            self.editor.replace_document(Document::new_social(), None);
+            self.editor
+                .replace_document(crate::editor::new_design(), None);
             self.editor.blank = true;
             self.canvas.reset();
             self.panels.forget_design();

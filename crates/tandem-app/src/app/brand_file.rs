@@ -411,7 +411,7 @@ impl TandemApp {
                 Sharing::Save(file) => {
                     match &file.brand {
                         Some(name) => heading(ui, trf!("Share the brand {name}", name)),
-                        None => heading(ui, "Share colours, styles and elements".into()),
+                        None => heading(ui, tr("Share colours, styles and elements").into()),
                     }
                     lines(ui, file);
                     if file.brand.is_none() {
@@ -433,7 +433,7 @@ impl TandemApp {
                 } => {
                     match &file.brand {
                         Some(name) => heading(ui, trf!("Add the brand {name}", name)),
-                        None => heading(ui, "Add shared colours, styles and elements".into()),
+                        None => heading(ui, tr("Add shared colours, styles and elements").into()),
                     }
                     lines(ui, file);
                     if !replaced.is_empty() {

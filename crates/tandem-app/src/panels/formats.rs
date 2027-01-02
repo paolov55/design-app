@@ -141,7 +141,7 @@ pub(super) fn add_format_menu(
             .clicked()
         {
             let made = editor.run_step([Command::AddFormat {
-                name: (*name).into(),
+                name: tr(name).into(),
                 width: *w,
                 height: *h,
             }]);

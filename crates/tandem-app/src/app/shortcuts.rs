@@ -110,7 +110,7 @@ const SECTIONS: &[Section] = &[
                 noop("Select the rest instead"),
             ),
             ("Ctrl+Shift+C", noop("Copy the format as a picture")),
-            ("Alt+drag", noop("Drag a copy")),
+            (noop("Alt+drag"), noop("Drag a copy")),
             (
                 noop("Ctrl+drag a corner handle"),
                 noop("Distort a shape by that corner"),
@@ -237,7 +237,7 @@ pub(super) fn window(ctx: &egui::Context) -> bool {
                         .min_col_width(190.0)
                         .show(ui, |ui| {
                             for (key, what) in *keys {
-                                ui.label(crate::keymap::shown(ui.ctx(), tr(key)));
+                                ui.label(crate::keymap::shown(ui.ctx(), key));
                                 ui.label(tr(what));
                                 ui.end_row();
                             }

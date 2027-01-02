@@ -299,10 +299,24 @@ pub struct Shelf {
     blank: bool,
 }
 
+/// Names a new design's formats in the language in use.
+pub fn name_formats(doc: &mut Document) {
+    for format in &mut doc.formats {
+        format.name = tr(&format.name).to_string();
+    }
+}
+
+/// The empty design the app starts from.
+pub fn new_design() -> Document {
+    let mut doc = Document::new_social();
+    name_formats(&mut doc);
+    doc
+}
+
 impl Shelf {
     /// A new, untouched design.
     pub fn blank() -> Self {
-        let doc = Document::new_social();
+        let doc = new_design();
         Shelf {
             active: doc.formats[0].id,
             doc,

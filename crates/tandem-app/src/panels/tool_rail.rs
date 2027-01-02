@@ -153,7 +153,7 @@ pub(super) fn tools() -> impl Iterator<Item = (Tool, &'static str, &'static str)
 }
 
 fn keys(ctx: &egui::Context, entry: &Entry) -> String {
-    let keys = crate::keymap::shown_for(ctx, tr(entry.keys), &Found::Tool(entry.tool));
+    let keys = crate::keymap::shown_for(ctx, entry.keys, &Found::Tool(entry.tool));
     if cfg!(target_os = "macos") {
         keys.replace("Ctrl", "Cmd")
     } else {

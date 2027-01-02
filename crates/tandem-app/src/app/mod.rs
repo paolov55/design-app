@@ -182,7 +182,7 @@ impl TandemApp {
         let doc = if show_sample {
             sample::document()
         } else {
-            Document::new_social()
+            crate::editor::new_design()
         };
         let mut editor = Editor::new(doc, TextEngine::new());
         let start = (open.is_empty() && !show_sample).then(Default::default);
@@ -528,7 +528,10 @@ impl eframe::App for TandemApp {
             .exact_size(40.0)
             .frame(bar(theme::PANEL))
             .show(root, |ui| {
-                panels::context_bar(ui, &mut self.editor, &mut self.icons, &mut self.panels);
+                // In some languages the settings are longer than a small window.
+                egui::ScrollArea::horizontal().show(ui, |ui| {
+                    panels::context_bar(ui, &mut self.editor, &mut self.icons, &mut self.panels);
+                });
             });
         egui::Panel::bottom("status")
             .exact_size(28.0)
