@@ -41,6 +41,9 @@ pub struct TextPiece {
     /// characters would set them the other way round, so its shapes are here
     /// too, for files that can't take the whole line and order it themselves.
     pub turned: bool,
+    /// Emoji and other letters that are pictures in their font, which not
+    /// every program or file can show from the characters.
+    pub picture: bool,
 }
 
 /// What of a right-to-left line must be placed by itself. A program that reads
@@ -159,7 +162,8 @@ impl TextEngine {
                 let shaped = props.features.small_caps || props.features.alternates;
                 // A picture letter has no outline: it goes out as text.
                 let turned = direction(first, &run.text) == Direction::Punctuation;
-                if (variable || shaped || turned) && !self.is_picture(first) {
+                let picture = self.is_picture(first);
+                if (variable || shaped || turned) && !picture {
                     for glyph in glyphs {
                         let key = glyph.physical((0.0, 0.0), 1.0).cache_key;
                         let x = glyph.x + glyph.font_size * glyph.x_offset;
@@ -203,6 +207,7 @@ impl TextEngine {
                     outline: outline.finish(),
                     start,
                     turned,
+                    picture,
                 });
             }
         }
@@ -210,7 +215,9 @@ impl TextEngine {
         // one shape for each colour. So do letters sent as outlines when lines
         // cross them.
         let lined = pieces.iter().any(|p| p.underline || p.strikethrough);
-        if (props.is_warped() || (lined && pieces.iter().any(|p| p.outline.is_some())))
+        // Nor would the lines run on under emoji that are set as pictures.
+        let shapes_or_pictures = pieces.iter().any(|p| p.outline.is_some() || p.picture);
+        if (props.is_warped() || (lined && shapes_or_pictures))
             && let Some(mut whole) = pieces.first().cloned()
         {
             whole.text = props.text.clone();

@@ -1576,7 +1576,10 @@ impl SceneBuilder {
         let mut nodes = Vec::new();
         for (label, pass, stroke) in passes {
             let mut runs = Vec::new();
-            for piece in &pieces {
+            // PowerPoint shows emoji with its own font. PDF and SVG would
+            // need the whole of it, so they are given pictures.
+            let keep_emoji = self.powerpoint;
+            for piece in pieces.iter().filter(|p| !p.picture || keep_emoji) {
                 // A word with a colour of its own keeps it, except in the
                 // outline pass, which has no fill.
                 let paint = match piece.color {
@@ -1645,10 +1648,11 @@ impl SceneBuilder {
                 nodes.push(Node::new(label, Content::Text(Text { align, runs })));
             }
         }
-        // Where the whole text went out as shapes, its emoji have none and
-        // follow as pictures.
+        // Emoji left out above follow as pictures, as do those of text that
+        // went out whole as shapes.
         let lined = pieces.iter().any(|p| p.underline || p.strikethrough);
-        if props.is_warped() || lined && pieces.iter().all(|p| p.outline.is_some()) {
+        let whole = props.is_warped() || lined && pieces.iter().all(|p| p.outline.is_some());
+        if whole || !self.powerpoint && pieces.iter().any(|p| p.picture) {
             let size = props.font_size * scale;
             let letters = text.colour_letters(props, size, area.w, PICTURE_SCALE);
             nodes.extend(picture_letters(
