@@ -1461,6 +1461,7 @@
   "Resolve": "Selesaikan",
   "Resolved": "Selesai",
   "Restore": "Pulihkan",
+  "Restore version {name}": "Pulihkan versi {name}",
   "Restored {name}. Undo brings back what you had.": "{name} dipulihkan. Urungkan untuk kembali ke yang tadi.",
   "Retouch": "Retouch",
   "Reverse": "Balik arah",

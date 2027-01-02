@@ -18,7 +18,7 @@ use crate::theme;
 use super::typing::{Outcome, Typing};
 use super::*;
 
-const FINISH: &str = if cfg!(target_os = "macos") {
+pub(super) const FINISH: &str = if cfg!(target_os = "macos") {
     noop("Esc or Cmd+Enter to finish")
 } else {
     noop("Esc or Ctrl+Enter to finish")

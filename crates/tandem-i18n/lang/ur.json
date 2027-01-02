@@ -1461,6 +1461,7 @@
   "Resolve": "حل کریں",
   "Resolved": "حل ہو گیا",
   "Restore": "بحال کریں",
+  "Restore version {name}": "ورژن {name} بحال کریں",
   "Restored {name}. Undo brings back what you had.": "{name} بحال ہو گیا۔ انڈو کرنے سے پہلے والا واپس آ جائے گا۔",
   "Retouch": "ری ٹچ",
   "Reverse": "الٹا کریں",

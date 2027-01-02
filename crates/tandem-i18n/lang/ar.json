@@ -1461,6 +1461,7 @@
   "Resolve": "وضع علامة كمنجز",
   "Resolved": "تم حله",
   "Restore": "استعادة",
+  "Restore version {name}": "استعادة الإصدار {name}",
   "Restored {name}. Undo brings back what you had.": "تمت استعادة {name}. يعيد التراجع ما كان لديك.",
   "Retouch": "تنقيح",
   "Reverse": "عكس",

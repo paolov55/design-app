@@ -1461,6 +1461,7 @@
   "Resolve": "解决",
   "Resolved": "已解决",
   "Restore": "恢复",
+  "Restore version {name}": "恢复版本 {name}",
   "Restored {name}. Undo brings back what you had.": "已恢复 {name}。撤销即可回到之前的内容。",
   "Retouch": "修饰",
   "Reverse": "反向",
