@@ -87,4 +87,3 @@ Claude Desktop
 {}\nAuthorization: Bearer {}
 # A short list of names and how many more.
 {first} +{more}
-inspector showing
