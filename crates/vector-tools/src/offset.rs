@@ -1,6 +1,7 @@
 //! Object > Path > Offset Path: grow or shrink a shape by a fixed distance.
 
 use kurbo::{BezPath, Rect, Shape as _};
+use tandem_i18n::noop;
 
 use crate::boolean::{self, BooleanOp};
 use crate::stroke::{self, Join, StrokeStyle};
@@ -63,7 +64,7 @@ fn offset_area(mut area: Path, distance: f64, style: &dyn Fn(f64) -> StrokeStyle
     while remaining > 1e-9 && !area.is_empty() {
         rounds += 1;
         if rounds > 200 {
-            return Err(Error::Geometry("offset did not converge".into()));
+            return Err(Error::Geometry(noop("offset did not converge").into()));
         }
         // By area, the first subpath of a connected area is its outline.
         let mut outline = 0;

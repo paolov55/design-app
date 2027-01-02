@@ -288,6 +288,11 @@ impl Canvas {
         if self.editing.take().is_some() {
             editor.text_range = None;
             editor.commit();
+            // The hint about how to finish has been followed.
+            let hint = tandem_i18n::tr(text_edit::FINISH);
+            if (editor.status.as_ref()).is_some_and(|(said, _)| said == hint) {
+                editor.status = None;
+            }
         }
     }
 

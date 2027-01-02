@@ -781,7 +781,7 @@ impl Document {
 
     /// Puts a layer where the layout has it in one format.
     fn place_part(&mut self, id: LayerId, key: Key, format: FormatId, laid: &Laid, base: f32) {
-        let Some(size) = self.format(format).map(|f| f.size()) else {
+        let Some(scale) = self.format(format).map(|f| f.unit()) else {
             return;
         };
         let Some(&(rect, align)) = laid.parts.get(&key) else {
@@ -797,7 +797,7 @@ impl Document {
             p.scale = if is_text {
                 laid.size / base.max(0.01)
             } else {
-                unit(size)
+                scale
             };
             if is_text {
                 if align == shared_align {

@@ -1331,10 +1331,7 @@ fn layer_inspector(
                 rect: DocRect::new(placed.x + x - shown.x, placed.y + y - shown.y, w, height),
             });
         }
-        let unit = editor
-            .doc
-            .format(format)
-            .map_or(1.0, |f| tandem_core::adapt::unit(f.size()));
+        let unit = editor.doc.format(format).map_or(1.0, |f| f.unit());
         let mut percent = scale / unit * 100.0;
         let before = percent;
         if field(ui, "Scale", &mut percent, 5.0..=2000.0, false, "%") && before > 0.0 {

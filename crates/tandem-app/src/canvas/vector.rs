@@ -503,7 +503,7 @@ impl Canvas {
                     close_distance: tolerance * 4.0,
                     ..FitOptions::default()
                 };
-                let size = editor.doc.format(format).map(|f| f.size());
+                let size = editor.doc.format(format).map(|f| f.slide_size());
                 if let (Some(path), Some(size)) = (fit(&points, options), size) {
                     let closed = path.subpaths.iter().all(|s| s.closed);
                     editor.add_path(&path, drawn_props(size, closed));
@@ -511,7 +511,7 @@ impl Canvas {
             }
             Gesture::Shape { format, start } => {
                 if let Some(path) = self.shape(editor, format, start, pos, modifiers) {
-                    let size = editor.doc.format(format).map(|f| f.size());
+                    let size = editor.doc.format(format).map(|f| f.slide_size());
                     let props = match size {
                         Some(size) if is_line_shape(editor.tool) => drawn_props(size, false),
                         _ => Props::default(),
@@ -598,7 +598,7 @@ impl Canvas {
         end: Pos2,
         modifiers: Modifiers,
     ) -> Option<((f32, f32), Path)> {
-        let size = doc.format(format)?.size();
+        let size = doc.format(format)?.slide_size();
         let mut from = self.point_in(doc, format, start);
         let mut to = self.point_in(doc, format, end);
         if (end - start).length() < DRAG_START {
@@ -621,7 +621,7 @@ impl Canvas {
         end: Pos2,
         modifiers: Modifiers,
     ) -> Option<Path> {
-        let size = editor.doc.format(format)?.size();
+        let size = editor.doc.format(format)?.slide_size();
         let a = self.point_in(&editor.doc, format, start);
         let b = self.point_in(&editor.doc, format, end);
         if is_line_shape(editor.tool) {

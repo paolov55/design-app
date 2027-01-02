@@ -288,7 +288,7 @@ impl Canvas {
         let Some(drawing) = self.vector.drawing.take() else {
             return;
         };
-        let Some(size) = editor.doc.format(drawing.format).map(|f| f.size()) else {
+        let Some(size) = editor.doc.format(drawing.format).map(|f| f.slide_size()) else {
             return;
         };
         editor.active = drawing.format;

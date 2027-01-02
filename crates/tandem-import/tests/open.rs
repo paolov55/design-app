@@ -1210,3 +1210,56 @@ fn pdf_lines_keep_their_width_in_a_stand_in_font() {
     let tracking = layer.props(format).tracking;
     assert!(tracking < -60.0, "{tracking}");
 }
+
+#[test]
+fn a_pdf_button_label_is_centred_with_room_for_other_words() {
+    // A 200 × 50 button with its label in the middle, and a line at the left.
+    let content = "0.8 g 200 80 200 50 re f 0 g \
+        BT /F 20 Tf 261.65 97 Td (Buy now) Tj ET BT /F 20 Tf 20 20 Td (Left) Tj ET";
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 200] \
+         /Resources << /Font << /F 5 0 R >> >> /Contents 4 0 R >>"
+            .to_string(),
+        format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len() + 1
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ];
+    let mut file = b"%PDF-1.7\n".to_vec();
+    let mut table = String::new();
+    for (i, body) in objects.iter().enumerate() {
+        table += &format!("{:010} 00000 n \n", file.len());
+        file.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", i + 1).as_bytes());
+    }
+    let start = file.len();
+    file.extend_from_slice(
+        format!(
+            "xref\n0 6\n0000000000 65535 f \n{table}trailer\n<< /Size 6 /Root 1 0 R >>\n\
+             startxref\n{start}\n%%EOF\n"
+        )
+        .as_bytes(),
+    );
+    let mut text = TextEngine::bundled_only();
+    let opened = tandem_import::open_bytes(&file, "card.pdf", &mut text).unwrap();
+    let document = &opened.document;
+    let format = document.formats[0].id;
+    let find = |words: &str| {
+        let layer = document
+            .layers
+            .iter()
+            .find(|l| l.props(format).text == words);
+        let layer = layer.unwrap();
+        (layer.props(format).align, layer.placements[&format].rect)
+    };
+    let (align, rect) = find("Buy now");
+    assert_eq!(align, tandem_core::TextAlign::Center);
+    // Centred on the button, and wider than the words.
+    assert!((rect.x + rect.w / 2.0 - 300.0).abs() < 2.0, "{rect:?}");
+    assert!(rect.w > 90.0, "{rect:?}");
+    let (align, rect) = find("Left");
+    assert_eq!(align, tandem_core::TextAlign::Left);
+    assert!((rect.x - 20.0).abs() < 1.0, "{rect:?}");
+}
