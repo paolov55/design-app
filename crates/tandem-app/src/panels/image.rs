@@ -516,7 +516,7 @@ pub(super) fn edit_list(
                     .collect();
                 editor.run_step(commands);
             }
-            let cross = called(ui.small_button("✖"), tr("Remove"));
+            let cross = called(ui.add(theme::cross()), tr("Remove"));
             if cross.on_hover_text(tr("Remove")).clicked() {
                 editor.run_step(row.iter().map(|s| Command::RemoveEdit { id, step: s.id }));
             }
@@ -653,7 +653,7 @@ fn selection_section(
             let size = megabytes(inpaint_model::BYTES);
             if has_model()
                 && ui
-                    .small_button(tandem_i18n::trf!("Delete downloaded model ({size})", size))
+                    .button(tandem_i18n::trf!("Delete downloaded model ({size})", size))
                     .on_hover_text(tr("Remove object (AI) will ask to download it again"))
                     .clicked()
             {

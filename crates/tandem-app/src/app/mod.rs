@@ -37,6 +37,7 @@ mod export_sizes;
 mod export_window;
 mod export_zip;
 mod find_replace;
+pub(crate) mod focus;
 mod package;
 mod qr;
 mod table;
@@ -137,6 +138,7 @@ pub struct TandemApp {
     /// The menus, in the Mac's own menu bar.
     #[cfg(target_os = "macos")]
     mac_menu: mac_menu::MacMenu,
+    focus: focus::Focus,
     /// What is typed in the dialog that saves a look, while it is open.
     look_name: Option<String>,
     /// Remove object (AI), from the first question to the answer.
@@ -250,6 +252,7 @@ impl TandemApp {
             guide: guide::Guide::start(),
             #[cfg(target_os = "macos")]
             mac_menu: mac_menu::MacMenu::new(&cc.egui_ctx),
+            focus: Default::default(),
             look_name: None,
             #[cfg(feature = "ai-remove")]
             removal: None,
@@ -339,6 +342,7 @@ impl TandemApp {
                 .resizable(false)
                 .frame(egui::Frame::new().fill(theme::PANEL))
                 .show(root, |ui| {
+                    focus::part(ui, "tools");
                     panels::tool_rail(ui, &mut self.editor, &mut self.icons, actions);
                 });
         }
@@ -355,6 +359,7 @@ impl TandemApp {
                 panel = panel.exact_size(width);
             }
             let shown = panel.show(root, |ui| {
+                focus::part(ui, "layers");
                 panels::left_panel(
                     ui,
                     &mut self.editor,
@@ -379,6 +384,7 @@ impl TandemApp {
                 panel = panel.exact_size(width);
             }
             let shown = panel.show(root, |ui| {
+                focus::part(ui, "properties");
                 panels::inspector(
                     ui,
                     &mut self.editor,
@@ -453,6 +459,7 @@ impl eframe::App for TandemApp {
         self.system_opened_files(&ctx);
         #[cfg(target_os = "macos")]
         self.mac_menu_frame(&ctx);
+        self.focus.notice(&ctx);
         let mut asked = Vec::new();
         if self.start_screen(root, &mut asked) {
             for action in asked {
@@ -482,6 +489,7 @@ impl eframe::App for TandemApp {
             .exact_size(MENU_HEIGHT)
             .frame(bar(theme::PANEL))
             .show(root, |ui| {
+                focus::part(ui, "menus");
                 let presets: Vec<&str> = self.export_presets.offered().collect();
                 let recent = self.recent.files();
                 let bar = ui.max_rect();
@@ -528,12 +536,14 @@ impl eframe::App for TandemApp {
             .exact_size(40.0)
             .frame(bar(theme::PANEL))
             .show(root, |ui| {
+                focus::part(ui, "options");
                 panels::context_bar(ui, &mut self.editor, &mut self.icons, &mut self.panels);
             });
         egui::Panel::bottom("status")
             .exact_size(28.0)
             .frame(bar(theme::PANEL))
             .show(root, |ui| {
+                focus::part(ui, "status");
                 panels::status_bar(ui, &self.editor, &mut self.canvas, &mut actions);
             });
         if self.show_panels {
@@ -546,6 +556,7 @@ impl eframe::App for TandemApp {
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(theme::CANVAS))
             .show(root, |ui| {
+                focus::part(ui, "canvas");
                 panels::scope_bar(
                     ui,
                     &mut self.editor,
@@ -623,7 +634,7 @@ impl TandemApp {
 
         // An edit becomes one undo step when the mouse and text fields let go.
         let busy = ctx.input(|i| i.pointer.any_down())
-            || ctx.egui_wants_keyboard_input()
+            || ctx.text_edit_focused()
             || self.canvas.is_dragging()
             || self.canvas.is_editing_text()
             // An effect being previewed is only kept on OK.
@@ -645,6 +656,7 @@ impl TandemApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;
         }
+        self.focus.ring(ctx);
     }
 }
 

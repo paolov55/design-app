@@ -56,7 +56,9 @@ fn digit(key: Key) -> Option<u8> {
 
 impl TandemApp {
     pub(super) fn keyboard(&mut self, ctx: &egui::Context) {
-        let typing = ctx.egui_wants_keyboard_input() || self.canvas.is_editing_text();
+        let typing = ctx.text_edit_focused() || self.canvas.is_editing_text();
+        // On a button or the like, which has its own use for some keys.
+        let walking = super::focus::walking(ctx);
         let dialog = self.leaving.is_some()
             || self.custom_format.is_some()
             || self.distort.is_some()
@@ -81,9 +83,18 @@ impl TandemApp {
             // from a dialog's text field before this runs, so without this
             // the key would clear the selection and leave the dialog open.
             || ctx.memory(|m| m.top_modal_layer().is_some());
-        self.canvas.space_held = !typing && !dialog && ctx.input(|i| i.key_down(Key::Space));
+        self.canvas.space_held =
+            !typing && !walking && !dialog && ctx.input(|i| i.key_down(Key::Space));
         if dialog {
             return;
+        }
+        if self.focus.lets_go(ctx) {
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::F6)) {
+            super::focus::step(ctx, true);
+        } else if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F6)) {
+            super::focus::step(ctx, false);
         }
         // Escape in the box that searches the layers empties it, and leaves
         // the selection alone.
@@ -340,6 +351,10 @@ impl TandemApp {
                 (none, Key::Delete, Action::Clear),
                 (none, Key::Backspace, Action::Clear),
             ] {
+                // Tab goes from control to control once it is on one.
+                if walking && k == Key::Tab && modifiers == none {
+                    continue;
+                }
                 // Plain bracket keys must not swallow the Ctrl versions.
                 let plain = modifiers == none;
                 let held = ctx.input(|i| i.modifiers);
@@ -347,6 +362,11 @@ impl TandemApp {
                     continue;
                 }
                 if key(modifiers, k) {
+                    // The panels' Tab is not also egui's, which would put
+                    // the keyboard on a control.
+                    if k == Key::Tab && modifiers == none {
+                        ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+                    }
                     actions.push(action);
                 }
             }
@@ -387,8 +407,10 @@ impl TandemApp {
             // Before the other uses of Enter and Esc.
             ends_distort(ctx, &mut self.editor.distorting);
             self.single_keys(ctx);
-            self.group_keys(ctx);
-            self.arrows(ctx);
+            if !walking {
+                self.group_keys(ctx);
+                self.arrows(ctx);
+            }
         }
         for action in actions {
             self.run(ctx, action);

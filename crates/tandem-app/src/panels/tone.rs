@@ -330,6 +330,7 @@ fn curve(
 ) {
     let size = graph_width(ui);
     let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::click_and_drag());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Group, true, tr("Curves")));
     let to_screen = |p: (f32, f32)| {
         pos2(
             rect.left() + p.0 / 255.0 * rect.width(),

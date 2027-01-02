@@ -57,7 +57,7 @@ fn row(ui: &mut egui::Ui, editor: &mut Editor, state: &mut PanelState, swatch: &
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let what = tr("Forget this colour. The design keeps it where it is used.");
-            if called(ui.small_button("✖"), what)
+            if called(ui.add(theme::cross()), what)
                 .on_hover_text(what)
                 .clicked()
             {
@@ -106,7 +106,7 @@ fn style_list(ui: &mut egui::Ui, editor: &mut Editor) {
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let what = tr("Forget this style. Text keeps its look.");
-                    if called(ui.small_button("✖"), what)
+                    if called(ui.add(theme::cross()), what)
                         .on_hover_text(what)
                         .clicked()
                     {
@@ -146,7 +146,7 @@ fn symbol_list(ui: &mut egui::Ui, editor: &mut Editor) {
         ui.push_id(("symbol", symbol), |ui| {
             ui.horizontal(|ui| {
                 if ui
-                    .small_button(tr("Place"))
+                    .button(tr("Place"))
                     .on_hover_text(tr("Add a linked copy to this design"))
                     .clicked()
                 {
@@ -157,7 +157,7 @@ fn symbol_list(ui: &mut egui::Ui, editor: &mut Editor) {
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let what = tr("Forget this symbol. Its copies stay as ordinary layers.");
-                    if called(ui.small_button("✖"), what)
+                    if called(ui.add(theme::cross()), what)
                         .on_hover_text(what)
                         .clicked()
                     {
@@ -248,7 +248,7 @@ fn variants(ui: &mut egui::Ui, editor: &mut Editor, layer: LayerId, symbol: u64)
                 });
             if let Some(Some(name)) = &current {
                 let what = tr("Forget this variant");
-                if called(ui.small_button("✖"), what)
+                if called(ui.add(theme::cross()), what)
                     .on_hover_text(what)
                     .clicked()
                 {

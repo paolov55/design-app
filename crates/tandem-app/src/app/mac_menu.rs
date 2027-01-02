@@ -292,7 +292,7 @@ impl TandemApp {
         let situation = Situation {
             start_screen: self.start.is_some(),
             dialog,
-            typing: ctx.egui_wants_keyboard_input() || self.canvas.is_editing_text(),
+            typing: ctx.text_edit_focused() || self.canvas.is_editing_text(),
         };
         let presets: Vec<&str> = self.export_presets.offered().collect();
         let tree = panels::menu_tree(

@@ -491,7 +491,10 @@ pub(super) fn layers(
                 // hundreds of layers would otherwise draw them all on every frame.
                 let room = vec2(ui.available_width(), ROW);
                 let here = Rect::from_min_size(ui.cursor().min, room);
-                if !ui.is_rect_visible(here) && !is_renaming(state, &line.item) {
+                // Unless the keyboard is going through the panel, which has
+                // to find every row.
+                let seen = ui.is_rect_visible(here) || crate::app::focus::walking(ui.ctx());
+                if !seen && !is_renaming(state, &line.item) {
                     rows.push(ui.allocate_space(room).1);
                     continue;
                 }
@@ -785,6 +788,7 @@ pub(super) fn layers(
                 };
                 rows.push(rect);
             }
+            crate::app::focus::follow(ui);
         });
     if marked {
         legend(ui);

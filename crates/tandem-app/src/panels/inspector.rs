@@ -533,8 +533,11 @@ fn color_row(ui: &mut egui::Ui, label: &str, color: Rgba, overridden: bool) -> O
             if response.has_focus() {
                 ui.data_mut(|d| d.insert_temp(id, text.clone()));
             } else {
+                // Only a colour that differs is a change: going past the field
+                // with Tab is not one.
                 if response.lost_focus()
                     && let Some([r, g, b]) = parse_hex(&text)
+                    && hex([r, g, b, 255]) != shown
                 {
                     let alpha = if color[3] == 0 { 255 } else { color[3] };
                     out = Some([r, g, b, alpha]);
@@ -542,7 +545,7 @@ fn color_row(ui: &mut egui::Ui, label: &str, color: Rgba, overridden: bool) -> O
                 ui.data_mut(|d| d.remove::<String>(id));
             }
             if color[3] > 0
-                && called(ui.small_button("✖"), tr("No color"))
+                && called(ui.add(theme::cross()), tr("No color"))
                     .on_hover_text(tr("No color"))
                     .clicked()
             {
@@ -582,6 +585,7 @@ pub fn inspector(
                 state.recolour = None;
                 layer_inspector(ui, editor, icons, state, actions);
             }
+            crate::app::focus::follow(ui);
         });
 }
 
