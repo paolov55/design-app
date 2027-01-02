@@ -661,7 +661,10 @@ impl TandemApp {
                 self.editor.tool = Tool::Move;
             }
         }
-        if pressed(Key::Enter)
+        // Enter is done cropping.
+        if self.editor.tool == Tool::Crop && pressed(Key::Enter) {
+            self.editor.tool = Tool::Move;
+        } else if pressed(Key::Enter)
             && let [id] = self.editor.selection[..]
             && self
                 .editor

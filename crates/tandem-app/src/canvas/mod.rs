@@ -136,6 +136,9 @@ pub(super) enum Drag {
         format: FormatId,
         id: LayerId,
         start: Pos2,
+        /// The edge or corner of the crop frame being dragged; `None` while a
+        /// new box is drawn.
+        handle: Option<(i8, i8)>,
     },
     /// Drawing a selection on a picture; `points` are on screen.
     /// A corner of a picture being distorted.
@@ -574,6 +577,11 @@ impl Canvas {
                 handle_cursor(*handle, editor.rotation(*id, editor.active))
             }
             Drag::Rotate { .. } | Drag::Turn(_) | Drag::Corner(_) => CursorIcon::Grabbing,
+            Drag::Crop {
+                handle: Some(handle),
+                id,
+                ..
+            } => handle_cursor(*handle, editor.rotation(*id, editor.active)),
             Drag::Move { moved: true, .. } => CursorIcon::Move,
             _ if self.space_held && ui.input(|i| i.modifiers.command) => {
                 if ui.input(|i| i.modifiers.alt) {
@@ -607,6 +615,10 @@ impl Canvas {
                     None => CursorIcon::Default,
                 },
                 Tool::Text => CursorIcon::Text,
+                Tool::Crop => match hover.and_then(|p| self.crop_handle_at(editor, p)) {
+                    Some((id, handle)) => handle_cursor(handle, editor.rotation(id, editor.active)),
+                    None => CursorIcon::Crosshair,
+                },
                 Tool::Zoom => {
                     if ui.input(|i| i.modifiers.alt) {
                         CursorIcon::ZoomOut
