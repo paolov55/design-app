@@ -1,0 +1,35 @@
+# Temporary, on the emoji-probe branch only: draws emoji on real Windows and
+# macOS machines and keeps the picture.
+name: Emoji probe
+
+on:
+  push:
+    branches: [emoji-probe]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        shell: bash
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          rustup default 1.97
+      - name: Draw
+        shell: bash
+        run: cargo test -p tandem-core --test emoji_probe -- --nocapture
+      - uses: actions/upload-artifact@v4
+        with:
+          name: emoji-${{ matrix.runner }}
+          path: target/emoji-probe/
