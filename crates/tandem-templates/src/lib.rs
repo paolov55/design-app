@@ -244,14 +244,38 @@ mod tests {
     }
 
     #[test]
-    fn overlapping_prints_stay_together_on_a_wide_canvas() {
-        let rect = widescreen("week-recap");
-        let prints = [1, 2, 3].map(|n| rect(&format!("Print {n}")));
-        for (n, a) in prints.iter().enumerate() {
-            let touches = prints.iter().enumerate().any(|(m, b)| {
-                m != n && a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
-            });
-            assert!(touches, "Print {} is on its own: {prints:?}", n + 1);
+    fn overlapping_prints_stay_together_at_every_size() {
+        for (preset, width, height) in [
+            ("Story", 1080, 1920),
+            ("Square", 1080, 1080),
+            ("Widescreen", 1920, 1080),
+            ("Pinterest pin", 1000, 1500),
+        ] {
+            let rect = laid_out("week-recap", preset, width, height);
+            let prints = [1, 2, 3].map(|n| rect(&format!("Print {n}")));
+            // As drawn: the second lies a little over the first, and the third
+            // sits just under it. Neither drifts off or covers it.
+            let [one, two, three] = prints;
+            let over = (one.right() - two.x) / one.w;
+            assert!(two.y < one.bottom() && over > 0.0, "{preset}: {prints:?}");
+            assert!(over < 0.3, "{preset}: {prints:?}");
+            let gap = (three.y - one.bottom()) / one.h;
+            assert!((-0.05..0.05).contains(&gap), "{preset}: {prints:?}");
+            assert!(three.x < one.right(), "{preset}: {prints:?}");
+        }
+    }
+
+    #[test]
+    fn a_page_number_stays_at_the_end_of_its_line() {
+        for (preset, width, height) in [
+            ("Widescreen", 1920, 1080),
+            ("Link preview", 1200, 628),
+            ("Pinterest pin", 1000, 1500),
+        ] {
+            let rect = laid_out("night-owl", preset, width, height);
+            let (more, page) = (rect("Read more"), rect("Page"));
+            let (a, b) = (more.center().1, page.center().1);
+            assert!((a - b).abs() < more.h / 2.0, "{preset}: {more:?} {page:?}");
         }
     }
 

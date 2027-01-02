@@ -390,7 +390,18 @@ fn looks_pinned(design: &Design, classes: &[Class], cluster: &[usize]) -> bool {
                         && (o.x - b.x).abs() < 0.01 * w
                         && (o.cy() - b.cy()).abs() < 0.25 * h
                 });
-            (small || wordmark) && near_top_or_bottom(0.1)
+            // A page number at the end of a line of words is part of that
+            // line, not a signature of its own.
+            let ends_a_line = classes.iter().enumerate().any(|(j, c)| {
+                let o = bounds(design, j);
+                j != i
+                    && *c == Class::Flow
+                    && matches!(design.elements[j].kind, ElementKind::Text(_))
+                    && (o.cy() - b.cy()).abs() < 0.5 * b.h
+                    && o.right() < b.x
+                    && (o.cx() - w / 2.0).abs() < 0.28 * w
+            });
+            (small || wordmark) && near_top_or_bottom(0.1) && !ends_a_line
         }
     }
 }

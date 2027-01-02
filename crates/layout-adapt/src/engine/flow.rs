@@ -1688,6 +1688,13 @@ pub(crate) fn run(
         })
         .flatten();
     let src = unfolded.unwrap_or(input.src);
+    // Pictures laid over one another are one composition: pulled apart to
+    // stack or to fill a column, they end up torn and piled up.
+    let pictures: Vec<&Block> = blocks.iter().filter(|b| b.visual).collect();
+    if let Some(one) = collage(&pictures) {
+        blocks.retain(|b| !b.visual);
+        blocks.push(one);
+    }
     let (visual, other): (Vec<&Block>, Vec<&Block>) = blocks.iter().partition(|b| b.visual);
     let shape = dst.w / dst.h;
     // Room taken by a logo or fine print must not make a square count as wide.
@@ -1765,10 +1772,6 @@ pub(crate) fn run(
                 .map(|b| (b.bounds.y, b.bounds.bottom()))
                 .collect::<Vec<_>>()
         };
-        // Pictures laid over one another are one composition: pulled apart to
-        // fill a column they end up small and scattered.
-        let collage = collage(&visual);
-        let visual = collage.as_ref().map_or(visual, |c| vec![c]);
         let (vb, ob) = (union(&visual), union(&other));
         let tol = 0.02 * src.h;
         // What was above goes left, what was below goes right.
