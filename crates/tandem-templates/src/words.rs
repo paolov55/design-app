@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 
 use crate::adapt;
-use crate::model::{Align, Font, Kind, Template, W};
+use crate::model::{Align, Font, Kind, Layer, Template, W};
 use crate::text::Shaper;
 
 /// A language whose words are bundled.
@@ -99,6 +99,17 @@ fn mirror(t: &mut Template) {
 
 /// Puts the words of `code` into the templates. Other codes leave them as they
 /// are.
+/// Where the nearest text under layer `i` starts, if there is one.
+fn next_text(layers: &[Layer], i: usize) -> Option<f32> {
+    let above = &layers[i];
+    layers
+        .iter()
+        .filter(|l| matches!(l.kind, Kind::Text(_)))
+        .filter(|l| l.y > above.y && l.x < above.x + above.w && above.x < l.x + l.w)
+        .map(|l| l.y)
+        .min_by(f32::total_cmp)
+}
+
 pub fn put(code: &str, templates: &mut [Template], shaper: &Shaper) {
     let Some(language) = LANGUAGES.iter().find(|l| l.code == code) else {
         return;
@@ -109,6 +120,7 @@ pub fn put(code: &str, templates: &mut [Template], shaper: &Shaper) {
             mirror(t);
         }
         for i in 0..t.layers.len() {
+            let next = next_text(&t.layers, i);
             let layer = &mut t.layers[i];
             let Kind::Text(english) = &layer.kind else {
                 continue;
@@ -119,15 +131,21 @@ pub fn put(code: &str, templates: &mut [Template], shaper: &Shaper) {
             };
             let was = layer.style.clone();
             let mut style = was.clone();
-            if let Some(family) = language.family {
+            // A figure such as "1,000" keeps its face and its leading.
+            let letters = words.chars().any(char::is_alphabetic);
+            if let Some(family) = language.family
+                && letters
+            {
                 style.font = Font::Other(family);
             }
             let lines = shaper.line_count_of(&english, &was, was.font_size, layer.w);
-            // The marks of Devanagari stand above its line even when alone.
-            if lines > 1 || code == "hi" {
+            // The marks of Devanagari stand above a line even when it is alone.
+            if letters && (lines > 1 || code == "hi") {
                 style.line_height = style.line_height.max(leading(code));
             }
-            let room = shaper.text_height(&english, &was, was.font_size, layer.w) * 1.08;
+            // A little taller than the English is fine, down to the next text.
+            let tall = shaper.text_height(&english, &was, was.font_size, layer.w);
+            let room = (tall * 1.08).min(next.map_or(f32::MAX, |y| (y - layer.y).max(tall)));
             // A little narrower than the box, so that no line ends flush with
             // it, where rounding could push its last word down.
             let wide = layer.w - 3.0;
@@ -143,6 +161,11 @@ pub fn put(code: &str, templates: &mut [Template], shaper: &Shaper) {
             let smaller = size / was.font_size;
             style.font_size = size;
             layer.h = shaper.text_height(words, &style, size, layer.w);
+            // Small Devanagari reaches higher than Latin capitals, which can
+            // be enough to put it under a Story's top buttons.
+            if code == "hi" && letters && lines == 1 && was.font == Font::Sans {
+                layer.y += size * 0.08;
+            }
             layer.style = style;
             layer.kind = Kind::Text(words.clone());
             // A size set by hand for one format shrinks by as much.

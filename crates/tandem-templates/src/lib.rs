@@ -227,8 +227,9 @@ mod tests {
 
     /// Texts no language changes: brands, people, handles, prices and figures.
     fn stays(text: &str) -> bool {
-        const NAMES: [&str; 9] = [
+        const NAMES: [&str; 10] = [
             "ATHENA",
+            "FIELD NOTES",
             "HARBOUR KITCHEN",
             "Harbour Kitchen",
             "KILN STREET STUDIO",
@@ -319,11 +320,10 @@ mod tests {
     #[test]
     fn no_text_sits_under_the_platforms_buttons() {
         let mut engine = tandem_core::TextEngine::bundled_only();
-        for (code, info) in ["en"]
-            .into_iter()
-            .chain(words::codes())
-            .flat_map(|code| Library::new().list().map(move |info| (code, info)))
-        {
+        for (code, info) in ["en"].into_iter().chain(words::codes()).flat_map(|code| {
+            let infos: Vec<Info> = Library::new().list().collect();
+            infos.into_iter().map(move |info| (code, info))
+        }) {
             let library = Library::in_language(code);
             let doc = library.document(info.slug).unwrap();
             for f in &doc.formats {
