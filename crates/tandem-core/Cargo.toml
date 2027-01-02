@@ -15,6 +15,7 @@ base64.workspace = true
 tiny-skia.workspace = true
 cosmic-text.workspace = true
 image.workspace = true
+moxcms = "0.9"
 roxmltree = "0.21"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 layout-adapt = { path = "../layout-adapt", default-features = false, features = ["serde"] }

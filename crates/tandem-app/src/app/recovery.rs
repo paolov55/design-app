@@ -489,15 +489,20 @@ impl TandemApp {
                 .max_height(240.0)
                 .show(ui, |ui| {
                     for (i, orphan) in self.autosave.orphans.iter().enumerate() {
-                        ui.horizontal(|ui| {
-                            ui.label(format!("{}, {}", orphan.name(), age(orphan.saved)));
-                            ui.with_layout(crate::mirror::far(crate::mirror::rtl()), |ui| {
-                                if ui.button(tr("Delete")).clicked() {
-                                    delete = Some(i);
-                                }
-                                if ui.button(tr("Recover")).clicked() {
-                                    recover = Some(i);
-                                }
+                        // Buttons of its own, so that the keyboard does not
+                        // stay on "Recover" or "Delete" of the next one once
+                        // this one has gone.
+                        ui.push_id(&orphan.copy, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(format!("{}, {}", orphan.name(), age(orphan.saved)));
+                                ui.with_layout(crate::mirror::far(crate::mirror::rtl()), |ui| {
+                                    if ui.button(tr("Delete")).clicked() {
+                                        delete = Some(i);
+                                    }
+                                    if ui.button(tr("Recover")).clicked() {
+                                        recover = Some(i);
+                                    }
+                                });
                             });
                         });
                     }

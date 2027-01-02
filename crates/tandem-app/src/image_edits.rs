@@ -368,7 +368,8 @@ impl Editor {
         }
     }
 
-    /// Adds a layer that applies `filter` to everything below it in the format.
+    /// Adds a layer that applies `filter` to everything below it in the format,
+    /// just above the selected layer, or on top when none is.
     pub fn add_adjustment_layer(&mut self, filter: &str) {
         let Ok(step) = create_step(filter, &starting_settings(filter)) else {
             return;
@@ -390,6 +391,8 @@ impl Editor {
             props: Box::default(),
             name: Some(trf!("{label} {number}", label, number)),
         };
+        let above = (self.selection.iter().copied())
+            .max_by_key(|&id| self.doc.layers.iter().position(|l| l.id == id));
         self.commit();
         let target = self.target();
         let created = self.change(|doc, _| {
@@ -397,6 +400,9 @@ impl Editor {
                 .apply(doc, target)?
                 .first()
                 .ok_or(tr("No layer was added"))?;
+            if let Some(below) = above {
+                doc.put_above(id, below);
+            }
             let step = Box::new(step);
             let steps = Command::AddEdit { id, step }.apply(doc, target)?;
             Ok::<_, String>((id, steps))
@@ -1039,6 +1045,22 @@ mod tests {
 
     fn props(editor: &Editor, id: LayerId) -> Props {
         editor.doc.layer(id).unwrap().props(editor.active)
+    }
+
+    #[test]
+    fn a_new_adjustment_layer_goes_just_above_the_selected_layer() {
+        let (mut editor, photo) = editor_with_photo();
+        editor.add_adjustment_layer("invert");
+        let top = editor.selection[0];
+        editor.selection = vec![photo];
+        editor.add_adjustment_layer("invert");
+        let middle = editor.selection[0];
+        let order: Vec<_> = editor.doc.layers.iter().map(|l| l.id).collect();
+        assert_eq!(order[order.len() - 3..], [photo, middle, top]);
+
+        editor.selection.clear();
+        editor.add_adjustment_layer("invert");
+        assert_eq!(editor.doc.layers.last().unwrap().id, editor.selection[0]);
     }
 
     #[test]

@@ -43,7 +43,7 @@ impl Picker {
         let (send, incoming) = channel();
         let ctx = ctx.clone();
         thread::spawn(move || {
-            let library = Library::new();
+            let library = Library::in_language(tandem_i18n::current().code());
             let mut text = TextEngine::bundled_only();
             for info in library.list() {
                 let Some(document) = library.document(info.slug) else {

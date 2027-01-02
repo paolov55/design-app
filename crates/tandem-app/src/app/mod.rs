@@ -68,6 +68,7 @@ mod rename;
 mod shortcuts;
 mod start_screen;
 mod tabs;
+pub(crate) use tabs::{NEXT_KEYS, PREVIOUS_KEYS};
 mod versions;
 pub(crate) use recovery::bring_old_files;
 pub(crate) use recovery::default_folder as recovery_folder;
@@ -118,6 +119,8 @@ pub struct TandemApp {
     /// Save found the file written by something else and asks what to do,
     /// then what to go on to.
     changed_on_disk: Option<Option<Leaving>>,
+    /// Why the design could not be saved, and what was waiting for it to be.
+    save_failed: Option<(String, Option<Leaving>)>,
     quitting: bool,
     custom_format: Option<CustomFormat>,
     distort: Option<distort::DistortDialog>,
@@ -241,6 +244,7 @@ impl TandemApp {
             workspaces: workspace::Workspaces::start(),
             leaving: None,
             changed_on_disk: None,
+            save_failed: None,
             quitting: false,
             custom_format: None,
             distort: None,

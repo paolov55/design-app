@@ -5,6 +5,7 @@
 use eframe::egui::{self, Color32, Modifiers, Painter, Pos2, Shape, Stroke, vec2};
 use tandem_core::adjustment::MASK_SIDE;
 use tandem_core::raster_tools::{self, Brush, Combine, MaskPart, MaskShape, MaskSpec, Point};
+use tandem_core::render::photo_under;
 use tandem_core::{FormatId, LayerId};
 
 use crate::editor::{Editor, Tool};
@@ -153,11 +154,36 @@ impl Canvas {
         points: &[Pos2],
         step: Option<u64>,
     ) -> Option<u64> {
-        let (spots, size) = if editor.doc.layer(id)?.kind == LayerKind::Adjustment {
+        // The mask of an adjustment is brushed on the picture under it, where there
+        // is one, so that every format keeps it on the same thing.
+        let layer = editor.doc.layer(id)?;
+        let adjustment = layer.kind == LayerKind::Adjustment;
+        let old = layer.props(format).mask;
+        // A mask started another way, such as a fade, keeps to the box.
+        let photo = adjustment
+            .then(|| photo_under(&editor.doc, format, id))
+            .flatten()
+            .filter(|p| old.as_ref().is_none_or(|m| m.on_photo == Some(p.size)));
+        let on_photo = photo.map(|p| p.size);
+        let (spots, size) = if let Some(photo) = photo {
+            let to_photo = |p: Pos2| {
+                let (x, y) = self.in_format(&editor.doc, format, p);
+                let mut at = tiny_skia::Point::from_xy(x, y);
+                photo.from_format.map_point(&mut at);
+                (at.x, at.y)
+            };
+            let spots: Vec<_> = points.iter().map(|&p| to_photo(p)).collect();
+            let t = photo.from_format;
+            (spots, editor.brush.size * t.sx.hypot(t.ky))
+        } else if adjustment {
+            // Without the picture the mask was brushed on, its pixels are
+            // stretched over the box.
             let rect = editor.rect(id, format)?;
             let degrees = editor.rotation(id, format);
             // A mask runs 0 to `side` across the layer's box.
-            let side = MASK_SIDE as f32;
+            let [wide, high] = (old.as_ref().and_then(|m| m.on_photo))
+                .unwrap_or([MASK_SIDE; 2])
+                .map(|v| v as f32);
             let spots: Vec<_> = points
                 .iter()
                 .map(|&p| {
@@ -167,12 +193,12 @@ impl Canvas {
                         -degrees,
                     );
                     (
-                        (at.0 - rect.x) / rect.w.max(1.0) * side,
-                        (at.1 - rect.y) / rect.h.max(1.0) * side,
+                        (at.0 - rect.x) / rect.w.max(1.0) * wide,
+                        (at.1 - rect.y) / rect.h.max(1.0) * high,
                     )
                 })
                 .collect();
-            (spots, editor.brush.size / rect.w.max(1.0) * side)
+            (spots, editor.brush.size / rect.w.max(1.0) * wide)
         } else {
             // A picture's mask is in the picture's own pixels.
             let (pixels, size) = self.picture_stroke(editor, format, id, points)?;
@@ -189,6 +215,9 @@ impl Canvas {
             .map_or_else(MaskSpec::default, |m| (*m).clone());
         let at = step.map_or(mask.parts.len(), |s| s as usize);
         mask.parts.truncate(at);
+        if on_photo.is_some() {
+            mask.on_photo = on_photo;
+        }
         // On an inverted mask, taking away is adding to what gets inverted.
         let combine = if (editor.tool == Tool::Eraser) != mask.invert {
             Combine::Subtract

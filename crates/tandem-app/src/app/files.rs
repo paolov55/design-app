@@ -65,7 +65,9 @@ impl TandemApp {
                 true
             }
             Err(error) => {
-                self.editor.say(trf!("Could not save: {error}", error));
+                // A line in the status bar is easily missed, and the design
+                // would be taken for saved.
+                self.save_failed = Some((error, None));
                 false
             }
         }

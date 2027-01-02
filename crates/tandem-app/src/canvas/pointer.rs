@@ -2,13 +2,16 @@
 
 use eframe::egui::{self, CursorIcon, Modifiers, PointerButton, Pos2, Rect};
 use tandem_core::presets::story_safe_area;
-use tandem_core::{Command, FormatId, LayerId, LayerKind, Props, Rect as DocRect, turn};
+use tandem_core::{Command, Document, FormatId, LayerId, LayerKind, Props, Rect as DocRect, turn};
 use tandem_i18n::{tr, trf};
 
 use crate::editor::{Editor, Tool};
 use crate::image_edits::AreaShape;
 
 use super::*;
+
+/// The design, the dragged layers and the selection, as they were.
+pub(super) type BeforeCopy = (Document, Vec<(LayerId, DocRect, DocRect)>, Vec<LayerId>);
 
 /// Tools that Ctrl (Cmd on macOS) turns into the Move tool while it is held.
 /// The others give the key a meaning of their own or already move things.
@@ -43,6 +46,18 @@ impl Canvas {
                 i.modifiers,
             )
         });
+        // The keys as they were when the button came up, which can be a
+        // moment before they are as they are now.
+        let released = ui.input(|i| {
+            i.events.iter().rev().find_map(|event| match event {
+                egui::Event::PointerButton {
+                    pressed: false,
+                    modifiers,
+                    ..
+                } => Some(*modifiers),
+                _ => None,
+            })
+        });
         let Some(pos) = pos else { return };
 
         if !self.is_dragging() && self.text_pointer(ui, response, editor, pos) {
@@ -75,9 +90,10 @@ impl Canvas {
             }
         }
         if self.is_dragging() {
-            self.update(editor, pos, modifiers);
+            let keys = released.filter(|_| !down).unwrap_or(modifiers);
+            self.update(editor, pos, keys);
             if !down {
-                self.end(editor, pos, modifiers);
+                self.end(editor, pos, keys);
             }
             ui.ctx().request_repaint();
         }
@@ -289,6 +305,8 @@ impl Canvas {
                 center,
                 from: angle_from(center, pos),
                 initial: editor.rotation(id, editor.active),
+                start: pos,
+                moved: false,
             };
             return;
         }
@@ -360,9 +378,25 @@ impl Canvas {
             originals,
             moved: false,
             duplicated: false,
+            copied_from: None,
             click_selects,
             lift,
         };
+    }
+
+    /// The format a selection box lies over the most.
+    fn most_covered(&self, doc: &Document, marquee: Rect) -> Option<FormatId> {
+        let covered = |board: Rect| {
+            let on_screen =
+                Rect::from_min_max(self.to_screen(board.min), self.to_screen(board.max));
+            let shared = marquee.intersect(on_screen);
+            shared.width().max(0.0) * shared.height().max(0.0)
+        };
+        (self.boards(doc).into_iter())
+            .map(|(id, board)| (id, covered(board)))
+            .filter(|(_, area)| *area > 0.0)
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, _)| id)
     }
 
     /// Selected layers with their stored and shown boxes.
@@ -409,6 +443,7 @@ impl Canvas {
                 originals,
                 moved,
                 duplicated,
+                copied_from,
                 lift,
                 ..
             } => {
@@ -427,6 +462,12 @@ impl Canvas {
                 editor.replace((**base).clone());
                 // Alt drags a copy and leaves the original in place.
                 if modifiers.alt && !*duplicated {
+                    let before = (
+                        (**base).clone(),
+                        originals.clone(),
+                        editor.selection.clone(),
+                    );
+                    *copied_from = Some(Box::new(before));
                     let ids: Vec<LayerId> = originals.iter().map(|o| o.0).collect();
                     let ids = editor.in_stack_order(&ids);
                     let made = editor.run(Command::Duplicate {
@@ -438,6 +479,17 @@ impl Canvas {
                     **base = editor.doc.clone();
                     *originals = self.originals(editor, *format);
                     *duplicated = true;
+                } else if !modifiers.alt
+                    && let Some(before) = copied_from.take()
+                {
+                    // Alt let go before the button: a move after all, as in
+                    // Figma and Illustrator.
+                    let (document, layers, selection) = *before;
+                    editor.replace(document.clone());
+                    **base = document;
+                    *originals = layers;
+                    editor.selection = selection;
+                    *duplicated = false;
                 }
                 if modifiers.shift {
                     if delta.x.abs() > delta.y.abs() {
@@ -574,7 +626,14 @@ impl Canvas {
                 center,
                 from,
                 initial,
+                start,
+                moved,
             } => {
+                if !*moved && (pos - *start).length() < DRAG_START {
+                    self.drag = drag;
+                    return;
+                }
+                *moved = true;
                 editor.replace((**base).clone());
                 let mut degrees = (*initial + angle_from(*center, pos) - *from).round();
                 if modifiers.shift {
@@ -591,12 +650,16 @@ impl Canvas {
             }
             Drag::Turn(turning) => self.update_turn(editor, turning, pos, modifiers),
             Drag::Marquee { start, keep } => {
+                let marquee = Rect::from_two_pos(*start, pos);
+                // A box started beside the formats picks in the one it
+                // covers, as it would across artboards elsewhere.
                 let format = self
                     .format_at(&editor.doc, *start)
                     .map(|f| f.0)
+                    .or_else(|| self.most_covered(&editor.doc, marquee))
                     .unwrap_or(editor.active);
+                editor.active = format;
                 if let Some(board) = self.board(&editor.doc, format) {
-                    let marquee = Rect::from_two_pos(*start, pos);
                     let mut selected = keep.clone();
                     let ids: Vec<LayerId> = editor.doc.layers.iter().map(|l| l.id).collect();
                     for id in ids {
@@ -710,6 +773,14 @@ impl Canvas {
                 click_selects: Some(id),
                 ..
             } => editor.selection = editor.pick(id, false),
+            // A click beside a corner, where a drag would turn the layer,
+            // is a click on whatever is there.
+            Drag::Rotate { moved: false, .. } => {
+                let under = self.format_at(&editor.doc, pos);
+                let deep = modifiers.command && !modifiers.shift;
+                self.drag_layers(editor, pos, under, modifiers, deep);
+                return self.end(editor, pos, modifiers);
+            }
             // A member dragged along its auto layout takes its new place.
             Drag::Move { moved: true, .. } => editor.settle_auto_layout(),
             Drag::Create { format, start } => self.create(editor, format, start, pos, modifiers),

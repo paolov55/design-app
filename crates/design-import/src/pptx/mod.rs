@@ -1,6 +1,7 @@
 //! PowerPoint presentations (`.pptx`), which Canva and Google Slides export
 //! too. Each slide becomes an artboard with its words, pictures and shapes.
 
+mod chart;
 mod geometry;
 mod paint;
 mod text;
@@ -1554,6 +1555,156 @@ impl Reader<'_, '_> {
         Ok(Some(layers))
     }
 
+    /// A chart drawn from the numbers kept with it, if it is of a kind that
+    /// can be.
+    fn chart(
+        &mut self,
+        reference: Node<'_>,
+        own: &Box2,
+        space: &Transform,
+        page: &Page<'_>,
+        name: &str,
+    ) -> Result<Option<Vec<Layer>>> {
+        let part = xml::relation(reference, "id").and_then(|id| page.rels.get(id));
+        let Some(source) = part.map(|r| r.target.clone()) else {
+            return Ok(None);
+        };
+        let Some(text) = self.package.text(&source)? else {
+            return Ok(None);
+        };
+        let xml = parse(&text)?;
+        let placed = place(space, own);
+        let size = (placed.width.max(1.0), placed.height.max(1.0));
+        let rels = self.package.rels(&source)?;
+        let mut theme = None;
+        if let Some(own) = of_kind(&rels, "themeOverride")
+            && let Some(text) = self.package.text(own)?
+        {
+            let own = parse(&text)?;
+            theme = Some(paint::overridden(page.palette.theme, own.root_element()));
+        }
+        // A chart can also say for itself which theme color "bg1" and the
+        // like stand for, whatever the slide under it says.
+        let mut map = page.palette.map.clone();
+        if let Some(own) = xml::child(xml.root_element(), "clrMapOvr") {
+            for a in own.attributes() {
+                map.insert(a.name().to_string(), a.value().to_string());
+            }
+        }
+        let palette = Palette {
+            theme: theme.as_ref().unwrap_or(page.palette.theme),
+            map: &map,
+            ..page.palette
+        };
+        // A chart pasted from a sheet still points at that file, and its text
+        // starts at the sheet's size rather than the slide's.
+        let linked = xml::child(xml.root_element(), "externalData")
+            .and_then(|d| xml::relation(d, "id"))
+            .is_some_and(|id| !rels.contains_key(id));
+        let usual = if linked { 10.0 } else { 18.0 };
+        let Some(parts) = chart::draw(xml.root_element(), palette, size, usual) else {
+            return Ok(None);
+        };
+        let transform = placed.transform((false, false));
+        let mut layers = Vec::new();
+        // A picture behind the chart is kept with the chart itself.
+        let picture =
+            xml::child(xml.root_element(), "spPr").and_then(|p| xml::child(p, "blipFill"));
+        if let Some(picture) = picture {
+            let outline = Geometry::Rect {
+                rect: Rect::new(0.0, 0.0, placed.width, placed.height),
+                rx: 0.0,
+                ry: 0.0,
+            };
+            layers.extend(self.filled(
+                name.to_string(),
+                &placed,
+                (outline, FillRule::NonZero),
+                Some(Fill::Picture(picture)),
+                None,
+                &Page {
+                    rels: &rels,
+                    ..*page
+                },
+            )?);
+        }
+        for part in parts {
+            let layer = match part {
+                chart::Part::Shape {
+                    name,
+                    geometry,
+                    fill,
+                    stroke,
+                } => {
+                    let bounds = geometry.bounds().map(|b| b.transformed(&transform));
+                    let kind = LayerKind::Shape(Shape {
+                        geometry,
+                        fill,
+                        fill_rule: FillRule::NonZero,
+                        stroke,
+                    });
+                    let mut layer = self.layer(name, transform, kind)?;
+                    layer.bounds = bounds;
+                    layer
+                }
+                chart::Part::Words {
+                    text,
+                    area,
+                    align,
+                    turn,
+                    style,
+                    anchor,
+                } => {
+                    let (sin, cos) = turn.sin_cos();
+                    let middle = (area.x + area.width / 2.0, area.y + area.height / 2.0);
+                    let turned = Transform {
+                        a: cos,
+                        b: sin,
+                        c: -sin,
+                        d: cos,
+                        e: middle.0,
+                        f: middle.1,
+                    };
+                    let local = transform
+                        .then_inner(&turned)
+                        .then_inner(&Transform::translate(-area.width / 2.0, -area.height / 2.0));
+                    let kind = LayerKind::Text(Text {
+                        runs: vec![TextRun {
+                            start: 0,
+                            end: text.len(),
+                            style,
+                        }],
+                        content: text.clone(),
+                        align,
+                        frame: TextFrame::Area {
+                            width: area.width,
+                            height: area.height,
+                        },
+                        anchor,
+                        line_height: None,
+                        warp: None,
+                        gradient: None,
+                        path: None,
+                    });
+                    let mut layer = self.layer(text, local, kind)?;
+                    let inside = Rect::new(0.0, 0.0, area.width, area.height);
+                    layer.bounds = Some(inside.transformed(&local));
+                    layer
+                }
+            };
+            layers.push(layer);
+        }
+        self.report.approximated(
+            "pptx.chart-drawn",
+            Some(At {
+                id: self.next_id,
+                path: name,
+            }),
+            tr("Charts were drawn as shapes and text. Their numbers cannot be edited."),
+        );
+        Ok((!layers.is_empty()).then_some(layers))
+    }
+
     fn frame<'a>(
         &mut self,
         node: Node<'a>,
@@ -1567,6 +1718,11 @@ impl Reader<'_, '_> {
         let own = xml::child(node, "xfrm").and_then(read_box);
         if let (Some(ids), Some(own)) = (data.and_then(|d| xml::child(d, "relIds")), &own)
             && let Some(layers) = self.diagram(ids, own, space, page)?
+        {
+            return self.finish(name, hidden, layers, out);
+        }
+        if let (Some(reference), Some(own)) = (data.and_then(|d| xml::child(d, "chart")), &own)
+            && let Some(layers) = self.chart(reference, own, space, page, &name)?
         {
             return self.finish(name, hidden, layers, out);
         }

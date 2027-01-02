@@ -50,6 +50,30 @@ impl Shaper {
         self.engine.borrow_mut().height(&props, size, width)
     }
 
+    /// How many lines `content` takes in a box `width` wide.
+    pub fn line_count_of(&self, content: &str, style: &Style, size: f32, width: f32) -> usize {
+        let props = Props {
+            line_height: style.line_height,
+            ..from_key(&style_key(style), content)
+        };
+        // Half a pixel of slack keeps rounding from adding a line.
+        self.lines(&props, size, width + 0.5)
+    }
+
+    /// The width of the longest word that may not be broken. Chinese breaks
+    /// between any two characters.
+    pub fn longest_word(&self, content: &str, style: &Style, size: f32) -> f32 {
+        content
+            .split_whitespace()
+            .filter(|word| word.chars().all(|c| u32::from(c) < 0x2E80))
+            .filter_map(|word| {
+                let props = from_key(&style_key(style), word);
+                let path = self.engine.borrow_mut().path(&props, size, 100_000.0)?;
+                Some(path.bounds().right())
+            })
+            .fold(0.0, f32::max)
+    }
+
     #[cfg(test)]
     pub fn engine(&self) -> std::cell::RefMut<'_, TextEngine> {
         self.engine.borrow_mut()
