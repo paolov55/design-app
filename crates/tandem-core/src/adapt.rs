@@ -496,7 +496,9 @@ fn one_canvas(
         ..engine::Options::default()
     };
     let adapted = engine::adapt_with(&design, &engine_format(target), options);
-    placed(ids, turns, adapted)
+    let mut laid = placed(ids, turns, adapted);
+    crate::shade::keep_off_the_face(doc, source, target, &mut laid);
+    laid
 }
 
 /// The arrangements of `source`'s layers in `target` that differ enough to be
