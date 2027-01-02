@@ -59,6 +59,18 @@ fn stretched(spec: &MaskSpec, width: f32, height: f32) -> MaskSpec {
     spec
 }
 
+/// Longer pictures than this get a coarser mask, to bound the work of drawing it.
+const PHOTO_SIDE: f32 = 1536.0;
+
+/// The picture under an adjustment layer, as one format shows it.
+#[derive(Debug, Clone, Copy)]
+pub struct Photo {
+    /// Takes a place of the format to the picture's pixel shown there.
+    pub from_format: Transform,
+    /// The picture's width and height.
+    pub size: [u32; 2],
+}
+
 /// Applies the layer whose box is `shape` (the path of `rect`) to `target`.
 /// Only colour adjustments count: they look the same wherever the picture is cut
 /// off, which filters such as blurs would not.
@@ -68,6 +80,7 @@ pub(crate) fn apply(
     shape: &Path,
     target: &mut PixmapMut<'_>,
     view: Transform,
+    photo: Option<&Photo>,
 ) {
     let stack = EditStack {
         steps: (props.edits.steps.iter())
@@ -79,7 +92,8 @@ pub(crate) fn apply(
         return;
     }
     let (width, height) = (target.width(), target.height());
-    let Some(Reach { amount, left, top }) = reach(props, rect, shape, view, width, height) else {
+    let Some(Reach { amount, left, top }) = reach(props, rect, shape, view, (width, height), photo)
+    else {
         return;
     };
     let (w, h) = (amount.width, amount.height);
@@ -153,8 +167,8 @@ pub(crate) fn reach(
     rect: Rect,
     shape: &Path,
     view: Transform,
-    width: u32,
-    height: u32,
+    (width, height): (u32, u32),
+    photo: Option<&Photo>,
 ) -> Option<Reach> {
     let mut cover = Pixmap::new(width, height)?;
     let mut white = Paint::default();
@@ -177,33 +191,60 @@ pub(crate) fn reach(
         return None;
     }
 
-    let painted = props.mask.as_ref().map(|spec| {
-        // At the box's own shape, so that brush dabs stay round.
-        let (w, h) = (rect.w.clamp(1.0, MAX_SIDE), rect.h.clamp(1.0, MAX_SIDE));
-        let size = |v: f32| ((v * MASK_SCALE).round() as u32).max(1);
-        stretched(spec, w, h).render(&Image::new(size(w), size(h)), MASK_SCALE)
-    });
-    let back = view.invert();
+    // The painted mask, and where a pixel of the target falls on it, as parts of
+    // its width and height.
+    let painted = match (&props.mask, view.invert()) {
+        (Some(spec), Some(back)) => match spec.on_photo {
+            // Brushed on the picture underneath: it follows that picture. Without
+            // it the whole picture's mask is stretched over the box instead.
+            Some([w, h]) => {
+                let size = [w, h];
+                let (w, h) = (w.max(1) as f32, h.max(1) as f32);
+                let scale = (PHOTO_SIDE / w.max(h)).min(1.0);
+                let reduced = |v: f32| ((v * scale).round() as u32).max(1);
+                let mask = spec.render(&Image::new(reduced(w), reduced(h)), scale);
+                let to_mask = match photo.filter(|p| p.size == size) {
+                    Some(photo) => back.post_concat(photo.from_format),
+                    None => back
+                        .post_translate(-rect.x, -rect.y)
+                        .post_scale(w / rect.w.max(1.0), h / rect.h.max(1.0)),
+                };
+                Some((mask, to_mask.post_scale(1.0 / w, 1.0 / h)))
+            }
+            None => {
+                // At the box's own shape, so that brush dabs stay round.
+                let (w, h) = (rect.w.clamp(1.0, MAX_SIDE), rect.h.clamp(1.0, MAX_SIDE));
+                let reduced = |v: f32| ((v * MASK_SCALE).round() as u32).max(1);
+                let blank = Image::new(reduced(w), reduced(h));
+                let mask = stretched(spec, w, h).render(&blank, MASK_SCALE);
+                let to_mask = back
+                    .post_translate(-rect.x, -rect.y)
+                    .post_scale(1.0 / rect.w.max(1.0), 1.0 / rect.h.max(1.0));
+                Some((mask, to_mask))
+            }
+        },
+        _ => None,
+    };
     let mut amount = Mask::new(w, h);
     for y in 0..h {
         for x in 0..w {
             let covered = cover.data()[((top + y) * width + left + x) as usize * 4 + 3];
             let mut value = u32::from(covered);
-            if let (Some(painted), Some(back)) = (&painted, back)
+            if let Some((painted, to_mask)) = &painted
                 && value > 0
             {
                 let mut point =
                     tiny_skia::Point::from_xy((left + x) as f32 + 0.5, (top + y) as f32 + 0.5);
-                back.map_point(&mut point);
+                to_mask.map_point(&mut point);
                 let along =
                     |at: f32, size: u32| ((at.clamp(0.0, 1.0) * size as f32) as u32).min(size - 1);
                 let through = painted.get(
-                    along((point.x - rect.x) / rect.w.max(1.0), painted.width),
-                    along((point.y - rect.y) / rect.h.max(1.0), painted.height),
+                    along(point.x, painted.width),
+                    along(point.y, painted.height),
                 );
                 value = (value * u32::from(through) + 127) / 255;
             }
-            amount.set(x, y, value as u8);
+            amount.data[(y * w + x) as usize] = value as u8;
         }
     }
 
@@ -333,5 +374,51 @@ mod tests {
         for (x, y) in [(65, 150), (50, 165)] {
             assert_eq!(pixel(&doc, format, x, y), [0, 0, 0], "{x},{y}");
         }
+    }
+
+    #[test]
+    fn a_mask_brushed_on_a_photo_stays_on_it_in_every_format() {
+        let mut white = Pixmap::new(200, 100).unwrap();
+        white.fill(tiny_skia::Color::WHITE);
+        let png = white.encode_png().unwrap();
+
+        let mut doc = Document::default();
+        let wide = doc.add_format("Wide", 200, 100);
+        let asset = doc.add_asset(crate::asset::Asset::decode("white.png", png).unwrap());
+        let whole = Rect::new(0.0, 0.0, 200.0, 100.0);
+        let picture = Command::AddLayer {
+            kind: LayerKind::Image,
+            rect: whole,
+            props: Box::new(Props {
+                asset: Some(asset),
+                ..Props::default()
+            }),
+            name: None,
+        };
+        run(&mut doc, wide, picture).unwrap();
+        let id = add(&mut doc, wide, LayerKind::Adjustment, whole);
+        let step = Box::new(Step::new(Op::Adjust(Adjustment::Invert)));
+        run(&mut doc, wide, Command::AddEdit { id, step }).unwrap();
+        // A square format shows the middle of the picture.
+        let square = doc.add_format("Square", 100, 100);
+
+        let mut stroke = raster_tools::Stroke::new(Default::default(), [(120.0, 50.0)]);
+        (stroke.brush.size, stroke.brush.hardness) = (20.0, 1.0);
+        let mask = MaskSpec {
+            parts: vec![raster_tools::MaskPart {
+                combine: raster_tools::Combine::Subtract,
+                shape: MaskShape::Brush { stroke },
+            }],
+            on_photo: Some([200, 100]),
+            ..MaskSpec::default()
+        };
+        let value = Value::Mask(Some(std::sync::Arc::new(mask)));
+        run(&mut doc, wide, Command::Set { id, value }).unwrap();
+
+        assert_eq!(pixel(&doc, wide, 120, 50), [255, 255, 255]);
+        assert_eq!(pixel(&doc, wide, 80, 50), [0, 0, 0]);
+        // The same pixel of the picture is 50 further left in the square.
+        assert_eq!(pixel(&doc, square, 70, 50), [255, 255, 255]);
+        assert_eq!(pixel(&doc, square, 30, 50), [0, 0, 0]);
     }
 }

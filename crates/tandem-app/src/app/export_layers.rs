@@ -331,6 +331,7 @@ fn cropped_mask(values: &[u8], width: u32, height: u32) -> PsdMask {
 /// each of its edits. `None` when Photoshop could not do it the same way, so a
 /// picture has to stand for it.
 fn adjustment_layers(
+    doc: &Document,
     layer: &Layer,
     format: &Format,
     text: &mut TextEngine,
@@ -351,7 +352,7 @@ fn adjustment_layers(
     if steps.is_empty() || (steps.len() > 1 && !plain) {
         return None;
     }
-    let reach = adjustment_reach(layer, format.id, text, width, height, scale);
+    let reach = adjustment_reach(doc, layer, format.id, text, width, height, scale);
     let mask = reach
         .iter()
         .any(|v| *v < 255)
@@ -703,7 +704,7 @@ pub(super) fn layered(
         for layer in &doc.layers[index + 1..end] {
             if editable_clipped && layer.kind == LayerKind::Adjustment && shown(layer) {
                 editable_clipped =
-                    adjustment_layers(layer, format, text, (width, height), scale).is_some();
+                    adjustment_layers(doc, layer, format, text, (width, height), scale).is_some();
             }
         }
         for i in index..end {
@@ -716,7 +717,8 @@ pub(super) fn layered(
             if layer.kind == LayerKind::Adjustment
                 && editable_adjustments
                 && (i == index || editable_clipped || !props.visible)
-                && let Some(live) = adjustment_layers(layer, format, text, (width, height), scale)
+                && let Some(live) =
+                    adjustment_layers(doc, layer, format, text, (width, height), scale)
             {
                 layers.extend(live.into_iter().map(|mut l| {
                     l.visible &= i == index || has_mask;
