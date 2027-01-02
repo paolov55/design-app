@@ -150,6 +150,158 @@ fn left_arrow() -> egui::Atom<'static> {
     }))
 }
 
+/// `ui.checkbox`, with the box on the right where reading starts there, which
+/// egui's own cannot do.
+pub(crate) fn checkbox(
+    ui: &mut egui::Ui,
+    checked: &mut bool,
+    text: impl Into<egui::WidgetText>,
+) -> egui::Response {
+    if !rtl() {
+        return ui.checkbox(checked, text);
+    }
+    let text: egui::WidgetText = text.into();
+    let label = text.text().to_string();
+    let mut response = marked(ui, text, box_mark(*checked));
+    if response.clicked() {
+        *checked = !*checked;
+        response.mark_changed();
+    }
+    let on = *checked;
+    let enabled = ui.is_enabled();
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, on, &label));
+    response
+}
+
+/// `ui.radio`, with the circle on the right where reading starts there.
+pub(crate) fn radio(
+    ui: &mut egui::Ui,
+    checked: bool,
+    text: impl Into<egui::WidgetText>,
+) -> egui::Response {
+    if !rtl() {
+        return ui.radio(checked, text);
+    }
+    let text: egui::WidgetText = text.into();
+    let label = text.text().to_string();
+    let response = marked(ui, text, circle_mark(checked));
+    let enabled = ui.is_enabled();
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::RadioButton, enabled, checked, &label)
+    });
+    response
+}
+
+/// A line of words with its mark after them, which is before them when read
+/// from the right.
+fn marked(ui: &mut egui::Ui, text: egui::WidgetText, mark: egui::Atom<'static>) -> egui::Response {
+    ui.add(egui::Button::new((text, mark)).frame(false))
+}
+
+/// A small drawing inside a button, as large as egui's own marks.
+fn drawn(
+    paint: impl Fn(&egui::Painter, Rect, &egui::Visuals, egui::Color32) + Send + Sync + 'static,
+) -> egui::Atom<'static> {
+    egui::Atom::from(egui::AtomKind::closure(move |ui, _| {
+        let size = egui::Vec2::splat(ui.spacing().icon_width);
+        let paint = move |ui: &egui::Ui, args: egui::AtomPaintArgs| {
+            paint(
+                ui.painter(),
+                args.rect,
+                ui.visuals(),
+                args.fallback_text_color,
+            );
+        };
+        egui::IntoSizedResult {
+            intrinsic_size: size,
+            sized: egui::SizedAtomKind::Paint {
+                paint: std::sync::Arc::new(paint),
+                size,
+            },
+        }
+    }))
+}
+
+fn box_mark(on: bool) -> egui::Atom<'static> {
+    drawn(move |painter, rect, visuals, ink| {
+        painter.rect_filled(rect.shrink(1.0), 3.0, visuals.widgets.inactive.bg_fill);
+        if on {
+            let at = |x: f32, y: f32| rect.min + rect.size() * egui::vec2(x, y);
+            let tick = vec![at(0.22, 0.52), at(0.42, 0.72), at(0.8, 0.3)];
+            painter.line(tick, egui::Stroke::new(1.5, ink));
+        }
+    })
+}
+
+fn circle_mark(on: bool) -> egui::Atom<'static> {
+    drawn(move |painter, rect, visuals, ink| {
+        let radius = rect.width() / 2.0 - 1.0;
+        painter.circle_filled(rect.center(), radius, visuals.widgets.inactive.bg_fill);
+        if on {
+            painter.circle_filled(rect.center(), radius * 0.45, ink);
+        }
+    })
+}
+
+/// A triangle that points to where a closed part would be read, and down once
+/// it is open. `openness` goes from 0, closed, to 1.
+fn triangle(openness: f32) -> egui::Atom<'static> {
+    drawn(move |painter, rect, _, ink| {
+        let turn = egui::emath::Rot2::from_angle((1.0 - openness) * std::f32::consts::FRAC_PI_2);
+        let (w, h) = (rect.width() * 0.28, rect.height() * 0.2);
+        let points =
+            [(-w, -h), (w, -h), (0.0, h)].map(|(x, y)| rect.center() + turn * egui::vec2(x, y));
+        let mark = egui::Shape::convex_polygon(points.to_vec(), ink, egui::Stroke::NONE);
+        painter.add(mark);
+    })
+}
+
+/// A part that folds away, as `egui::CollapsingHeader` with the id of `salt`.
+/// egui's header keeps its triangle on the left, so from right to left this
+/// one stands in for it. `open` forces it. Gives the header and how far open
+/// the part is.
+pub(crate) fn folding(
+    ui: &mut egui::Ui,
+    title: impl Into<egui::WidgetText>,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    (default_open, open, indented): (bool, Option<bool>, bool),
+    add: impl FnOnce(&mut egui::Ui),
+) -> (egui::Response, f32) {
+    let title: egui::WidgetText = title.into();
+    if !rtl() {
+        let header = egui::CollapsingHeader::new(title)
+            .id_salt(salt)
+            .default_open(default_open)
+            .open(open);
+        let shown = if indented {
+            header.show(ui, add)
+        } else {
+            header.show_unindented(ui, add)
+        };
+        return (shown.header_response, shown.openness);
+    }
+    let id = ui.make_persistent_id(salt);
+    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
+        ui.ctx(),
+        id,
+        default_open,
+    );
+    if let Some(open) = open {
+        state.set_open(open);
+    }
+    let label = title.text().to_string();
+    let response = marked(ui, title, triangle(state.openness(ui.ctx())));
+    if response.clicked() {
+        state.toggle(ui);
+    }
+    let enabled = ui.is_enabled();
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::DisclosureTriangle, enabled, &label));
+    let openness = state.openness(ui.ctx());
+    state.show_body_unindented(ui, add);
+    (response, openness)
+}
+
 /// A row that scrolls sideways when it is too long for its place.
 pub(crate) fn scrolling_row(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     if !rtl() {

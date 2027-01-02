@@ -567,7 +567,7 @@ impl TandemApp {
                                 }
                             });
                     });
-                    ui.checkbox(&mut window.shrink, tr("Shrink long text to fit"));
+                    crate::mirror::checkbox(ui, &mut window.shrink, tr("Shrink long text to fit"));
                     ui.horizontal(|ui| {
                         if ui.button(tr("Folder…")).clicked()
                             && let Some(folder) = rfd::FileDialog::new().pick_folder()

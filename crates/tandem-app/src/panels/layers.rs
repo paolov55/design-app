@@ -334,21 +334,21 @@ fn search_row(ui: &mut egui::Ui, filter: &mut Filter) {
 }
 
 fn filter_menu(ui: &mut egui::Ui, filter: &mut Filter) {
-    if ui.radio(filter.sort.is_none(), tr("All kinds")).clicked() {
+    if crate::mirror::radio(ui, filter.sort.is_none(), tr("All kinds")).clicked() {
         filter.sort = None;
     }
     for (sort, name) in SORTS {
-        if ui.radio(filter.sort == Some(sort), tr(name)).clicked() {
+        if crate::mirror::radio(ui, filter.sort == Some(sort), tr(name)).clicked() {
             filter.sort = Some(sort);
         }
     }
     ui.separator();
-    if ui.radio(filter.label.is_none(), tr("Any colour")).clicked() {
+    if crate::mirror::radio(ui, filter.label.is_none(), tr("Any colour")).clicked() {
         filter.label = None;
     }
     for (label, name, color) in LABELS {
         ui.horizontal(|ui| {
-            if ui.radio(filter.label == Some(label), tr(name)).clicked() {
+            if crate::mirror::radio(ui, filter.label == Some(label), tr(name)).clicked() {
                 filter.label = Some(label);
             }
             let (at, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());

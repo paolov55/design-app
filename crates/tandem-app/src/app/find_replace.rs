@@ -63,8 +63,8 @@ impl TandemApp {
                 ui.add(
                     egui::TextEdit::singleline(&mut dialog.replace).hint_text(tr("Replace with")),
                 );
-                ui.checkbox(&mut dialog.match_case, tr("Match case"));
-                ui.checkbox(&mut dialog.whole_words, tr("Whole words only"));
+                crate::mirror::checkbox(ui, &mut dialog.match_case, tr("Match case"));
+                crate::mirror::checkbox(ui, &mut dialog.whole_words, tr("Whole words only"));
                 if before != (dialog.find.clone(), dialog.match_case, dialog.whole_words) {
                     dialog.done = None;
                 }

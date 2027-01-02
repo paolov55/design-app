@@ -178,7 +178,7 @@ impl TandemApp {
                             .desired_width(f32::INFINITY),
                     );
                 });
-            ui.checkbox(&mut form.header, tr("The first row names the columns"));
+            crate::mirror::checkbox(ui, &mut form.header, tr("The first row names the columns"));
             ui.horizontal(|ui| {
                 for (name, style) in STYLES {
                     ui.selectable_value(&mut form.style, style, tr(name));
