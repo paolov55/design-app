@@ -40,11 +40,13 @@ Version 1.0 is not released yet. A draft of its notes is in
 
 ## Install
 
-Until 1.0 is published there is no download page. Fresh installers are built by GitHub
-Actions (*Actions → Installers*, kept for 7 days):
+Until 1.0 is published there is no download page. Installers are built by GitHub Actions:
+open a run of *Actions → Installers* and take one from *Artifacts* (you need to be signed
+in to GitHub, and they are kept for 7 days).
 
-* **Windows:** a per-user installer for x64 that needs no administrator rights.
-* **macOS:** a disk image for Apple silicon and Intel Macs, macOS 11 or newer.
+* **Windows** 10 or 11, 64-bit: a per-user installer that needs no administrator rights, or
+  a portable zip.
+* **macOS** 11 or newer: one disk image for Apple silicon and Intel Macs.
 
 The builds are not signed yet, so each system warns before the first start:
 [how to open an unsigned build](docs/BUILDING.md#opening-an-unsigned-build).
