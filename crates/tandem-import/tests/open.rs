@@ -1172,3 +1172,41 @@ fn a_placed_file_says_which_fonts_are_missing() {
     assert_eq!(missing.len(), 1, "{:?}", flat.notes.len());
     assert!(missing[0].message.contains("Nonexistent Grotesk"));
 }
+
+#[test]
+fn pdf_lines_keep_their_width_in_a_stand_in_font() {
+    // A font nobody has, whose lines the file draws narrower than any stand-in.
+    let content = "BT /F 40 Tf 70 Tz 20 100 Td (Lines keep their width) Tj ET";
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 200] \
+         /Resources << /Font << /F 5 0 R >> >> /Contents 4 0 R >>"
+            .to_string(),
+        format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len() + 1
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Nowhere >>".to_string(),
+    ];
+    let mut file = b"%PDF-1.7\n".to_vec();
+    let mut table = String::new();
+    for (i, body) in objects.iter().enumerate() {
+        table += &format!("{:010} 00000 n \n", file.len());
+        file.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", i + 1).as_bytes());
+    }
+    let start = file.len();
+    file.extend_from_slice(
+        format!(
+            "xref\n0 6\n0000000000 65535 f \n{table}trailer\n<< /Size 6 /Root 1 0 R >>\n\
+             startxref\n{start}\n%%EOF\n"
+        )
+        .as_bytes(),
+    );
+    let mut text = TextEngine::bundled_only();
+    let opened = tandem_import::open_bytes(&file, "narrow.pdf", &mut text).unwrap();
+    let layer = &opened.document.layers[0];
+    let format = opened.document.formats[0].id;
+    let tracking = layer.props(format).tracking;
+    assert!(tracking < -60.0, "{tracking}");
+}

@@ -550,20 +550,46 @@ pub(crate) fn family(engine: &TextEngine, wanted: &str) -> String {
             .collect::<String>()
             .to_lowercase()
     };
+    let installed = |key: &str| engine.families().iter().find(|f| plain(f) == key);
     let key = plain(wanted);
-    engine
-        .families()
-        .iter()
-        .find(|f| plain(f) == key)
+    installed(&key)
+        .or_else(|| {
+            let twins = TWINS.iter().find(|twins| twins.contains(&key.as_str()))?;
+            twins.iter().find_map(|twin| installed(twin))
+        })
         .cloned()
         .unwrap_or_else(|| wanted.to_string())
 }
+
+/// Families drawn to the same widths, so text set in one keeps its lines in
+/// another. PDF files often name the first of each, which not every computer
+/// has. The first three also stand for the kinds web drawings ask for.
+const TWINS: [&[&str]; 5] = [
+    &["helvetica", "arial", "liberationsans", "arimo", "sansserif"],
+    &[
+        "times",
+        "timesnewroman",
+        "liberationserif",
+        "tinos",
+        "serif",
+    ],
+    &[
+        "courier",
+        "couriernew",
+        "liberationmono",
+        "cousine",
+        "monospace",
+    ],
+    &["calibri", "carlito"],
+    &["cambria", "caladea"],
+];
 
 pub(crate) fn has_family(engine: &TextEngine, name: &str) -> bool {
     engine.families().iter().any(|f| f == name)
 }
 
-fn measure(engine: &mut TextEngine, props: &Props, size: f32) -> f32 {
+/// How far right the longest line reaches.
+pub(crate) fn measure(engine: &mut TextEngine, props: &Props, size: f32) -> f32 {
     let left = Props {
         align: TextAlign::Left,
         ..props.clone()
