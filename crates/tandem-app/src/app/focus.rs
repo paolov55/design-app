@@ -45,6 +45,8 @@ pub(crate) struct Focus {
     /// A control other than a text field had the focus when the last frame
     /// ended.
     held: bool,
+    /// A text or number field had it.
+    typed: bool,
 }
 
 impl Focus {
@@ -65,9 +67,16 @@ impl Focus {
         self.held && ctx.input(|i| i.key_pressed(Key::Escape))
     }
 
+    /// Whether this Escape only leaves a field. As elsewhere, what is
+    /// selected stays.
+    pub(crate) fn leaves_field(&self, ctx: &egui::Context) -> bool {
+        self.typed && ctx.input(|i| i.key_pressed(Key::Escape))
+    }
+
     /// Rings what has the keyboard, over everything drawn. Call last.
     pub(crate) fn ring(&mut self, ctx: &egui::Context) {
         self.held = walking(ctx);
+        self.typed = ctx.text_edit_focused();
         if !self.by_key {
             return;
         }

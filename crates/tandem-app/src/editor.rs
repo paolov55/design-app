@@ -2895,18 +2895,35 @@ impl Editor {
     /// or its line spacing by `leading` lines.
     pub fn step_spacing(&mut self, tracking: f32, leading: f32) {
         let format = self.active;
-        let first = self.selection.first().and_then(|id| self.doc.layer(*id));
-        let Some(props) = first.map(|l| l.props(format)) else {
+        let stepped = |props: Props| {
+            if tracking != 0.0 {
+                Value::Tracking((props.tracking + tracking).clamp(-200.0, 1000.0))
+            } else {
+                let lines = ((props.line_height + leading) * 100.0).round() / 100.0;
+                Value::LineHeight(lines.clamp(0.5, 4.0))
+            }
+        };
+        // Characters picked out while typing move together.
+        if let Some((id, _)) = self.selected_characters()
+            && let Some(props) = self.doc.layer(id).map(|l| l.props(format))
+        {
+            let value = stepped(self.shown_style(props));
+            self.set_selected(value);
+            self.commit();
             return;
-        };
-        let value = if tracking != 0.0 {
-            Value::Tracking((props.tracking + tracking).clamp(-200.0, 1000.0))
-        } else {
-            let lines = ((props.line_height + leading) * 100.0).round() / 100.0;
-            Value::LineHeight(lines.clamp(0.5, 4.0))
-        };
-        self.set_selected(value);
-        self.commit();
+        }
+        // Several texts each move from where they are, as their sizes do.
+        let commands: Vec<Command> = (self.selection.iter())
+            .filter_map(|id| self.doc.layer(*id))
+            .filter(|l| l.kind == LayerKind::Text && !l.locked)
+            .map(|l| Command::Set {
+                id: l.id,
+                value: stepped(l.props(format)),
+            })
+            .collect();
+        if !commands.is_empty() {
+            self.run_step(commands);
+        }
     }
 
     pub fn set_opacity(&mut self, opacity: f32) {
