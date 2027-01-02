@@ -14,7 +14,7 @@ use crate::blur;
 use crate::geom::{Point, Rect};
 use crate::image::{Image, Mask, to_u8};
 use crate::mask::MaskSpec;
-use crate::paint::Stroke;
+use crate::paint::{self, Stroke};
 use crate::select;
 
 fn ten() -> f32 {
@@ -1635,17 +1635,40 @@ fn detail(input: &Image, out: &mut Image, stroke: &Stroke, scale: f32, sharpen: 
     }
 }
 
+/// Cells of the warp grid across the brush's radius, and the most cells in all.
+const WARP_DETAIL: f32 = 24.0;
+const WARP_CELLS: f32 = 4_000_000.0;
+
 fn liquify(input: &Image, out: &mut Image, stroke: &Stroke, mode: LiquifyMode, scale: f32) {
     let mut stroke = sanitize(stroke, input, scale);
     // Small steps, so the picture follows the brush without tearing.
     stroke.brush.spacing = stroke.brush.spacing.min(0.1);
-    let dabs = stroke.dabs(scale);
     let Some((area, _)) = stroke_area(&stroke, input, scale, 1.0) else {
         return;
     };
-    let (w, h) = (area.w as usize, area.h as usize);
-    // Where each pixel now takes its colour from, relative to itself.
-    let mut from = vec![[0.0f32; 2]; area.len()];
+    // The warp is worked out on a grid laid over the full-size picture, not on the
+    // pixels at hand, so the canvas preview and the export bend it the same way.
+    let reach = stroke.brush.size.min(paint::MAX_SIZE) / 2.0 + 1.0;
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for p in &stroke.points {
+        (x0, y0) = (x0.min(p.x - reach), y0.min(p.y - reach));
+        (x1, y1) = (x1.max(p.x + reach), y1.max(p.y + reach));
+    }
+    let (ox, oy) = (x0.floor(), y0.floor());
+    let cell = (reach / WARP_DETAIL)
+        .max(((x1 - ox) * (y1 - oy) / WARP_CELLS).sqrt())
+        .max(1.0);
+    let (w, h) = (
+        ((x1 - ox) / cell).ceil() as usize + 1,
+        ((y1 - oy) / cell).ceil() as usize + 1,
+    );
+    let mut on_grid = stroke.clone();
+    for p in &mut on_grid.points {
+        (p.x, p.y) = (p.x - ox, p.y - oy);
+    }
+    let dabs = on_grid.dabs(1.0 / cell);
+    // Where each cell now takes its colour from, relative to itself, in cells.
+    let mut from = vec![[0.0f32; 2]; w * h];
     let mut next = Vec::new();
     let falloff = 1.0 + 2.0 * (1.0 - stroke.brush.hardness);
     // Pushing needs a movement, so it starts at the second dab. The others
@@ -1655,7 +1678,7 @@ fn liquify(input: &Image, out: &mut Image, stroke: &Stroke, mode: LiquifyMode, s
         let before = dabs[n.saturating_sub(1)].center;
         let (mx, my) = (d.center.x - before.x, d.center.y - before.y);
         let r = d.radius;
-        let (lx, ly) = (d.center.x - area.x as f32, d.center.y - area.y as f32);
+        let (lx, ly) = (d.center.x, d.center.y);
         let x0 = (lx - r - 1.0).clamp(0.0, w as f32) as usize;
         let y0 = (ly - r - 1.0).clamp(0.0, h as f32) as usize;
         let x1 = (lx + r + 2.0).clamp(0.0, w as f32) as usize;
@@ -1706,9 +1729,23 @@ fn liquify(input: &Image, out: &mut Image, stroke: &Stroke, mode: LiquifyMode, s
             from[i] = value;
         }
     }
-    for (i, &[dx, dy]) in from.iter().enumerate() {
+    // The grid read between its cells, at a point of the full picture.
+    let warp = |x: f32, y: f32| {
+        let cx = ((x - ox) / cell - 0.5).clamp(0.0, (w - 1) as f32);
+        let cy = ((y - oy) / cell - 0.5).clamp(0.0, (h - 1) as f32);
+        let (ix, iy) = (cx as usize, cy as usize);
+        let (jx, jy) = ((ix + 1).min(w - 1), (iy + 1).min(h - 1));
+        let (tx, ty) = (cx - ix as f32, cy - iy as f32);
+        [0, 1].map(|c| {
+            let top = from[iy * w + ix][c] * (1.0 - tx) + from[iy * w + jx][c] * tx;
+            let bottom = from[jy * w + ix][c] * (1.0 - tx) + from[jy * w + jx][c] * tx;
+            (top * (1.0 - ty) + bottom * ty) * cell * scale
+        })
+    };
+    for i in 0..area.len() {
+        let (x, y) = area.at(i);
+        let [dx, dy] = warp((x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale);
         if dx != 0.0 || dy != 0.0 {
-            let (x, y) = area.at(i);
             let pixel = input.sample(x as f32 + 0.5 + dx, y as f32 + 0.5 + dy);
             out.set_pixel(x, y, pixel);
         }
