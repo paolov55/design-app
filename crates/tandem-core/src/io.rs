@@ -1,5 +1,6 @@
 //! Saving, opening and exporting.
 
+use std::borrow::Cow;
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -153,12 +154,30 @@ struct StoredVersion<D> {
     pictures: Vec<(usize, u64)>,
 }
 
+/// `doc` without the pictures nothing in it shows any more, as one that was
+/// replaced or deleted. They would make the file larger for good, and whoever
+/// is sent the file would get them too.
+fn without_unused_pictures(doc: &Document) -> Cow<'_, Document> {
+    let used = doc.pictures_in_use();
+    if doc.assets.iter().all(|a| used.contains(&a.0.id)) {
+        return Cow::Borrowed(doc);
+    }
+    let mut kept = doc.clone();
+    kept.assets.retain(|a| used.contains(&a.0.id));
+    Cow::Owned(kept)
+}
+
 pub fn to_json(doc: &Document) -> Result<String, String> {
+    let doc: &Document = &without_unused_pictures(doc);
     let mut pool: Vec<&AssetRef> = doc.assets.iter().collect();
     let versions: Vec<StoredVersion<Document>> = (doc.versions.iter())
         .map(|version| {
+            let mut document = without_unused_pictures(&version.document).into_owned();
             let mut pictures = Vec::new();
             for asset in &version.document.assets {
+                if !document.assets.iter().any(|a| a.0.id == asset.0.id) {
+                    continue;
+                }
                 let same = |a: &&AssetRef| Arc::ptr_eq(&a.0, &asset.0) || a.0.data == asset.0.data;
                 let at = pool.iter().position(same).unwrap_or_else(|| {
                     pool.push(asset);
@@ -166,7 +185,6 @@ pub fn to_json(doc: &Document) -> Result<String, String> {
                 });
                 pictures.push((at, asset.0.id));
             }
-            let mut document = (*version.document).clone();
             document.assets.clear();
             StoredVersion {
                 name: version.name.clone(),
@@ -393,6 +411,54 @@ mod tests {
     use crate::geom::Rect;
     use crate::model::LayerKind;
     use crate::props::Widths;
+
+    #[test]
+    fn pictures_nothing_shows_are_left_out_of_the_file() {
+        let picture = |shade: u8| {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::from_pixel(4, 4, image::Rgba([shade, 0, 0, 255]))
+                .write_to(&mut bytes, image::ImageFormat::Png)
+                .unwrap();
+            crate::asset::Asset::decode("p.png", bytes.into_inner()).unwrap()
+        };
+        let mut doc = Document::new_social();
+        let kept = doc.add_asset(picture(1));
+        let replaced = doc.add_asset(picture(2));
+        let format = doc.formats[0].id;
+        let layer = crate::command::Command::AddImage {
+            asset: std::sync::Arc::new(picture(3)),
+            rect: Rect::new(0.0, 0.0, 10.0, 10.0),
+            name: None,
+        };
+        let target = crate::command::Target {
+            format,
+            scope: crate::model::Scope::All,
+        };
+        let id = layer.apply(&mut doc, target).unwrap()[0];
+        let shown = doc.layer(id).unwrap().shared.asset.unwrap();
+        // The layer only shows `kept` in one format, and a version had the other.
+        doc.set_prop(
+            id,
+            format,
+            crate::model::Scope::Format,
+            crate::props::Value::Asset(Some(kept)),
+        );
+        doc.save_version("draft", 1);
+        let ids = |d: &Document| d.assets.iter().map(|a| a.0.id).collect::<Vec<_>>();
+
+        let opened = from_json(&to_json(&doc).unwrap()).unwrap();
+        assert_eq!(ids(&opened), [kept, shown]);
+        assert_eq!(ids(&opened.versions[0].document), [kept, shown]);
+        assert!(!ids(&opened).contains(&replaced));
+        // The design being worked on keeps everything, for undo.
+        assert_eq!(doc.assets.len(), 3);
+
+        // Once deleted, the layer's pictures go, but not from the version.
+        doc.remove_layers(&[id]);
+        let opened = from_json(&to_json(&doc).unwrap()).unwrap();
+        assert!(ids(&opened).is_empty());
+        assert_eq!(ids(&opened.versions[0].document), [kept, shown]);
+    }
 
     #[test]
     fn a_save_that_fails_leaves_no_copy_behind() {
